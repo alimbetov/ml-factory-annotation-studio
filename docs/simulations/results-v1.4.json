@@ -1,0 +1,186 @@
+{
+  "environment": {
+    "ffmpeg": "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "pillow": "13.0.0",
+    "sqlite": "3.53.1",
+    "target": "synthetic local Linux only"
+  },
+  "not_run": [
+    "SAM Tiny/Small",
+    "actual desktop UI",
+    "actual Studio persistence",
+    "pycocotools",
+    "CVAT",
+    "RustFS/LIVE",
+    "CFR/VFR comprehensive suite",
+    "Windows/macOS",
+    "power-loss recovery"
+  ],
+  "observations": {
+    "coco": {
+      "areas": [
+        6,
+        4
+      ],
+      "cvat_roundtrip": "NOT_RUN",
+      "instances": 2,
+      "pycocotools_roundtrip": "NOT_RUN",
+      "status": "STRUCTURAL_SAMPLE_ONLY"
+    },
+    "crop_proposal": {
+      "instance_decisions": [
+        "REJECT_VARIANT",
+        "REJECT_VARIANT"
+      ],
+      "limitation": "Proposed rule, not approved implementation.",
+      "result": "REJECT_VARIANT",
+      "status": "PASS_RULE_SIMULATION"
+    },
+    "crop_v14": {
+      "removed_labels": [
+        true,
+        true
+      ],
+      "source_pixels": [
+        6,
+        4
+      ],
+      "status": "SPEC_GAP_CONFIRMED",
+      "threshold": 0.7,
+      "visible_pixels": [
+        4,
+        1
+      ],
+      "visible_unlabeled_pixels": 5
+    },
+    "dataset_split": {
+      "frames": 3,
+      "independent_groups": 1,
+      "note": "One group cannot populate independent TRAIN/VAL/TEST.",
+      "proposed_mixed_split_rejected": true,
+      "status": "PASS_RULE_SIMULATION"
+    },
+    "exif_import": {
+      "canonical_size": [
+        4,
+        6
+      ],
+      "source_size": [
+        6,
+        4
+      ],
+      "source_unchanged": true,
+      "status": "PASS_TOOL_SAMPLE"
+    },
+    "image_and_annotation": {
+      "annotation_schema": "valid",
+      "human_review": "toy_emulation",
+      "image_size": [
+        6,
+        4
+      ],
+      "object_areas": [
+        6,
+        4
+      ],
+      "status": "PASS_SYNTHETIC"
+    },
+    "mock_sqlite": {
+      "concurrent_attempts": 8,
+      "conflicting_payload": "CONFLICT",
+      "created": 1,
+      "limitation": "No actual Studio, network, server, filesystem crash or durability validation.",
+      "replays": 7,
+      "rows_after_reopen": 1,
+      "status": "PASS_TOY_EMULATION"
+    },
+    "resize_hole": {
+      "hole_preserved": false,
+      "output_mask": [
+        "##",
+        "##"
+      ],
+      "proposed_rule_result": "REJECT_TOPOLOGY_CHANGE",
+      "source_mask": [
+        "###",
+        "#.#",
+        "###"
+      ],
+      "status": "SPEC_GAP_CONFIRMED"
+    },
+    "review": {
+      "annotator_approval_rejected": true,
+      "history": [
+        "DRAFT",
+        "SUBMITTED",
+        "IN_REVIEW",
+        "APPROVED"
+      ],
+      "limitation": "No real permissions, UI, server or durable audit were exercised.",
+      "status": "PASS_TOY_STATE_MODEL"
+    },
+    "rotate_two_instances": {
+      "areas": [
+        6,
+        4
+      ],
+      "bboxes": [
+        [
+          2,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          4,
+          2,
+          2
+        ]
+      ],
+      "output_size": [
+        4,
+        6
+      ],
+      "status": "PASS_PIL_SYNTHETIC"
+    },
+    "semantic_recipe": {
+      "int64_overflow_accepted_by_schema": true,
+      "invalid_crop_accepted_by_schema": true,
+      "limitation": "The spec requires a semantic validator; none is implemented here.",
+      "status": "STRUCTURAL_ONLY_CONFIRMED"
+    },
+    "staging_race": {
+      "frozen_snapshot_keeps_checked_bytes": true,
+      "limitation": "No real S3/RustFS service, versioning or permissions tested.",
+      "mutable_key_can_change_after_check": true,
+      "status": "TOY_RISK_MODEL"
+    },
+    "video_cfr": {
+      "codec": "h264",
+      "frames": 6,
+      "limitation": "Synthetic CFR without B-frames; no VFR, missing PTS or Studio pipeline verified.",
+      "presentation_ms": [
+        0,
+        500,
+        1000,
+        1500,
+        2000,
+        2500
+      ],
+      "selected_indices": [
+        0,
+        2,
+        4
+      ],
+      "selected_ms": [
+        0,
+        1000,
+        2000
+      ],
+      "status": "PASS_CFR_TOOL_SAMPLE",
+      "time_base": "1/16384"
+    }
+  },
+  "spec_sha256": "09b53e2ae7120b033e1cca4fdda337d57cadbf7709dc3d4758f666b137d9965e"
+}
