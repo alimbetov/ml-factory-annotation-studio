@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ml-factory:annotation-package-manifest:1.0.0",
+  "title": "ML Factory Annotation Package Manifest — proposal",
+  "description": "Structural contract only; package bytes, hashes, permissions, lineage and split invariants require semantic validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "packageId",
+    "projectId",
+    "packageType",
+    "createdAt",
+    "taxonomyVersion",
+    "files"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "packageId": {
+      "$ref": "#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "packageType": {
+      "enum": [
+        "DATASET_EXPORT",
+        "ANNOTATION_SUBMISSION"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    },
+    "taxonomyVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "packageType": {
+            "const": "ANNOTATION_SUBMISSION"
+          }
+        },
+        "required": [
+          "packageType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "ANNOTATION"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "COCO"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "METADATA"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "packageType": {
+            "const": "DATASET_EXPORT"
+          }
+        },
+        "required": [
+          "packageType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "COCO"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "QC_REPORT"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "CANONICAL_IMAGE",
+                        "VIDEO_FRAME",
+                        "AUGMENTED_IMAGE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ],
+            "items": {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "CANONICAL_IMAGE",
+                      "VIDEO_FRAME",
+                      "AUGMENTED_IMAGE"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "split": {
+                    "enum": [
+                      "TRAIN",
+                      "VAL",
+                      "TEST"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)(?![A-Za-z]:)[^\\u0000-\\u001f]+$"
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assetId",
+        "kind",
+        "path",
+        "sizeBytes",
+        "sha256"
+      ],
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "ANNOTATION",
+            "COCO",
+            "METADATA",
+            "MASK",
+            "PREVIEW",
+            "QC_REPORT",
+            "CANONICAL_IMAGE",
+            "VIDEO_FRAME",
+            "AUGMENTED_IMAGE",
+            "OTHER"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "sourceAssetId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceVideoSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "groupId": {
+          "$ref": "#/$defs/id"
+        },
+        "split": {
+          "enum": [
+            "TRAIN",
+            "VAL",
+            "TEST",
+            "UNASSIGNED"
+          ]
+        },
+        "imageVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "annotationRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "video": {
+          "$ref": "#/$defs/video"
+        },
+        "processing": {
+          "$ref": "#/$defs/processing"
+        },
+        "provenancePath": {
+          "$ref": "#/$defs/path"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "CANONICAL_IMAGE",
+                  "VIDEO_FRAME",
+                  "AUGMENTED_IMAGE"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "groupId",
+              "split",
+              "provenancePath"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "VIDEO_FRAME"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "sourceAssetId",
+              "sourceVideoSha256",
+              "video",
+              "processing"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "AUGMENTED_IMAGE"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "sourceAssetId",
+              "annotationRevision"
+            ],
+            "properties": {
+              "split": {
+                "const": "TRAIN"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "video": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streamIndex",
+        "decodedFrameIndex",
+        "timestampStatus",
+        "sourcePts",
+        "timeBaseNumerator",
+        "timeBaseDenominator",
+        "relativeTimestampUs",
+        "sourceStreamStartPts",
+        "sourceWidth",
+        "sourceHeight",
+        "rotationDegrees",
+        "sampleAspectRatioNumerator",
+        "sampleAspectRatioDenominator",
+        "ffmpegVersion",
+        "selectionMethod"
+      ],
+      "properties": {
+        "streamIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decodedFrameIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestampStatus": {
+          "enum": [
+            "VERIFIED",
+            "UNVERIFIED"
+          ]
+        },
+        "sourcePts": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeBaseNumerator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeBaseDenominator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "relativeTimestampUs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sourceStreamStartPts": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sourceWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceHeight": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rotationDegrees": {
+          "type": "number"
+        },
+        "sampleAspectRatioNumerator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sampleAspectRatioDenominator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ffmpegVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "selectionMethod": {
+          "enum": [
+            "FIXED_INTERVAL",
+            "FIXED_FPS",
+            "EVERY_NTH_FRAME",
+            "MANUAL"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "timestampStatus": {
+                "const": "VERIFIED"
+              }
+            },
+            "required": [
+              "timestampStatus"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sourcePts": {
+                "type": "integer"
+              },
+              "relativeTimestampUs": {
+                "type": "integer"
+              },
+              "sourceStreamStartPts": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "timestampStatus": {
+                "const": "UNVERIFIED"
+              }
+            },
+            "required": [
+              "timestampStatus"
+            ]
+          },
+          "then": {
+            "properties": {
+              "relativeTimestampUs": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profileId",
+        "profileVersion",
+        "engineVersion"
+      ],
+      "properties": {
+        "profileId": {
+          "$ref": "#/$defs/id"
+        },
+        "profileVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "engineVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    }
+  }
+}

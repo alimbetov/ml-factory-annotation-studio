@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0.0",
+  "packageId": "example-package-1",
+  "projectId": "demo-project",
+  "packageType": "DATASET_EXPORT",
+  "createdAt": "2026-12-12T12:00:00Z",
+  "taxonomyVersion": "1",
+  "files": [
+    {
+      "assetId": "example-coco",
+      "kind": "COCO",
+      "path": "instances.json",
+      "sizeBytes": 123,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "assetId": "example-qc",
+      "kind": "QC_REPORT",
+      "path": "qc-report.json",
+      "sizeBytes": 456,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "assetId": "example-frame",
+      "kind": "VIDEO_FRAME",
+      "path": "images/frame-125.png",
+      "sizeBytes": 20145,
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sourceAssetId": "example-video",
+      "sourceVideoSha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "groupId": "example-video",
+      "split": "TRAIN",
+      "video": {
+        "streamIndex": 0,
+        "decodedFrameIndex": 3600,
+        "timestampStatus": "VERIFIED",
+        "sourcePts": 1843200,
+        "timeBaseNumerator": 1,
+        "timeBaseDenominator": 15360,
+        "relativeTimestampUs": 120000000,
+        "sourceStreamStartPts": 0,
+        "sourceWidth": 1920,
+        "sourceHeight": 1080,
+        "rotationDegrees": 0,
+        "sampleAspectRatioNumerator": 1,
+        "sampleAspectRatioDenominator": 1,
+        "ffmpegVersion": "example",
+        "selectionMethod": "FIXED_INTERVAL"
+      },
+      "processing": {
+        "profileId": "VIDEO_FRAME",
+        "profileVersion": 1,
+        "engineVersion": "example"
+      },
+      "provenancePath": "provenance/example-frame.json"
+    },
+    {
+      "assetId": "example-provenance",
+      "kind": "OTHER",
+      "path": "provenance/example-frame.json",
+      "sizeBytes": 100,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ]
+}
