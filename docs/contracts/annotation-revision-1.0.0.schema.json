@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ml-factory:annotation-revision:1.0.0",
+  "title": "Annotation revision — draft; geometry and authorization require semantic validation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "annotationId",
+    "revision",
+    "projectId",
+    "image",
+    "taxonomyVersion",
+    "environment",
+    "reviewStatus",
+    "imageDisposition",
+    "instances"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "annotationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "imageId",
+        "imageVersion",
+        "sha256",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "imageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "imageVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "taxonomyVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "environment": {
+      "enum": [
+        "MOCK",
+        "LIVE"
+      ]
+    },
+    "reviewStatus": {
+      "enum": [
+        "DRAFT",
+        "SUBMITTED",
+        "IN_REVIEW",
+        "APPROVED",
+        "CHANGES_REQUESTED"
+      ]
+    },
+    "imageDisposition": {
+      "enum": [
+        "ANNOTATED",
+        "NEGATIVE",
+        "UNLABELED"
+      ]
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/instance"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "imageDisposition": {
+            "const": "ANNOTATED"
+          }
+        },
+        "required": [
+          "imageDisposition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "instances": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "imageDisposition": {
+            "const": "NEGATIVE"
+          }
+        },
+        "required": [
+          "imageDisposition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "instances": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "imageDisposition": {
+            "const": "UNLABELED"
+          }
+        },
+        "required": [
+          "imageDisposition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reviewStatus": {
+            "const": "DRAFT"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "categoryId",
+        "iscrowd",
+        "geometry"
+      ],
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "sourceInstanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "iscrowd": {
+          "enum": [
+            0,
+            1
+          ]
+        },
+        "geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/polygon"
+            },
+            {
+              "$ref": "#/$defs/rle"
+            },
+            {
+              "$ref": "#/$defs/bbox"
+            }
+          ]
+        }
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "components"
+      ],
+      "properties": {
+        "type": {
+          "const": "POLYGON"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "rle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "encoding",
+        "size",
+        "counts"
+      ],
+      "properties": {
+        "type": {
+          "const": "MASK_RLE"
+        },
+        "encoding": {
+          "const": "COCO_COMPRESSED_RLE"
+        },
+        "size": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "counts": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "xywh"
+      ],
+      "properties": {
+        "type": {
+          "const": "BBOX"
+        },
+        "xywh": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          ],
+          "items": false
+        }
+      }
+    }
+  }
+}

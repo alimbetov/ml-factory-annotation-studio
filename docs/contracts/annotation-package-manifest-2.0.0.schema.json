@@ -1,0 +1,677 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ml-factory:annotation-package-manifest:2.0.0",
+  "title": "ML Factory Annotation Package Manifest v2 — draft",
+  "description": "Breaking draft: exact integer timestamps, explicit submission image references and canonical dataset images. Semantic checks are still mandatory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "packageId",
+    "projectId",
+    "packageType",
+    "createdAt",
+    "taxonomyVersion",
+    "files"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0.0"
+    },
+    "packageId": {
+      "$ref": "#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "packageType": {
+      "enum": [
+        "DATASET_EXPORT",
+        "ANNOTATION_SUBMISSION"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    },
+    "taxonomyVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "imageRefs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/imageRef"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "packageType": {
+            "const": "ANNOTATION_SUBMISSION"
+          }
+        },
+        "required": [
+          "packageType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "ANNOTATION"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "COCO"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "METADATA"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "imageRefs"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "packageType": {
+            "const": "DATASET_EXPORT"
+          }
+        },
+        "required": [
+          "packageType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "COCO"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "QC_REPORT"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "CANONICAL_IMAGE",
+                        "AUGMENTED_IMAGE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ],
+            "items": {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "CANONICAL_IMAGE",
+                      "VIDEO_FRAME",
+                      "AUGMENTED_IMAGE"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "split": {
+                    "enum": [
+                      "TRAIN",
+                      "VAL",
+                      "TEST"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\\\)(?![A-Za-z]:)(?!.*\\/$)[^\\u0000-\\u001f]+$"
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assetId",
+        "kind",
+        "path",
+        "sizeBytes",
+        "sha256"
+      ],
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "ANNOTATION",
+            "COCO",
+            "METADATA",
+            "MASK",
+            "PREVIEW",
+            "QC_REPORT",
+            "CANONICAL_IMAGE",
+            "VIDEO_FRAME",
+            "AUGMENTED_IMAGE",
+            "OTHER"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "sourceAssetId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceVideoSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "groupId": {
+          "$ref": "#/$defs/id"
+        },
+        "split": {
+          "enum": [
+            "TRAIN",
+            "VAL",
+            "TEST",
+            "UNASSIGNED"
+          ]
+        },
+        "imageVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "annotationRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "video": {
+          "$ref": "#/$defs/video"
+        },
+        "processing": {
+          "$ref": "#/$defs/processing"
+        },
+        "provenancePath": {
+          "$ref": "#/$defs/path"
+        },
+        "imageId": {
+          "$ref": "#/$defs/id"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "CANONICAL_IMAGE",
+                  "VIDEO_FRAME",
+                  "AUGMENTED_IMAGE"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "groupId",
+              "split",
+              "provenancePath"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "VIDEO_FRAME"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "sourceAssetId",
+              "sourceVideoSha256",
+              "video",
+              "processing"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "AUGMENTED_IMAGE"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "sourceAssetId",
+              "annotationRevision"
+            ],
+            "properties": {
+              "split": {
+                "const": "TRAIN"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "CANONICAL_IMAGE",
+                  "AUGMENTED_IMAGE"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "imageId",
+              "imageVersion",
+              "width",
+              "height",
+              "sourceAssetId",
+              "annotationRevision"
+            ]
+          }
+        }
+      ]
+    },
+    "video": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "streamIndex",
+        "decodedFrameIndex",
+        "timestampStatus",
+        "sourcePts",
+        "timeBaseNumerator",
+        "timeBaseDenominator",
+        "relativeTimestampUs",
+        "sourceStreamStartPts",
+        "sourceWidth",
+        "sourceHeight",
+        "rotationDegrees",
+        "sampleAspectRatioNumerator",
+        "sampleAspectRatioDenominator",
+        "ffmpegVersion",
+        "selectionMethod"
+      ],
+      "properties": {
+        "streamIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "decodedFrameIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "timestampStatus": {
+          "enum": [
+            "VERIFIED",
+            "UNVERIFIED"
+          ]
+        },
+        "sourcePts": {
+          "$ref": "#/$defs/int64Nullable"
+        },
+        "timeBaseNumerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "timeBaseDenominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "relativeTimestampUs": {
+          "$ref": "#/$defs/int64Nullable"
+        },
+        "sourceStreamStartPts": {
+          "$ref": "#/$defs/int64Nullable"
+        },
+        "sourceWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceHeight": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rotationDegrees": {
+          "type": "number"
+        },
+        "sampleAspectRatioNumerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sampleAspectRatioDenominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "ffmpegVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "selectionMethod": {
+          "enum": [
+            "FIXED_INTERVAL",
+            "FIXED_FPS",
+            "EVERY_NTH_FRAME",
+            "MANUAL"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "timestampStatus": {
+                "const": "VERIFIED"
+              }
+            },
+            "required": [
+              "timestampStatus"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sourcePts": {
+                "$ref": "#/$defs/int64Decimal"
+              },
+              "relativeTimestampUs": {
+                "$ref": "#/$defs/int64Decimal"
+              },
+              "sourceStreamStartPts": {
+                "$ref": "#/$defs/int64Decimal"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "timestampStatus": {
+                "const": "UNVERIFIED"
+              }
+            },
+            "required": [
+              "timestampStatus"
+            ]
+          },
+          "then": {
+            "properties": {
+              "relativeTimestampUs": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profileId",
+        "profileVersion",
+        "engineVersion"
+      ],
+      "properties": {
+        "profileId": {
+          "$ref": "#/$defs/id"
+        },
+        "profileVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "engineVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "int64Decimal": {
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^(0|-?[1-9][0-9]*)$",
+      "description": "Canonical signed decimal; semantic validator checks signed 64-bit range."
+    },
+    "int64Nullable": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/int64Decimal"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "imageRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "imageId",
+        "imageVersion",
+        "sha256",
+        "width",
+        "height",
+        "location"
+      ],
+      "properties": {
+        "imageId": {
+          "$ref": "#/$defs/id"
+        },
+        "imageVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "location": {
+          "enum": [
+            "EMBEDDED",
+            "REMOTE_AUTHORIZED"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "objectId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "location": {
+                "const": "EMBEDDED"
+              }
+            },
+            "required": [
+              "location"
+            ]
+          },
+          "then": {
+            "required": [
+              "path"
+            ],
+            "not": {
+              "required": [
+                "objectId"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "location": {
+                "const": "REMOTE_AUTHORIZED"
+              }
+            },
+            "required": [
+              "location"
+            ]
+          },
+          "then": {
+            "required": [
+              "objectId"
+            ],
+            "not": {
+              "required": [
+                "path"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

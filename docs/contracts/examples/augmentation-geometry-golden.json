@@ -1,0 +1,51 @@
+{
+  "fixtureVersion": "1.0.0",
+  "coordinateConvention": "pixel-boundaries-top-left",
+  "source": {
+    "width": 6,
+    "height": 4,
+    "polygon": [[1, 0], [4, 0], [4, 2], [1, 2]],
+    "mask": [".###..", ".###..", "......", "......"],
+    "bbox": [1, 0, 3, 2],
+    "area": 6
+  },
+  "cases": [
+    {
+      "name": "horizontal_flip", "operation": "HFLIP", "width": 6, "height": 4,
+      "polygon": [[5, 0], [2, 0], [2, 2], [5, 2]],
+      "mask": ["..###.", "..###.", "......", "......"], "bbox": [2, 0, 3, 2], "area": 6
+    },
+    {
+      "name": "vertical_flip", "operation": "VFLIP", "width": 6, "height": 4,
+      "polygon": [[1, 4], [4, 4], [4, 2], [1, 2]],
+      "mask": ["......", "......", ".###..", ".###.."], "bbox": [1, 2, 3, 2], "area": 6
+    },
+    {
+      "name": "rotate_90_cw", "operation": "ROTATE_90_CW", "width": 4, "height": 6,
+      "polygon": [[4, 1], [4, 4], [2, 4], [2, 1]],
+      "mask": ["....", "..##", "..##", "..##", "....", "...."], "bbox": [2, 1, 2, 3], "area": 6
+    },
+    {
+      "name": "rotate_180", "operation": "ROTATE_180", "width": 6, "height": 4,
+      "polygon": [[5, 4], [2, 4], [2, 2], [5, 2]],
+      "mask": ["......", "......", "..###.", "..###."], "bbox": [2, 2, 3, 2], "area": 6
+    },
+    {
+      "name": "rotate_270_cw", "operation": "ROTATE_270_CW", "width": 4, "height": 6,
+      "polygon": [[0, 5], [0, 2], [2, 2], [2, 5]],
+      "mask": ["....", "....", "##..", "##..", "##..", "...."], "bbox": [0, 2, 2, 3], "area": 6
+    },
+    {
+      "name": "crop", "operation": "CROP", "bounds": [2, 0, 5, 3], "width": 3, "height": 3,
+      "polygon": [[0, 0], [2, 0], [2, 2], [0, 2]],
+      "mask": ["##.", "##.", "..."], "bbox": [0, 0, 2, 2], "area": 4,
+      "visibleFractionNumerator": 4, "visibleFractionDenominator": 6
+    },
+    {
+      "name": "resize_2x", "operation": "RESIZE_2X", "width": 12, "height": 8,
+      "polygon": [[2, 0], [8, 0], [8, 4], [2, 4]],
+      "mask": ["..######....", "..######....", "..######....", "..######....", "............", "............", "............", "............"],
+      "bbox": [2, 0, 6, 4], "area": 24
+    }
+  ]
+}

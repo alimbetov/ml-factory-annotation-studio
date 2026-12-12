@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.0.0",
+  "annotationId": "example-annotation",
+  "revision": 1,
+  "projectId": "demo-project",
+  "image": {
+    "imageId": "example-image",
+    "imageVersion": 1,
+    "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "width": 6,
+    "height": 4
+  },
+  "taxonomyVersion": "demo-v1",
+  "environment": "MOCK",
+  "reviewStatus": "DRAFT",
+  "imageDisposition": "ANNOTATED",
+  "instances": [
+    {
+      "instanceId": "example-instance",
+      "categoryId": "example-class",
+      "iscrowd": 0,
+      "geometry": {
+        "type": "POLYGON",
+        "components": [
+          [
+            [
+              1,
+              0
+            ],
+            [
+              4,
+              0
+            ],
+            [
+              4,
+              2
+            ],
+            [
+              1,
+              2
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

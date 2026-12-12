@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "2.0.0",
+  "packageId": "example-package-v2",
+  "projectId": "demo-project",
+  "packageType": "DATASET_EXPORT",
+  "createdAt": "2026-12-13T00:00:00Z",
+  "taxonomyVersion": "demo-v1",
+  "files": [
+    {
+      "assetId": "example-coco",
+      "kind": "COCO",
+      "path": "instances.json",
+      "sizeBytes": 123,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "assetId": "example-qc",
+      "kind": "QC_REPORT",
+      "path": "qc-report.json",
+      "sizeBytes": 456,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "assetId": "example-canonical",
+      "kind": "CANONICAL_IMAGE",
+      "path": "images/canonical-1.png",
+      "sizeBytes": 20145,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "sourceAssetId": "example-frame",
+      "groupId": "example-video",
+      "split": "TRAIN",
+      "provenancePath": "provenance/canonical-1.json",
+      "imageId": "canonical-1",
+      "imageVersion": 1,
+      "annotationRevision": 1,
+      "width": 6,
+      "height": 4
+    },
+    {
+      "assetId": "example-provenance",
+      "kind": "OTHER",
+      "path": "provenance/canonical-1.json",
+      "sizeBytes": 100,
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ]
+}

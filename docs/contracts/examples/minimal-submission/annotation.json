@@ -1,0 +1,1 @@
+{"annotationId":"example-negative","environment":"MOCK","image":{"height":4,"imageId":"example-image","imageVersion":1,"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","width":6},"imageDisposition":"NEGATIVE","instances":[],"projectId":"demo-project","reviewStatus":"SUBMITTED","revision":1,"schemaVersion":"1.0.0","taxonomyVersion":"demo-v1"}

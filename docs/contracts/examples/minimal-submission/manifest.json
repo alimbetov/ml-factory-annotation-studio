@@ -1,0 +1,42 @@
+{
+  "createdAt": "2026-12-13T00:00:00Z",
+  "files": [
+    {
+      "assetId": "example-payload-1",
+      "kind": "ANNOTATION",
+      "path": "annotation.json",
+      "sha256": "ece0b072ab8f30bada8913bf524dce24a24a1a48c54a135de2102e420178d522",
+      "sizeBytes": 371
+    },
+    {
+      "assetId": "example-payload-2",
+      "kind": "COCO",
+      "path": "instances.coco.json",
+      "sha256": "8bd41fdc06ab0e535ccfef0b0ab377b4d8f8781cc4126c79b4c0c4f891dff191",
+      "sizeBytes": 133
+    },
+    {
+      "assetId": "example-payload-3",
+      "kind": "METADATA",
+      "path": "metadata.json",
+      "sha256": "256fdbd3962319b046d9af53e420cd6a151a276e295101258b9a3f372e63e2ff",
+      "sizeBytes": 101
+    }
+  ],
+  "imageRefs": [
+    {
+      "height": 4,
+      "imageId": "example-image",
+      "imageVersion": 1,
+      "location": "REMOTE_AUTHORIZED",
+      "objectId": "example-object-not-real",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "width": 6
+    }
+  ],
+  "packageId": "example-submission",
+  "packageType": "ANNOTATION_SUBMISSION",
+  "projectId": "demo-project",
+  "schemaVersion": "2.0.0",
+  "taxonomyVersion": "demo-v1"
+}
