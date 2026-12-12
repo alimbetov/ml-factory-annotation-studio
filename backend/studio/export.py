@@ -1,0 +1,99 @@
+"""Create a local, immutable COCO dataset snapshot, not a LIVE submission."""
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import uuid
+import zipfile
+
+from .db import latest_revision, utc_now
+from .geometry import CATEGORIES, coco_stats, validate_objects
+from .images import digest
+
+
+def json_bytes(value: object) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def collect_snapshot(db: sqlite3.Connection, project_id: str):
+    assets = db.execute("SELECT * FROM assets WHERE project_id=? ORDER BY created_at, id", (project_id,)).fetchall()
+    approved = []
+    skipped = 0
+    for asset in assets:
+        revision = latest_revision(db, asset["id"])
+        if revision is None or revision["status"] != "APPROVED":
+            skipped += 1
+            continue
+        objects = validate_objects(json.loads(revision["objects_json"]), asset["width"], asset["height"])
+        if not objects:
+            raise ValueError("Подтверждённая ревизия не содержит объектов")
+        if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
+            raise ValueError("Контрольная сумма изображения не совпадает; экспорт остановлен")
+        if asset["parent_id"]:
+            parent = db.execute("SELECT status FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                                (asset["parent_id"], asset["parent_revision"])).fetchone()
+            if parent is None or parent["status"] != "APPROVED":
+                raise ValueError("Исходная ревизия аугментации не подтверждена")
+        approved.append((asset, revision, objects))
+    if not approved:
+        raise ValueError("Нет локально подтверждённых изображений для экспорта")
+    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"]]
+                                                  for a, r, _ in approved], "skipped": skipped}))
+    return approved, skipped, fingerprint
+
+
+def build_dataset(project_id: str, approved, skipped: int) -> bytes:
+    payload: dict[str, bytes] = {}
+    files: list[dict] = []
+    coco: dict = {"info": {"description": "ML Factory MOCK preparation dataset; TRAIN only"},
+                  "licenses": [], "images": [], "annotations": [],
+                  "categories": [{"id": n, "name": name, "supercategory": "object"}
+                                 for n, name in enumerate(CATEGORIES.values(), 1)]}
+    category_ids = {key: n for n, key in enumerate(CATEGORIES, 1)}
+
+    def add(path: str, content: bytes, identifier: str, kind: str, **fields):
+        if path in payload:
+            raise ValueError("Повторяющийся путь в экспортируемом пакете")
+        payload[path] = content
+        files.append({"assetId": identifier, "kind": kind, "path": path, "sizeBytes": len(content),
+                      "sha256": digest(content), **fields})
+
+    for image_id, (asset, revision, objects) in enumerate(approved, 1):
+        identifier = asset["id"]
+        image_path = f"images/{identifier}.png"
+        prov_path = f"provenance/{identifier}.json"
+        provenance = {"imageId": identifier, "imageSha256": asset["canonical_sha"],
+                      "sourceAssetId": asset["source_id"], "sourceSha256": asset["source_sha"],
+                      "parentImageId": asset["parent_id"], "parentAnnotationRevision": asset["parent_revision"],
+                      "operation": asset["operation"], "annotationRevision": revision["revision"],
+                      "review": "MOCK_LOCAL", "split": "TRAIN", "groupId": asset["group_id"]}
+        add(prov_path, json_bytes(provenance), f"provenance-{identifier}", "OTHER")
+        add(image_path, asset["canonical_blob"], f"image-{identifier}", asset["kind"],
+            imageId=identifier, imageVersion=1, width=asset["width"], height=asset["height"],
+            sourceAssetId=asset["parent_id"] or asset["source_id"], groupId=asset["group_id"],
+            split="TRAIN", provenancePath=prov_path, annotationRevision=revision["revision"])
+        coco["images"].append({"id": image_id, "file_name": image_path, "width": asset["width"],
+                               "height": asset["height"]})
+        for obj in objects:
+            stats = coco_stats(obj, asset["width"], asset["height"])
+            coco["annotations"].append({"id": len(coco["annotations"]) + 1, "image_id": image_id,
+                                        "category_id": category_ids[obj["categoryId"]], "iscrowd": 0,
+                                        "segmentation": stats["segmentation"], "area": stats["area"],
+                                        "bbox": stats["bbox"]})
+    add("instances.json", json_bytes(coco), "coco", "COCO")
+    add("qc-report.json", json_bytes({"mode": "MOCK", "review": "LOCAL_ONLY", "split": "TRAIN_ONLY",
+                                       "includedImages": len(approved), "excludedDrafts": skipped,
+                                       "limitations": ["No independent review", "No validation or test split"]}),
+        "qc-report", "QC_REPORT")
+    manifest = {"schemaVersion": "2.0.0", "packageId": f"dataset-{uuid.uuid4()}",
+                "projectId": project_id, "packageType": "DATASET_EXPORT", "createdAt": utc_now(),
+                "taxonomyVersion": "mock-v1", "files": files}
+    payload["manifest.json"] = json_bytes(manifest)
+    checksums = "".join(f"{digest(payload[path])}  {path}\n" for path in sorted(payload, key=lambda s: s.encode("utf-8")))
+    payload["checksums.sha256"] = checksums.encode("utf-8")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(payload):
+            archive.writestr(path, payload[path])
+    return out.getvalue()

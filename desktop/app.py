@@ -1,0 +1,513 @@
+"""Native, offline Mock annotation workspace."""
+from __future__ import annotations
+
+import copy
+import os
+import sys
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget)
+
+from backend.studio.geometry import CATEGORIES, OPERATIONS, validate_objects
+from backend.studio.service import Studio
+
+COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
+
+
+class Canvas(QWidget):
+    changed = Signal()
+    pendingChanged = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("canvas")
+        self.setMinimumSize(440, 320)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.image = QImage()
+        self.objects: list[dict] = []
+        self.pending: list[list[float]] = []
+        self.category = "class-1"
+        self.setMouseTracking(True)
+        self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
+
+    def set_asset(self, data: bytes, objects: list[dict]):
+        image = QImage.fromData(data, "PNG")
+        if image.isNull():
+            raise ValueError("Не удалось показать изображение")
+        self.image = image
+        self.objects = copy.deepcopy(objects)
+        self.pending = []
+        self.update()
+        self.pendingChanged.emit()
+
+    def image_rect(self) -> QRectF:
+        if self.image.isNull():
+            return QRectF()
+        available_w, available_h = max(self.width() - 30, 1), max(self.height() - 30, 1)
+        scale = min(available_w / self.image.width(), available_h / self.image.height())
+        w, h = self.image.width() * scale, self.image.height() * scale
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def map_point(self, point) -> QPointF:
+        rect = self.image_rect()
+        return QPointF(rect.left() + point[0] * rect.width() / self.image.width(),
+                       rect.top() + point[1] * rect.height() / self.image.height())
+
+    def canonical_point(self, point: QPointF) -> list[float]:
+        rect = self.image_rect()
+        if rect.isEmpty():
+            raise ValueError("Изображение не открыто")
+        return [min(float(self.image.width()), max(0.0, (point.x() - rect.left()) * self.image.width() / rect.width())),
+                min(float(self.image.height()), max(0.0, (point.y() - rect.top()) * self.image.height() / rect.height()))]
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#172732"))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.image.isNull():
+            painter.setPen(QColor("#d2e0e6"))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Импортируйте изображение")
+            return
+        rect = self.image_rect()
+        painter.drawImage(rect, self.image)
+        for obj in self.objects:
+            color = COLORS[obj["categoryId"]]
+            fill = QColor(color)
+            fill.setAlpha(70)
+            painter.setPen(QPen(color, 2.5))
+            painter.setBrush(fill)
+            painter.drawPolygon(QPolygonF([self.map_point(point) for point in obj["points"]]))
+        if self.pending:
+            color = COLORS[self.category]
+            painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            points = [self.map_point(point) for point in self.pending]
+            painter.drawPolyline(QPolygonF(points))
+            painter.setBrush(color)
+            for point in points:
+                painter.drawEllipse(point, 4.0, 4.0)
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton or self.image.isNull():
+            return
+        rect = self.image_rect()
+        point = event.position()
+        if not rect.contains(point):
+            return
+        # Preserve fractional canonical pixel-boundary coordinates, independent of display scale.
+        self.pending.append(self.canonical_point(point))
+        self.pendingChanged.emit()
+        self.update()
+
+    def finish_polygon(self):
+        candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
+        checked = validate_objects([candidate], self.image.width(), self.image.height())
+        self.objects.extend(checked)
+        self.pending = []
+        self.changed.emit()
+        self.pendingChanged.emit()
+        self.update()
+
+    def cancel_pending(self):
+        self.pending = []
+        self.pendingChanged.emit()
+        self.update()
+
+
+class StudioWindow(QMainWindow):
+    def __init__(self, studio: Studio):
+        super().__init__()
+        self.studio = studio
+        self.asset = None
+        self.dirty = False
+        self._switching = False
+        self.setWindowTitle("ML Factory Annotation Studio — MOCK")
+        self.resize(1420, 880)
+        self.setMinimumSize(980, 640)
+        self.setAcceptDrops(True)
+        self._build_ui()
+        self.refresh_assets()
+        if self.asset_list.count():
+            self.asset_list.setCurrentRow(0)
+
+    def _build_ui(self):
+        root = QWidget()
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+        header = QHBoxLayout()
+        title = QLabel("ML Factory  /  Annotation Studio")
+        title.setObjectName("title")
+        badge = QLabel("MOCK · ЛОКАЛЬНО")
+        badge.setObjectName("badge")
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(badge)
+        layout.addLayout(header)
+        caption = QLabel("Импортируйте фото, обведите объекты и подготовьте датасет без подключения к серверу.")
+        caption.setObjectName("muted")
+        layout.addWidget(caption)
+        splitter = QSplitter()
+        splitter.setChildrenCollapsible(False)
+        layout.addWidget(splitter, 1)
+        left = QFrame()
+        left.setObjectName("panel")
+        left_l = QVBoxLayout(left)
+        left_l.addWidget(self._heading("Изображения"))
+        upload = QPushButton("＋  Импортировать фото")
+        upload.setObjectName("import_button")
+        upload.clicked.connect(self.import_dialog)
+        left_l.addWidget(upload)
+        tip = QLabel("PNG или JPEG · до 50 МиБ\nМожно перетащить файл в окно")
+        tip.setObjectName("muted")
+        tip.setWordWrap(True)
+        left_l.addWidget(tip)
+        self.asset_list = QListWidget()
+        self.asset_list.setObjectName("asset_list")
+        self.asset_list.currentItemChanged.connect(self.asset_selected)
+        left_l.addWidget(self.asset_list, 1)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setObjectName("muted")
+        left_l.addWidget(self.summary)
+        splitter.addWidget(left)
+
+        center = QFrame()
+        center.setObjectName("panel")
+        center_l = QVBoxLayout(center)
+        self.image_title = QLabel("Изображение")
+        self.image_title.setObjectName("section_title")
+        center_l.addWidget(self.image_title)
+        self.image_meta = QLabel()
+        self.image_meta.setObjectName("muted")
+        center_l.addWidget(self.image_meta)
+        self.canvas = Canvas()
+        self.canvas.changed.connect(self.on_canvas_changed)
+        self.canvas.pendingChanged.connect(self.update_state)
+        center_l.addWidget(self.canvas, 1)
+        hint = QLabel("Щелчки — вершины полигона  ·  Esc — отменить текущий полигон")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        center_l.addWidget(hint)
+        splitter.addWidget(center)
+
+        right_scroll = QScrollArea()
+        right_scroll.setObjectName("right_scroll")
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right = QFrame()
+        right.setObjectName("panel")
+        right_l = QVBoxLayout(right)
+        right_l.addWidget(self._heading("1  Разметка"))
+        right_l.addWidget(QLabel("Класс нового полигона"))
+        self.category = QComboBox()
+        self.category.setObjectName("category")
+        for code, label in CATEGORIES.items():
+            self.category.addItem(label, code)
+        self.category.currentIndexChanged.connect(self.category_changed)
+        right_l.addWidget(self.category)
+        self.finish = QPushButton("Завершить полигон")
+        self.finish.setObjectName("finish_button")
+        self.finish.clicked.connect(self.finish_polygon)
+        right_l.addWidget(self.finish)
+        self.pending_label = QLabel()
+        self.pending_label.setObjectName("muted")
+        right_l.addWidget(self.pending_label)
+        self.object_list = QListWidget()
+        self.object_list.setObjectName("object_list")
+        self.object_list.setMaximumHeight(120)
+        right_l.addWidget(self.object_list)
+        remove = QPushButton("Удалить выбранный объект")
+        remove.clicked.connect(self.remove_object)
+        right_l.addWidget(remove)
+        self.save_btn = QPushButton("Сохранить черновик")
+        self.save_btn.setObjectName("save_button")
+        self.save_btn.clicked.connect(self.save)
+        right_l.addWidget(self.save_btn)
+        self.approve_btn = QPushButton("Подтвердить локально")
+        self.approve_btn.setObjectName("approve_button")
+        self.approve_btn.clicked.connect(self.approve)
+        right_l.addWidget(self.approve_btn)
+        local_note = QLabel("Подтверждение тестовое, выполняется в Mock и не является решением сервера.")
+        local_note.setWordWrap(True)
+        local_note.setObjectName("muted")
+        right_l.addWidget(local_note)
+        right_l.addSpacing(12)
+        right_l.addWidget(self._heading("2  Аугментация"))
+        self.operation = QComboBox()
+        self.operation.setObjectName("operation")
+        for code, (label, _) in OPERATIONS.items():
+            self.operation.addItem(label, code)
+        right_l.addWidget(self.operation)
+        self.augment_btn = QPushButton("Создать вариант")
+        self.augment_btn.setObjectName("augment_button")
+        self.augment_btn.clicked.connect(self.augment)
+        right_l.addWidget(self.augment_btn)
+        aug_note = QLabel("Создаётся отдельное изображение с черновиком преобразованных полигонов.")
+        aug_note.setWordWrap(True)
+        aug_note.setObjectName("muted")
+        right_l.addWidget(aug_note)
+        right_l.addSpacing(12)
+        right_l.addWidget(self._heading("3  Результат"))
+        self.export_btn = QPushButton("Экспортировать COCO")
+        self.export_btn.setObjectName("export_button")
+        self.export_btn.clicked.connect(self.export)
+        right_l.addWidget(self.export_btn)
+        self.submit_btn = QPushButton("Имитировать отправку")
+        self.submit_btn.setObjectName("submit_button")
+        self.submit_btn.clicked.connect(self.submit)
+        right_l.addWidget(self.submit_btn)
+        export_note = QLabel("В архив входят только подтверждённые изображения. Все данные — TRAIN; отдельной оценки модели здесь нет.")
+        export_note.setWordWrap(True)
+        export_note.setObjectName("muted")
+        right_l.addWidget(export_note)
+        right_l.addStretch()
+        right_scroll.setWidget(right)
+        splitter.addWidget(right_scroll)
+        splitter.setSizes([240, 800, 320])
+        self.status = QLabel("Готово")
+        self.status.setObjectName("status")
+        layout.addWidget(self.status)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.canvas.cancel_pending)
+        self.setStyleSheet(STYLE)
+
+    @staticmethod
+    def _heading(text):
+        heading = QLabel(text)
+        heading.setObjectName("section_title")
+        return heading
+
+    def show_error(self, error):
+        self.status.setText(str(error))
+        QMessageBox.warning(self, "Не удалось выполнить операцию", str(error))
+
+    def confirm_discard(self):
+        if not self.dirty and not self.canvas.pending:
+            return True
+        return QMessageBox.question(self, "Несохранённая разметка", "Есть несохранённые изменения. Отменить их?") == QMessageBox.StandardButton.Yes
+
+    def refresh_assets(self, selected_id=None):
+        selected_id = selected_id or (self.asset["id"] if self.asset else None)
+        items = self.studio.list_assets()
+        self._switching = True
+        self.asset_list.clear()
+        selected_row = -1
+        for i, item in enumerate(items):
+            status = "✓" if item["status"] == "APPROVED" else "○"
+            row = QListWidgetItem(f"{status}  {item['name']}")
+            row.setData(Qt.ItemDataRole.UserRole, item["id"])
+            self.asset_list.addItem(row)
+            if item["id"] == selected_id:
+                selected_row = i
+        if selected_row >= 0:
+            self.asset_list.setCurrentRow(selected_row)
+        self._switching = False
+        approved = sum(item["status"] == "APPROVED" for item in items)
+        self.summary.setText(f"Подтверждено: {approved}\nЧерновиков: {len(items) - approved}")
+        self.update_state()
+
+    def asset_selected(self, current, previous):
+        if self._switching or current is None:
+            return
+        identifier = current.data(Qt.ItemDataRole.UserRole)
+        if self.asset and identifier == self.asset["id"]:
+            return
+        if not self.confirm_discard():
+            self._switching = True
+            self.asset_list.setCurrentItem(previous)
+            self._switching = False
+            return
+        try:
+            self.load_asset(identifier)
+        except Exception as exc:
+            self.show_error(exc)
+
+    def load_asset(self, identifier):
+        asset = self.studio.get_asset(identifier)
+        self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
+        self.asset = asset
+        self.dirty = False
+        self.refresh_object_list()
+        self.refresh_assets(identifier)
+        self.update_state()
+
+    def import_dialog(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "Импорт изображения", "", "Изображения (*.png *.jpg *.jpeg)")
+        if filename:
+            self.import_path(Path(filename))
+
+    def import_path(self, path):
+        if not self.confirm_discard():
+            return
+        try:
+            asset = self.studio.import_file(path)
+            self.load_asset(asset["id"])
+            self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls() and len(event.mimeData().urls()) == 1 and event.mimeData().urls()[0].isLocalFile():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile():
+            self.import_path(Path(urls[0].toLocalFile()))
+            event.acceptProposedAction()
+
+    def category_changed(self):
+        self.canvas.category = self.category.currentData()
+        self.canvas.update()
+
+    def finish_polygon(self):
+        try:
+            self.canvas.finish_polygon()
+        except Exception as exc:
+            self.show_error(exc)
+
+    def on_canvas_changed(self):
+        self.dirty = True
+        self.refresh_object_list()
+        self.update_state()
+
+    def refresh_object_list(self):
+        self.object_list.clear()
+        for index, obj in enumerate(self.canvas.objects, 1):
+            self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {len(obj['points'])} точек")
+
+    def remove_object(self):
+        row = self.object_list.currentRow()
+        if 0 <= row < len(self.canvas.objects):
+            self.canvas.objects.pop(row)
+            self.on_canvas_changed()
+            self.canvas.update()
+
+    def update_state(self):
+        if not hasattr(self, "finish"):
+            return
+        active = self.asset is not None
+        pending = bool(self.canvas.pending)
+        self.finish.setEnabled(active and len(self.canvas.pending) >= 3)
+        self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
+        self.save_btn.setEnabled(active and self.dirty and not pending)
+        self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0
+                                    and self.asset["status"] == "DRAFT" and bool(self.canvas.objects))
+        self.augment_btn.setEnabled(active and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+        approved, _ = self.studio.export_counts()
+        self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
+        self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
+        if active:
+            self.image_title.setText(self.asset["name"])
+            state = "Подтверждено локально" if self.asset["status"] == "APPROVED" else "Черновик"
+            if self.dirty:
+                state += " · есть несохранённые изменения"
+            mask_note = "  ·  точная маска COCO RLE" if any("maskRle" in obj for obj in self.canvas.objects) else ""
+            self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  ревизия {self.asset['revision']}{mask_note}")
+
+    def save(self):
+        try:
+            result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects)
+            self.load_asset(result["id"])
+            self.status.setText("Черновик сохранён в рабочей папке.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def approve(self):
+        try:
+            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"])
+            self.load_asset(result["id"])
+            self.status.setText("Разметка подтверждена локально в Mock.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def augment(self):
+        try:
+            result = self.studio.augment(self.asset["id"], self.asset["revision"], self.operation.currentData())
+            self.load_asset(result["id"])
+            self.status.setText("Вариант создан. Проверьте и подтвердите его разметку.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def confirm_export(self):
+        approved, drafts = self.studio.export_counts()
+        if drafts:
+            return QMessageBox.question(self, "Черновики не войдут в набор",
+                f"Подтверждено: {approved}. Черновиков исключено: {drafts}. Продолжить?") == QMessageBox.StandardButton.Yes
+        return True
+
+    def export(self):
+        if not self.confirm_export():
+            return
+        filename, _ = QFileDialog.getSaveFileName(self, "Сохранить COCO", "ml-factory-mock-dataset.zip", "ZIP (*.zip)")
+        if not filename:
+            return
+        try:
+            self.studio.write_export(Path(filename), self.studio.export_bytes())
+            self.status.setText("COCO-архив сохранён. Данные размечены как TRAIN и MOCK.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def submit(self):
+        if not self.confirm_export():
+            return
+        try:
+            receipt = self.studio.mock_submit(str(uuid.uuid4()))
+            text = f"Локальная имитация завершена: {receipt['status']}\nИзображений: {receipt['includedImages']}\nНа сервер данные не отправлялись."
+            self.status.setText(text.replace("\n", "  ·  "))
+            QMessageBox.information(self, "MOCK", text)
+        except Exception as exc:
+            self.show_error(exc)
+
+    def closeEvent(self, event):
+        if self.confirm_discard():
+            self.studio.close()
+            event.accept()
+        else:
+            event.ignore()
+
+
+STYLE = """
+QMainWindow, QWidget { background: #f4f7f7; color: #1d3138; font-family: 'Arial'; font-size: 13px; }
+#panel { background: white; border: 1px solid #dbe5e4; border-radius: 8px; }
+#panel QLabel { background: transparent; }
+#right_scroll { border: none; background: transparent; }
+#title { color: #183c3b; font-size: 20px; font-weight: 700; }
+#section_title { color: #173e3a; font-size: 16px; font-weight: 700; padding: 5px 0; }
+#badge { background: #d9f2e7; color: #136244; border-radius: 10px; padding: 6px 10px; font-weight: 700; }
+#muted { color: #657b80; font-size: 12px; }
+#status { color: #315d53; padding: 4px; }
+QPushButton { background: #e8f2ef; color: #185648; border: 1px solid #cee2dc; border-radius: 6px; padding: 8px; font-weight: 600; }
+QPushButton:hover { background: #d5ebe3; }
+QPushButton:disabled { background: #f0f2f2; color: #a0aeaf; border-color: #e1e7e6; }
+#import_button, #save_button, #augment_button, #export_button { background: #176c58; color: white; border: none; }
+#import_button:hover, #save_button:hover, #augment_button:hover, #export_button:hover { background: #0e5947; }
+#import_button:disabled, #save_button:disabled, #augment_button:disabled, #export_button:disabled { background: #c8d9d4; color: #f4f8f7; }
+QListWidget, QComboBox { background: white; border: 1px solid #d9e5e2; border-radius: 5px; padding: 5px; }
+QListWidget::item { padding: 7px; border-radius: 4px; }
+QListWidget::item:selected { background: #d9f0e8; color: #194d3e; }
+"""
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("ML Factory Annotation Studio")
+    workspace = Path(os.environ.get("MLF_WORKSPACE", str(Path.home() / "MLF_Annotation_Studio")))
+    try:
+        studio = Studio(workspace)
+        window = StudioWindow(studio)
+        window.show()
+        return app.exec()
+    except Exception as exc:
+        QMessageBox.critical(None, "Ошибка запуска", str(exc))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

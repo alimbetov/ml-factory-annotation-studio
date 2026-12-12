@@ -1,0 +1,6 @@
+PySide6-Essentials==6.12.1
+Pillow==13.0.0
+numpy==1.26.4
+pycocotools==2.0.10
+shapely==2.1.2
+filelock==3.20.3

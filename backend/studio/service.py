@@ -1,0 +1,204 @@
+"""Local application service. No listener, web server or remote transmission."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+import uuid
+from pathlib import Path
+
+from filelock import FileLock, Timeout
+
+from .db import PROJECT_ID, initialize, latest_revision, transaction, utc_now
+from .export import build_dataset, collect_snapshot
+from .geometry import OPERATIONS, transform_objects, validate_objects
+from .images import MAX_BYTES, digest, import_image, transpose_png
+
+
+class ConflictError(ValueError):
+    pass
+
+
+class Studio:
+    def __init__(self, workspace: Path):
+        self.workspace = Path(workspace).expanduser().resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.lock = FileLock(str(self.workspace / ".studio.lock"))
+        try:
+            self.lock.acquire(timeout=0)
+        except Timeout as exc:
+            raise ConflictError("Эта рабочая папка уже открыта в другом экземпляре приложения") from exc
+        self.db_path = self.workspace / "studio.sqlite3"
+        try:
+            initialize(self.db_path)
+        except Exception:
+            self.lock.release()
+            raise
+
+    def close(self):
+        self.lock.release()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    @staticmethod
+    def _asset(db, identifier):
+        asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
+        if not asset:
+            raise ValueError("Изображение не найдено")
+        return asset
+
+    @staticmethod
+    def _current(db, asset):
+        rev = latest_revision(db, asset["id"])
+        return {"id": asset["id"], "name": asset["name"], "kind": asset["kind"], "width": asset["width"],
+                "height": asset["height"], "revision": rev["revision"] if rev else 0,
+                "status": rev["status"] if rev else "DRAFT", "objects": json.loads(rev["objects_json"]) if rev else [],
+                "parentId": asset["parent_id"], "operation": asset["operation"], "groupId": asset["group_id"]}
+
+    def list_assets(self):
+        with transaction(self.db_path) as db:
+            return [self._current(db, row) for row in db.execute(
+                "SELECT * FROM assets WHERE project_id=? ORDER BY created_at, id", (PROJECT_ID,)).fetchall()]
+
+    def get_asset(self, identifier):
+        with transaction(self.db_path) as db:
+            return self._current(db, self._asset(db, identifier))
+
+    def get_image(self, identifier):
+        with transaction(self.db_path) as db:
+            asset = self._asset(db, identifier)
+            image = asset["canonical_blob"]
+            if digest(image) != asset["canonical_sha"]:
+                raise ValueError("Контрольная сумма изображения не совпадает")
+            return image
+
+    def import_file(self, path: Path):
+        path = Path(path)
+        with path.open("rb") as src:
+            data = src.read(MAX_BYTES + 1)
+        decoded = import_image(data)
+        identifier = str(uuid.uuid4())
+        now = utc_now()
+        with transaction(self.db_path, write=True) as db:
+            db.execute("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identifier, PROJECT_ID, path.name[:200], "CANONICAL_IMAGE", f"source-{identifier}",
+                 decoded["source"], decoded["sourceSha256"], decoded["sourceFormat"], decoded["canonical"],
+                 decoded["canonicalSha256"], decoded["width"], decoded["height"], f"group-{identifier}",
+                 None, None, None, now))
+            return self._current(db, self._asset(db, identifier))
+
+    @staticmethod
+    def _expect(db, asset, expected):
+        rev = latest_revision(db, asset["id"])
+        if (rev["revision"] if rev else 0) != expected:
+            raise ConflictError("Ревизия изменилась. Изменения не перезаписаны; откройте изображение заново.")
+        return rev
+
+    @staticmethod
+    def _insert_revision(db, asset_id, number, status, objects, actor):
+        db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
+                   (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
+
+    def save(self, identifier, expected, objects):
+        with transaction(self.db_path, write=True) as db:
+            asset = self._asset(db, identifier)
+            previous = self._expect(db, asset, expected)
+            # RLE is transformer-owned: without a mask editor, reject geometry edits that
+            # would leave an old mask attached to a new polygon.
+            old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
+            for item in objects:
+                prior = old.get(item.get("id"))
+                if "maskRle" in item or (prior and "maskRle" in prior):
+                    if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
+                        raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
+            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"])
+            self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
+            return self._current(db, asset)
+
+    def approve_mock(self, identifier, expected):
+        with transaction(self.db_path, write=True) as db:
+            asset = self._asset(db, identifier)
+            rev = self._expect(db, asset, expected)
+            if not rev or rev["status"] != "DRAFT":
+                raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
+            objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"])
+            if not objects:
+                raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
+            self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
+            return self._current(db, asset)
+
+    def augment(self, identifier, expected, operation):
+        if operation not in OPERATIONS:
+            raise ValueError("Неизвестная аугментация")
+        with transaction(self.db_path, write=True) as db:
+            asset = self._asset(db, identifier)
+            rev = self._expect(db, asset, expected)
+            if not rev or rev["status"] != "APPROVED":
+                raise ValueError("Аугментация возможна после локального подтверждения разметки")
+            if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
+                raise ValueError("Исходное изображение повреждено")
+            changed, width, height = transform_objects(json.loads(rev["objects_json"]),
+                                                       asset["width"], asset["height"], operation)
+            png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
+            child = str(uuid.uuid4())
+            db.execute("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (child, PROJECT_ID, f"{asset['name']} · {OPERATIONS[operation][0]}", "AUGMENTED_IMAGE",
+                 asset["source_id"], None, asset["source_sha"], asset["source_format"], png, digest(png),
+                 width, height, asset["group_id"], identifier, rev["revision"], operation, utc_now()))
+            self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
+            return self._current(db, self._asset(db, child))
+
+    def export_counts(self):
+        assets = self.list_assets()
+        return sum(a["status"] == "APPROVED" for a in assets), sum(a["status"] != "APPROVED" for a in assets)
+
+    def export_bytes(self):
+        with transaction(self.db_path) as db:
+            approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
+            return build_dataset(PROJECT_ID, approved, skipped)
+
+    def mock_submit(self, idempotency_key: str):
+        if not idempotency_key or len(idempotency_key) > 128:
+            raise ValueError("Некорректный ключ операции")
+        with transaction(self.db_path, write=True) as db:
+            approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID)
+            stored = db.execute("SELECT * FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
+                                (PROJECT_ID, idempotency_key)).fetchone()
+            if stored:
+                if stored["snapshot_hash"] != fingerprint:
+                    raise ConflictError("Этот ключ уже использован для другого набора данных")
+                return json.loads(stored["receipt"])
+            archive = build_dataset(PROJECT_ID, approved, skipped)
+            receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
+                       "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped}
+            db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,?,?)", (PROJECT_ID, idempotency_key,
+                       fingerprint, json.dumps(receipt, ensure_ascii=False), archive, receipt["createdAt"]))
+            return receipt
+
+    @staticmethod
+    def write_export(path: Path, data: bytes):
+        path = Path(path)
+        fd, temporary = tempfile.mkstemp(prefix=".mlf-export-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temporary, path)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise

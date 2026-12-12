@@ -1,0 +1,109 @@
+"""SQLite workspace for the local Mock slice."""
+from __future__ import annotations
+
+import io
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+from PIL import Image, ImageDraw
+
+from .images import digest
+
+PROJECT_ID = "demo-project"
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=10, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA busy_timeout=10000")
+    db.execute("PRAGMA synchronous=FULL")
+    return db
+
+
+@contextmanager
+def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    db = connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def demo_png() -> bytes:
+    image = Image.new("RGB", (960, 600), "#d9e6dc")
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((20, 20, 940, 580), radius=24, fill="#b8cbb8")
+    draw.ellipse((125, 110, 430, 435), fill="#4e865e", outline="#376d4b", width=8)
+    draw.ellipse((525, 165, 825, 470), fill="#c6814e", outline="#a7623f", width=8)
+    draw.line((275, 155, 300, 390), fill="#d4e8bc", width=6)
+    draw.line((670, 205, 690, 425), fill="#f3d1a2", width=6)
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def initialize(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = connect(path)
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS assets (
+                id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+                name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('CANONICAL_IMAGE','AUGMENTED_IMAGE')),
+                source_id TEXT NOT NULL, source_blob BLOB, source_sha TEXT, source_format TEXT,
+                canonical_blob BLOB NOT NULL, canonical_sha TEXT NOT NULL,
+                width INTEGER NOT NULL, height INTEGER NOT NULL, group_id TEXT NOT NULL,
+                parent_id TEXT REFERENCES assets(id), parent_revision INTEGER, operation TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS annotation_revisions (
+                asset_id TEXT NOT NULL REFERENCES assets(id), revision INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('DRAFT','APPROVED')),
+                objects_json TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(asset_id, revision)
+            );
+            CREATE TABLE IF NOT EXISTS mock_submissions (
+                project_id TEXT NOT NULL REFERENCES projects(id), idempotency_key TEXT NOT NULL,
+                snapshot_hash TEXT NOT NULL, receipt TEXT NOT NULL, archive BLOB NOT NULL,
+                created_at TEXT NOT NULL, PRIMARY KEY(project_id,idempotency_key)
+            );
+        """)
+        db.execute("BEGIN IMMEDIATE")
+        now = utc_now()
+        db.execute("INSERT OR IGNORE INTO projects VALUES (?,?,?)", (PROJECT_ID, "Демонстрационный проект", now))
+        if db.execute("SELECT COUNT(*) FROM assets WHERE project_id=?", (PROJECT_ID,)).fetchone()[0] == 0:
+            image = demo_png()
+            image_hash = digest(image)
+            db.execute("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("demo-image", PROJECT_ID, "Демонстрационное изображение", "CANONICAL_IMAGE", "demo-source",
+                 image, image_hash, "PNG", image, image_hash, 960, 600, "demo-group", None, None, None, now))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def latest_revision(db: sqlite3.Connection, asset_id: str) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? ORDER BY revision DESC LIMIT 1", (asset_id,)).fetchone()
