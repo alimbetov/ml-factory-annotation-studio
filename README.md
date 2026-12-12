@@ -17,6 +17,8 @@ python -m pip install -r backend/requirements.txt
 python -m desktop.app
 ```
 
+В минимальной системе Ubuntu до запуска могут понадобиться системные библиотеки Qt: `sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1`.
+
 ### Windows PowerShell
 
 ```powershell
