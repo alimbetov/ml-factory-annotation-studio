@@ -1,0 +1,3 @@
+# R1.3 workspace groundwork
+
+Version 0 -> 1 migration uses an explicit SQLite transaction and preserves BLOB data. Unknown versions fail closed. Qt workers persist RUNNING and final state. Interrupted runs are marked INTERRUPTED_UNVERIFIED at next exclusive open; no automatic replay. Job record and asset commit are intentionally separate, so no atomic exactly-once claim. ContentStore is an isolated primitive; active assets/archives remain BLOBs and backups remain self-contained. Integrated file migration, recovery reconciliation, and power-loss qualification remain open. New regressions require fresh CI.

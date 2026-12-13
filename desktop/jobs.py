@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from threading import Lock
+from uuid import uuid4
 from PySide6.QtCore import QThread, Signal
 
 
@@ -39,20 +40,41 @@ class JobControl:
 class StudioJob(QThread):
     progress = Signal(str)
 
-    def __init__(self, operation, parent=None):
+    def __init__(self, operation, parent=None, *, journal=None, label="Desktop job"):
         super().__init__(parent)
         self.operation = operation
+        self.journal = journal
+        self.label = label
+        self.identifier = str(uuid4())
         self.control = JobControl(self.progress.emit)
         self.result = None
         self.error = None
         self.cancelled = False
 
     def run(self):
+        recorded = False
+        state = "FAILED"
         try:
+            if self.journal is not None:
+                self.journal.start_job_record(self.identifier, self.label)
+                recorded = True
             self.control.checkpoint()
             self.result = self.operation(self.control)
+            state = "SUCCEEDED"
         except JobCancelled as exc:
             self.cancelled = True
             self.error = str(exc)
+            state = "CANCELLED"
         except Exception as exc:
             self.error = str(exc) or type(exc).__name__
+            # After crossing publication boundary an exception may have occurred
+            # after commit. Never label such a result as definitively rolled back.
+            if self.control._committing:
+                state = "INTERRUPTED_UNVERIFIED"
+        finally:
+            if recorded:
+                try:
+                    self.journal.finish_job_record(self.identifier, state)
+                except Exception:
+                    self.cancelled = False
+                    self.error = "Статус задания не сохранён. Проверьте workspace перед повтором."

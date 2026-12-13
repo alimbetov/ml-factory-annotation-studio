@@ -245,3 +245,20 @@ class Studio:
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+
+    def start_job_record(self, identifier: str, label: str):
+        with transaction(self.db_path, write=True) as db:
+            db.execute("INSERT INTO desktop_jobs VALUES (?,?, 'RUNNING', ?,NULL)", (identifier, label, utc_now()))
+
+    def finish_job_record(self, identifier: str, state: str):
+        if state not in {"SUCCEEDED", "CANCELLED", "FAILED", "INTERRUPTED_UNVERIFIED"}:
+            raise ValueError("Invalid job state")
+        with transaction(self.db_path, write=True) as db:
+            changed = db.execute("UPDATE desktop_jobs SET state=?,finished_at=? WHERE id=? AND state='RUNNING'",
+                                 (state, utc_now(), identifier)).rowcount
+            if changed != 1:
+                raise ConflictError("Не удалось зафиксировать статус задания")
+
+    def interrupted_job_count(self):
+        with transaction(self.db_path) as db:
+            return db.execute("SELECT count(*) FROM desktop_jobs WHERE state='INTERRUPTED_UNVERIFIED'").fetchone()[0]

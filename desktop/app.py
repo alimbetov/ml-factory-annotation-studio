@@ -349,6 +349,9 @@ class StudioWindow(QMainWindow):
         self.refresh_assets()
         if self.asset_list.count():
             self.asset_list.setCurrentRow(0)
+        interrupted = self.studio.interrupted_job_count()
+        if interrupted:
+            self.status.setText(f"Непроверенных прерванных заданий: {interrupted}. Проверьте результаты перед повтором.")
 
     def _build_ui(self):
         root = QWidget()
@@ -541,7 +544,7 @@ class StudioWindow(QMainWindow):
         if self._job is not None:
             return
         self._job_done = on_success
-        self._job = StudioJob(operation, self)
+        self._job = StudioJob(operation, self, journal=self.studio, label=label)
         self.splitter.setEnabled(False)
         self.setAcceptDrops(False)
         self.status.setText(label)
