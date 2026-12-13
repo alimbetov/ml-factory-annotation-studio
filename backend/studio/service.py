@@ -102,8 +102,8 @@ class Studio:
         return asset
 
     @staticmethod
-    def _current(db, asset):
-        rev = latest_revision(db, asset["id"])
+    def _current(db, asset, *, revision_row=None, prefetched=False):
+        rev = revision_row if prefetched else latest_revision(db, asset["id"])
         objects = json.loads(rev["objects_json"]) if rev else []
         disposition = image_disposition(db,asset["id"],rev["revision"],objects) if rev else "UNLABELED"
         return {"imageDisposition": disposition, "id": asset["id"], "name": asset["name"], "kind": asset["kind"], "width": asset["width"],
@@ -150,8 +150,13 @@ class Studio:
 
     def list_assets(self):
         with transaction(self.db_path) as db:
-            return [self._current(db, row) for row in db.execute(
-                "SELECT id,name,kind,width,height,parent_id,operation,group_id FROM assets WHERE project_id=? ORDER BY created_at, id", (PROJECT_ID,)).fetchall()]
+            rows=db.execute("""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
+                r.revision,r.status,r.objects_json
+                FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
+                AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
+                WHERE a.project_id=? ORDER BY a.created_at,a.id""",(PROJECT_ID,))
+            return [self._current(db,row,revision_row=row if row["revision"] is not None else None,
+                                  prefetched=True) for row in rows]
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:

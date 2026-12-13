@@ -580,6 +580,7 @@ class StudioWindow(QMainWindow):
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         self.editor_root_layout=layout
+        self.editor_root_widget=root
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(5)
         self.editor_header=QWidget()
@@ -607,6 +608,12 @@ class StudioWindow(QMainWindow):
         self.materials_btn.setToolTip("Показать или скрыть список материалов и импорт")
         self.materials_btn.toggled.connect(self.set_materials_visible)
         header.addWidget(self.materials_btn)
+        self.inspector_btn=QPushButton("Инспектор")
+        self.inspector_btn.setCheckable(True)
+        self.inspector_btn.setChecked(True)
+        self.inspector_btn.setToolTip("Показать или скрыть свойства объектов и AI")
+        self.inspector_btn.toggled.connect(self.set_inspector_visible)
+        header.addWidget(self.inspector_btn)
         self.focus_btn=QPushButton("Фокус")
         self.focus_btn.setCheckable(True)
         self.focus_btn.setToolTip("Скрыть боковые панели (F11); повторное нажатие возвращает их")
@@ -677,6 +684,7 @@ class StudioWindow(QMainWindow):
         self.canvas.pendingChanged.connect(self.update_state)
         self.canvas.promptChanged.connect(self.ai_prompt_changed)
         canvas_row=QHBoxLayout()
+        self.editor_canvas_row=canvas_row
         canvas_row.setSpacing(4)
         self.tool_rail=QWidget()
         self.tool_rail.setObjectName("tool_rail")
@@ -688,6 +696,7 @@ class StudioWindow(QMainWindow):
         canvas_row.addWidget(self.canvas,1)
         center_l.addLayout(canvas_row,1)
         view_tools = QHBoxLayout()
+        self.editor_view_layout=view_tools
         self.overlay = QComboBox()
         self.overlay.setObjectName("overlay_mode")
         self.overlay.addItem("Контуры", "POLYGON")
@@ -946,6 +955,7 @@ class StudioWindow(QMainWindow):
         splitter.setSizes([160, 980, 240])
         self.status = QLabel("Готово")
         self.status.setObjectName("status")
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status)
         job_bar = QHBoxLayout()
         self.job_progress = QProgressBar()
@@ -996,6 +1006,10 @@ class StudioWindow(QMainWindow):
         if not self.focus_btn.isChecked():
             self.left_panel.setVisible(enabled)
 
+    def set_inspector_visible(self,enabled):
+        if not self.focus_btn.isChecked():
+            self.right_panel.setVisible(enabled)
+
     def set_focus_mode(self,enabled):
         if enabled:
             self._normal_sizes=self.splitter.sizes()
@@ -1003,7 +1017,15 @@ class StudioWindow(QMainWindow):
             self.editor_common_layout.addWidget(self.focus_btn)
             self.editor_center_layout.removeItem(self.editor_actions_layout)
             self.editor_common_layout.addLayout(self.editor_actions_layout)
-            self.editor_root_layout.setContentsMargins(2,2,2,2)
+            # Use a single compact vertical rail rather than a second full-width row.
+            self.tool_rail.setFixedWidth(28)
+            self.editor_canvas_row.setSpacing(1)
+            self.editor_view_layout.setSpacing(2)
+            self.editor_root_layout.removeWidget(self.status)
+            self.editor_view_layout.addWidget(self.status,2)
+            self.editor_root_widget.setProperty("compactFocus",True)
+            self.apply_theme(persist=False)
+            self.editor_root_layout.setContentsMargins(1,1,1,1)
             self.editor_root_layout.setSpacing(2)
             self.editor_center_layout.setContentsMargins(1,1,1,1)
             self.editor_center_layout.setSpacing(1)
@@ -1015,6 +1037,14 @@ class StudioWindow(QMainWindow):
             self.editor_common_layout.removeWidget(self.focus_btn)
             self.editor_common_layout.removeItem(self.editor_actions_layout)
             self.editor_center_layout.insertLayout(self.editor_center_layout.indexOf(self.editor_hint),self.editor_actions_layout)
+            self.tool_rail.setMinimumWidth(0)
+            self.tool_rail.setMaximumWidth(16777215)
+            self.editor_canvas_row.setSpacing(4)
+            self.editor_view_layout.setSpacing(-1)
+            self.editor_view_layout.removeWidget(self.status)
+            self.editor_root_layout.insertWidget(self.editor_root_layout.count()-1,self.status)
+            self.editor_root_widget.setProperty("compactFocus",False)
+            self.apply_theme(persist=False)
             self.editor_root_layout.setContentsMargins(6,6,6,6)
             self.editor_root_layout.setSpacing(5)
             self.editor_center_layout.setContentsMargins(4,4,4,4)
@@ -1028,7 +1058,8 @@ class StudioWindow(QMainWindow):
         self.image_meta.setVisible(not enabled)
         self.materials_btn.setEnabled(not enabled)
         self.left_panel.setVisible(not enabled and self.materials_btn.isChecked())
-        self.right_panel.setVisible(not enabled)
+        self.inspector_btn.setEnabled(not enabled)
+        self.right_panel.setVisible(not enabled and self.inspector_btn.isChecked())
         self.editor_hint.setVisible(not enabled)
         for code,button in self.tool_buttons.items():
             label,key=self.tool_labels[code]

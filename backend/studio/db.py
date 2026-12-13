@@ -77,6 +77,8 @@ def initialize(path: Path) -> None:
                 parent_id TEXT REFERENCES assets(id), parent_revision INTEGER, operation TEXT,
                 created_at TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS assets_project_created_idx ON assets(project_id,created_at,id);
+            CREATE INDEX IF NOT EXISTS assets_project_source_idx ON assets(project_id,source_sha,created_at,id);
             CREATE TABLE IF NOT EXISTS annotation_revisions (
                 asset_id TEXT NOT NULL REFERENCES assets(id), revision INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('DRAFT','APPROVED')),

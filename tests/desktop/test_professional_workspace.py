@@ -161,3 +161,19 @@ def test_compact_focus_keeps_critical_controls_and_restores_chrome(editor):
     assert window.editor_header.isVisible() and window.image_title.isVisible()
     assert window.tool_buttons["DRAW"].text()=="Полигон"
     assert window.asset==initial and not window.dirty
+
+def test_inspector_toggle_and_focus_restore(editor):
+    window=editor
+    initial=copy.deepcopy(window.asset)
+    window.inspector_btn.setChecked(False)
+    assert not window.right_panel.isVisible()
+    window.focus_btn.setChecked(True)
+    QTest.qWait(20)
+    assert window.editor_view_layout.indexOf(window.status)>=0
+    assert window.tool_rail.width()==28
+    window.focus_btn.setChecked(False)
+    assert window.editor_root_layout.indexOf(window.status)>=0
+    assert not window.right_panel.isVisible()
+    window.inspector_btn.setChecked(True)
+    assert window.right_panel.isVisible()
+    assert window.asset==initial and not window.dirty

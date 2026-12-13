@@ -152,7 +152,7 @@ def main():
     parser.add_argument("--duration-seconds",type=float,default=0)
     parser.add_argument("--interval-seconds",type=float,default=0)
     parser.add_argument("--rss-growth-mib",type=float,default=256)
-    parser.add_argument("--model",choices=("tiny","small","efficientsam-fp32","efficientsam-int8","grabcut"))
+    parser.add_argument("--model",choices=("tiny","small","sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","efficientsam-fp32","efficientsam-int8","grabcut"))
     parser.add_argument("--visual-only",action="store_true")
     args=parser.parse_args()
     if not 1<=args.assets<=500 or not 1<=args.cycles<=100000 or not 0<=args.duration_seconds<=86400 or not 0<=args.interval_seconds<=600 or not 0<args.rss_growth_mib<=16384:

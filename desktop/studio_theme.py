@@ -33,5 +33,7 @@ QTabBar::tab:selected {{ background: {panel}; color: {fg}; border-bottom: 2px so
 QScrollArea {{ border: none; }}
 QSplitter::handle {{ background: {border}; width: 3px; }}
 QToolTip {{ color: {fg}; background: {field}; border: 1px solid {border}; }}
+QWidget[compactFocus="true"] QPushButton, QWidget[compactFocus="true"] QToolButton, QWidget[compactFocus="true"] QComboBox {{ padding: 2px; }}
+QWidget[compactFocus="true"] #status {{ padding: 0px; }}
 QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus {{ border: 1px solid #489d83; }}
 """
