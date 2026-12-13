@@ -13,6 +13,7 @@ from .db import latest_revision, utc_now
 from .geometry import CATEGORIES, coco_stats, validate_objects
 from .images import digest
 from .taxonomy import catalog, labels, revision_version
+from .semantic_binding import binding, revision_binding, labels_for
 from .augmentation import EXTRA_OPERATIONS
 from .video import MAX_SOURCE_BYTES, int64
 
@@ -92,6 +93,9 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
         if revision is None or revision["status"] != "APPROVED":
             skipped += 1
             continue
+        if binding(db, asset["id"]) is not None:
+            revision_binding(db, asset["id"], revision["revision"])
+            raise ValueError("Project-bound annotations require semantic export; legacy TRAIN/MOCK export is blocked")
         objects = validate_objects(json.loads(revision["objects_json"]), asset["width"], asset["height"], labels(db))
         if not objects:
             raise ValueError("Подтверждённая ревизия не содержит объектов")
