@@ -31,11 +31,11 @@ def test_catalog_filter_and_pagination(tmp_path):
     catalog = MockCatalog(tmp_path)
     session = MockSession("annotator-a", "plants")
     sources = catalog.list_sources(session)
-    assert len(sources) == 2
-    assert catalog.list_sources(session, "secondary") == sources[1:]
-    assert catalog.list_sources(session, media="VIDEO") == ()
-    assert catalog.list_sources(session, offset=1, limit=1) == sources[1:]
-    assert catalog.list_sources(session, offset=2) == ()
+    assert len(sources) == 3
+    assert catalog.list_sources(session, "secondary") == sources[1:2]
+    assert catalog.list_sources(session, media="VIDEO") == sources[2:]
+    assert catalog.list_sources(session, offset=1, limit=1) == sources[1:2]
+    assert catalog.list_sources(session, offset=3) == ()
 
 
 def test_lease_cas_expiration_and_restart(tmp_path):
