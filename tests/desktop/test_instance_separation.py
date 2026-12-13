@@ -58,3 +58,51 @@ def test_canvas_operation_undo_redo():
     canvas.undo();assert canvas.objects==[] and canvas.mask_operation is None
     canvas.redo();assert canvas.objects==[{"id":"sample"}] and canvas.mask_operation=={"operation":"OPEN"}
     canvas.set_asset(demo_png(),[]);assert canvas.mask_operation is None
+
+
+def test_interactive_seeds_preview_and_invalidate():
+    pytest.importorskip("cv2")
+    from PySide6.QtWidgets import QApplication,QDialogButtonBox
+    from PySide6.QtCore import Qt,QPoint
+    from PySide6.QtTest import QTest
+    from desktop.instance_separation_dialog import InstanceSeparationDialog
+    app=QApplication.instance() or QApplication([])
+    rgb,a=fixture()
+    dialog=InstanceSeparationDialog(rgb,a)
+    dialog.show();app.processEvents()
+    try:
+        canvas=dialog.canvas;r=canvas.rect_image()
+        for x,y in ((25,40),(75,40)):
+            QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=QPoint(round(r.x()+(x+.5)*r.width()/100),round(r.y()+(y+.5)*r.height()/80)))
+        assert len(canvas.seeds)==2
+        dialog.preview()
+        assert dialog.result is not None
+        ok=dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert not ok.isEnabled()
+        dialog.confirm.setChecked(True);assert ok.isEnabled()
+        canvas.undo_seed()
+        assert dialog.result is None and not ok.isEnabled()
+    finally:dialog.close()
+
+
+def test_split_saved_evidence_preserves_all_pixels(tmp_path):
+    pytest.importorskip("cv2")
+    import io
+    from PIL import Image
+    from pycocotools import mask as cm
+    from backend.studio.geometry import coco_stats
+    rgb,a=fixture()
+    file=tmp_path/"source.png";Image.fromarray(rgb).save(file)
+    with Studio(tmp_path/"work") as studio:
+        asset=studio.import_file(file);identifier=asset["id"]
+        source={"id":"original","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(a,100,80)}
+        studio.save(identifier,0,[source])
+        parts,report=separate(rgb,a,((25,40),(75,40)))
+        children=[dict(source,id=f"child-{i}",maskRle=mask_from_array(p,100,80)) for i,p in enumerate(parts)]
+        event={"operation":"SEPARATE","parameters":{"seeds":[[25,40],[75,40]]},"sourceId":"original","outputs":children}
+        saved=studio.save(identifier,1,children,mask_operation=event)
+        assert saved["status"]=="DRAFT"
+        masks=[cm.decode(coco_stats(o,100,80)["rle"]) for o in saved["objects"]]
+        assert np.array_equal(np.sum(masks,axis=0),a)
+        evidence=studio.mask_operation_evidence(identifier,2)[0]
+        assert evidence["report"]["overlapPixels"]==0 and evidence["report"]["unionIoU"]==1
