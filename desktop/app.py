@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 import sys
 import uuid
@@ -42,6 +43,7 @@ class Canvas(QWidget):
         self.overlay_mode = "POLYGON"
         self.tool_mode = "DRAW"
         self.brush_radius = 8
+        self.stroke = []
         self.vertex_index = -1
         self.editFailed = None
         self.selected_index = -1
@@ -58,6 +60,7 @@ class Canvas(QWidget):
         self.image = image
         self.objects = copy.deepcopy(objects)
         self.pending = []
+        self.stroke = []
         self._undo.clear()
         self._redo.clear()
         self.selected_index = -1
@@ -72,13 +75,38 @@ class Canvas(QWidget):
         self.update()
 
     def set_overlay(self, mode, selected_index):
-        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF"}:
+        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
             raise ValueError("Неизвестный режим отображения")
         self.overlay_mode = mode
         if self.selected_index != selected_index:
             self.vertex_index = -1
         self.selected_index = selected_index
         self.mask_preview = QImage()
+        if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
+            w,h = self.image.width(),self.image.height()
+            # Bound work before allocating the full-resolution composite.
+            if w*h > 12_000_000 or w*h*len(self.objects) > 120_000_000:
+                self.overlay_mode = "POLYGON"
+                self.update()
+                raise ValueError("Слишком большой набор для общего overlay; используйте выбранную маску")
+            composite = QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
+            if composite.isNull():
+                raise ValueError("Недостаточно памяти для общего overlay")
+            composite.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(composite)
+            try:
+                for obj in self.objects:
+                    pixels = np.ascontiguousarray(coco_mask.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
+                    layer = QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
+                    color = QColor(COLORS[obj["categoryId"]])
+                    color.setAlpha(120)
+                    layer.setColorTable([QColor(0,0,0,0).rgba(),color.rgba()])
+                    painter.drawImage(0,0,layer)
+            finally:
+                painter.end()
+            self.mask_preview = composite
+            self.update()
+            return
         if 0 <= selected_index < len(self.objects) and (
                 mode != "POLYGON" or self.objects[selected_index].get("geometryType") == "MASK"):
             obj = self.objects[selected_index]
@@ -105,7 +133,7 @@ class Canvas(QWidget):
     def set_tool(self, mode):
         if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER"}:
             raise ValueError("Неизвестный инструмент")
-        if self.pending:
+        if self.pending or self.stroke:
             raise ValueError("Завершите или отмените текущую разметку")
         self.tool_mode = mode
         self.vertex_index = -1
@@ -166,7 +194,12 @@ class Canvas(QWidget):
         return index
 
     def paint_mask(self, point, erase=False):
-        """One click is one undoable raster edit; holes and islands are kept."""
+        self.paint_stroke([point], erase)
+
+    def paint_stroke(self, points, erase=False):
+        """Interpolate a connected brush path and commit exactly one history entry."""
+        if not points:
+            return
         w, h = self.image.width(), self.image.height()
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
@@ -179,11 +212,18 @@ class Canvas(QWidget):
                 raise ValueError("Максимум 200 объектов на изображении")
             obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
             mask = np.zeros((h, w), dtype=np.uint8)
-        x, y = min(w-1, int(point[0])), min(h-1, int(point[1]))
         r = self.brush_radius
-        x0, x1, y0, y1 = max(0,x-r), min(w,x+r+1), max(0,y-r), min(h,y+r+1)
-        yy, xx = np.ogrid[y0:y1,x0:x1]
-        mask[y0:y1,x0:x1][(xx-x)**2+(yy-y)**2 <= r*r] = 0 if erase else 1
+        def disk(point):
+            x,y = max(0,min(w-1,int(point[0]))),max(0,min(h-1,int(point[1])))
+            x0,x1,y0,y1 = max(0,x-r),min(w,x+r+1),max(0,y-r),min(h,y+r+1)
+            yy,xx = np.ogrid[y0:y1,x0:x1]
+            mask[y0:y1,x0:x1][(xx-x)**2+(yy-y)**2 <= r*r] = 0 if erase else 1
+        disk(points[0])
+        for a,b in zip(points,points[1:]):
+            steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
+            for i in range(1,steps+1):
+                t=i/steps
+                disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
         updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
                    "maskRle": mask_from_array(mask,w,h)}
         self._remember()
@@ -201,7 +241,7 @@ class Canvas(QWidget):
         self._redo.clear()
 
     def undo(self):
-        if self.pending or not self._undo:
+        if self.pending or self.stroke or not self._undo:
             return
         self._redo.append(copy.deepcopy(self.objects))
         self.objects = self._undo.pop()
@@ -209,7 +249,7 @@ class Canvas(QWidget):
         self.update()
 
     def redo(self):
-        if self.pending or not self._redo:
+        if self.pending or self.stroke or not self._redo:
             return
         self._undo.append(copy.deepcopy(self.objects))
         self.objects = self._redo.pop()
@@ -217,7 +257,7 @@ class Canvas(QWidget):
         self.update()
 
     def remove_object(self, index):
-        if 0 <= index < len(self.objects):
+        if not self.stroke and 0 <= index < len(self.objects):
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -257,7 +297,7 @@ class Canvas(QWidget):
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(rect, self.mask_preview)
         for index, obj in enumerate(self.objects):
-            if obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF"}:
+            if obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
                 continue
             color = COLORS[obj["categoryId"]]
             fill = QColor(color)
@@ -269,6 +309,15 @@ class Canvas(QWidget):
                 for i, point in enumerate(obj["points"]):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
+        if self.stroke:
+            color = QColor("#ff6961" if self.tool_mode == "ERASER" else COLORS[self.category])
+            color.setAlpha(150)
+            width = max(1, 2*self.brush_radius*rect.width()/self.image.width())
+            painter.setPen(QPen(color,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
+            if len(self.stroke) == 1:
+                painter.drawPoint(self.map_point(self.stroke[0]))
+            else:
+                painter.drawPolyline(QPolygonF([self.map_point(p) for p in self.stroke]))
         if self.pending:
             color = COLORS[self.category]
             painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
@@ -299,10 +348,26 @@ class Canvas(QWidget):
             self.pan += event.position() - self._pan_start
             self._pan_start = event.position()
             self.update()
+        elif self.stroke and event.buttons() & Qt.MouseButton.LeftButton:
+            if self.image_rect().contains(event.position()) and len(self.stroke) < 10000:
+                self.stroke.append(self.canonical_point(event.position()))
+                self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_start = None
+        if event.button() == Qt.MouseButton.LeftButton and self.stroke:
+            points,self.stroke = self.stroke,[]
+            if self.image_rect().contains(event.position()):
+                points.append(self.canonical_point(event.position()))
+            try:
+                self.paint_stroke(points,erase=self.tool_mode == "ERASER")
+            except Exception as exc:
+                if self.editFailed is not None:
+                    self.editFailed(exc)
+            finally:
+                self.pendingChanged.emit()
+                self.update()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.MiddleButton and not self.image.isNull():
@@ -318,7 +383,7 @@ class Canvas(QWidget):
         canonical = self.canonical_point(point)
         try:
             if self.tool_mode in {"BRUSH", "ERASER"}:
-                self.paint_mask(canonical, erase=self.tool_mode == "ERASER")
+                self.stroke = [canonical]
             elif self.tool_mode == "MOVE":
                 if self.vertex_index < 0:
                     self.vertex_index = self.nearest_vertex(point)
@@ -364,6 +429,7 @@ class Canvas(QWidget):
     def cancel_pending(self):
         self.vertex_index = -1
         self.pending = []
+        self.stroke = []
         self.pendingChanged.emit()
         self.update()
 
@@ -453,6 +519,7 @@ class StudioWindow(QMainWindow):
         self.overlay.addItem("Контуры", "POLYGON")
         self.overlay.addItem("Маска выбранного объекта", "MASK")
         self.overlay.addItem("Контуры + выбранная маска", "COMBINED")
+        self.overlay.addItem("Все маски", "ALL_MASKS")
         self.overlay.addItem("Различия: красный — контур, голубой — маска", "DIFF")
         self.overlay.currentIndexChanged.connect(self.refresh_overlay)
         view_tools.addWidget(self.overlay)
@@ -485,8 +552,8 @@ class StudioWindow(QMainWindow):
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
                             ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
-                            ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски (клик)", "BRUSH"),
-                            ("Ластик маски (клик)", "ERASER")]:
+                            ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
+                            ("Ластик маски", "ERASER")]:
             self.tool.addItem(label, mode)
         self.tool.currentIndexChanged.connect(self.change_tool)
         right_l.addWidget(self.tool)
@@ -637,7 +704,7 @@ class StudioWindow(QMainWindow):
         QMessageBox.warning(self, "Не удалось выполнить операцию", str(error))
 
     def confirm_discard(self):
-        if not self.dirty and not self.canvas.pending:
+        if not self.dirty and not self.canvas.pending and not self.canvas.stroke:
             return True
         return QMessageBox.question(self, "Несохранённая разметка", "Есть несохранённые изменения. Отменить их?") == QMessageBox.StandardButton.Yes
 
@@ -746,7 +813,7 @@ class StudioWindow(QMainWindow):
             self.canvas.set_tool(self.tool.currentData())
             if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
                 self.overlay.setCurrentIndex(self.overlay.findData("MASK"))
-            if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF"}:
+            if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF", "ALL_MASKS"}:
                 self.overlay.setCurrentIndex(0)
         except Exception as exc:
             self.tool.blockSignals(True)
@@ -768,7 +835,7 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "finish"):
             return
         active = self.asset is not None
-        pending = bool(self.canvas.pending)
+        pending = bool(self.canvas.pending or self.canvas.stroke)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
         self.tool.setEnabled(active and not pending)
         self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))

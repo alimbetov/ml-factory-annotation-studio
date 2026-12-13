@@ -93,3 +93,7 @@ A MASK instance uses geometryType=MASK plus binary COCO RLE, no required polygon
 ### SAM 2.1 CPU adapter (R3.0)
 
 Optional official Meta runtime, not imported by the manual editor. Models Tiny/Small use the same adapter and pinned checkpoint hashes; explicit setup downloads only via scripts.download_sam_weights. CPU-only inference, no CUDA, no automatic network calls during inference. A Proposal binds the binary mask to canonical image SHA, dimensions and revision; accept_proposal creates a draft only after transactional validation. No SAM buttons in GUI yet. Install and qualification instructions in docs/audits/sam-cpu-r3.md (next increment). Actual inference evidence is separate from synthetic contract tests.
+
+### R1.5B.2/C.2: непрерывная кисть и общий overlay
+
+Удерживайте левую кнопку и проведите кистью или ластиком. Между событиями мыши восстанавливается непрерывная цепочка дисков в canonical pixels; один stroke = одна операция Undo. Esc отменяет незавершённый stroke. Режим «Все маски» рисует растровые маски всех объектов, включая polygon-derived COCO masks, с прозрачностью по классу. Для ограничения памяти установлен предварительный лимит 12 Мп и 120 млн instance-pixels; при превышении используйте отдельную выбранную маску. Это пока синхронный preview, не tiled background rendering. Геометрия сохраняется только при завершении stroke.
