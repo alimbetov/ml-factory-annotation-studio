@@ -59,3 +59,42 @@ Native engineering validation using approved input directory (models/, dataset/,
     python -m scripts.qualify_native_onnx /path/to/input EXACT_SHA native-source.json
     python -m scripts.build_desktop_bundle bundle-evidence --onnx --qualification-input /path/to/input
 Run from clean checkout at EXACT_SHA, native Python venv with requirements-onnx, OpenCV and PyInstaller. Both models and 16 predictions per native process; frozen executable invokes the real multiprocessing worker. Requires exact canonical identity and IoU min .98 / median .99 against Linux smoke, not independent references or physical UAT. The ONNX workflow manual input native_model_artifacts_approved is FALSE by default; enable only after documented owner/license/security approval for public repository CI artifacts (including models and public fixture redistribution); no graph upload on ordinary pushes. Native binary archives remain unsigned engineering artifacts; do not call them production installers.
+
+
+## Standalone pilot recovery (AUD-R4)
+
+Feature freeze: no Data Server or Training Factory development. Current release is
+unsigned engineering pilot, not signed installer. Download archives from the
+exact-SHA Competitive PRO Actions run, compare inner ZIP SHA256SUMS to report.json,
+then extract to a new directory. macOS ARM64 and Windows x86-64 only; do not
+disable Gatekeeper/Defender or install untrusted binaries. If OS blocks execution,
+use the source-based ONNX profile above. FFmpeg is an explicit external dependency.
+
+Model packs: source exporter recipe is scripts/export_sam21_onnx.py (isolated
+PyTorch 2.6.0 / torchvision 0.21.0 CPU, onnx 1.17.0, pinned SAM code/checkpoints).
+Follow the exact Linux SAM ONNX workflow for reproducible artifacts. Verify
+registry manifest pins before installing local directories. No implicit downloads
+or public model redistribution; check licenses and permissions separately.
+Torch is never required in the annotation runtime. GrabCut can run without weights
+with OpenCV installed.
+
+Workspace scale and real process crash evidence (new disposable path, install
+psutil==7.0.0 in engineering environment):
+    python -m scripts.qualify_workspace_scale qualification-scale --counts 100 1000 10000
+Measures actual imports, revisions, listing, lookup, backup and a killed child
+with an open SQL transaction. Small synthetic images; not a multi-GB workload.
+
+Run actual Qt engineering shift and soak with a previously verified installed
+model pack (set MLF_ONNX_ONLY=1 and MLF_MODELS explicitly):
+    python -m scripts.qualify_professional_workspace qualification-shift --assets 20 --cycles 100 --duration-seconds 28800 --interval-seconds 10 --model sam21-tiny-onnx-fp32
+    python -m scripts.qualify_professional_workspace qualification-soak --assets 20 --cycles 100 --duration-seconds 86400 --interval-seconds 10 --model sam21-tiny-onnx-fp32
+Run locally on dedicated machine, use fresh evidence dirs; no real data.
+A completed process, exact SHA, elapsed duration, saved/reopened fingerprints,
+memory samples and zero errors are required. Offscreen != physical UAT. These
+commands do not certify 8h/24h until actually run to completion.
+
+Clean-machine acceptance: on fresh OS account/machine, verify archive, unpack,
+open MOCK, install verified models, test actual AI without network, import
+supported photo/video (FFmpeg available), save, QC, submit MOCK, restore backup
+in separate path. Capture exact OS/architecture, SHA, duration, errors, model
+manifest hashes, screenshots and outcome; no secrets/private media in Git.

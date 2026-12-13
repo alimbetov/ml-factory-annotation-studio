@@ -49,6 +49,9 @@ jobs:
       - run: python -m pytest -q -rs tests/contracts tests/simulations tests/desktop
       - name: Install qualification measurement dependency
         run: python -m pip install psutil==7.0.0
+      - name: Synthetic catalog scaling and actual crash recovery (Linux)
+        if: runner.os == 'Linux'
+        run: python -m scripts.qualify_workspace_scale scale-evidence --counts 100 1000 10000
       - name: Professional workspace visual and bounded persistence qualification
         run: python -m scripts.qualify_professional_workspace ux-evidence --assets 4 --cycles 12
       - name: Professional workspace simulated HiDPI
@@ -64,6 +67,7 @@ jobs:
         with:
           name: professional-workspace-${{ matrix.os }}
           path: |
+            scale-evidence/report.json
             visual-qualification.json
             ux-evidence/report.json
             ux-evidence/cycles.jsonl

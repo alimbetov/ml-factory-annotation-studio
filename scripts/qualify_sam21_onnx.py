@@ -29,7 +29,9 @@ def main():
     p.add_argument("model",type=Path)
     p.add_argument("baseline",type=Path)
     p.add_argument("output",type=Path)
+    p.add_argument("--memory-profile",choices=("default","arena-off","pattern-off","both-off","threads-one","extended","basic"),default="default")
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+    if a.mode!="onnx" and a.memory_profile!="default":p.error("ONNX profile only")
     report={"scope":"PUBLIC_SMOKE_PARITY_NOT_GOLDEN_OR_UI","variant":a.variant,"runtime":a.mode,
         "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"cases":[],"status":"FAIL"}
     proc=psutil.Process()
@@ -38,7 +40,11 @@ def main():
         if a.mode=="onnx":
             assert importlib.util.find_spec("torch") is None and importlib.util.find_spec("torchvision") is None
             # CI-local export fingerprint, not a production trust anchor.
-            engine=SamOnnxCpu(a.model,file_sha(a.model/"manifest.json"))
+            profiles={"default":{},"arena-off":{"arena":False},"pattern-off":{"memory_pattern":False},
+                      "both-off":{"arena":False,"memory_pattern":False},"threads-one":{"threads":1},
+                      "extended":{"optimization":"extended"},"basic":{"optimization":"basic"}}
+            report["memoryProfile"]=a.memory_profile
+            engine=SamOnnxCpu(a.model,file_sha(a.model/"manifest.json"),**profiles[a.memory_profile])
         else: engine=SamCpu(a.variant,a.model)
         report["loadMs"]=engine.load_ms
         report["rssAfterLoadBytes"]=proc.memory_info().rss

@@ -4,6 +4,24 @@
 
 Текущий **локальный Mock pilot** включает PNG/JPEG, интервальное извлечение кадров из локального видео, подготовку изображения с CropMaster, ручной Polygon/Mask editor, append-only категории, опциональный SAM 2.1 Tiny/Small CPU, локальные ревизии, 13 операций аугментации и COCO export. Статус фактической квалификации см. в Actions; это не полный P0 релиз.
 
+## Рекомендуемый ONNX Standalone Pilot
+
+Текущий приоритет — автономный Desktop без PyTorch. Используйте Python 3.12,
+отдельное окружение и проверенные локальные model packs. FFmpeg/FFprobe нужны
+для видео и устанавливаются отдельно. LIVE не открыт.
+
+```bash
+python3.12 scripts/desktop_pilot.py --setup --onnx --efficient
+python3.12 scripts/desktop_pilot.py --launch --onnx --client-workspace ~/MLF_ONNX_Pilot
+```
+
+Windows: заменить python3.12 на py -3.12. Для SAM Tiny/Small импортировать
+локальные проверенные ONNX pack directories через AI inspector, либо указать
+--onnx-pack-root при setup. Без моделей доступна ручная разметка и GrabCut
+при установленном OpenCV. Нативные ZIP из Actions — unsigned engineering
+artifacts, без весов и FFmpeg. См. [актуальный runbook](docs/runbooks/desktop-pilot.md).
+Полная приёмка, physical UAT и security gates остаются отдельными.
+
 ## Запуск из исходного кода
 
 Нужен Python 3.11 или 3.12, доступ в интернет для первоначальной установки и графическая среда рабочего стола. Для закреплённого Qt 6.12 требуется macOS 14.4 или новее. Следующие команды запускаются в корне репозитория. Автотесты Qt запускаются без экрана; полноценные интерактивные испытания и установщики для macOS и Windows пока отдельно не квалифицированы.

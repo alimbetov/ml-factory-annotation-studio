@@ -106,15 +106,23 @@ def resize_logits(logits,h,w):
 
 
 class SamOnnxCpu:
-    def __init__(self,root,manifest_sha,threads=4):
+    def __init__(self,root,manifest_sha,threads=4,*,arena=True,memory_pattern=True,optimization="all"):
         import onnxruntime as ort
         require(type(threads) is int and 1<=threads<=32,"Invalid threads")
         root=Path(root)
         self.manifest=load_bundle(root,manifest_sha)
         self.model="sam21-"+self.manifest["variant"]+"-onnx-fp32"
         self.model_sha=manifest_sha
+        require(type(arena) is bool and type(memory_pattern) is bool,"Invalid memory options")
+        levels={"all":ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+                "extended":ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+                "basic":ort.GraphOptimizationLevel.ORT_ENABLE_BASIC}
+        require(optimization in levels,"Invalid graph optimization")
         options=ort.SessionOptions();options.intra_op_num_threads=threads
         options.inter_op_num_threads=1
+        options.enable_cpu_mem_arena=arena
+        options.enable_mem_pattern=memory_pattern
+        options.graph_optimization_level=levels[optimization]
         start=time.perf_counter()
         self.encoder=ort.InferenceSession(str(root/"encoder.onnx"),sess_options=options,providers=["CPUExecutionProvider"])
         self.decoder=ort.InferenceSession(str(root/"decoder.onnx"),sess_options=options,providers=["CPUExecutionProvider"])
