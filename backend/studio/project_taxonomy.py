@@ -72,8 +72,16 @@ def parse_snapshot(descriptor, data):
     name = snapshot.get("displayName")
     if not isinstance(name, str) or not name.strip() or len(name) > 200:
         raise ValueError("Invalid taxonomy name")
-    if snapshot.get("attributeDefinitions") != [] or snapshot.get("materialRules") != {}:
-        raise ValueError("Typed attributes/material rules not supported by R1A")
+    if snapshot.get("attributeDefinitions") != []:
+        raise ValueError("Typed attributes not yet supported by the persisted annotation contract")
+    rules = snapshot["materialRules"]
+    if not isinstance(rules,dict) or set(rules) - {"minCategories","maxCategories","negativeAllowed"}:
+        raise ValueError("Unsupported material rules")
+    minimum,maximum = rules.get("minCategories",1),rules.get("maxCategories",MAX_CLASSES)
+    if type(minimum) is not int or type(maximum) is not int or not 1 <= minimum <= maximum <= MAX_CLASSES:
+        raise ValueError("Invalid material cardinality")
+    if type(rules.get("negativeAllowed",False)) is not bool:
+        raise ValueError("Invalid negative-image policy")
     classes = snapshot.get("categories")
     if not isinstance(classes, list) or not 0 < len(classes) <= MAX_CLASSES:
         raise ValueError("Invalid category count")
@@ -110,6 +118,9 @@ def parse_snapshot(descriptor, data):
             raise ValueError("Assignable instance requires COCO ID")
         if not category["assignable"] and coco is not None:
             raise ValueError("Grouping node cannot export COCO")
+    available = sum(c["active"] and c["assignable"] and c["scope"] in ("MATERIAL","BOTH") for c in classes)
+    if rules and minimum > available:
+        raise ValueError("Material policy cannot be satisfied")
     for key in by_id:
         seen = set()
         node = key
