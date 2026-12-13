@@ -17,7 +17,8 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
     workspace_for)
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
-from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
+from backend.studio.project_taxonomy import (TaxonomyCache, fixture_snapshot,
+    preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
 
@@ -311,6 +312,27 @@ class ClientWindow(StudioWindow):
         cached = QPushButton("Открыть проверенный локальный снимок")
         cached.clicked.connect(self.open_cached_taxonomy)
         layout.addWidget(cached)
+        legacy = QPushButton("Просмотреть старый categories.json (без активации)")
+        legacy.clicked.connect(self.preview_donor_taxonomy)
+        layout.addWidget(legacy)
+
+    def preview_donor_taxonomy(self):
+        if self._job is not None:
+            return
+        filename, _ = QFileDialog.getOpenFileName(self, "Справочник донора", "", "JSON (*.json)")
+        if not filename:
+            return
+        try:
+            with open(filename, "rb") as stream:
+                raw = stream.read(TAXONOMY_MAX_BYTES + 1)
+            descriptor, snapshot = preview_legacy_categories(self.session, raw)
+            classes = [c for c in snapshot["categories"] if c["assignable"]]
+            details = "\n".join(f"{c['cocoId']} → {c['categoryId']} | {c['name']}" for c in classes[:30])
+            QMessageBox.information(self, "Legacy preview — не активировано",
+                f"Кандидат для проекта {descriptor.project_id}. Классов: {len(classes)}.\n"
+                "Старые аннотации и активный классификатор не изменены.\n" + details)
+        except Exception as exc:
+            self.show_error(exc)
 
     def _accept_taxonomy(self, descriptor, snapshot):
         self.taxonomy_descriptor = descriptor
