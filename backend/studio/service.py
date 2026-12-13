@@ -31,6 +31,43 @@ class ConflictError(ValueError):
 
 
 class Studio:
+    @staticmethod
+    def project_scope(db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_workflow_scope'").fetchone() is None:
+            return None
+        return db.execute("SELECT project_id,user_id FROM project_workflow_scope WHERE singleton=1").fetchone()
+
+    def enable_project_workflow(self, project_id, user_id):
+        """Persist the workflow boundary; reopening via the legacy launcher cannot downgrade it."""
+        with transaction(self.db_path, write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS project_workflow_scope (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL, user_id TEXT NOT NULL)""")
+            old = self.project_scope(db)
+            if old is None:
+                db.execute("INSERT INTO project_workflow_scope VALUES (1,?,?)", (project_id,user_id))
+            elif (old['project_id'],old['user_id']) != (project_id,user_id):
+                raise PermissionError("Project workflow scope mismatch")
+
+    def is_project_workflow(self):
+        with transaction(self.db_path) as db:
+            return self.project_scope(db) is not None
+
+    @classmethod
+    def require_project_binding(cls, db, identifier):
+        scope = cls.project_scope(db)
+        if scope is None:
+            return
+        bound = binding(db, identifier)
+        if bound is None or bound['project_id'] != scope['project_id']:
+            raise ValueError("PROJECT_TAXONOMY_REQUIRED: bind the project classifier before editing")
+        # Re-read and verify pinned snapshot, not merely the presence of a row.
+        rows_for(db, identifier)
+
+    @classmethod
+    def require_legacy_workflow(cls, db):
+        if cls.project_scope(db) is not None:
+            raise ValueError("PROJECT_WORKFLOW: legacy batch export is disabled; use project submission")
+
     def __init__(self, workspace: Path):
         self.workspace = Path(workspace).expanduser().resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -96,6 +133,7 @@ class Studio:
         if not name or not supercategory or len(name)>80 or len(supercategory)>80 or any(ord(c)<32 for c in name+supercategory):
             raise ValueError("Invalid category name")
         with transaction(self.db_path,write=True) as db:
+            self.require_legacy_workflow(db)
             existing=catalog(db)
             if len(existing)>=200 or any(row["name"].casefold()==name.casefold() for row in existing):
                 raise ValueError("Duplicate category or taxonomy limit")
@@ -239,6 +277,7 @@ class Studio:
     def save(self, identifier, expected, objects):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
+            self.require_project_binding(db, identifier)
             previous = self._expect(db, asset, expected)
             # RLE is transformer-owned: without a mask editor, reject geometry edits that
             # would leave an old mask attached to a new polygon.
@@ -256,6 +295,8 @@ class Studio:
             return self._current(db, asset)
 
     def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
+        with transaction(self.db_path) as db:
+            self.require_project_binding(db, identifier)
         identity,png=self.segmentation_input(identifier)
         if identity.revision!=expected or expected!=0:
             raise ConflictError("Подготовка допускается только до первой ревизии разметки")
@@ -265,6 +306,7 @@ class Studio:
         before_commit()
         with transaction(self.db_path,write=True) as db:
             parent=self._asset(db,identifier)
+            self.require_project_binding(db, identifier)
             self._expect(db,parent,expected)
             if parent["canonical_sha"]!=identity.sha256:
                 raise ConflictError("Исходное изображение изменилось")
@@ -296,6 +338,7 @@ class Studio:
         image = proposal.image
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, image.asset_id)
+            self.require_project_binding(db, image.asset_id)
             if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
                     or (asset["width"],asset["height"]) != (image.width,image.height)):
                 raise ConflictError("Canonical image changed")
@@ -309,12 +352,18 @@ class Studio:
     def approve_mock(self, identifier, expected):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
+            self.require_project_binding(db, identifier)
             rev = self._expect(db, asset, expected)
             if not rev or rev["status"] != "DRAFT":
                 raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
             objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels_for(db, identifier))
             if not objects:
                 raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
+            if self.project_scope(db) is not None or binding(db, identifier) is not None:
+                from .mock_qc import inspect_revision
+                report = inspect_revision(self, identifier, expected, connection=db)
+                if not report["preflightPassed"]:
+                    raise ValueError("PROJECT_QC_BLOCKED: " + "; ".join(name + ": " + detail for name, state, detail in report["checks"] if state == "FAIL"))
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
             return self._current(db, asset)
 
@@ -381,6 +430,7 @@ class Studio:
 
     def export_bytes(self):
         with transaction(self.db_path) as db:
+            self.require_legacy_workflow(db)
             approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
             return build_dataset(PROJECT_ID, approved, skipped, catalog(db))
 
@@ -388,6 +438,7 @@ class Studio:
         if idempotency_key is not None and (not idempotency_key or len(idempotency_key) > 128):
             raise ValueError("Некорректный ключ операции")
         with transaction(self.db_path, write=True) as db:
+            self.require_legacy_workflow(db)
             approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID)
             # A repeated UI submit of the same immutable snapshot reuses its receipt.
             if idempotency_key is None:
