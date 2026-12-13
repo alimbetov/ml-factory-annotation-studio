@@ -3,6 +3,7 @@ import time
 import pytest
 
 from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtCore import Qt, QPoint
 
 from backend.studio.service import Studio
 from desktop.client_shell import ClientWindow, DemoEntry, mock_receipts
@@ -61,7 +62,7 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             window.workspace_query.setText("demo-server.png")
             assert window.workspace_items.count() == 1
             assert not window.workspace_items.item(0).icon().isNull()
-            assert window.workspace_items.item(0).data(__import__("PySide6.QtCore",fromlist=["Qt"]).Qt.ItemDataRole.UserRole) == asset["id"]
+            assert window.workspace_items.item(0).data(Qt.ItemDataRole.UserRole) == asset["id"]
             window.workspace_query.clear()
             with pytest.raises(ValueError, match="PROJECT_TAXONOMY_REQUIRED"):
                 studio.save(asset["id"], asset["revision"], [
@@ -92,7 +93,6 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             assert window.receipt_list.count() == 1
             assert receipt["receiptId"] in window.receipt_list.item(0).text()
             from desktop.client_shell import ReviewDialog
-            from PySide6.QtCore import Qt, QPoint
             from PySide6.QtTest import QTest
             reviewer = ReviewDialog(authority)
             try:
