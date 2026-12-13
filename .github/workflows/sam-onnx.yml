@@ -1,0 +1,70 @@
+name: SAM 2.1 ONNX split export and paired smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/desktop-client-shell-r1, main]
+    paths:
+      - 'backend/studio/sam_onnx_cpu.py'
+      - 'scripts/export_sam21_onnx.py'
+      - 'scripts/qualify_sam21_onnx.py'
+      - '.github/workflows/sam-onnx.yml'
+permissions:
+  contents: read
+jobs:
+  export-and-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [tiny, small]
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated exporter
+        run: |
+          python -m venv /tmp/mlf-export
+          /tmp/mlf-export/bin/python -m pip install --upgrade pip setuptools wheel
+          /tmp/mlf-export/bin/python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/mlf-export/bin/python -m pip install -r backend/requirements.txt onnx==1.17.0
+          /tmp/mlf-export/bin/python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          /tmp/mlf-export/bin/python -m pip check
+      - name: Prepare public fixtures and pinned weights
+        run: |
+          python -m venv /tmp/mlf-fixtures
+          /tmp/mlf-fixtures/bin/python -m pip install scikit-image==0.26.0
+          /tmp/mlf-fixtures/bin/python scripts/prepare_sam_smoke.py /tmp/mlf-smoke
+          /tmp/mlf-export/bin/python -m scripts.download_sam_weights ${{ matrix.variant }} /tmp/mlf-weights
+      - name: Export split FP32 graphs and manifest
+        run: /tmp/mlf-export/bin/python -m scripts.export_sam21_onnx ${{ matrix.variant }} /tmp/mlf-weights/sam2.1_hiera_${{ matrix.variant }}.pt /tmp/mlf-bundle
+      - name: Official torch baseline
+        run: /tmp/mlf-export/bin/python -m scripts.qualify_sam21_onnx torch ${{ matrix.variant }} /tmp/mlf-smoke /tmp/mlf-weights/sam2.1_hiera_${{ matrix.variant }}.pt /tmp/mlf-torch /tmp/mlf-torch
+      - name: Fresh torch-free inference environment
+        run: |
+          python -m venv /tmp/mlf-onnx
+          /tmp/mlf-onnx/bin/python -m pip install -r backend/requirements-onnx.txt
+          /tmp/mlf-onnx/bin/python -m pip check
+          /tmp/mlf-onnx/bin/python -m scripts.qualify_sam21_onnx onnx ${{ matrix.variant }} /tmp/mlf-smoke /tmp/mlf-bundle /tmp/mlf-torch /tmp/mlf-ort
+      - name: Record evidence
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          for item in torch ort; do
+            if test -f /tmp/mlf-$item/report.json; then cp /tmp/mlf-$item/report.json /tmp/mlf-evidence/$item.json; fi
+          done
+          if test -f /tmp/mlf-bundle/manifest.json; then cp /tmp/mlf-bundle/manifest.json /tmp/mlf-evidence/manifest.json; fi
+          /tmp/mlf-export/bin/python -m pip freeze > /tmp/mlf-evidence/export-deps.txt
+          if test -x /tmp/mlf-onnx/bin/python; then /tmp/mlf-onnx/bin/python -m pip freeze > /tmp/mlf-evidence/runtime-deps.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sam21-onnx-evidence-${{ matrix.variant }}-${{ github.sha }}
+          path: /tmp/mlf-evidence/
