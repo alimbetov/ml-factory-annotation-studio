@@ -38,14 +38,18 @@ def instance_rows(snapshot):
             and c["scope"] in ("INSTANCE", "BOTH")]
 
 
-def validate_material(snapshot, categories):
+def validate_material(snapshot, categories, *, complete=False):
     if not isinstance(categories, list) or any(not isinstance(c, str) for c in categories):
         raise ValueError("Invalid material category IDs")
     allowed = {c["categoryId"] for c in snapshot["categories"]
                if c["active"] and c["assignable"] and c["scope"] in ("MATERIAL", "BOTH")}
     if len(set(categories)) != len(categories) or not set(categories) <= allowed:
         raise ValueError("Invalid/foreign material category")
-    # R2A supports explicit single/multi-selection, not policy-defined cardinality.
+    rules = snapshot['materialRules']
+    if len(categories) > rules.get('maxCategories',2000):
+        raise ValueError('MATERIAL_CARDINALITY: too many categories')
+    if complete and len(categories) < rules.get('minCategories',1):
+        raise ValueError('MATERIAL_CLASSIFICATION_REQUIRED: material labels unresolved')
     return categories
 
 
@@ -221,3 +225,42 @@ def rebind_material(studio, cache, descriptor, identifier, expected, categories,
         if rev is not None:
             studio._insert_revision(db,identifier,expected+1,"DRAFT",checked,cache.session.user_id)
         return studio._current(db,asset)
+
+
+def image_disposition(db, identifier, revision, objects):
+    """Old rows are inferred only as ANNOTATED or UNLABELED, never NEGATIVE."""
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revision_dispositions'").fetchone()
+    row = db.execute("SELECT disposition FROM revision_dispositions WHERE asset_id=? AND revision=?",
+                     (identifier,revision)).fetchone() if exists else None
+    state = row["disposition"] if row else ("ANNOTATED" if objects else "UNLABELED")
+    if state not in ("ANNOTATED","NEGATIVE","UNLABELED") or (state == "ANNOTATED") != bool(objects):
+        raise ValueError("Image disposition/geometry mismatch")
+    return state
+
+
+def validate_disposition(snapshot, state, objects):
+    if state == "ANNOTATED" and objects:
+        return
+    if state == "NEGATIVE" and not objects and snapshot["materialRules"].get("negativeAllowed",False):
+        return
+    raise ValueError("IMAGE_DISPOSITION_BLOCKED: unresolved or not permitted by project")
+
+
+def record_disposition(db, identifier, revision, objects, state):
+    if state is None:
+        state = "ANNOTATED" if objects else "UNLABELED"
+    if state not in ("ANNOTATED","NEGATIVE","UNLABELED") or (state == "ANNOTATED") != bool(objects):
+        raise ValueError("Image disposition/geometry mismatch")
+    # Historical legacy rows remain readable without a new entry.
+    if state != "NEGATIVE":
+        return
+    bound = binding(db,identifier)
+    if bound is None:
+        raise ValueError("Negative requires project taxonomy")
+    validate_disposition(snapshot_for(db,bound),state,objects)
+    db.execute("""CREATE TABLE IF NOT EXISTS revision_dispositions (
+        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        disposition TEXT NOT NULL CHECK(disposition='NEGATIVE'),
+        PRIMARY KEY(asset_id,revision),
+        FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
+    db.execute("INSERT INTO revision_dispositions VALUES (?,?,?)",(identifier,revision,state))
