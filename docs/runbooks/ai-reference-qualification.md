@@ -24,3 +24,6 @@ Run from repo root, using authorized local data only:
 .venv-pilot/bin/python -m scripts.preflight_golden_reference ~/MLF_GOLDEN ~/MLF_GOLDEN_PREFLIGHT.json
 ```
 Use a new report path outside the dataset. Preflight validates all 50 records, exact original/canonical/mask hashes, six fixed prompts, binary reference pixels and five balanced groups in isolated temporary workspaces. It does not download models, generate reference masks, modify input data or certify independent human review. Owner/reviewer approval and a frozen manifest are separately required before inference. Missing input is BLOCKED, not PASS. Do not place real photos in public CI.
+
+## Unified suite (ML-EXPERT-R4A)
+See [intake and qualification guide](../reviews/ml-expert-golden-foundation.md). The existing 50-positive-target protocol remains unchanged; healthy/no-target images belong to a separate workflow. The suite uses actual model subprocesses and sampled RSS, not a guaranteed process-tree peak.

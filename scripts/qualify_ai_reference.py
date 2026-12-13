@@ -8,6 +8,7 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import re
 import statistics
 import subprocess
 import time
@@ -21,6 +22,7 @@ from backend.studio.segmentation import Prompts
 from backend.studio.segmentation_registry import ENGINES, create_engine
 from backend.studio.service import Studio
 from scripts.ai_mask_metrics import evaluate, first_at_threshold
+from backend.studio.images import MAX_BYTES, MAX_PIXELS
 
 
 MODELS=("sam21-tiny","sam21-small","efficientsam-fp32","efficientsam-int8")
@@ -37,36 +39,66 @@ def require(ok,msg):
 
 def checked_path(root,record,field,hash_field):
     name=record[field]
-    require(isinstance(name,str) and Path(name).name==name and name not in (".",".."),"Expected basename")
+    require(isinstance(name,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",name)
+            and not name.endswith(".") and Path(name).stem.split(".")[0].upper() not in
+            {"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))},
+            "Expected portable basename")
     p=root/name
-    require(p.is_file() and not p.is_symlink(),"Missing or linked fixture")
-    raw=p.read_bytes()
+    require(root.is_dir() and not root.is_symlink() and p.is_file() and not p.is_symlink(),"Missing or linked fixture")
+    require(0<p.stat().st_size<=MAX_BYTES,"Reference file size limit")
+    with p.open("rb") as stream:
+        raw=stream.read(MAX_BYTES+1)
+    require(len(raw)<=MAX_BYTES,"Reference file size limit")
     require(sha(raw)==record[hash_field],"Checksum mismatch: "+name)
     return p,raw
 
 
 def load_manifest(root):
-    raw=(root/"manifest.json").read_bytes()
-    m=json.loads(raw)
+    path=root/"manifest.json"
+    require(root.is_dir() and not root.is_symlink() and path.is_file() and not path.is_symlink(),"Missing or linked manifest")
+    with path.open("rb") as stream:
+        raw=stream.read(1024*1024+1)
+    require(0<len(raw)<=1024*1024,"Manifest size limit")
+    def unique(pairs):
+        out={}
+        for k,v in pairs:
+            require(k not in out,"Duplicate manifest key")
+            out[k]=v
+        return out
+    def invalid(value):
+        raise ValueError("Invalid manifest constant: "+value)
+    m=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=invalid)
     require(m["version"]=="GOLDEN_REAL_PHOTO_1","Unsupported golden contract")
     require(m["purpose"]=="INDEPENDENT_REFERENCE_EVALUATION","Incorrect purpose")
     rows=m["images"]
-    require(len(rows)==50 and len({r["id"] for r in rows})==50,"Exactly 50 unique case IDs")
+    require(isinstance(rows,list) and len(rows)==50 and all(isinstance(r,dict) for r in rows),"Exactly 50 records")
+    require(len({r["id"].casefold() for r in rows})==50,"Exactly 50 unique case IDs")
     require(len({r["imageSha256"] for r in rows})==50,"Duplicate image bytes")
     require(len({r["observationId"] for r in rows})==50,"Independent observations required")
     require(all(sum(r["group"]==g for r in rows)==10 for g in GROUPS),"Five balanced groups of ten")
+    for field in ("image","mask"):
+        require(all(isinstance(r[field],str) for r in rows) and
+                len({r[field].casefold() for r in rows})==50,"Duplicate "+field+" path")
+    require(len({r["canonicalSha256"] for r in rows})==50,"Duplicate canonical image")
     for r in rows:
-        require(isinstance(r["id"],str) and r["id"].isalnum() and len(r["id"])<=32,"Invalid case ID")
+        require(isinstance(r["id"],str) and re.fullmatch(r"[A-Za-z0-9]{1,32}",r["id"])
+                and r["id"].upper() not in {"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))},
+                "Invalid case ID")
+        for field in ("imageSha256","canonicalSha256","maskSha256"):
+            require(isinstance(r[field],str) and re.fullmatch(r"[0-9a-f]{64}",r[field]),"Invalid "+field)
         for field in ("target","referenceAuthor","referenceReviewer","source","rights","observationId"):
             require(isinstance(r[field],str) and bool(r[field].strip()),"Missing "+field)
-        require(r["referenceAuthor"]!=r["referenceReviewer"] and r["referenceMethod"]=="INDEPENDENT_HUMAN","Independent review declaration required")
+        require(r["referenceAuthor"].strip().casefold()!=r["referenceReviewer"].strip().casefold() and r["referenceMethod"]=="INDEPENDENT_HUMAN","Independent review declaration required")
     return rows,sha(raw)
 
 
 def reference(root,r,identity):
-    path,_=checked_path(root/"masks",r,"mask","maskSha256")
-    with Image.open(path) as image:
-        require(image.format=="PNG" and image.mode in ("1","L"),"Binary grayscale PNG required")
+    import io
+    _,raw=checked_path(root/"masks",r,"mask","maskSha256")
+    with Image.open(io.BytesIO(raw)) as image:
+        require(image.format=="PNG" and image.mode in ("1","L") and image.n_frames==1
+                and image.size==(identity.width,identity.height) and image.width*image.height<=MAX_PIXELS,
+                "Binary grayscale PNG required")
         a=np.asarray(image.convert("L"))
     require(a.shape==(identity.height,identity.width) and np.isin(a,[0,255]).all(),"Reference shape or pixels")
     gt=(a==255).astype(np.uint8)
@@ -87,10 +119,15 @@ def raster(proposal,identity):
 
 def summarize(rows):
     good=[c for c in rows if c["status"]=="PASS"]
+    final_iou=[c["stages"][5]["iou"] if c["status"]=="PASS" else 0.0 for c in rows]
+    embedding=[c["prepareMs"] for c in good]
     # A technical failure never disappears from the threshold denominator.
     return {"cases":len(rows),"completed":len(good),
             "failures":len(rows)-len(good),
             "medianIoUAtClicks":{str(n):statistics.median([c["stages"][n-1]["iou"] for c in good]) if good else None for n in (1,3,5,6)},
+            "p10IoUAt6FailureAsZero":float(np.percentile(final_iou,10)) if final_iou else None,
+            "medianIoUAt6FailureAsZero":statistics.median(final_iou) if final_iou else None,
+            "embeddingP95Ms":float(np.percentile(embedding,95)) if embedding else None,
             "medianDiceAt6":statistics.median([c["stages"][5]["dice"] for c in good]) if good else None,
             "medianBoundaryF1At6":statistics.median([c["stages"][5]["boundaryF1"] for c in good]) if good else None,
             "reached085By5":sum(c["firstClick085"] is not None and c["firstClick085"]<=5 for c in good)/max(1,len(rows)),
