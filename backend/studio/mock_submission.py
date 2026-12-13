@@ -13,6 +13,7 @@ import zipfile
 from datetime import datetime
 from PIL import Image
 
+from . import typed_attributes
 from .db import transaction, utc_now, latest_revision
 from .export import json_bytes
 from .geometry import validate_objects, coco_stats
@@ -124,6 +125,10 @@ def build(studio, session, authority, identifier, revision):
                 "taxonomyVersion":descriptor.version, "taxonomySha256":descriptor.sha256,
                 "image":image, "annotationRevision":revision, "groupId":asset["group_id"],
                 "split":"UNASSIGNED", "materialCategoryIds":material, "localReview":"LOCAL_ONLY"}
+        if typed_attributes.definitions(snap):
+            meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_2"
+            meta["attributes"] = typed_attributes.read(db,identifier,revision)
+            typed_attributes.check_payload(snap,material,objects,meta["attributes"],complete=True)
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
@@ -204,6 +209,9 @@ def validate(raw, session, authority):
                      "taxonomySha256":descriptor.sha256,"image":image,"annotationRevision":a["revision"],
                      "groupId":meta["groupId"],"split":"UNASSIGNED","materialCategoryIds":meta["materialCategoryIds"],
                      "localReview":"LOCAL_ONLY"}
+    if typed_attributes.definitions(snap):
+        expected_meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_2"
+        expected_meta["attributes"] = meta.get("attributes")
     require(meta == expected_meta and remote.media_type.startswith("image/") and ID.fullmatch(meta["groupId"]),
             "Metadata context mismatch")
     validate_material(snap,meta["materialCategoryIds"],complete=True)
@@ -215,6 +223,8 @@ def validate(raw, session, authority):
             "Canonical/source derivation mismatch")
     objects = validate_objects([geometry_local(o) for o in a["instances"]], image["width"], image["height"],
                                {c["id"]:c["name"] for c in rows})
+    attributes = meta.get("attributes",{"material":{},"instances":{}})
+    typed_attributes.check_payload(snap,meta["materialCategoryIds"],objects,attributes,complete=True)
     validate_disposition(snap,a["imageDisposition"],objects)
     require(strict_json(payload["instances.coco.json"]) == coco_for(image, rows, objects), "COCO semantic mismatch")
     report = strict_json(payload["qc-report.json"])
@@ -240,4 +250,4 @@ def validate(raw, session, authority):
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
             "imageSha256":image["sha256"], "materialCategoryIds":meta["materialCategoryIds"],
-            "instances":a["instances"], "imageDisposition":a["imageDisposition"]}
+            "instances":a["instances"], "imageDisposition":a["imageDisposition"], "attributes":attributes}
