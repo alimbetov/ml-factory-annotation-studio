@@ -61,8 +61,20 @@ def test_context_rejection_and_corrupt_bytes(tmp_path):
     api.ctx["contextVersion"]="ctx2"
     with pytest.raises(PermissionError,match="context changed"):
         download_source(api,Storage(api.raw),ctx,tmp_path,"source1",1)
-def test_video_requires_probe(tmp_path):
+def test_video_probe_failure_blocks_publication(tmp_path):
     api=API(); ctx=context(api); api.source["mediaType"]="video/mp4"
-    with pytest.raises(ValueError,match="Video probe required"):
-        download_source(api,Storage(api.raw),ctx,tmp_path,"source1",1)
+    def reject(path,media): raise ValueError("Invalid video fixture")
+    with pytest.raises(ValueError,match="Invalid video"):
+        download_source(api,Storage(api.raw),ctx,tmp_path,"source1",1,video_probe=reject)
     assert not list(tmp_path.rglob("*.mp4"))
+
+
+def test_actual_video_probe(tmp_path):
+    from backend.studio.mock_video import demo_video
+    from test_server_video_submission import require_ffmpeg
+    require_ffmpeg()
+    api=API(); ctx=context(api)
+    api.raw=demo_video()
+    api.source.update(mediaType="video/mp4",sizeBytes=len(api.raw),sha256=hashlib.sha256(api.raw).hexdigest())
+    path,source=download_source(api,Storage(api.raw),ctx,tmp_path,"source1",1)
+    assert path.read_bytes()==api.raw and source.media_type=="video/mp4"

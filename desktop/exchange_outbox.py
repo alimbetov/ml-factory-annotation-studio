@@ -16,7 +16,7 @@ import re
 from backend.studio.db import transaction
 from backend.studio.images import import_image
 from .exchange_context import data, key_for, require, verify_active
-from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES
+from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video
 from .rest_transport import identifier, strict_object
 from .signed_storage import expected_integrity, signed_target, MAX_BYTES
 
@@ -71,8 +71,7 @@ class ExchangeOutbox:
             require(image["sourceSha256"]==entry["sha256"] and
                     image["sourceFormat"]==("PNG" if media_type=="image/png" else "JPEG"),"Source media mismatch")
         else:
-            require(callable(video_probe),"Video probe required")
-            video_probe(source,media_type)
+            (video_probe or probe_video)(source,media_type)
         operation=key_for("raw",self.context.scope_key,identifier(source_id),entry["sha256"])
         return self._stage(operation,"ASSET",{"clientSourceId":source_id,"rawDisposition":"UPLOADED"},
                            [(entry,source)])
@@ -84,6 +83,10 @@ class ExchangeOutbox:
         files={str(x.relative_to(folder).as_posix()):x for x in folder.rglob("*") if x.is_file()}
         require(set(files)==REQUIRED and not any(x.is_symlink() for x in folder.rglob("*")),
                 "Unexpected or unsafe submission paths")
+        require(all(0<x.stat().st_size<=MAX_BYTES for x in files.values())
+                and sum(x.stat().st_size for x in files.values())<=MAX_BYTES,"Package size limit")
+        require(files["taxonomy.json"].stat().st_size==len(self.context.taxonomy_bytes)
+                and files["checksums.sha256"].stat().st_size<=8192,"Metadata size mismatch")
         ann=checked_json(files["annotation.json"])
         meta=checked_json(files["metadata.json"])
         manifest=checked_json(files["manifest.json"])
@@ -105,8 +108,18 @@ class ExchangeOutbox:
                  for name,path in sorted(files.items())]
         by_name={entry["path"]:entry for entry,_ in entries}
         image=by_name["images/canonical.png"]
-        require(refs[0].get("sha256")==image["sha256"] and ann.get("image",{}).get("sha256")==image["sha256"],
-                "Canonical image reference mismatch")
+        image_ref=ann.get("image",{})
+        require(all(refs[0].get(k)==image_ref.get(k) for k in ("imageId","imageVersion","sha256","width","height"))
+                and refs[0].get("sha256")==image["sha256"],"Canonical image reference mismatch")
+        identifier(image_ref.get("imageId"))
+        require(type(image_ref.get("imageVersion")) is int and image_ref["imageVersion"]>0
+                and all(type(image_ref.get(k)) is int and image_ref[k]>0 for k in ("width","height")),
+                "Invalid image identity")
+        from PIL import Image
+        with Image.open(files["images/canonical.png"]) as decoded:
+            require(decoded.format=="PNG" and decoded.size==(image_ref["width"],image_ref["height"]),
+                    "Canonical image media mismatch")
+            decoded.verify()
         payload=manifest.get("files")
         require(isinstance(payload,list) and len(payload)==len(REQUIRED)-2,"Manifest inventory mismatch")
         names=[f.get("path") for f in payload]
@@ -142,7 +155,11 @@ class ExchangeOutbox:
                     target=temporary/entry["path"]
                     target.parent.mkdir(parents=True,exist_ok=True)
                     with source.open("rb") as inp,target.open("xb") as out:
-                        shutil.copyfileobj(inp,out,1024*1024)
+                        copied=0
+                        while block:=inp.read(1024*1024):
+                            copied+=len(block)
+                            require(copied<=entry["sizeBytes"],"Source grew during freeze")
+                            out.write(block)
                         out.flush(); os.fsync(out.fileno())
                     require(file_digest(target)==(entry["sizeBytes"],entry["sha256"]),"Source changed during freeze")
                 temporary.rename(destination)
@@ -209,6 +226,8 @@ class ExchangeOutbox:
                 return json.loads(row["receipt_json"])
             request=json.loads(row["request_json"]); remote=row["remote_id"]
             try:
+                require(all(request.get(k)==v for k,v in self.context.scope_fields().items()),
+                        "Frozen operation context changed")
                 folder=self._verify_files(request)
                 verify_active(self.api,self.context)
                 checkpoint()

@@ -22,8 +22,22 @@ def file_digest(path):
     with Path(path).open("rb") as stream:
         for block in iter(lambda:stream.read(1024*1024),b""):
             size += len(block)
+            require(size<=512*1024*1024,"File exceeds transfer limit")
             sha.update(block)
     return size,sha.hexdigest()
+
+def probe_video(path,media_type,*,checkpoint=lambda:None):
+    """Reuse the bounded FFmpeg/ffprobe core, selecting one verified frame."""
+    from backend.studio.video import stage_video,extract_frames
+    require(media_type in VIDEO_TYPES and Path(path).suffix.lower()==VIDEO_TYPES[media_type],
+            "Video extension/media mismatch")
+    with tempfile.TemporaryDirectory(prefix="mlf-probe-") as directory:
+        snapshot,sha,size=stage_video(Path(path),Path(directory),checkpoint=checkpoint,progress=lambda _:None)
+        plan=extract_frames(snapshot,sha,size,600_000_000,checkpoint=checkpoint,progress=lambda _:None)
+        require(plan.container==("avi" if media_type=="video/x-msvideo" else "mov"),
+                "Video container mismatch")
+    return True
+
 
 @dataclass(frozen=True)
 class SourceRef:
@@ -50,9 +64,9 @@ class SourceRef:
 
 
 def download_source(api,storage,context,cache_root,source_id,version,*,checkpoint=lambda:None,video_probe=None):
-    """Exact-byte acquisition. video_probe is a required real media validator for video.
+    """Exact-byte acquisition. video_probe may override the real media validator in fixtures.
 
-    Does not create a Studio asset; caller must import verified bytes and persist
+    Defaults to the bounded existing FFmpeg probe. Does not create a Studio asset; caller must import verified bytes and persist
     the authoritative source mapping in its own transaction. No network fallback.
     """
     context.require_capability("SOURCE_DOWNLOAD")
@@ -75,8 +89,10 @@ def download_source(api,storage,context,cache_root,source_id,version,*,checkpoin
             require(decoded["sourceSha256"]==source.sha and
                     decoded["sourceFormat"]==("PNG" if source.media_type=="image/png" else "JPEG"),"Image media mismatch")
         else:
-            require(callable(video_probe),"Video probe required")
-            video_probe(path,source.media_type)
+            if video_probe is None:
+                probe_video(path,source.media_type,checkpoint=checkpoint)
+            else:
+                video_probe(path,source.media_type)
     if final.exists() or mapping.exists():
         require(final.is_file() and mapping.is_file() and not final.is_symlink() and not mapping.is_symlink(),
                 "Incomplete or unsafe cache entry")
