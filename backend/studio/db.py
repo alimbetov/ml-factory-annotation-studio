@@ -60,7 +60,7 @@ def initialize(path: Path) -> None:
     db = connect(path)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7):
             raise ValueError("Версия workspace новее поддерживаемой")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
@@ -131,7 +131,29 @@ def initialize(path: Path) -> None:
                 frame_blob BLOB NOT NULL, metadata_json TEXT NOT NULL,
                 UNIQUE(video_id, decoded_index)
             );
-            PRAGMA user_version=6;
+            CREATE TABLE IF NOT EXISTS project_taxonomy_snapshots (
+                project_id TEXT NOT NULL, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
+                sha TEXT NOT NULL, size INTEGER NOT NULL, payload BLOB NOT NULL,
+                PRIMARY KEY(project_id,taxonomy_id,version)
+            );
+            CREATE TABLE IF NOT EXISTS material_taxonomy_bindings (
+                asset_id TEXT PRIMARY KEY REFERENCES assets(id),
+                project_id TEXT NOT NULL, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
+                sha TEXT NOT NULL, canonical_sha TEXT NOT NULL, source_sha TEXT NOT NULL,
+                material_json TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
+                FOREIGN KEY(project_id,taxonomy_id,version)
+                    REFERENCES project_taxonomy_snapshots(project_id,taxonomy_id,version)
+            );
+            CREATE TABLE IF NOT EXISTS semantic_revision_bindings (
+                asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                project_id TEXT NOT NULL, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
+                sha TEXT NOT NULL, canonical_sha TEXT NOT NULL, material_json TEXT NOT NULL,
+                PRIMARY KEY(asset_id,revision),
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision),
+                FOREIGN KEY(project_id,taxonomy_id,version)
+                    REFERENCES project_taxonomy_snapshots(project_id,taxonomy_id,version)
+            );
+            PRAGMA user_version=7;
         """)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))
