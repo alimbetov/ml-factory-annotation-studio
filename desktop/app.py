@@ -11,15 +11,16 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as coco_mask
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer, QSettings
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton)
 
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
 from desktop.jobs import StudioJob
+from desktop.studio_theme import studio_style
 from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
@@ -50,6 +51,11 @@ class Canvas(QWidget):
         self.colors=dict(COLORS)
         self.zoom = 1.0
         self.pan = QPointF()
+        self.overlay_strength=100
+        self.overlays_visible=True
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._space_down=False
+        self._pan_button=None
         self._pan_start = None
         self.overlay_mode = "POLYGON"
         self.tool_mode = "DRAW"
@@ -324,15 +330,18 @@ class Canvas(QWidget):
             return
         rect = self.image_rect()
         painter.drawImage(rect, self.image)
-        if not self.mask_preview.isNull():
+        if self.overlays_visible and not self.mask_preview.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            painter.save()
+            painter.setOpacity(self.overlay_strength/100)
             painter.drawImage(rect, self.mask_preview)
+            painter.restore()
         for index, obj in enumerate(self.objects):
-            if obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+            if not self.overlays_visible or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
                 continue
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
-            fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else 70)
+            fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else round(70*self.overlay_strength/100))
             painter.setPen(QPen(color, 2.5))
             painter.setBrush(fill)
             painter.drawPolygon(QPolygonF([self.map_point(point) for point in obj["points"]]))
@@ -342,8 +351,11 @@ class Canvas(QWidget):
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
                     if self.show_coordinates:
                         painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
-        if not self.ai_preview.isNull():
+        if self.overlays_visible and not self.ai_preview.isNull():
+            painter.save()
+            painter.setOpacity(self.overlay_strength/100)
             painter.drawImage(rect,self.ai_preview)
+            painter.restore()
         for x,y,label in self.ai_points:
             p=self.map_point((x,y))
             painter.setPen(QPen(QColor("white"),1))
@@ -377,19 +389,43 @@ class Canvas(QWidget):
                 painter.drawEllipse(point, 4.0, 4.0)
 
     def wheelEvent(self, event):
-        if self.image.isNull() or not event.angleDelta().y():
+        delta=event.angleDelta().y() or event.pixelDelta().y()
+        if self.image.isNull() or not delta:
             return
         anchor = event.position()
         rect = self.image_rect()
         u = (anchor.x() - rect.left()) / rect.width()
         v = (anchor.y() - rect.top()) / rect.height()
-        self.zoom = max(1.0, min(16.0, self.zoom * (1.2 ** (event.angleDelta().y() / 120))))
+        self.zoom = max(1.0, min(16.0, self.zoom * (1.2 ** (max(-480,min(480,delta)) / 120))))
         new_rect = self.image_rect()
         self.pan += anchor - QPointF(new_rect.left() + u * new_rect.width(), new_rect.top() + v * new_rect.height())
         if self.zoom == 1.0:
             self.pan = QPointF()
         self.update()
         event.accept()
+
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key.Key_Space and not event.isAutoRepeat():
+            self._space_down=True
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self,event):
+        if event.key()==Qt.Key.Key_Space and not event.isAutoRepeat():
+            self._space_down=False
+            if self._pan_start is None: self.unsetCursor()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
+
+    def focusOutEvent(self,event):
+        self._space_down=False
+        self._pan_start=None
+        self._pan_button=None
+        self.unsetCursor()
+        super().focusOutEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._pan_start is not None:
@@ -402,8 +438,13 @@ class Canvas(QWidget):
                 self.update()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton:
-            self._pan_start = None
+        if self._pan_start is not None and event.button()==self._pan_button:
+            self._pan_start=None
+            self._pan_button=None
+            if self._space_down: self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else: self.unsetCursor()
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self.stroke:
             points,self.stroke = self.stroke,[]
             if self.image_rect().contains(event.position()):
@@ -418,8 +459,11 @@ class Canvas(QWidget):
                 self.update()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton and not self.image.isNull():
+        if (event.button()==Qt.MouseButton.MiddleButton or
+                (self._space_down and event.button()==Qt.MouseButton.LeftButton)) and not self.image.isNull() and not self.stroke:
             self._pan_start = event.position()
+            self._pan_button=event.button()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         if event.button() != Qt.MouseButton.LeftButton or self.image.isNull():
@@ -535,8 +579,8 @@ class StudioWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(14)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
         header = QHBoxLayout()
         title = QLabel("ML Factory  /  Annotation Studio")
         title.setObjectName("title")
@@ -545,15 +589,25 @@ class StudioWindow(QMainWindow):
         header.addWidget(title)
         header.addStretch()
         header.addWidget(badge)
+        self.theme_choice=QComboBox()
+        self.theme_choice.addItem("Тёмная","dark")
+        self.theme_choice.addItem("Светлая","light")
+        self._ui_settings=QSettings("MLFactory","AnnotationStudio")
+        self.theme_choice.setCurrentIndex(0 if self._ui_settings.value("editor/theme","dark")=="dark" else 1)
+        self.theme_choice.currentIndexChanged.connect(self.apply_theme)
+        header.addWidget(self.theme_choice)
+        self.focus_btn=QPushButton("Фокус")
+        self.focus_btn.setCheckable(True)
+        self.focus_btn.setToolTip("Скрыть боковые панели (F11); повторное нажатие возвращает их")
+        self.focus_btn.toggled.connect(self.set_focus_mode)
+        header.addWidget(self.focus_btn)
         layout.addLayout(header)
-        caption = QLabel("Импортируйте фото или видео, разметьте объекты и подготовьте датасет локально.")
-        caption.setObjectName("muted")
-        layout.addWidget(caption)
         splitter = QSplitter()
         self.splitter = splitter
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
         left = QFrame()
+        self.left_panel=left
         left.setObjectName("panel")
         left_l = QVBoxLayout(left)
         left_l.addWidget(self._heading("Изображения"))
@@ -596,7 +650,16 @@ class StudioWindow(QMainWindow):
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
         self.canvas.promptChanged.connect(self.ai_prompt_changed)
-        center_l.addWidget(self.canvas, 1)
+        canvas_row=QHBoxLayout()
+        canvas_row.setSpacing(4)
+        self.tool_rail=QWidget()
+        self.tool_rail.setObjectName("tool_rail")
+        self.rail_layout=QVBoxLayout(self.tool_rail)
+        self.rail_layout.setContentsMargins(0,0,0,0)
+        self.rail_layout.setSpacing(3)
+        canvas_row.addWidget(self.tool_rail)
+        canvas_row.addWidget(self.canvas,1)
+        center_l.addLayout(canvas_row,1)
         view_tools = QHBoxLayout()
         self.overlay = QComboBox()
         self.overlay.setObjectName("overlay_mode")
@@ -615,17 +678,35 @@ class StudioWindow(QMainWindow):
         coordinates.toggled.connect(lambda checked:(setattr(self.canvas,"show_coordinates",checked),self.canvas.update()))
         view_tools.addWidget(coordinates)
         center_l.addLayout(view_tools)
-        hint = QLabel("Щелчки — вершины · Esc — отмена · Колесо — масштаб · Средняя кнопка — перемещение")
+        visual=QHBoxLayout()
+        self.show_overlays=QCheckBox("Разметка")
+        self.show_overlays.setChecked(True)
+        self.show_overlays.toggled.connect(lambda v:(setattr(self.canvas,"overlays_visible",v),self.canvas.update()))
+        visual.addWidget(self.show_overlays)
+        visual.addWidget(QLabel("Интенсивность"))
+        self.mask_strength=QSlider(Qt.Orientation.Horizontal)
+        self.mask_strength.setRange(0,100);self.mask_strength.setValue(100)
+        self.mask_strength.setToolTip("Интенсивность заливки относительно стандартной; контуры и подсказки сохраняются")
+        self.mask_strength.valueChanged.connect(lambda v:(setattr(self.canvas,"overlay_strength",v),self.canvas.update()))
+        visual.addWidget(self.mask_strength,1)
+        self.ai_actions=QHBoxLayout()
+        center_l.addLayout(visual)
+        center_l.addLayout(self.ai_actions)
+        hint = QLabel("Колесо — масштаб · Space + мышь — перемещение · Enter — принять · Esc — отмена")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         center_l.addWidget(hint)
         splitter.addWidget(center)
 
         right = QFrame()
+        self.right_panel=right
         right.setObjectName("panel")
         controls = QVBoxLayout(right)
         self.inspector_tabs = QTabWidget()
         self.inspector_tabs.setObjectName("inspector_tabs")
+        common=QVBoxLayout()
+        common.setSpacing(4)
+        controls.addLayout(common)
         controls.addWidget(self.inspector_tabs, 1)
 
         def inspector_page(title):
@@ -640,12 +721,12 @@ class StudioWindow(QMainWindow):
 
         right_l = inspector_page("Объекты")
         right_l.addWidget(self._heading("1  Разметка"))
-        right_l.addWidget(QLabel("Класс нового полигона"))
+        common.addWidget(QLabel("Класс объекта"))
         self.category = QComboBox()
         self.category.setObjectName("category")
         self.refresh_categories()
         self.category.currentIndexChanged.connect(self.category_changed)
-        right_l.addWidget(self.category)
+        common.addWidget(self.category)
         add_category=QPushButton("Добавить класс")
         add_category.clicked.connect(self.add_category)
         right_l.addWidget(add_category)
@@ -657,7 +738,18 @@ class StudioWindow(QMainWindow):
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
         self.tool.currentIndexChanged.connect(self.change_tool)
-        right_l.addWidget(self.tool)
+        common.addWidget(self.tool)
+        self.tool_buttons={}
+        for code,label,key in (("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")):
+            button=QToolButton(self.tool_rail)
+            button.setText(label);button.setCheckable(True)
+            button.setToolTip(self.tool.itemText(self.tool.findData(code))+" ("+key+")")
+            button.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
+            button.clicked.connect(lambda checked=False,c=code:self.select_tool(c))
+            self.rail_layout.addWidget(button);self.tool_buttons[code]=button
+            self.editor_shortcut(key,lambda c=code:self.select_tool(c))
+        self.rail_layout.addStretch()
+        self.sync_tools()
         self.brush_size = QSpinBox()
         self.brush_size.setRange(1, 100)
         self.brush_size.setValue(8)
@@ -711,12 +803,13 @@ class StudioWindow(QMainWindow):
         self.ai_model.addItem("EfficientSAM INT8 (experimental)","efficientsam-int8")
         self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
-        right_l.addWidget(self.ai_model)
+        common.addWidget(self.ai_model)
         self.ai_smart_click=QCheckBox("Smart Click · автоматически предложить маску")
         self.ai_smart_click.setObjectName("ai_smart_click")
         self.ai_smart_click.setToolTip("После точки или завершённого прямоугольника запускает выбранную CPU-модель. Маска только предварительная; принятие вручную.")
         self.ai_smart_click.toggled.connect(self.smart_click_toggled)
-        right_l.addWidget(self.ai_smart_click)
+        self.ai_smart_click.setText("Smart Click")
+        common.addWidget(self.ai_smart_click)
         self.ai_weights=QPushButton("Проверить локальные веса")
         self.ai_weights.clicked.connect(self.check_ai_weights);right_l.addWidget(self.ai_weights)
         self.ai_info=QLabel();self.ai_info.setWordWrap(True);right_l.addWidget(self.ai_info)
@@ -727,11 +820,15 @@ class StudioWindow(QMainWindow):
         self.ai_remove=QPushButton("Удалить проверенные веса…")
         self.ai_remove.clicked.connect(self.remove_ai_weights);right_l.addWidget(self.ai_remove)
         self.ai_run=QPushButton("Предложить / уточнить маску")
-        self.ai_run.clicked.connect(self.run_ai);right_l.addWidget(self.ai_run)
+        self.ai_run.setText("AI · предложить")
+        self.ai_run.clicked.connect(self.run_ai);self.ai_actions.addWidget(self.ai_run)
         self.ai_accept=QPushButton("Принять AI-маску в черновик")
-        self.ai_accept.clicked.connect(self.accept_ai);right_l.addWidget(self.ai_accept)
+        self.ai_accept.setText("Принять AI ↵")
+        self.ai_accept.setObjectName("ai_accept_button")
+        self.ai_accept.clicked.connect(self.accept_ai);self.ai_actions.addWidget(self.ai_accept)
         self.ai_reject=QPushButton("Сбросить AI-предложение и точки")
-        self.ai_reject.clicked.connect(self.clear_ai);right_l.addWidget(self.ai_reject)
+        self.ai_reject.setText("Сброс AI")
+        self.ai_reject.clicked.connect(self.clear_ai);self.ai_actions.addWidget(self.ai_reject)
         local_note = QLabel("Подтверждение тестовое, выполняется в Mock и не является решением сервера.")
         local_note.setWordWrap(True)
         local_note.setObjectName("muted")
@@ -781,7 +878,8 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(export_note)
         right_l.addStretch()
         splitter.addWidget(right)
-        splitter.setSizes([240, 800, 320])
+        splitter.setStretchFactor(0,0);splitter.setStretchFactor(1,1);splitter.setStretchFactor(2,0)
+        splitter.setSizes([180, 940, 290])
         self.status = QLabel("Готово")
         self.status.setObjectName("status")
         layout.addWidget(self.status)
@@ -795,8 +893,64 @@ class StudioWindow(QMainWindow):
         job_bar.addWidget(self.job_progress, 1)
         job_bar.addWidget(self.job_cancel)
         layout.addLayout(job_bar)
-        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.canvas.cancel_pending)
-        self.setStyleSheet(STYLE)
+        self.editor_shortcut("Escape",self.cancel_editor_action)
+        self.editor_shortcut("Return",self.confirm_editor_action)
+        self.editor_shortcut("Enter",self.confirm_editor_action)
+        self.editor_shortcut(QKeySequence.StandardKey.Undo,lambda:self.undo_btn.click() if self.undo_btn.isEnabled() else None)
+        self.editor_shortcut(QKeySequence.StandardKey.Redo,lambda:self.redo_btn.click() if self.redo_btn.isEnabled() else None)
+        self.editor_shortcut(QKeySequence.StandardKey.Save,lambda:self.save_btn.click() if self.save_btn.isEnabled() else None)
+        self.editor_shortcut("F",self.canvas.reset_view)
+        self.editor_shortcut("Left",lambda:self.step_asset(-1))
+        self.editor_shortcut("Right",lambda:self.step_asset(1))
+        self.editor_shortcut("F11",self.focus_btn.click)
+        self.apply_theme(persist=False)
+
+    def editor_shortcut(self,key,action):
+        # Canvas-only: never consume text-entry or modal dialog keystrokes.
+        shortcut=QShortcut(QKeySequence(key),self.canvas)
+        shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        shortcut.setAutoRepeat(False)
+        shortcut.activated.connect(lambda:action() if self._job is None and self.canvas.isEnabled() and self.canvas.isVisible() else None)
+
+    def apply_theme(self,*_,persist=True):
+        theme=self.theme_choice.currentData()
+        self.setStyleSheet(studio_style(theme))
+        if persist: self._ui_settings.setValue("editor/theme",theme)
+
+    def select_tool(self,code):
+        if self._job is None and self.tool.isEnabled():
+            self.tool.setCurrentIndex(self.tool.findData(code))
+        self.sync_tools()
+        if self.canvas.isVisible(): self.canvas.setFocus()
+
+    def sync_tools(self):
+        for code,button in self.tool_buttons.items():
+            button.setChecked(code==self.tool.currentData())
+            button.setEnabled(self.tool.isEnabled() and self._job is None)
+
+    def set_focus_mode(self,enabled):
+        if enabled:
+            self._normal_sizes=self.splitter.sizes()
+        self.left_panel.setVisible(not enabled)
+        self.right_panel.setVisible(not enabled)
+        if not enabled and hasattr(self,"_normal_sizes"):
+            self.splitter.setSizes(self._normal_sizes)
+        self.focus_btn.setText("Выйти из фокуса" if enabled else "Фокус")
+        if self.canvas.isVisible(): self.canvas.setFocus()
+
+    def cancel_editor_action(self):
+        self.canvas.cancel_pending()
+        self.clear_ai()
+
+    def confirm_editor_action(self):
+        if self.finish.isEnabled(): self.finish.click()
+        elif self.ai_accept.isEnabled(): self.ai_accept.click()
+
+    def step_asset(self,delta):
+        if self._job is not None: return
+        row=self.asset_list.currentRow()+delta
+        if 0<=row<self.asset_list.count(): self.asset_list.setCurrentRow(row)
+
 
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
@@ -900,11 +1054,22 @@ class StudioWindow(QMainWindow):
         self._ai_epoch+=1
         self.ai_proposal=self.ai_refine=None
         asset = self.studio.get_asset(identifier)
+        same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
+        view=(self.canvas.zoom,QPointF(self.canvas.pan)) if same else None
+        selected=self.canvas.objects[self.object_list.currentRow()]["id"] if same and 0<=self.object_list.currentRow()<len(self.canvas.objects) else None
         self.asset = asset
         self.refresh_categories()
         self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
+        if view is not None:
+            self.canvas.zoom,self.canvas.pan=view
+            self.canvas.update()
         self.dirty = False
         self.refresh_object_list()
+        if selected is not None:
+            for index,obj in enumerate(self.canvas.objects):
+                if obj["id"]==selected:
+                    self.object_list.setCurrentRow(index)
+                    break
         self.refresh_assets(identifier)
         self.update_state()
 
@@ -1203,6 +1368,7 @@ class StudioWindow(QMainWindow):
             self.tool.setCurrentIndex(self.tool.findData(self.canvas.tool_mode))
             self.tool.blockSignals(False)
             self.show_error(exc)
+        self.sync_tools()
 
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
@@ -1246,7 +1412,8 @@ class StudioWindow(QMainWindow):
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
-        self.tool.setEnabled(active and not pending)
+        self.tool.setEnabled(active and self._job is None and not pending)
+        self.sync_tools()
         self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))
         self.redo_btn.setEnabled(active and not pending and bool(self.canvas._redo))
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
