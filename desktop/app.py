@@ -21,6 +21,9 @@ from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate
 from backend.studio.service import Studio
 from desktop.jobs import StudioJob
 from desktop.preparation_dialog import PreparationDialog
+from desktop.sam_process import SamProcess
+from backend.studio.segmentation import Prompts
+from backend.studio.sam_cpu import MODELS
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 
@@ -28,6 +31,7 @@ COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 class Canvas(QWidget):
     changed = Signal()
     pendingChanged = Signal()
+    promptChanged = Signal()
 
     def __init__(self):
         super().__init__()
@@ -45,6 +49,10 @@ class Canvas(QWidget):
         self.tool_mode = "DRAW"
         self.brush_radius = 8
         self.stroke = []
+        self.ai_points=[]
+        self.ai_box=None
+        self.ai_corner=None
+        self.ai_preview=QImage()
         self.vertex_index = -1
         self.editFailed = None
         self.selected_index = -1
@@ -62,6 +70,7 @@ class Canvas(QWidget):
         self.objects = copy.deepcopy(objects)
         self.pending = []
         self.stroke = []
+        self.clear_ai()
         self._undo.clear()
         self._redo.clear()
         self.selected_index = -1
@@ -131,8 +140,22 @@ class Canvas(QWidget):
             self.mask_preview = preview
         self.update()
 
+    def clear_ai(self):
+        self.ai_points=[];self.ai_box=None;self.ai_corner=None;self.ai_preview=QImage()
+        self.update()
+
+    def show_proposal(self,proposal):
+        w,h=self.image.width(),self.image.height()
+        if (w,h)!=(proposal.image.width,proposal.image.height):
+            raise ValueError("Wrong AI preview dimensions")
+        pixels=np.ascontiguousarray(coco_mask.decode(coco_stats(proposal.object(),w,h)["rle"]),dtype=np.uint8)
+        preview=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
+        preview.setColorTable([QColor(0,0,0,0).rgba(),QColor(80,160,255,145).rgba()])
+        self.ai_preview=preview
+        self.update()
+
     def set_tool(self, mode):
-        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER"}:
+        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}:
             raise ValueError("Неизвестный инструмент")
         if self.pending or self.stroke:
             raise ValueError("Завершите или отмените текущую разметку")
@@ -310,6 +333,21 @@ class Canvas(QWidget):
                 for i, point in enumerate(obj["points"]):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
+        if not self.ai_preview.isNull():
+            painter.drawImage(rect,self.ai_preview)
+        for x,y,label in self.ai_points:
+            p=self.map_point((x,y))
+            painter.setPen(QPen(QColor("white"),1))
+            painter.setBrush(QColor("#22cc77" if label else "#ee4455"))
+            painter.drawEllipse(p,5,5)
+        if self.ai_box:
+            x0,y0,x1,y1=self.ai_box
+            painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(self.map_point((x0,y0)),self.map_point((x1,y1))))
+        if self.ai_corner:
+            painter.setBrush(QColor("#70b7ff"))
+            painter.drawEllipse(self.map_point(self.ai_corner),4,4)
         if self.stroke:
             color = QColor("#ff6961" if self.tool_mode == "ERASER" else COLORS[self.category])
             color.setAlpha(150)
@@ -383,7 +421,23 @@ class Canvas(QWidget):
             return
         canonical = self.canonical_point(point)
         try:
-            if self.tool_mode in {"BRUSH", "ERASER"}:
+            if self.tool_mode in {"AI_POS","AI_NEG","AI_BOX"}:
+                if self.tool_mode=="AI_BOX":
+                    if self.ai_corner is None:
+                        self.ai_corner=canonical;self.ai_box=None
+                    else:
+                        x,y=self.ai_corner;u,v=canonical
+                        self.ai_corner=None
+                        if x==u or y==v: raise ValueError("Empty AI box")
+                        self.ai_box=(min(x,u),min(y,v),max(x,u),max(y,v))
+                else:
+                    if len(self.ai_points)>=256: raise ValueError("Too many AI points")
+                    self.ai_points.append((min(canonical[0],self.image.width()-1),
+                                           min(canonical[1],self.image.height()-1),
+                                           int(self.tool_mode=="AI_POS")))
+                self.ai_preview=QImage()
+                self.promptChanged.emit()
+            elif self.tool_mode in {"BRUSH", "ERASER"}:
                 self.stroke = [canonical]
             elif self.tool_mode == "MOVE":
                 if self.vertex_index < 0:
@@ -444,6 +498,9 @@ class StudioWindow(QMainWindow):
         self._switching = False
         self._job = None
         self._job_done = None
+        self.sam=SamProcess()
+        self.ai_proposal=None
+        self.ai_refine=None
         self.setWindowTitle("ML Factory Annotation Studio — MOCK")
         self.resize(1420, 880)
         self.setMinimumSize(980, 640)
@@ -516,6 +573,7 @@ class StudioWindow(QMainWindow):
         self.canvas.changed.connect(self.on_canvas_changed)
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
+        self.canvas.promptChanged.connect(self.ai_prompt_changed)
         center_l.addWidget(self.canvas, 1)
         view_tools = QHBoxLayout()
         self.overlay = QComboBox()
@@ -557,7 +615,7 @@ class StudioWindow(QMainWindow):
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
                             ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
                             ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
-                            ("Ластик маски", "ERASER")]:
+                            ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
         self.tool.currentIndexChanged.connect(self.change_tool)
         right_l.addWidget(self.tool)
@@ -598,6 +656,17 @@ class StudioWindow(QMainWindow):
         self.approve_btn.setObjectName("approve_button")
         self.approve_btn.clicked.connect(self.approve)
         right_l.addWidget(self.approve_btn)
+        right_l.addWidget(self._heading("SAM 2.1 CPU"))
+        self.ai_model=QComboBox()
+        self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
+        self.ai_model.currentIndexChanged.connect(self.clear_ai)
+        right_l.addWidget(self.ai_model)
+        self.ai_run=QPushButton("Предложить / уточнить маску")
+        self.ai_run.clicked.connect(self.run_ai);right_l.addWidget(self.ai_run)
+        self.ai_accept=QPushButton("Принять AI-маску в черновик")
+        self.ai_accept.clicked.connect(self.accept_ai);right_l.addWidget(self.ai_accept)
+        self.ai_reject=QPushButton("Сбросить AI-предложение и точки")
+        self.ai_reject.clicked.connect(self.clear_ai);right_l.addWidget(self.ai_reject)
         local_note = QLabel("Подтверждение тестовое, выполняется в Mock и не является решением сервера.")
         local_note.setWordWrap(True)
         local_note.setObjectName("muted")
@@ -689,8 +758,10 @@ class StudioWindow(QMainWindow):
         self.setAcceptDrops(True)
         try:
             if job.cancelled:
+                if job.label == "SAM CPU…": self.ai_refine=None
                 self.status.setText(job.error)
             elif job.error is not None:
+                if job.label == "SAM CPU…": self.ai_refine=None
                 self.show_error(job.error)
             else:
                 callback(job.result)
@@ -752,6 +823,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def load_asset(self, identifier):
+        self.ai_proposal=self.ai_refine=None
         asset = self.studio.get_asset(identifier)
         self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
         self.asset = asset
@@ -802,6 +874,7 @@ class StudioWindow(QMainWindow):
             event.acceptProposedAction()
 
     def category_changed(self):
+        self.clear_ai()
         self.canvas.category = self.category.currentData()
         self.canvas.update()
 
@@ -812,6 +885,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def on_canvas_changed(self):
+        self.clear_ai()
         self.dirty = self.asset is not None and self.canvas.objects != self.asset["objects"]
         self.refresh_object_list()
         self.update_state()
@@ -829,6 +903,56 @@ class StudioWindow(QMainWindow):
         finally:
             self.object_list.blockSignals(False)
         self.refresh_overlay()
+
+    def clear_ai(self,*_):
+        self.ai_proposal=self.ai_refine=None
+        self.canvas.clear_ai()
+        if hasattr(self,"ai_accept"):
+            self.update_state()
+
+    def ai_prompt_changed(self):
+        self.ai_proposal=None
+        self.update_state()
+
+    def run_ai(self):
+        if self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
+            return
+        model=self.ai_model.currentData()
+        checkpoint=Path(os.environ.get("MLF_MODELS",str(Path.home()/"MLF_Models")))/MODELS[model][1]
+        identifier=self.asset["id"]
+        category=self.category.currentData()
+        prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
+        refine=self.ai_refine
+        self.ai_proposal=None
+        self.canvas.ai_preview=QImage()
+        def operation(control):
+            identity,png=self.studio.segmentation_input(identifier)
+            prompts.arrays(identity)
+            control.progress("SAM CPU: загрузка / embedding / prediction")
+            return self.sam.predict(model,checkpoint,identity,png,category,prompts,refine,control)
+        def success(proposal):
+            if self.asset["id"]!=proposal.image.asset_id or self.asset["revision"]!=proposal.image.revision or self.dirty:
+                raise ValueError("Stale AI proposal")
+            self.canvas.show_proposal(proposal)
+            self.ai_proposal=proposal
+            self.ai_refine=proposal.proposal_id
+            self.status.setText(f"SAM {model}: proposal score {proposal.score:.3f}; требуется ручное подтверждение")
+        self.start_job("SAM CPU…",operation,success)
+
+    def accept_ai(self):
+        if self.ai_proposal is None or self.dirty or self.canvas.pending or self.canvas.stroke:
+            return
+        proposal=self.ai_proposal
+        try:
+            if self.asset["id"]!=proposal.image.asset_id or self.asset["revision"]!=proposal.image.revision:
+                raise ValueError("Stale AI proposal")
+            result=self.studio.accept_proposal(proposal)
+            self.load_asset(result["id"])
+            self.overlay.setCurrentIndex(self.overlay.findData("ALL_MASKS"))
+            self.status.setText("AI-маска сохранена как DRAFT; проверьте и подтвердите вручную.")
+        except Exception as exc:
+            self.clear_ai()
+            self.show_error(exc)
 
     def change_tool(self, *_):
         try:
@@ -858,6 +982,9 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
+        self.ai_run.setEnabled(active and not self.dirty and not pending and self.canvas.ai_corner is None
+                               and bool(self.canvas.ai_points or self.canvas.ai_box))
+        self.ai_accept.setEnabled(active and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
         self.tool.setEnabled(active and not pending)
@@ -960,6 +1087,7 @@ class StudioWindow(QMainWindow):
             event.ignore()
             return
         if self.confirm_discard():
+            self.sam.close()
             self.studio.close()
             event.accept()
         else:
