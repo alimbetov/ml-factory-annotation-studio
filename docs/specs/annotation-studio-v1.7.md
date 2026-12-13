@@ -183,3 +183,7 @@ This document adds requirements only. Existing R1A code, current CI and v1.6 imp
 ## 17. Нормативное дополнение v1.7.1 — Project Classification & Taxonomy
 
 [Project Classification & Taxonomy v1.7.1](project-classification-v1.7.1.md) является обязательным уточнением настоящего ТЗ. Добавляет CUI-18 Classifier Manager (P0), 13 обязательных TAX gates и 2 optional CLS gates; итоговый реестр 18 маршрутов (17 P0 + Dashboard P1). Предусматривает получение проектного классификатора, immutable version/digest cache, binding к source/canonical и annotation revision, отдельную material/instance classification, typed attributes, COCO mapping, QC и конфликт версий. Classification Model (P1) опциональна и не заменяет ручную классификацию. Приёмка R1B.4/R1C.1/R1C.2 зависит от TAX-R1–R3. Остальные требования v1.6/v1.7 не отменяются. Текущая плоская локальная taxonomy не считается реализацией этих требований.
+
+
+## Release scope supplement v1.8
+See [Desktop exchange scope v1.8](annotation-studio-v1.8.md): CUI-16 and autonomous dataset export are deferred from the Desktop Exchange MVP. Other invariants remain; full historical P0 and Exchange MVP acceptance are distinct.
