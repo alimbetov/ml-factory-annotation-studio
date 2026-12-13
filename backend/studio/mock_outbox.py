@@ -9,6 +9,7 @@ import json
 import io
 import zipfile
 import uuid
+from . import typed_attributes
 from .db import transaction, utc_now, latest_revision
 from .images import digest
 from .mock_catalog import authorize, workspace_for
@@ -200,6 +201,8 @@ class MockOutbox:
                         "Frozen material changed")
                 objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
                                            labels_for(db, row["asset_id"]))
+                require(info["attributes"] == typed_attributes.read(db,row["asset_id"],row["revision"]),
+                        "Frozen semantic attributes changed")
                 require(info["imageDisposition"] == image_disposition(db,row["asset_id"],row["revision"],objects),
                         "Frozen disposition changed")
                 require(info["instances"] == [{"instanceId":o["id"],"categoryId":o["categoryId"],
