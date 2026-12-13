@@ -21,7 +21,7 @@ from .workspace_content import WorkspaceContent
 from .preparation import render
 from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
-    inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material)
+    inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material, image_disposition, record_disposition, validate_disposition, snapshot_for)
 from .augmentation import apply
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -103,9 +103,11 @@ class Studio:
     @staticmethod
     def _current(db, asset):
         rev = latest_revision(db, asset["id"])
-        return {"id": asset["id"], "name": asset["name"], "kind": asset["kind"], "width": asset["width"],
+        objects = json.loads(rev["objects_json"]) if rev else []
+        disposition = image_disposition(db,asset["id"],rev["revision"],objects) if rev else "UNLABELED"
+        return {"imageDisposition": disposition, "id": asset["id"], "name": asset["name"], "kind": asset["kind"], "width": asset["width"],
                 "height": asset["height"], "revision": rev["revision"] if rev else 0,
-                "status": rev["status"] if rev else "DRAFT", "objects": json.loads(rev["objects_json"]) if rev else [],
+                "status": rev["status"] if rev else "DRAFT", "objects": objects,
                 "parentId": asset["parent_id"], "operation": asset["operation"], "groupId": asset["group_id"]}
 
     def bind_project_taxonomy(self, cache, descriptor, identifier, material_categories):
@@ -271,11 +273,12 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None):
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
         record_revision_binding(db, asset_id, number)
+        record_disposition(db,asset_id,number,objects,disposition)
 
     def save(self, identifier, expected, objects):
         with transaction(self.db_path, write=True) as db:
@@ -352,6 +355,20 @@ class Studio:
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
             return self._current(db,asset)
 
+    def mark_negative(self, identifier, expected):
+        """Explicit human decision only; never deletes existing annotation geometry."""
+        with transaction(self.db_path,write=True) as db:
+            asset = self._asset(db,identifier)
+            rev = self._expect(db,asset,expected)
+            objects = json.loads(rev["objects_json"]) if rev else []
+            bound = binding(db,identifier)
+            if bound is None or objects:
+                raise ValueError("Negative requires bound material with no annotation objects")
+            self.require_project_binding(db,identifier)
+            validate_disposition(snapshot_for(db,bound),"NEGATIVE",objects)
+            self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE")
+            return self._current(db,asset)
+
     def approve_mock(self, identifier, expected):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
@@ -360,14 +377,15 @@ class Studio:
             if not rev or rev["status"] != "DRAFT":
                 raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
             objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels_for(db, identifier))
-            if not objects:
-                raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
+            disposition = image_disposition(db,identifier,expected,objects)
+            if not objects and disposition != "NEGATIVE":
+                raise ValueError("Добавьте объект или явно подтвердите отрицательный пример по политике проекта")
             if self.project_scope(db) is not None or binding(db, identifier) is not None:
                 from .mock_qc import inspect_revision
                 report = inspect_revision(self, identifier, expected, connection=db)
                 if not report["preflightPassed"]:
                     raise ValueError("PROJECT_QC_BLOCKED: " + "; ".join(name + ": " + detail for name, state, detail in report["checks"] if state == "FAIL"))
-            self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
+            self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer", disposition=disposition)
             return self._current(db, asset)
 
     def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None):
@@ -376,6 +394,8 @@ class Studio:
             self.require_project_binding(db, identifier)
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED": raise ValueError("Approval required")
+            if image_disposition(db,identifier,expected,json.loads(rev["objects_json"])) == "NEGATIVE":
+                raise ValueError("Negative augmentation deferred until dataset split policy")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
             png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
             child=str(uuid.uuid4())
@@ -404,6 +424,8 @@ class Studio:
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED":
                 raise ValueError("Аугментация возможна после локального подтверждения разметки")
+            if image_disposition(db,identifier,expected,json.loads(rev["objects_json"])) == "NEGATIVE":
+                raise ValueError("Negative augmentation deferred until dataset split policy")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
                 raise ValueError("Исходное изображение повреждено")
             results=[]
