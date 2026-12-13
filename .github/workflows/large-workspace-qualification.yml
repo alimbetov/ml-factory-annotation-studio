@@ -10,6 +10,14 @@ on:
       - 'backend/studio/service.py'
       - 'backend/studio/storage_budget.py'
       - 'backend/studio/db.py'
+      - 'backend/studio/content_store.py'
+      - 'backend/studio/workspace_content.py'
+      - 'backend/studio/workspace_restore.py'
+      - 'backend/studio/retention.py'
+      - 'backend/studio/managed_files.py'
+      - 'backend/studio/storage_inventory.py'
+      - 'backend/requirements.txt'
+      - 'tests/desktop/test_defect_recovery_*.py'
   workflow_dispatch:
 permissions:
   contents: read

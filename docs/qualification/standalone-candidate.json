@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "candidate": "DEFECT-RECOVERY-R1-CLOSURE",
-  "baselineSha": "946c2f1c33a5a52a288dcb9ca5394af577984039",
+  "candidate": "FINAL-MVP-R1-WIN-RQ-R2-FINAL",
+  "baselineSha": "d840da70bba6910a4f2cc3380db2b89c4ae1f4bf",
   "scope": "STANDALONE_MOCK_PILOT",
   "admission": "PENDING",
   "required": {
