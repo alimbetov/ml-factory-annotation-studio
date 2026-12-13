@@ -178,6 +178,8 @@ class Studio:
 
     def import_file(self, path: Path, *, before_commit=lambda: None, on_import=None):
         path = Path(path)
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.workspace,estimated_bytes=3*min(path.stat().st_size,MAX_BYTES+1))
         with path.open("rb") as src:
             data = src.read(MAX_BYTES + 1)
         decoded = import_image(data)
@@ -206,6 +208,10 @@ class Studio:
         if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 1 <= interval_seconds <= 600:
             raise VideoError("Интервал должен быть от 1 до 600 секунд")
         path = Path(path)
+        from .storage_inventory import require_ingest_capacity
+        size=path.stat().st_size
+        require_ingest_capacity(self.workspace,estimated_bytes=2*size)
+        require_ingest_capacity(Path(tempfile.gettempdir()),estimated_bytes=2*size)
         with tempfile.TemporaryDirectory(prefix="mlf-video-") as temporary:
             snapshot, sha, size = stage_video(path, Path(temporary), checkpoint=checkpoint, progress=progress)
             plan = extract_frames(snapshot, sha, size, interval_seconds * 1_000_000,
@@ -351,6 +357,8 @@ class Studio:
             return evidence(db,identifier,revision)
 
     def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.workspace)
         with transaction(self.db_path) as db:
             self.require_project_binding(db, identifier)
         identity,png=self.segmentation_input(identifier)
@@ -449,6 +457,8 @@ class Studio:
             return self._current(db, asset)
 
     def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None):
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.workspace)
         with transaction(self.db_path,write=True) as db:
             asset=self._asset(db,identifier)
             self.require_project_binding(db, identifier)
@@ -475,6 +485,8 @@ class Studio:
         return self.augment_batch(identifier,expected,[operation])[0]
 
     def augment_batch(self,identifier,expected,operations,*,checkpoint=lambda:None,before_commit=lambda:None):
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.workspace)
         operations=list(operations)
         if not operations or len(operations)>len(OPERATIONS) or len(set(operations))!=len(operations) or any(o not in OPERATIONS for o in operations):
             raise ValueError("Invalid or duplicate augmentation operations")

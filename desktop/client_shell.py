@@ -261,7 +261,34 @@ class ClientWindow(StudioWindow):
             save=QPushButton("Сохранить политику");save.clicked.connect(dialog.accept)
             close=QPushButton("Закрыть без изменений");close.clicked.connect(dialog.reject)
             actions.addWidget(save);actions.addWidget(close);layout.addLayout(actions)
-            if dialog.exec()==QDialog.DialogCode.Accepted:
+            # Individual verified scratch actions only. No bulk or material purge.
+            choices=QComboBox()
+            for row in result["scratchCandidates"]:
+                choices.addItem("Карантин: "+row["path"],("quarantine",row["path"]))
+            for row in result["quarantineRecords"]:
+                if row["state"]=="QUARANTINED":
+                    choices.addItem("Восстановить: "+row["id"],("restore",row["id"]))
+                    choices.addItem("Удалить после срока: "+row["id"],("purge",row["id"]))
+                elif row["state"] in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT"):
+                    choices.addItem("Восстановить операцию: "+row["id"],("recover",row["id"]))
+            layout.addWidget(choices)
+            apply=QPushButton("Выполнить выбранную операцию")
+            apply.setEnabled(choices.count()>0)
+            selected=[]
+            def choose():
+                data=choices.currentData()
+                if data is not None and QMessageBox.question(dialog,"Retention","Выполнить только выбранную операцию? Будет проведена повторная проверка.")==QMessageBox.StandardButton.Yes:
+                    selected.append(data);dialog.reject()
+            apply.clicked.connect(choose);layout.addWidget(apply)
+            outcome=dialog.exec()
+            if selected:
+                action,identifier=selected[0]
+                # GUI owner holds workspace lock; one bounded file, no other job.
+                retention=WorkspaceRetention(self.studio)
+                value=getattr(retention,action)(identifier)
+                QMessageBox.information(self,"Retention",str(value))
+                self.status.setText("Операция завершена. Обновите отчёт хранилища.")
+            elif outcome==QDialog.DialogCode.Accepted:
                 # Callback runs on GUI owner thread after job journal completion.
                 WorkspaceRetention(self.studio).set_policy(RetentionPolicy(**{k:w.value() for k,w in fields.items()}))
                 self.status.setText("Политика хранения сохранена. Удаление материалов запрещено.")

@@ -11,6 +11,9 @@ def main():
     sub=p.add_subparsers(dest="command")
     sub.add_parser("report")
     sub.add_parser("reference-graph")
+    sub.add_parser("managed-backup")
+    export=sub.add_parser("managed-export")
+    export.add_argument("--asset");export.add_argument("--revision",type=int)
     schedule=sub.add_parser("schedule")
     schedule.add_argument("mode",choices=("off","quarantine","purge"))
     schedule.add_argument("--confirm",action="store_true",required=True)
@@ -43,6 +46,10 @@ def main():
             retention.configure_schedule(a.mode!="off",purge=a.mode=="purge")
             result=retention.schedule()
         elif a.command=="tick":result=retention.scheduled_tick()
+        elif a.command in ("managed-backup","managed-export"):
+            from backend.studio.managed_files import ManagedFileRegistry
+            registry=ManagedFileRegistry(studio)
+            result=registry.create_backup() if a.command=="managed-backup" else registry.create_export(a.asset,a.revision)
         else:result=retention.report()
     print(json.dumps(result,ensure_ascii=False,indent=2))
 

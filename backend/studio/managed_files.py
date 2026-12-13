@@ -1,0 +1,115 @@
+"""Owned local export/backup registry. No adoption or deletion of arbitrary files.
+
+All creation is explicit and serialized with the exclusively opened idle Studio.
+A durable INTENT precedes file creation. Incomplete records stay protected.
+Same-volume backups are convenient snapshots, not disaster recovery.
+"""
+import hashlib
+import os
+import sqlite3
+import time
+import uuid
+from .db import transaction
+from .content_store import ContentStore
+from .retention import ordinary,file_stat,DAY,WorkspaceRetention
+
+KINDS={"EXPORT":("export.zip",180),"BACKUP":("backup.sqlite3",90)}
+
+def checksum(path):
+    before=file_stat(path)
+    with path.open("rb") as f:sha=hashlib.file_digest(f,"sha256").hexdigest()
+    after=file_stat(path)
+    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+        raise PermissionError("Managed file changed")
+    return sha,after.st_size
+
+def registry_report(db_path,*,now=None):
+    now=time.time() if now is None else now
+    with transaction(db_path) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_files'").fetchone():
+            return {"records":0,"recordedBytes":0,"pending":0,"agedReviewCandidates":0,"purge":"BLOCKED","items":[]}
+        rows=[dict(row) for row in db.execute("SELECT * FROM managed_files ORDER BY created_at DESC,id")]
+    # Retention age is advisory. Never label latest three backups as age candidates.
+    backups=0;aged=0
+    for row in rows:
+        protected=row["state"]!="READY"
+        if row["kind"]=="BACKUP" and row["state"]=="READY":
+            backups+=1;protected=backups<=3
+        review=not protected and now-row["created_at"]>=KINDS[row["kind"]][1]*DAY
+        row["ageReviewCandidate"]=review
+        row["purgeEligible"]=False
+        aged+=int(review)
+    return {"records":len(rows),"recordedBytes":sum(row["size"] or 0 for row in rows),
+            "pending":sum(row["state"]!="READY" for row in rows),"agedReviewCandidates":aged,
+            "purge":"BLOCKED","items":rows}
+
+class ManagedFileRegistry:
+    def __init__(self,studio,*,clock=time.time):
+        self.studio,self.clock=studio,clock
+        self.retention=WorkspaceRetention(studio,clock=clock)
+        self.retention._idle()
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS managed_files(
+                id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('EXPORT','BACKUP')),
+                relative_path TEXT NOT NULL UNIQUE,state TEXT NOT NULL CHECK(state IN ('INTENT','READY')),
+                created_at REAL NOT NULL,sha TEXT,size INTEGER,
+                asset_id TEXT,revision INTEGER)""")
+
+    def _create(self,kind,writer,*,asset_id=None,revision=None):
+        self.retention._idle()
+        root=ordinary(self.studio.workspace/"managed-v1")
+        root.mkdir(mode=0o700,exist_ok=True)
+        if not root.is_dir() or root.stat().st_dev!=self.studio.workspace.stat().st_dev:
+            raise PermissionError("Unsafe managed directory")
+        ident=uuid.uuid4().hex
+        filename=KINDS[kind][0]
+        relative=f"managed-v1/{ident}/{filename}"
+        with transaction(self.studio.db_path,write=True) as db:
+            db.execute("INSERT INTO managed_files VALUES (?,?,?,'INTENT',?,NULL,NULL,?,?)",
+                       (ident,kind,relative,self.clock(),asset_id,revision))
+            self.retention._event(db,ident,"MANAGED_INTENT")
+        folder=root/ident;folder.mkdir(mode=0o700)
+        ContentStore._sync_directory(root)
+        partial=folder/".partial";target=folder/filename
+        # No existing paths adopted. Failure leaves protected intent and bytes.
+        with partial.open("xb"):pass
+        writer(partial)
+        sha,size=checksum(partial)
+        if target.exists() or target.is_symlink():raise PermissionError("Managed destination occupied")
+        partial.rename(target)
+        ContentStore._sync_directory(folder)
+        with transaction(self.studio.db_path,write=True) as db:
+            if db.execute("UPDATE managed_files SET state='READY',sha=?,size=? WHERE id=? AND state='INTENT'",
+                          (sha,size,ident)).rowcount!=1:raise ValueError("Managed intent changed")
+            self.retention._event(db,ident,"MANAGED_READY")
+        return {"id":ident,"path":relative,"sha256":sha,"bytes":size,"state":"READY"}
+
+    def create_backup(self):
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.studio.workspace,estimated_bytes=2*self.studio.db_path.stat().st_size)
+        def write(path):
+            with transaction(self.studio.db_path) as source:
+                dest=sqlite3.connect(path)
+                try:
+                    source.backup(dest)
+                    if dest.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or dest.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                        raise ValueError("Managed backup integrity failure")
+                    dest.execute("PRAGMA journal_mode=DELETE")
+                finally:dest.close()
+            with path.open("r+b") as f:os.fsync(f.fileno())
+        return self._create("BACKUP",write)
+
+    def create_export(self,asset_id=None,revision=None):
+        if (asset_id is None)!=(revision is None):raise ValueError("Asset and revision required together")
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(self.studio.workspace)
+        if asset_id is None:data=self.studio.export_bytes()
+        else:
+            from .semantic_export import export_semantic_revision
+            if type(revision) is not int or revision<1:raise ValueError("Invalid revision")
+            data=export_semantic_revision(self.studio,asset_id,revision)
+        require_ingest_capacity(self.studio.workspace,estimated_bytes=len(data))
+        def write(path):
+            with path.open("wb") as f:
+                f.write(data);f.flush();os.fsync(f.fileno())
+        return self._create("EXPORT",write,asset_id=asset_id,revision=revision)

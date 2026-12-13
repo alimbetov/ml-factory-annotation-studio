@@ -19,10 +19,19 @@ def disk_pressure(path,*,usage=shutil.disk_usage):
     return {"totalBytes":total,"usedBytes":used,"freeBytes":free,"usedPercent":round(percent,2),
             "level":"CRITICAL" if percent>=90 else "WARNING" if percent>=80 else "NORMAL"}
 
+def require_ingest_capacity(path,*,estimated_bytes=0,usage=shutil.disk_usage):
+    """Admission only for new heavy operations, never annotation saves."""
+    if type(estimated_bytes) is not int or estimated_bytes<0:raise ValueError("Invalid capacity estimate")
+    state=disk_pressure(path,usage=usage)
+    if state["level"]=="CRITICAL" or state["freeBytes"]<512*1024**2+estimated_bytes:
+        raise ValueError("Недостаточно места для новых материалов. Освободите диск; сохранение разметки не заблокировано.")
+    return state
+
 def classify_workspace_file(relative):
     if relative in ("studio.sqlite3","studio.sqlite3-wal","studio.sqlite3-shm","studio.sqlite3-journal"):return "sqlite"
     if relative.startswith("retention-quarantine/"):return "quarantine"
     if relative.startswith("objects/"):return "content_store"
+    if relative.startswith("managed-v1/"):return "managed_files_protected"
     # Names are hints only, not proof of managed ownership.
     if relative.lower().endswith((".sqlite3",".db",".sqlite",".bak")):return "possible_backup_protected"
     if relative.lower().endswith((".zip",".tar",".gz",".coco.json")):return "possible_export_protected"

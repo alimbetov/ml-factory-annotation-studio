@@ -208,8 +208,11 @@ class WorkspaceRetention:
         graph=reference_graph(self.db,checkpoint=checkpoint)
         # Keep the desktop report bounded; full graph is available via explicit CLI.
         graph.pop("references")
+        from .managed_files import registry_report
+        managed=registry_report(self.db,now=self.clock())
         return {"policy":asdict(policy),"workspaceBytes":sum(x["bytes"] for x in categories.values()),
                 "disk":disk_pressure(self.root),"referenceGraph":graph,"schedule":self.schedule(),
+                "managedFiles":managed,
                 "backupRetention":"PROTECTED_MANUAL_ONLY","exportRetention":"PROTECTED_MANUAL_ONLY",
                 "physicalFiles":categories,"logicalBlobBytes":logical,"sqliteReusableBytes":page_size*free_pages,
                 "materials":assets,"olderThanPolicyByImport":old,"materialEligible":0,
