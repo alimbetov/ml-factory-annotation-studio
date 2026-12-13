@@ -90,7 +90,7 @@ def test_failed_selection_preserves_diagnostics(tmp_path,monkeypatch):
     monkeypatch.setattr(adapter,"MD5",hashlib.md5(archive.read_bytes()).hexdigest())
     output=tmp_path/"out"
     monkeypatch.setattr(sys,"argv",["prepare",str(archive),str(output)])
-    with pytest.raises(ValueError,match="Fewer than 50"):
+    with pytest.raises(ValueError,match="Insufficient eligible LESION"):
         adapter.main()
     report=json.loads((output/"selection.json").read_text())
     assert report["status"]=="FAIL" and report["selected"]==0
@@ -148,3 +148,33 @@ def test_actual_histogram_evidence():
         e=grayscale_evidence(im)
     assert e["histogram"]=={"0":2,"32":1,"127":1,"224":1,"255":1}
     assert e["levelCount"]==5 and e["thresholdIoU"]==.5
+
+
+def test_mixed_selection_preserves_fixed_cohorts():
+    from collections import Counter
+    from scripts.prepare_psnc_reference import select_mixed
+    candidates=[(i/1000,f"beet/{kind}/images/{i}.jpg")
+                for kind,n in (("disease_segmentation",34),("leaves_segmentation",50))
+                for i in range(n)]
+    result=select_mixed(candidates)
+    assert len(result)==50 and len({c[0][1] for c in result})==50
+    assert Counter(t for c,g,t in result)=={"LESION":30,"LEAF":20}
+    counts=Counter((g,t) for c,g,t in result)
+    assert sorted(counts.values())==[4]*5+[6]*5
+    with pytest.raises(ValueError,match="Insufficient eligible LESION"):
+        select_mixed([c for c in candidates if "leaves_segmentation" in c[1]])
+    with pytest.raises(ValueError,match="Insufficient eligible LEAF"):
+        select_mixed([c for c in candidates if "disease_segmentation" in c[1]])
+
+
+def test_inventory_separates_targets():
+    b=io.BytesIO()
+    with zipfile.ZipFile(b,"w") as z:
+        for kind in ("disease_segmentation","leaves_segmentation"):
+            for directory,extension in (("images","jpg"),("masks","png")):
+                z.writestr(f"dataset/beet/{kind}/{directory}/same.{extension}",b"x")
+    with zipfile.ZipFile(b) as z:
+        diag={}
+        _,pairs=inventory(z,diag)
+    assert len(pairs)==2 and diag["matchedByTarget"]=={"LESION":1,"LEAF":1}
+    assert all(i.split("/")[2]==m.split("/")[2] for i,m in pairs)

@@ -145,6 +145,25 @@ def pair(image_bytes,mask_bytes,*,allow_public_boundary=False):
         return png,stream.getvalue(),float(target.mean()),prompts(target),encoding,orientation
 
 
+def target_type(path):
+    category=PurePosixPath(path).parts[-3].casefold()
+    require(category in ("disease_segmentation","leaves_segmentation"),"Unknown public target")
+    return "LESION" if category=="disease_segmentation" else "LEAF"
+
+
+def select_mixed(candidates):
+    """Fixed 30 lesion + 20 leaf cases, sampled separately by area rank.
+    Input candidates have already passed identical quality and uniqueness gates.
+    """
+    result=[]
+    for target,count,per_group in (("LESION",30,6),("LEAF",20,4)):
+        cohort=sorted((c for c in candidates if target_type(c[1])==target),key=lambda c:(c[0],c[1]))
+        require(len(cohort)>=count,"Insufficient eligible "+target+" references: "+str(len(cohort))+"/"+str(count))
+        for j in range(count):
+            result.append((cohort[(2*j+1)*len(cohort)//(2*count)],PUBLIC_GROUPS[j//per_group],target))
+    return result
+
+
 def inventory(z,diagnostic):
     infos=z.infolist()
     require(len(infos)<=5000 and sum(i.file_size for i in infos)<=4_000_000_000,"Archive bounds")
@@ -156,7 +175,7 @@ def inventory(z,diagnostic):
     for name in sorted(names):
         path=PurePosixPath(name)
         require(not path.is_absolute() and ".." not in path.parts and "\\" not in name,"Unsafe archive member")
-        if len(path.parts)<4 or path.parts[-3].casefold()!="disease_segmentation":
+        if len(path.parts)<4 or path.parts[-3].casefold() not in ("disease_segmentation","leaves_segmentation"):
             continue
         category=path.parent.name.casefold()
         if category not in ("images","masks"):
@@ -175,6 +194,8 @@ def inventory(z,diagnostic):
         unmatchedMasks=[masks[k] for k in sorted(masks.keys()-images.keys())])
     pairs=[(images[k],masks[k]) for k in sorted((images.keys()&masks.keys())-ambiguous)]
     diagnostic["matchedPairs"]=len(pairs)
+    pairs.sort(key=lambda pair:(target_type(pair[0])!="LESION",pair[0]))
+    diagnostic["matchedByTarget"]=dict(Counter(target_type(i) for i,m in pairs))
     return names,pairs
 
 
@@ -194,6 +215,7 @@ def main():
     diagnostic={"status":"FAIL","archiveSha256":archive_sha,"eligible":0,"selected":0,"rejected":rejected,"maskEvidence":[]}
     def save_diagnostic():
         diagnostic["eligible"]=len(candidates)
+        diagnostic["eligibleByTarget"]=dict(Counter(target_type(c[1]) for c in candidates))
         diagnostic["rejectionCounts"]=dict(Counter(r["reason"] for r in rejected))
         diagnostic["encodingCounts"]=dict(Counter(c[-2] for c in candidates))
         diagnostic["orientationCounts"]=dict(Counter(c[-1] for c in candidates))
@@ -204,7 +226,7 @@ def main():
         with zipfile.ZipFile(a.archive) as z:
             names,pairs=inventory(z,diagnostic)
             for i,m in pairs:
-                detail={"image":i,"mask":m}
+                detail={"image":i,"mask":m,"targetType":target_type(i)}
                 try:
                     require(max(names[i].file_size,names[m].file_size)<=50*1024*1024,"Member size limit")
                     ir,mr=z.read(i),z.read(m)
@@ -223,33 +245,32 @@ def main():
                     candidates.append((area,i,m,raw_sha,sha(mr),canonical_sha,png,mask,points,encoding,orientation))
                 except Exception as exc:
                     rejected.append(dict(detail,reason=str(exc)))
-        require(len(candidates)>=50,"Fewer than 50 eligible public references")
+        chosen=select_mixed(candidates)
     except Exception as exc:
         diagnostic["error"]=str(exc)
         save_diagnostic()
         raise
-    candidates.sort(key=lambda v:(v[0],v[1]))
-    chosen=[candidates[(2*j+1)*len(candidates)//100] for j in range(50)]
     rows=[]
-    for j,(area,i,m,raw_sha,mask_sha,canonical_sha,png,mask,points,encoding,orientation) in enumerate(chosen):
+    for j,(candidate,group,target) in enumerate(chosen):
+        area,i,m,raw_sha,mask_sha,canonical_sha,png,mask,points,encoding,orientation=candidate
         key=f"P{j+1:03}"; name=key+".png"
         (a.output/"images"/name).write_bytes(png)
         (a.output/"masks"/name).write_bytes(mask)
-        rows.append({"id":key,"group":PUBLIC_GROUPS[j//10],"observationId":"published-image-"+raw_sha,
-                     "target":"largest connected visible disease region in resized published mask",
+        rows.append({"id":key,"group":group,"targetType":target,"observationId":"published-image-"+raw_sha,
+                     "target":"largest connected "+("visible disease region" if target=="LESION" else "visible leaf region")+" in resized published mask",
                      "referenceAuthor":"PSNC / Institute of Plant Protection dataset contributors",
                      "referenceMethod":"PUBLISHED_MASK_DERIVED_COMPONENT","source":DOI,"rights":"CC BY 4.0",
                      "originalImagePath":i,"originalMaskPath":m,"originalImageSha256":raw_sha,
                      "originalMaskSha256":mask_sha,"image":name,"imageSha256":canonical_sha,
                      "canonicalSha256":canonical_sha,"mask":name,"maskSha256":sha(mask),
                      "maskFraction":area,"points":points,"maskEncoding":encoding,"orientationPolicy":orientation})
-    manifest={"version":"PUBLIC_PSNC_REFERENCE_1","purpose":"PUBLIC_EXTERNAL_MASK_BENCHMARK",
+    manifest={"version":"PUBLIC_PSNC_REFERENCE_2","purpose":"PUBLIC_EXTERNAL_MASK_BENCHMARK","cohorts":{"LESION":30,"LEAF":20},
               "datasetDOI":DOI,"datasetVersion":"0.1.0","archiveSha256":archive_sha,
               "license":"https://creativecommons.org/licenses/by/4.0/",
-              "derivation":"Dimension-evidenced EXIF alignment; exact binary or bounded PSNC L128 (IoU@32/224 >= .95 and uncertain contour band); RGB Lanczos <=1024; nearest binary mask; largest 8-connected component; area rank sampling; fixed oracle prompts",
+              "derivation":"Dimension-evidenced EXIF alignment; exact binary or bounded PSNC L128 (IoU@32/224 >= .95 and uncertain contour band); RGB Lanczos <=1024; nearest binary mask; largest 8-connected component; separate lesion and leaf area rank sampling; fixed oracle prompts",
               "independentObservationVerified":False,"images":rows}
     (a.output/"manifest.json").write_text(json.dumps(manifest,indent=2,allow_nan=False)+"\n",encoding="utf-8")
-    diagnostic.update(status="PASS",selected=len(rows))
+    diagnostic.update(status="PASS",selected=len(rows),selectedByTarget=dict(Counter(r["targetType"] for r in rows)))
     save_diagnostic()
     print("PUBLIC_REFERENCE_SELECTED",len(rows),"ELIGIBLE",len(candidates),"REJECTED",len(rejected),flush=True)
 

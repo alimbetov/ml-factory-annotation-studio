@@ -69,7 +69,7 @@ def load_manifest(root,*,public_reference=False):
     def invalid(value):
         raise ValueError("Invalid manifest constant: "+value)
     m=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=invalid)
-    require(m["version"]==("PUBLIC_PSNC_REFERENCE_1" if public_reference else "GOLDEN_REAL_PHOTO_1"),"Unsupported golden contract")
+    require(m["version"]==("PUBLIC_PSNC_REFERENCE_2" if public_reference else "GOLDEN_REAL_PHOTO_1"),"Unsupported golden contract")
     require(m["purpose"]==("PUBLIC_EXTERNAL_MASK_BENCHMARK" if public_reference else "INDEPENDENT_REFERENCE_EVALUATION"),"Incorrect purpose")
     groups=PUBLIC_GROUPS if public_reference else GROUPS
     rows=m["images"]
@@ -78,6 +78,14 @@ def load_manifest(root,*,public_reference=False):
     require(len({r["imageSha256"] for r in rows})==50,"Duplicate image bytes")
     require(len({r["observationId"] for r in rows})==50,"Independent observations required")
     require(all(sum(r["group"]==g for r in rows)==10 for g in groups),"Five balanced groups of ten")
+    if public_reference:
+        require(m.get("cohorts")=={"LESION":30,"LEAF":20},"Public cohort contract")
+        require(all(sum(r.get("targetType")==t and r["group"]==g for r in rows)==n
+                    for g in PUBLIC_GROUPS for t,n in (("LESION",6),("LEAF",4))),"Public cohort balance")
+        require(len({r["originalImageSha256"] for r in rows})==50,"Duplicate original image")
+        for row in rows:
+            expected="disease_segmentation" if row["targetType"]=="LESION" else "leaves_segmentation"
+            require(all(Path(row[k]).parent.parent.name.casefold()==expected for k in ("originalImagePath","originalMaskPath")),"Public target provenance")
     for field in ("image","mask"):
         require(all(isinstance(r[field],str) for r in rows) and
                 len({r[field].casefold() for r in rows})==50,"Duplicate "+field+" path")
@@ -168,6 +176,8 @@ def main():
         report["modelLoadMs"]=(time.perf_counter()-started)*1000
         for r in rows:
             case={"id":r["id"],"group":r["group"],"status":"FAIL","stages":[]}
+            if a.public_reference:
+                case["targetType"]=r["targetType"]
             report["cases"].append(case)
             try:
                 path,_=checked_path(a.dataset/"images",r,"image","imageSha256")
@@ -199,6 +209,8 @@ def main():
             print(r["id"],case["status"],flush=True)
         report["summary"]=summarize(report["cases"])
         report["byGroup"]={g:summarize([c for c in report["cases"] if c["group"]==g]) for g in (PUBLIC_GROUPS if a.public_reference else GROUPS)}
+        if a.public_reference:
+            report["byTarget"]={t:summarize([c for c in report["cases"] if c["targetType"]==t]) for t in ("LESION","LEAF")}
         s=report["summary"]
         report["proposedQualityCriteriaMet"]=s["failures"]==0 and s["medianIoUAtClicks"]["1"]>=.80 and s["medianIoUAtClicks"]["6"]>=.90 and s["reached085By5"]>=.80
         report["status"]="PASS" if s["failures"]==0 else "FAIL"

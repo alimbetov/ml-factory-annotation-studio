@@ -47,6 +47,8 @@ def main():
                     case["error"]=str(exc)
         report["byGroup"]={group:sum(c["status"]=="PASS" and c["group"]==group
                                      for c in report["cases"]) for group in (PUBLIC_GROUPS if a.public_reference else GROUPS)}
+        if a.public_reference:
+            report["byTarget"]={t:sum(c["status"]=="PASS" and r["targetType"]==t for c,r in zip(report["cases"],rows)) for t in ("LESION","LEAF")}
         report["status"]="PASS" if report["validated"]==50 else "FAIL"
     except Exception as exc:
         report["error"]=str(exc)
