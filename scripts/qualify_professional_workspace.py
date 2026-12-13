@@ -84,7 +84,7 @@ def capture(window, output, app):
                     top=widget.mapTo(window,widget.rect().topLeft())
                     bottom=widget.mapTo(window,widget.rect().bottomRight())
                     if not widget.isVisible() or not window.rect().contains(top) or not window.rect().contains(bottom):
-                        clipped.append(widget.text())
+                        clipped.append(widget.currentText() if isinstance(widget,QComboBox) else widget.text())
                 target=.90 if focus else .60
                 missing=[]
                 for widget in [w for kind in (QLabel,QAbstractButton,QComboBox) for w in window.findChildren(kind)]:
