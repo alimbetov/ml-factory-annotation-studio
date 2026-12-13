@@ -49,3 +49,6 @@ Each acceptance record: gate ID, exact commit SHA, OS/hardware, model/runtime/fi
 - Commercial distribution/license decision, dependency and weight provenance; no copying GPL competitor code into closed distribution without compliance review.
 
 Immediate next package: PRO-R1A (EfficientSAM FP32/INT8 diagnostic recovery), PRO-R1B (fresh exact SHA 14/14), PRO-R2A (strict visual acceptance recovery). Run independent reference and server work only when inputs are available; no invented results. See [professional UAT](../runbooks/professional-workspace-uat.md), [AI reference](../runbooks/ai-reference-qualification.md), [release admission](../reviews/release-r1-admission.md).
+
+## R5C runtime architecture decision
+[ONNX-first Desktop migration](annotation-studio-onnx-runtime-migration.md) is the approved direction for inference packaging. PyTorch remains in conversion, parity and training; Desktop removal is conditional on replacement qualification and release admission. Existing P0 gates unchanged.
