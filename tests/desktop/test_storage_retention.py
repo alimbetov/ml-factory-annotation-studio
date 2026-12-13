@@ -56,7 +56,7 @@ def test_retention_boundary_replay(tmp_path,boundary):
         identifier=r.report()["quarantineRecords"][0]["id"]
     with Studio(tmp_path/"work") as studio:
         r=WorkspaceRetention(studio,clock=lambda:now[0])
-        assert r.recover(identifier)==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "PURGED")
+        assert r.recover(identifier)==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "MISSING_UNVERIFIED" if boundary=="UNLINKED" else "PURGED")
         assert studio.get_image("demo-image")
 
 def test_unverified_changed_active_and_policy(tmp_path):

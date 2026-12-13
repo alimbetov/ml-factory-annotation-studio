@@ -231,7 +231,7 @@ class ClientWindow(StudioWindow):
 
     def storage_report(self):
         if self._job is not None:return
-        from backend.studio.retention import WorkspaceRetention,RetentionPolicy
+        from backend.studio.retention import WorkspaceRetention,RetentionPolicy,MAINTENANCE_JOB_LABEL
         from backend.studio.storage_inventory import authority_inventory
         def operation(control):
             result=WorkspaceRetention(self.studio).report(checkpoint=control.checkpoint)
@@ -291,15 +291,21 @@ class ClientWindow(StudioWindow):
             outcome=dialog.exec()
             if selected:
                 action,identifier=selected[0]
-                # GUI owner holds workspace lock; one bounded file, no other job.
-                retention=WorkspaceRetention(self.studio)
-                value=getattr(retention,action)(identifier)
-                QMessageBox.information(self,"Retention",str(value))
-                self.status.setText("Операция завершена. Обновите отчёт хранилища.")
+                def work(control):
+                    retention=WorkspaceRetention(self.studio,job_id=control.job_id,
+                        checkpoint=control.checkpoint,before_publish=control.publish)
+                    return getattr(retention,action)(identifier)
+                def completed(value):
+                    QMessageBox.information(self,"Retention",str(value))
+                    self.status.setText("Операция завершена. Обновите отчёт хранилища.")
+                self.start_job(MAINTENANCE_JOB_LABEL,work,completed)
             elif outcome==QDialog.DialogCode.Accepted:
-                # Callback runs on GUI owner thread after job journal completion.
-                WorkspaceRetention(self.studio).set_policy(RetentionPolicy(**{k:w.value() for k,w in fields.items()}))
-                self.status.setText("Политика хранения сохранена. Удаление материалов запрещено.")
+                policy=RetentionPolicy(**{k:w.value() for k,w in fields.items()})
+                def save_policy(control):
+                    WorkspaceRetention(self.studio,job_id=control.job_id,checkpoint=control.checkpoint,
+                                       before_publish=control.publish).set_policy(policy)
+                self.start_job(MAINTENANCE_JOB_LABEL,save_policy,
+                               lambda _:self.status.setText("Политика хранения сохранена. Удаление материалов запрещено."))
         self.start_job("Анализ хранилища",operation,success)
 
     def update_state(self):

@@ -47,6 +47,7 @@ class StudioJob(QThread):
         self.label = label
         self.identifier = str(uuid4())
         self.control = JobControl(self.progress.emit)
+        self.control.job_id=self.identifier
         self.result = None
         self.error = None
         self.cancelled = False

@@ -178,7 +178,7 @@ class Studio:
             state=db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone()
             if state and state["state"]=="COMMITTED" and self.content.store.path_for(sha).exists():
                 # Validate the mirrored object; do not hide corruption.
-                return self.content.store.read(sha)
+                return self.content.store.read(sha,expected_size=len(image))
             # A SQLite-only backup may be restored without the mirror.
             return image
 

@@ -15,23 +15,55 @@ from .retention import ordinary,file_stat,DAY,WorkspaceRetention
 
 KINDS={"EXPORT":("export.zip",180),"BACKUP":("backup.sqlite3",90)}
 
-def checksum(path):
+def checksum(path,*,checkpoint=lambda:None):
     before=file_stat(path)
-    with path.open("rb") as f:sha=hashlib.file_digest(f,"sha256").hexdigest()
+    with path.open("rb") as f:
+        hasher=hashlib.sha256()
+        while chunk:=f.read(1024*1024):
+            checkpoint();hasher.update(chunk)
+        sha=hasher.hexdigest()
     after=file_stat(path)
     if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
         raise PermissionError("Managed file changed")
     return sha,after.st_size
 
-def registry_report(db_path,*,now=None,verify=False):
+def verify_backup_structure(path,*,checkpoint=lambda:None):
+    # Read only a standalone snapshot; never attach an external WAL.
+    for suffix in ("-wal","-shm","-journal"):
+        sidecar=path.with_name(path.name+suffix)
+        if sidecar.exists() or sidecar.is_symlink():raise ValueError("Backup sidecar present")
+    before=file_stat(path)
+    db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True)
+    cancelled=[]
+    def progress():
+        try:checkpoint();return 0
+        except Exception as exc:cancelled.append(exc);return 1
+    try:
+        db.set_progress_handler(progress,10000)
+        if db.execute("PRAGMA user_version").fetchone()[0]!=7:raise ValueError("Backup schema mismatch")
+        if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("Backup SQLite integrity failure")
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"assets","annotation_revisions","projects"}<=tables:raise ValueError("Not a Studio backup")
+    finally:
+        db.close()
+        if cancelled:raise cancelled[0]
+    after=file_stat(path)
+    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+        raise ValueError("Backup changed during verification")
+
+def registry_report(db_path,*,now=None,verify=False,checkpoint=lambda:None):
     now=time.time() if now is None else now
     with transaction(db_path) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_files'").fetchone():
-            return {"records":0,"recordedBytes":0,"pending":0,"agedReviewCandidates":0,"purge":"BLOCKED","items":[]}
+            return {"records":0,"recordedBytes":0,"pending":0,"agedReviewCandidates":0,"purge":"BLOCKED","items":[],
+                    "verifiedFiles":0,"missingFiles":0,"verifiedBackupCount":0,"backupVerification":"PERFORMED" if verify else "NOT_REQUESTED"}
         rows=[dict(row) for row in db.execute("SELECT * FROM managed_files ORDER BY created_at DESC,id")]
     # Retention age is advisory. Never label latest three backups as age candidates.
     backups=0;aged=0
     for row in rows:
+        checkpoint()
+        row["backupStatus"]="NOT_APPLICABLE" if row["kind"]!="BACKUP" else "UNVERIFIED"
         from pathlib import Path
         import re
         expected=f"managed-v1/{row['id']}/{KINDS[row['kind']][0]}"
@@ -44,12 +76,24 @@ def registry_report(db_path,*,now=None,verify=False):
             if not path.exists():row["fileStatus"]="MISSING"
             elif row["state"]!="READY":row["fileStatus"]="INTENT_UNVERIFIED"
             elif file_stat(path).st_size!=row["size"]:row["fileStatus"]="SIZE_MISMATCH"
-            elif verify:row["fileStatus"]="VERIFIED" if checksum(path)==(row["sha"],row["size"]) else "CORRUPTED"
+            elif verify:
+                row["fileStatus"]="VERIFIED" if checksum(path,checkpoint=checkpoint)==(row["sha"],row["size"]) else "CORRUPTED"
+                if row["kind"]=="BACKUP" and row["fileStatus"]=="VERIFIED":
+                    try:
+                        verify_backup_structure(path,checkpoint=checkpoint)
+                        # Recheck bytes after structure verification; no durable
+                        # restore-tested claim follows from a successful scan.
+                        if checksum(path,checkpoint=checkpoint)!=(row["sha"],row["size"]):
+                            raise ValueError("Backup changed")
+                        row["backupStatus"]="VERIFIED_SQLITE"
+                    except (sqlite3.Error,OSError,ValueError):row["backupStatus"]="INVALID_SQLITE"
             else:row["fileStatus"]="PRESENT_UNVERIFIED"
         except (OSError,ValueError):row["fileStatus"]="UNSAFE_OR_UNREADABLE"
         protected=row["state"]!="READY" or row["fileStatus"] not in ("VERIFIED","PRESENT_UNVERIFIED")
-        if row["kind"]=="BACKUP" and not protected:
-            backups+=1;protected=backups<=3
+        if row["kind"]=="BACKUP":
+            if row["backupStatus"]!="VERIFIED_SQLITE":protected=True
+            else:
+                backups+=1;protected=backups<=3
         review=not protected and now-row["created_at"]>=KINDS[row["kind"]][1]*DAY
         row["ageReviewCandidate"]=review
         row["purgeEligible"]=False
@@ -57,7 +101,9 @@ def registry_report(db_path,*,now=None,verify=False):
     return {"records":len(rows),"recordedBytes":sum(row["size"] or 0 for row in rows),
             "pending":sum(row["state"]!="READY" for row in rows),"agedReviewCandidates":aged,
             "purge":"BLOCKED","verifiedFiles":sum(x["fileStatus"]=="VERIFIED" for x in rows),
-            "missingFiles":sum(x["fileStatus"]=="MISSING" for x in rows),"items":rows}
+            "missingFiles":sum(x["fileStatus"]=="MISSING" for x in rows),
+            "verifiedBackupCount":backups,"backupVerification":"PERFORMED" if verify else "NOT_REQUESTED",
+            "restoreTestedCount":0,"items":rows}
 
 class ManagedFileRegistry:
     def __init__(self,studio,*,clock=time.time):

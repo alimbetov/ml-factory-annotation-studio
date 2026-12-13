@@ -16,8 +16,10 @@ def test_managed_backup_registry_and_restore(tmp_path):
         for _ in range(3):
             now[0]+=DAY;reg.create_backup()
         now[0]+=100*DAY
-        report=registry_report(studio.db_path,now=now[0])
-        assert report["records"]==4 and report["agedReviewCandidates"]==1
+        unverified=registry_report(studio.db_path,now=now[0])
+        assert unverified["verifiedBackupCount"]==0 and unverified["agedReviewCandidates"]==0
+        report=registry_report(studio.db_path,now=now[0],verify=True)
+        assert report["records"]==4 and report["agedReviewCandidates"]==1 and report["verifiedBackupCount"]==4
         assert all(not x["purgeEligible"] for x in report["items"])
         path=studio.workspace/first["path"]
         assert hashlib.sha256(path.read_bytes()).hexdigest()==first["sha256"]

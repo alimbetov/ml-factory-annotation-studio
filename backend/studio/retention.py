@@ -21,6 +21,7 @@ from .db import transaction,connect
 from .content_store import ContentStore
 
 DAY=86400
+MAINTENANCE_JOB_LABEL="Storage maintenance"
 MAX_SCAN=100000
 MAX_PENDING=512*1024*1024
 PENDING=re.compile(r"objects/[0-9a-f]{2}/\.pending-[A-Za-z0-9_\-]{8}")
@@ -51,19 +52,23 @@ def file_stat(path):
         raise PermissionError("Not an exclusive regular file")
     return info
 
-def fingerprint(path):
+def fingerprint(path,*,checkpoint=lambda:None):
     before=file_stat(path)
     if not 0<before.st_size<=MAX_PENDING:raise ValueError("Scratch file size limit")
     with path.open("rb") as stream:
-        sha=hashlib.file_digest(stream,"sha256").hexdigest()
+        hasher=hashlib.sha256()
+        while chunk:=stream.read(1024*1024):
+            checkpoint();hasher.update(chunk)
+        sha=hasher.hexdigest()
     after=file_stat(path)
     if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
         raise ValueError("Scratch file changed")
     return sha,after.st_size,after.st_mtime_ns
 
 class WorkspaceRetention:
-    def __init__(self,studio,*,clock=time.time):
+    def __init__(self,studio,*,clock=time.time,job_id=None,checkpoint=lambda:None,before_publish=lambda:None):
         self.studio,self.root,self.db,self.clock=studio,studio.workspace,studio.db_path,clock
+        self.job_id,self.checkpoint,self.before_publish=job_id,checkpoint,before_publish
         ordinary(self.db)
         if not self.db.is_file():raise PermissionError("Workspace database missing")
         with transaction(self.db,write=True) as db:
@@ -97,12 +102,19 @@ class WorkspaceRetention:
         ordinary(self.db)
         if not self.db.is_file():raise PermissionError("Workspace database missing")
         with transaction(self.db) as db:
-            if db.execute("SELECT 1 FROM desktop_jobs WHERE state='RUNNING' LIMIT 1").fetchone():
-                raise PermissionError("Workspace has an active job")
+            running=[tuple(row) for row in db.execute("SELECT id,label FROM desktop_jobs WHERE state='RUNNING'")]
+            # Only the exact current maintenance worker may act while its own
+            # durable job journal is RUNNING. Never ignore another active job.
+            if self.job_id is None:
+                allowed=not running
+            else:
+                allowed=running==[(self.job_id,MAINTENANCE_JOB_LABEL)]
+            if not allowed:raise PermissionError("Workspace has an active job or invalid maintenance ownership")
 
     def set_policy(self,policy):
         self._idle()
         if not isinstance(policy,RetentionPolicy):raise ValueError("Invalid policy")
+        self.checkpoint();self.before_publish()
         with transaction(self.db,write=True) as db:
             db.execute("UPDATE retention_policy SET material_days=?,temporary_days=?,quarantine_days=? WHERE singleton=1",
                        (policy.material_days,policy.temporary_days,policy.quarantine_days))
@@ -143,20 +155,21 @@ class WorkspaceRetention:
                 if row is None:continue
                 with db.blobopen("assets",column+"_blob",row[0],readonly=True) as blob:
                     checksum=hashlib.sha256()
-                    while chunk:=blob.read(1024*1024):checksum.update(chunk)
+                    while chunk:=blob.read(1024*1024):
+                        self.checkpoint();checksum.update(chunk)
                     if checksum.hexdigest()==sha:return True
         return False
 
     def _candidate(self,relative):
         path=self._source(relative)
-        sha,size,mtime=fingerprint(path)
+        sha,size,mtime=fingerprint(path,checkpoint=self.checkpoint)
         if self.clock()-mtime/1e9<self.policy().temporary_days*DAY:
             raise ValueError("Scratch retention not elapsed")
         if path.parent.name!=sha[:2] or not self._authoritative_duplicate(sha,size):
             raise PermissionError("No verified SQLite duplicate")
         return sha,size,mtime
 
-    def report(self,checkpoint=lambda:None):
+    def report(self,checkpoint=lambda:None,*,verify_backups=False):
         """Read inventory only, never rename/delete; logical BLOB bytes overlap DB bytes."""
         from .storage_inventory import classify_workspace_file,disk_pressure,reference_graph
         policy=self.policy()
@@ -209,7 +222,7 @@ class WorkspaceRetention:
         # Keep the desktop report bounded; full graph is available via explicit CLI.
         graph.pop("references")
         from .managed_files import registry_report
-        managed=registry_report(self.db,now=self.clock())
+        managed=registry_report(self.db,now=self.clock(),verify=verify_backups,checkpoint=checkpoint)
         return {"policy":asdict(policy),"workspaceBytes":sum(x["bytes"] for x in categories.values()),
                 "disk":disk_pressure(self.root),"referenceGraph":graph,"schedule":self.schedule(),
                 "managedFiles":managed,
@@ -229,12 +242,13 @@ class WorkspaceRetention:
             return dict(row)
 
     def _verify(self,path,row):
-        if fingerprint(path)!=(row["sha"],row["size"],row["mtime_ns"]) or not self._authoritative_duplicate(row["sha"],row["size"]):
+        if fingerprint(path,checkpoint=self.checkpoint)!=(row["sha"],row["size"],row["mtime_ns"]) or not self._authoritative_duplicate(row["sha"],row["size"]):
             raise PermissionError("Retention bytes or authoritative duplicate changed")
 
     def quarantine(self,relative,*,failure_hook=lambda state:None):
         self._idle()
         sha,size,mtime=self._candidate(relative)
+        self.checkpoint();self.before_publish()
         identifier=uuid.uuid4().hex
         destination=self._destination(identifier,create=True)
         now=self.clock()
@@ -249,25 +263,39 @@ class WorkspaceRetention:
     def recover(self,identifier,*,failure_hook=lambda state:None):
         self._idle()
         row=self._row(identifier);state=row["state"]
-        if state not in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT"):return state
+        if state not in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT","QUARANTINED"):return state
         source=self._source(row["relative_path"]);destination=self._destination(identifier)
+        source_present=source.exists();destination_present=destination.exists()
+        if not source_present and not destination_present:
+            # Absence is not proof that our unlink succeeded. Preserve the
+            # previous state in the immutable audit and block future cleanup.
+            self.checkpoint();self.before_publish()
+            self._state(identifier,state,"MISSING_UNVERIFIED")
+            return "MISSING_UNVERIFIED"
+        if state=="QUARANTINED":
+            if source_present or not destination_present:raise PermissionError("Ambiguous retention paths; manual review required")
+            return state
         if state=="PURGE_INTENT":
-            if source.exists():raise PermissionError("Original scratch path reused; manual review required")
-            if destination.exists():
-                self._verify(destination,row)
-                if self.clock()<row["purge_after"]:raise PermissionError("Quarantine not elapsed")
-                destination.unlink()
-                ContentStore._sync_directory(destination.parent)
-                failure_hook("UNLINKED")
+            if source_present:raise PermissionError("Original scratch path reused; manual review required")
+            self._verify(destination,row)
+            if self.clock()<row["purge_after"]:raise PermissionError("Quarantine not elapsed")
+            self.checkpoint();self.before_publish()
+            destination.unlink()
+            ContentStore._sync_directory(destination.parent)
+            failure_hook("UNLINKED")
             self._state(identifier,state,"PURGED")
             return "PURGED"
         origin,target=(source,destination) if state=="MOVE_INTENT" else (destination,source)
         if origin.exists()==target.exists():raise PermissionError("Ambiguous retention paths; manual review required")
         if origin.exists():
             self._verify(origin,row)
+            self.checkpoint();self.before_publish()
             origin.rename(target)
             ContentStore._sync_directory(origin.parent);ContentStore._sync_directory(target.parent)
             failure_hook("RENAMED")
+        else:
+            self._verify(target,row)
+            self.checkpoint();self.before_publish()
         self._verify(target,row)
         next_state="QUARANTINED" if state=="MOVE_INTENT" else "RESTORED"
         self._state(identifier,state,next_state)
@@ -279,7 +307,9 @@ class WorkspaceRetention:
         if row["state"]!="QUARANTINED":raise ValueError("Not quarantined")
         source=self._source(row["relative_path"]);destination=self._destination(identifier)
         if source.exists():raise PermissionError("Original path occupied")
+        if not destination.exists():return self.recover(identifier)
         self._verify(destination,row)
+        self.checkpoint();self.before_publish()
         self._state(identifier,"QUARANTINED","RESTORE_INTENT")
         return self.recover(identifier)
 
@@ -289,7 +319,10 @@ class WorkspaceRetention:
         if row["state"]!="QUARANTINED" or self.clock()<row["purge_after"]:
             raise PermissionError("Quarantine not elapsed or not eligible")
         if self._source(row["relative_path"]).exists():raise PermissionError("Original path occupied")
-        self._verify(self._destination(identifier),row)
+        destination=self._destination(identifier)
+        if not destination.exists():return self.recover(identifier)
+        self._verify(destination,row)
+        self.checkpoint();self.before_publish()
         self._state(identifier,"QUARANTINED","PURGE_INTENT")
         failure_hook("PURGE_INTENT")
         return self.recover(identifier,failure_hook=failure_hook)
@@ -323,13 +356,15 @@ class WorkspaceRetention:
             self._event(db,"schedule","ATTEMPT")
         report=self.report()
         records=report["quarantineRecords"]
-        if any(x["state"] in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT") for x in records):
+        if any(x["state"] in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT","MISSING_UNVERIFIED","RESTORED_MISSING_UNVERIFIED") for x in records):
             raise PermissionError("Interrupted retention intent requires explicit recovery")
         count=removed=0
         if config["purgeEnabled"]:
             for row in records:
                 if row["state"]=="QUARANTINED" and row["purge_after"]<=now:
-                    self.purge(row["id"]);removed+=1
+                    if self.purge(row["id"])!="PURGED":
+                        raise PermissionError("Unverified missing file; scheduled cleanup stopped")
+                    removed+=1
                     if removed>=25:break
         for row in sorted(report["scratchCandidates"],key=lambda x:x["path"])[:25-removed]:
             self.quarantine(row["path"]);count+=1
@@ -345,6 +380,7 @@ class WorkspaceRetention:
             before=self.db.stat().st_size
             if vacuum and shutil.disk_usage(self.root).free<2*before+64*1024*1024:
                 raise ValueError("Insufficient free space for VACUUM")
+            self.checkpoint();self.before_publish()
             if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]!=0:raise ValueError("SQLite checkpoint busy")
             if vacuum:db.execute("VACUUM")
             if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]!=0:raise ValueError("SQLite checkpoint busy")

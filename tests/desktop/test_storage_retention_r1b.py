@@ -91,6 +91,6 @@ def test_actual_process_exit_and_retention_replay(tmp_path,boundary):
     with Studio(root) as studio:
         r=WorkspaceRetention(studio,clock=lambda:2000000000.+8*DAY)
         row=r.report()["quarantineRecords"][0]
-        assert r.recover(row["id"])==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "PURGED")
+        assert r.recover(row["id"])==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "MISSING_UNVERIFIED" if boundary=="UNLINKED" else "PURGED")
         assert studio.get_image("demo-image")==original
         assert r.report()["materialEligible"]==0

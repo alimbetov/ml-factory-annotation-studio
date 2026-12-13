@@ -9,7 +9,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("workspace",type=Path)
     sub=p.add_subparsers(dest="command")
-    sub.add_parser("report")
+    report=sub.add_parser("report")
+    report.add_argument("--verify-backups",action="store_true")
     sub.add_parser("reference-graph")
     sub.add_parser("managed-backup")
     export=sub.add_parser("managed-export")
@@ -50,7 +51,7 @@ def main():
             from backend.studio.managed_files import ManagedFileRegistry
             registry=ManagedFileRegistry(studio)
             result=registry.create_backup() if a.command=="managed-backup" else registry.create_export(a.asset,a.revision)
-        else:result=retention.report()
+        else:result=retention.report(verify_backups=getattr(a,"verify_backups",False))
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 if __name__=="__main__":main()

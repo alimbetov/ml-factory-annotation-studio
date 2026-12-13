@@ -40,7 +40,7 @@ class WorkspaceContent:
             raise ValueError("Publication checksum mismatch")
         self._state(sha,"PUBLISHED")
         failure_hook("PUBLISHED")
-        self.store.read(sha)
+        self.store.verify(sha,expected_size=len(data),checkpoint=checkpoint)
         self._state(sha,"COMMITTED")
         failure_hook("COMMITTED")
 
