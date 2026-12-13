@@ -91,3 +91,56 @@ class SignedStorage:
         finally:
             if connection is not None: connection.close()
             Path(temp).unlink(missing_ok=True)
+
+
+    def upload(self,url,source,size,sha,content_type,*,checkpoint=lambda:None):
+        """Bounded single PUT of a verified snapshot. Not a server commit/receipt.
+
+        Caller supplies exact authorised content type. Multipart and extra signed
+        headers are not supported until the storage contract is agreed.
+        """
+        expected_integrity(size,sha)
+        if content_type not in ("image/png","image/jpeg","video/mp4","video/quicktime",
+                                "video/x-msvideo","application/zip","application/json","application/octet-stream"):
+            raise ValueError("Unsupported signed upload content type")
+        u,target=signed_target(url,self.origins)
+        connection=None
+        sent=False
+        try:
+            with tempfile.TemporaryFile(mode="w+b") as snapshot:
+                digest=hashlib.sha256()
+                copied=0
+                with Path(source).open("rb") as inp:
+                    while True:
+                        checkpoint()
+                        chunk=inp.read(min(CHUNK,size-copied+1))
+                        if not chunk: break
+                        copied+=len(chunk)
+                        if copied>size: raise ValueError("Upload size mismatch")
+                        digest.update(chunk)
+                        snapshot.write(chunk)
+                if copied!=size or digest.hexdigest()!=sha:
+                    raise ValueError("Upload integrity mismatch")
+                snapshot.seek(0)
+                checkpoint()
+                connection=self._connect(u)
+                connection.putrequest("PUT",target,skip_accept_encoding=True)
+                connection.putheader("Content-Type",content_type)
+                connection.putheader("Content-Length",str(size))
+                sent=True
+                connection.endheaders()
+                while True:
+                    checkpoint()
+                    chunk=snapshot.read(CHUNK)
+                    if not chunk: break
+                    connection.send(chunk)
+                response=connection.getresponse()
+                if response.status not in (200,201,204):
+                    raise RuntimeError("Storage PUT not confirmed; reconcile before retry (HTTP "+str(response.status)+")")
+                return {"sizeBytes":size,"sha256":sha,"storageHttpStatus":response.status,
+                        "serverCommitted":False}
+        except (OSError,http.client.HTTPException):
+            raise RuntimeError("Storage PUT outcome unknown; reconcile before retry" if sent else
+                               "Storage PUT not started: I/O or TLS failure") from None
+        finally:
+            if connection is not None: connection.close()
