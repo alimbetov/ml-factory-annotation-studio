@@ -13,6 +13,8 @@ import tempfile
 import shutil
 import re
 
+from filelock import FileLock, Timeout
+
 from backend.studio.db import transaction
 from backend.studio.images import import_image
 from .exchange_context import data, key_for, require, verify_active
@@ -211,74 +213,96 @@ class ExchangeOutbox:
         return missing
 
     def run(self,operation,*,checkpoint=lambda:None):
-        """Serial worker: hold SQLite writer lock for one bounded attempt.
+        """Serialize attempts per operation across processes without a network-held SQL lock.
 
-        Failure records UNRESOLVED, never fabricates acceptance. Re-run uses the
-        same reservation/complete keys and asks authority before retransmission.
-        Local filesystem crash orphan recovery and multi-worker throughput open.
+        Stable server keys reconcile a lost reservation or commit response. A
+        process crash releases the OS lock; the next attempt queries the server
+        before sending again. No optimistic ACCEPTED state.
         """
         operation=identifier(operation)
-        error=None; answer=None
-        with transaction(self.db,write=True) as db:
+        require(re.fullmatch(r"[0-9a-f]{64}",operation),"Invalid operation identity")
+        lock=FileLock(str(self.root/(".transfer-"+operation+".lock")))
+        try:
+            lock.acquire(timeout=0)
+        except Timeout as exc:
+            raise RuntimeError("Transfer already running") from exc
+        try:
+            return self._run_locked(operation,checkpoint)
+        finally:
+            lock.release()
+
+    def _run_locked(self,operation,checkpoint):
+        with transaction(self.db) as db:
             row=db.execute("SELECT * FROM exchange_jobs WHERE operation_id=?",(operation,)).fetchone()
             require(row is not None,"Unknown operation")
+            request=json.loads(row["request_json"]); remote=row["remote_id"]
+            require(request.get("operationId")==operation
+                    and all(request.get(k)==v for k,v in self.context.scope_fields().items()),
+                    "Frozen operation context changed")
             if row["state"]=="ACCEPTED":
                 return json.loads(row["receipt_json"])
-            request=json.loads(row["request_json"]); remote=row["remote_id"]
-            try:
-                require(all(request.get(k)==v for k,v in self.context.scope_fields().items()),
-                        "Frozen operation context changed")
-                folder=self._verify_files(request)
-                verify_active(self.api,self.context)
-                checkpoint()
-                asset=request["kind"]=="ASSET"
-                self.context.require_capability("RAW_REGISTER" if asset else "SUBMISSION_UPLOAD")
-                reserve=self.api.register_asset if asset else self.api.reserve_submission
-                urls=self.api.asset_upload_urls if asset else self.api.submission_upload_urls
-                status=self.api.asset_upload_status if asset else self.api.submission_upload_status
-                complete=self.api.complete_asset if asset else self.api.complete_submission
-                if remote is None:
-                    reservation=reserve(self.context.project_id,request,key_for(operation,"reserve"))
-                    remote=identifier(data(reservation).get("remoteId"))
-                    self._bound(reservation,request,remote)
-                    db.execute("UPDATE exchange_jobs SET remote_id=? WHERE operation_id=?",(remote,operation))
-                current=self._bound(status(remote),request,remote)
-                final_status="REGISTERED" if asset else "ACCEPTED"
-                if current.get("status")!=final_status:
-                    require(current.get("status")=="STAGED","Remote operation blocked or unknown")
-                    missing=self._missing(current,request)
-                    if missing:
-                        grant=self._bound(urls(remote,{"files":missing},key_for(operation,"urls",missing)),request,remote)
-                        grants=grant.get("files")
-                        require(isinstance(grants,list) and len(grants)==len(missing),"Upload grant inventory mismatch")
-                        by_path={g.get("path"):g for g in grants}
-                        require(len(by_path)==len(grants),"Duplicate upload grant")
-                        for f in missing:
-                            checkpoint()
-                            g=by_path.get(f["path"],{})
-                            require(all(g.get(k)==v for k,v in f.items()),"Upload grant identity mismatch")
-                            signed_target(g.get("url"),self.context.storage_origins)
-                            self.storage.upload(g["url"],folder/f["path"],f["sizeBytes"],f["sha256"],
-                                                f["contentType"],checkpoint=checkpoint)
-                    current=self._bound(status(remote),request,remote)
-                    if current.get("status")!=final_status:
-                        require(current.get("status")=="STAGED" and not self._missing(current,request),
-                                "Server has not verified all staged files")
-                        verify_active(self.api,self.context)
+            require(row["state"] in ("STAGED","UNRESOLVED"),"Invalid operation state")
+        try:
+            folder=self._verify_files(request)
+            verify_active(self.api,self.context)
+            checkpoint()
+            asset=request["kind"]=="ASSET"
+            require(asset or request["kind"]=="SUBMISSION","Invalid operation kind")
+            self.context.require_capability("RAW_REGISTER" if asset else "SUBMISSION_UPLOAD")
+            reserve=self.api.register_asset if asset else self.api.reserve_submission
+            urls=self.api.asset_upload_urls if asset else self.api.submission_upload_urls
+            status=self.api.asset_upload_status if asset else self.api.submission_upload_status
+            complete=self.api.complete_asset if asset else self.api.complete_submission
+            if remote is None:
+                reservation=reserve(self.context.project_id,request,key_for(operation,"reserve"))
+                candidate=identifier(data(reservation).get("remoteId"))
+                self._bound(reservation,request,candidate)
+                # Persist the validated remote identity before any file transfer.
+                with transaction(self.db,write=True) as db:
+                    changed=db.execute("""UPDATE exchange_jobs SET remote_id=?
+                        WHERE operation_id=? AND remote_id IS NULL AND state!='ACCEPTED'""",
+                        (candidate,operation)).rowcount
+                    require(changed==1,"Reservation journal conflict")
+                remote=candidate
+            current=self._bound(status(remote),request,remote)
+            final_status="REGISTERED" if asset else "ACCEPTED"
+            if current.get("status")!=final_status:
+                require(current.get("status")=="STAGED","Remote operation blocked or unknown")
+                missing=self._missing(current,request)
+                if missing:
+                    grant=self._bound(urls(remote,{"files":missing},key_for(operation,"urls",missing)),request,remote)
+                    grants=grant.get("files")
+                    require(isinstance(grants,list) and len(grants)==len(missing),"Upload grant inventory mismatch")
+                    by_path={g.get("path"):g for g in grants}
+                    require(len(by_path)==len(grants),"Duplicate upload grant")
+                    for f in missing:
                         checkpoint()
-                        complete(remote,{"operationId":operation,"files":request["files"],
-                                         **({"manifestDigest":request["manifestDigest"]} if not asset else {})},
-                                 key_for(operation,"complete"))
-                # HTTP PUT or complete success is insufficient; read exact receipt.
-                receipt=status(remote) if asset else self.api.submission(remote)
-                verified=self._bound(receipt,request,remote,receipt=True)
-                answer={k:verified[k] for k in ("receiptId","status","remoteId","operationId")}
-                answer["files"]=request["files"]
-                if not asset: answer["manifestDigest"]=request["manifestDigest"]
-                db.execute("UPDATE exchange_jobs SET state='ACCEPTED',receipt_json=? WHERE operation_id=?",
-                           (encoded(answer),operation))
-            except Exception as exc:
-                db.execute("UPDATE exchange_jobs SET state='UNRESOLVED' WHERE operation_id=?",(operation,))
-                error=exc
-        if error: raise error
-        return answer
+                        g=by_path.get(f["path"],{})
+                        require(all(g.get(k)==v for k,v in f.items()),"Upload grant identity mismatch")
+                        signed_target(g.get("url"),self.context.storage_origins)
+                        self.storage.upload(g["url"],folder/f["path"],f["sizeBytes"],f["sha256"],
+                                            f["contentType"],checkpoint=checkpoint)
+                current=self._bound(status(remote),request,remote)
+                if current.get("status")!=final_status:
+                    require(current.get("status")=="STAGED" and not self._missing(current,request),
+                            "Server has not verified all staged files")
+                    verify_active(self.api,self.context)
+                    checkpoint()
+                    complete(remote,{"operationId":operation,"files":request["files"],
+                                     **({"manifestDigest":request["manifestDigest"]} if not asset else {})},
+                             key_for(operation,"complete"))
+            receipt=status(remote) if asset else self.api.submission(remote)
+            verified=self._bound(receipt,request,remote,receipt=True)
+            answer={k:verified[k] for k in ("receiptId","status","remoteId","operationId")}
+            answer["files"]=request["files"]
+            if not asset: answer["manifestDigest"]=request["manifestDigest"]
+            with transaction(self.db,write=True) as db:
+                changed=db.execute("""UPDATE exchange_jobs SET state='ACCEPTED',receipt_json=?
+                    WHERE operation_id=? AND remote_id=? AND state!='ACCEPTED'""",
+                    (encoded(answer),operation,remote)).rowcount
+                require(changed==1,"Receipt journal conflict")
+            return answer
+        except Exception:
+            with transaction(self.db,write=True) as db:
+                db.execute("UPDATE exchange_jobs SET state='UNRESOLVED' WHERE operation_id=? AND state!='ACCEPTED'",(operation,))
+            raise

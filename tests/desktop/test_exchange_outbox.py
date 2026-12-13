@@ -124,3 +124,50 @@ def test_submission_file_exchange(tmp_path):
     assert storage.count==8 and api.completes==1
     put("annotation.json",{"environment":"MOCK"})
     with pytest.raises(ValueError,match="LIVE"): outbox.stage_submission(folder)
+
+
+def test_network_does_not_hold_sqlite_writer_and_duplicate_attempt_is_blocked(tmp_path):
+    from backend.studio.db import transaction
+    api=UploadAPI(); api.lose_once=False
+    ctx=context(api)
+    source=tmp_path/"original.png"; source.write_bytes(api.raw)
+    class ObservedUploader(Uploader):
+        def upload(self,*args,**kwargs):
+            # A separate connection can obtain the write lock immediately.
+            with transaction(outbox.db,write=True) as db:
+                db.execute("PRAGMA busy_timeout=0")
+                row=db.execute("SELECT remote_id,state FROM exchange_jobs WHERE operation_id=?",(op,)).fetchone()
+                assert row["remote_id"]=="asset-1" and row["state"]=="STAGED"
+            with pytest.raises(RuntimeError,match="already running"):
+                second.run(op)
+            # A distinct job can be staged while the first sends bytes.
+            new_op=second.stage_raw(source,"local-2","image/png",confirmed=True)
+            assert new_op!=op
+            return super().upload(*args,**kwargs)
+    storage=ObservedUploader(api)
+    outbox=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
+    second=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
+    op=outbox.stage_raw(source,"local-1","image/png",confirmed=True)
+    assert outbox.run(op)["status"]=="REGISTERED"
+    assert {job["state"] for job in second.jobs()}=={"ACCEPTED","STAGED"}
+    assert api.reserves==api.completes==storage.count==1
+
+
+def test_untrusted_reservation_identity_not_persisted(tmp_path):
+    api=UploadAPI(); ctx=context(api); storage=Uploader(api)
+    source=tmp_path/"original.png"; source.write_bytes(api.raw)
+    outbox=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
+    op=outbox.stage_raw(source,"local-1","image/png",confirmed=True)
+    original=api.register_asset
+    def bad_reserve(*args):
+        result=original(*args)
+        result.data["tenantId"]="wrong-tenant"
+        return result
+    api.register_asset=bad_reserve
+    with pytest.raises(ValueError,match="identity mismatch"):
+        outbox.run(op)
+    assert outbox.jobs()[0]["remoteId"] is None
+    assert outbox.jobs()[0]["state"]=="UNRESOLVED" and storage.count==0
+    api.register_asset=original
+    api.lose_once=False
+    assert outbox.run(op)["status"]=="REGISTERED"
