@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea, QInputDialog, QFormLayout,
 )
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QStandardPaths
 from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
 from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
@@ -29,6 +29,8 @@ from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, T
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
 from desktop.app import StudioWindow, Canvas
+from desktop.connection_profile import ConnectionProfile, load_profile
+from desktop.connection_dialog import ConnectionDialog
 from backend.studio.mock_submission import geometry_local
 
 
@@ -42,14 +44,22 @@ def mock_receipts(studio):
 
 
 class DemoEntry(QDialog):
-    def __init__(self):
+    def __init__(self, profile=None, settings_path=None):
         super().__init__()
+        self.profile = profile if profile is not None else ConnectionProfile()
+        self.settings_path = settings_path
         self.setWindowTitle("ML Factory — вход")
         self.review_mode = False
         self.taxonomy_admin_mode = False
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("ML Factory Annotation Studio"))
-        layout.addWidget(QLabel("MOCK · автономная демонстрация · без сети"))
+        self.mode_notice = QLabel()
+        self.mode_notice.setWordWrap(True)
+        self.mode_notice.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.mode_notice)
+        settings = QPushButton("Настройки подключения")
+        settings.clicked.connect(self.open_connection_settings)
+        layout.addWidget(settings)
         layout.addWidget(QLabel("Демо-пользователь (не реальная авторизация)"))
         self.user = QComboBox()
         self.user.addItems(list(MEMBERS))
@@ -60,29 +70,56 @@ class DemoEntry(QDialog):
         self.user.currentTextChanged.connect(self.refresh_projects)
         self.refresh_projects()
         self.enter = QPushButton("Войти в MOCK и открыть проект")
-        self.enter.clicked.connect(self.accept)
+        self.enter.clicked.connect(self.enter_mock)
         layout.addWidget(self.enter)
-        review = QPushButton("MOCK · отдельный вход Reviewer")
-        review.clicked.connect(self.enter_review)
-        layout.addWidget(review)
-        admin = QPushButton("MOCK · отдельный вход администратора классификатора")
-        admin.clicked.connect(self.enter_taxonomy_admin)
-        layout.addWidget(admin)
-        live = QPushButton("LIVE — подключение к серверу (не реализовано)")
-        live.setEnabled(False)
-        layout.addWidget(live)
+        self.review_button = QPushButton("MOCK · отдельный вход Reviewer")
+        self.review_button.clicked.connect(self.enter_review)
+        layout.addWidget(self.review_button)
+        self.admin_button = QPushButton("MOCK · отдельный вход администратора классификатора")
+        self.admin_button.clicked.connect(self.enter_taxonomy_admin)
+        layout.addWidget(self.admin_button)
+        self.live_button = QPushButton("LIVE — проверка API (авторизация ещё не реализована)")
+        self.live_button.clicked.connect(self.open_live_probe)
+        layout.addWidget(self.live_button)
         local = QPushButton("LOCAL — отдельный режим (не реализовано)")
         local.setEnabled(False)
         layout.addWidget(local)
         cancel = QPushButton("Выход")
         cancel.clicked.connect(self.reject)
         layout.addWidget(cancel)
+        self.update_connection_mode()
+
+    def update_connection_mode(self):
+        mock = self.profile.mode == "MOCK"
+        self.mode_notice.setText("MOCK · автономная демонстрация · без сети" if mock else
+                                 "LIVE · " + self.profile.server_origin + " · вход недоступен до реализации OIDC и контракта API")
+        for widget in (self.user,self.project,self.enter,self.review_button,self.admin_button):
+            widget.setEnabled(mock)
+        self.live_button.setEnabled(not mock)
+
+    def open_connection_settings(self):
+        dialog = ConnectionDialog(self.profile,self.settings_path,self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.profile = dialog.profile
+            self.update_connection_mode()
+
+    def open_live_probe(self):
+        if self.profile.mode == "LIVE":
+            ConnectionDialog(self.profile,self.settings_path,self,editable=False).exec()
+
+    def enter_mock(self):
+        if self.profile.mode == "MOCK":
+            self.accept()
 
     def enter_review(self):
+        if self.profile.mode != "MOCK":
+            return
         self.review_mode = True
         self.accept()
 
     def enter_taxonomy_admin(self):
+        if self.profile.mode != "MOCK":
+            return
         self.taxonomy_admin_mode = True
         self.accept()
 
@@ -92,13 +129,18 @@ class DemoEntry(QDialog):
             self.project.addItem(label, identifier)
 
     def session(self):
+        if self.profile.mode != "MOCK":
+            raise PermissionError("LIVE admission is not implemented; MOCK session forbidden")
         return MockSession(self.user.currentText(), self.project.currentData())
 
 
 class ClientWindow(StudioWindow):
     """Reuse the actual editor and its single-worker job lifecycle."""
 
-    def __init__(self, studio, session, authority):
+    def __init__(self, studio, session, authority, profile=None):
+        self.connection_profile = profile if profile is not None else ConnectionProfile()
+        if self.connection_profile.mode != "MOCK":
+            raise PermissionError("LIVE cannot open MOCK workspace")
         if studio.workspace != workspace_for(authority.root, session):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
@@ -139,6 +181,9 @@ class ClientWindow(StudioWindow):
             button.clicked.connect(lambda checked=False, p=page: self.open_page(p))
             nav.addWidget(button)
         self.editor_page = editor
+        settings = QPushButton("Настройки подключения")
+        settings.clicked.connect(lambda: ConnectionDialog(self.connection_profile,None,self,editable=False).exec())
+        nav.addWidget(settings)
         logout = QPushButton("Выйти")
         logout.clicked.connect(self.close)
         nav.addWidget(logout)
@@ -1356,9 +1401,21 @@ class ReviewDialog(QDialog):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ML Factory Client Shell")
-    entry = DemoEntry()
+    settings_path = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppConfigLocation)) / "connection.json"
+    try:
+        profile = load_profile(settings_path)
+    except (OSError,ValueError) as exc:
+        QMessageBox.warning(None,"Настройки повреждены","Требуется явное сохранение исправленных настроек. Автоматический переход в MOCK запрещён.")
+        recovery = ConnectionDialog(ConnectionProfile(),settings_path)
+        if recovery.exec() != QDialog.DialogCode.Accepted:
+            return 1
+        profile = recovery.profile
+    entry = DemoEntry(profile,settings_path)
     if entry.exec() != QDialog.DialogCode.Accepted:
         return 0
+    if entry.profile.mode != "MOCK":
+        QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
+        return 1
     session = entry.session()
     # Isolate the pilot shell from an existing editor workspace by default.
     root = Path(os.environ.get("MLF_CLIENT_WORKSPACE",
@@ -1373,7 +1430,7 @@ def main():
             TaxonomyAdminDialog(authority).exec()
             return 0
         studio = Studio(workspace_for(root, session))
-        window = ClientWindow(studio, session, authority)
+        window = ClientWindow(studio, session, authority, entry.profile)
         window.show()
         return app.exec()
     except Exception as exc:
