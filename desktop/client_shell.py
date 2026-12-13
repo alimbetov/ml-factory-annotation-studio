@@ -20,6 +20,7 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
     workspace_for)
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
+from backend.studio.curation import measure, suggest_frames
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview, REVIEWERS
@@ -28,7 +29,6 @@ from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, T
 from backend.studio.service import Studio
 from desktop.app import StudioWindow, Canvas
 from backend.studio.mock_submission import geometry_local
-from backend.studio.project_taxonomy import descriptor_from_bytes
 
 
 def mock_receipts(studio):
@@ -517,6 +517,12 @@ class ClientWindow(StudioWindow):
         bind = QPushButton("Привязать классификатор / изменить метки материала")
         bind.clicked.connect(self.bind_workspace_material)
         layout.addWidget(bind)
+        quality = QPushButton("Оценить качество выбранного изображения")
+        quality.clicked.connect(self.workspace_quality)
+        layout.addWidget(quality)
+        frames = QPushButton("Оценить кандидатов кадров выбранного видео")
+        frames.clicked.connect(self.workspace_video_curation)
+        layout.addWidget(frames)
         navigation = QHBoxLayout()
         previous = QPushButton("Назад")
         previous.clicked.connect(lambda: self.workspace_move(-1))
@@ -530,6 +536,59 @@ class ClientWindow(StudioWindow):
         self.workspace_offset = 0
         self.workspace_query.textChanged.connect(self.workspace_reset)
         self.workspace_filter.currentIndexChanged.connect(self.workspace_reset)
+
+    def workspace_quality(self):
+        item = self.workspace_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        identifier = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            control.progress("Оценка качества исходника…")
+            return measure(self.studio.get_image(identifier))
+        def success(report):
+            self.show_curation_report("Качество изображения · рекомендации", report)
+        self.start_job("Image quality…",operation,success)
+
+    def workspace_video_curation(self):
+        item = self.workspace_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        identifier = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            with transaction(self.studio.db_path) as db:
+                rows = db.execute("""SELECT f.asset_id,f.decoded_index,f.metadata_json
+                    FROM video_frames f JOIN video_sources v ON v.id=f.video_id
+                    WHERE v.project_id=? AND f.video_id=(SELECT video_id FROM video_frames WHERE asset_id=?)
+                    ORDER BY f.decoded_index""",(PROJECT_ID,identifier)).fetchall()
+            if not rows:
+                raise ValueError("Выберите исходный кадр видео, не производное изображение")
+            items = []
+            for i,row in enumerate(rows,1):
+                control.checkpoint()
+                control.progress(f"Кадр {i}/{len(rows)}")
+                items.append((row["asset_id"],measure(self.studio.get_image(row["asset_id"]))))
+            results = suggest_frames(items)
+            for result,row in zip(results,rows):
+                result["decodedIndex"] = row["decoded_index"]
+                result["frameProvenance"] = json.loads(row["metadata_json"])
+            return results
+        def success(report):
+            self.show_curation_report("Video curation · рекомендации", report)
+        self.start_job("Video curation…",operation,success)
+
+    def show_curation_report(self, title, report):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        note = QLabel("Эвристики, не экспертный QC. Ничего не удаляется и не исключается из датасета автоматически.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText(json.dumps(report,ensure_ascii=False,indent=2))
+        layout.addWidget(view)
+        dialog.resize(880,650)
+        dialog.exec()
 
     def workspace_reset(self, *_):
         self.workspace_offset = 0
@@ -1159,7 +1218,12 @@ class ReviewDialog(QDialog):
                     self.review_objects.addItem(row_item)
                 self.review_objects.setCurrentRow(0)
                 self.review_objects.blockSignals(False)
-                self.update_overlay(raise_error=True)
+                try:
+                    self.update_overlay(raise_error=True)
+                except ValueError:
+                    # Large sets can be inspected one object at a time, never silently skip masks.
+                    self.review_overlay.setCurrentIndex(self.review_overlay.findData("MASK"))
+                    self.update_overlay(raise_error=True)
                 self.detail.setPlainText(json.dumps({"receipt":receipt,"review":row,
                     "annotation":json.loads(z.read("annotation.json")),
                     "metadata":json.loads(z.read("metadata.json"))}, ensure_ascii=False, indent=2))
