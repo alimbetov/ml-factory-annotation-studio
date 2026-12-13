@@ -1,0 +1,227 @@
+{
+  "version": "1.0",
+  "source_package": "scikit-image==0.26.0",
+  "purpose": "ENGINEERING_SMOKE_ONLY",
+  "images": [
+    {
+      "id": "SMK-01",
+      "file": "coffee.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.coffee",
+      "sha256": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7",
+      "width": 600,
+      "height": 400,
+      "license_statement": "CC0-1.0",
+      "credit": "Rachel Michetti",
+      "scenario": "Cup and saucer, adjacent/nested objects",
+      "positive_points_normalized": [
+        [
+          0.48,
+          0.29
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.85,
+          0.85
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-02",
+      "file": "chelsea.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.chelsea",
+      "sha256": "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb",
+      "width": 451,
+      "height": 300,
+      "license_statement": "CC0-1.0",
+      "credit": "Stefan van der Walt",
+      "scenario": "Fine boundaries and fur",
+      "positive_points_normalized": [
+        [
+          0.48,
+          0.5
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.96,
+          0.75
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-03",
+      "file": "coins.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.coins",
+      "sha256": "f8d773fc9cfa6f4d8e5942dc34d0a0788fcaed2a4fefbbed0aef5398d7ef4cba",
+      "width": 384,
+      "height": 303,
+      "license_statement": "No known copyright restrictions",
+      "credit": "Brooklyn Museum Collection",
+      "scenario": "Multiple objects",
+      "positive_points_normalized": [
+        [
+          0.12,
+          0.17
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.33,
+          0.17
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-04",
+      "file": "camera.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.camera",
+      "sha256": "b0793d2adda0fa6ae899c03989482bff9a42d3d5690fc7e3648f2795d730c23a",
+      "width": 512,
+      "height": 512,
+      "license_statement": "CC0-1.0",
+      "credit": "Lav Varshney",
+      "scenario": "Occlusion and thin structures",
+      "positive_points_normalized": [
+        [
+          0.3,
+          0.49
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.85,
+          0.73
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-05",
+      "file": "astronaut.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.astronaut",
+      "sha256": "88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5",
+      "width": 512,
+      "height": 512,
+      "license_statement": "Public domain per source",
+      "credit": "NASA",
+      "scenario": "Equipment and complex boundaries",
+      "positive_points_normalized": [
+        [
+          0.39,
+          0.6
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.05,
+          0.1
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-06",
+      "file": "clock_motion.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.clock",
+      "sha256": "f029226b28b642e80113d86622e9b215ee067a0966feaf5e60604a1e05733955",
+      "width": 400,
+      "height": 300,
+      "license_statement": "Public domain per source",
+      "credit": "Stefan van der Walt",
+      "scenario": "Blurred edge and QC",
+      "positive_points_normalized": [
+        [
+          0.54,
+          0.49
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.1,
+          0.1
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-07",
+      "file": "rocket.jpg",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.rocket",
+      "sha256": "c2dd0de7c538df8d111e479619b129464d0269d0ae5fd18ca91d33a7fdfea95c",
+      "width": 640,
+      "height": 427,
+      "license_statement": "Public domain per source",
+      "credit": "SpaceX",
+      "scenario": "Narrow object on dark background",
+      "positive_points_normalized": [
+        [
+          0.5,
+          0.62
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.7,
+          0.4
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-08",
+      "file": "cell.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.cell",
+      "sha256": "8d23a7fb81f7cc877cd09f330357fc7f595651306e84e17252f6e0a1b3f61515",
+      "width": 550,
+      "height": 660,
+      "license_statement": "CC0-1.0",
+      "credit": "Müller et al. (2018)",
+      "scenario": "Scientific image",
+      "positive_points_normalized": [
+        [
+          0.77,
+          0.66
+        ]
+      ],
+      "negative_points_normalized": [
+        [
+          0.25,
+          0.2
+        ]
+      ],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-09",
+      "file": "grass.png",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.grass",
+      "sha256": "b6b6022426b38936c43a4ac09635cd78af074e90f42ffa8227ac8b7452d39f89",
+      "width": 512,
+      "height": 512,
+      "license_statement": "CC0-1.0",
+      "credit": "linolafett; scikit-image crop",
+      "scenario": "Negative candidate; no verified ground truth",
+      "positive_points_normalized": [],
+      "negative_points_normalized": [],
+      "reference_mask_status": "NOT_AUTHORED"
+    },
+    {
+      "id": "SMK-10",
+      "file": "hubble_deep_field.jpg",
+      "source": "https://scikit-image.org/docs/0.26.x/api/skimage.data.html#skimage.data.hubble_deep_field",
+      "sha256": "3a19c5dd8a927a9334bb1229a6d63711b1c0c767fb27e2286e7c84a3e2c2f5f4",
+      "width": 1000,
+      "height": 872,
+      "license_statement": "Public domain per source",
+      "credit": "NASA / HubbleSite",
+      "scenario": "Small crowded objects, choose target manually",
+      "positive_points_normalized": [],
+      "negative_points_normalized": [],
+      "reference_mask_status": "NOT_AUTHORED"
+    }
+  ]
+}
