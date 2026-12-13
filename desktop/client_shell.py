@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea,
 )
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QPixmap, QIcon, QImage
 from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
@@ -496,7 +496,17 @@ class ClientWindow(StudioWindow):
     def _build_workspace(self):
         layout = QVBoxLayout(self.workspace_page)
         layout.addWidget(self._heading("Локальные материалы"))
+        self.workspace_query = QLineEdit()
+        self.workspace_query.setPlaceholderText("Имя, ID, группа или статус")
+        layout.addWidget(self.workspace_query)
+        self.workspace_filter = QComboBox()
+        for name, code in (("Все материалы","ALL"),("Черновики","DRAFT"),("Подтверждено локально","APPROVED"),
+                           ("Без классификатора","UNBOUND"),("Требуют миграции","STALE")):
+            self.workspace_filter.addItem(name,code)
+        layout.addWidget(self.workspace_filter)
         self.workspace_items = QListWidget()
+        self.workspace_items.setIconSize(QSize(100,72))
+        self.workspace_items.setWordWrap(True)
         self.workspace_items.itemDoubleClicked.connect(self.open_workspace_item)
         layout.addWidget(self.workspace_items)
         button = QPushButton("Открыть выбранную ревизию в редакторе")
@@ -505,18 +515,66 @@ class ClientWindow(StudioWindow):
         bind = QPushButton("Привязать классификатор / изменить метки материала")
         bind.clicked.connect(self.bind_workspace_material)
         layout.addWidget(bind)
+        navigation = QHBoxLayout()
+        previous = QPushButton("Назад")
+        previous.clicked.connect(lambda: self.workspace_move(-1))
+        following = QPushButton("Далее")
+        following.clicked.connect(lambda: self.workspace_move(1))
+        self.workspace_count = QLabel()
+        navigation.addWidget(previous)
+        navigation.addWidget(self.workspace_count,1)
+        navigation.addWidget(following)
+        layout.addLayout(navigation)
+        self.workspace_offset = 0
+        self.workspace_query.textChanged.connect(self.workspace_reset)
+        self.workspace_filter.currentIndexChanged.connect(self.workspace_reset)
+
+    def workspace_reset(self, *_):
+        self.workspace_offset = 0
+        self.refresh_workspace()
+
+    def workspace_move(self, delta):
+        self.workspace_offset = max(0,self.workspace_offset + delta*24)
+        self.refresh_workspace()
 
     def refresh_workspace(self):
         active, _ = TaxonomyAuthority(self.authority).current(self.session)
-        self.workspace_items.clear()
+        selected = self.workspace_items.currentItem()
+        selected_id = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        query = self.workspace_query.text().strip().casefold()
+        mode = self.workspace_filter.currentData()
+        matches = []
         for asset in self.studio.list_assets():
             bound = self.studio.material_binding(asset["id"])
-            state = (f"{'BOUND' if bound['sha'] == active.sha256 else 'STALE / REBIND REQUIRED'} "
-                     f"{bound['taxonomy_id']} v{bound['version']}") if bound else "LEGACY / UNBOUND"
-            item = QListWidgetItem(f"{asset['name']} | {asset['width']}×{asset['height']} | "
-                                   f"{asset['status']} | rev {asset['revision']} | {state}")
-            item.setData(Qt.ItemDataRole.UserRole, asset["id"])
+            state = ("BOUND" if bound["sha"] == active.sha256 else "STALE") if bound else "UNBOUND"
+            if mode not in ("ALL",state,asset["status"]):
+                continue
+            label = f"{asset['name']} | {asset['width']}×{asset['height']} | {asset['status']} | rev {asset['revision']} | {state}"
+            if bound:
+                label += f" {bound['taxonomy_id']} v{bound['version']}"
+            if query not in (label + " " + asset["id"] + " " + asset["groupId"]).casefold():
+                continue
+            matches.append((asset,label))
+        self.workspace_offset = min(self.workspace_offset, max(0,(len(matches)-1)//24*24))
+        self.workspace_items.clear()
+        for asset,label in matches[self.workspace_offset:self.workspace_offset+24]:
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole,asset["id"])
+            try:
+                from PIL import Image
+                with Image.open(io.BytesIO(self.studio.get_image(asset["id"]))) as source:
+                    source.thumbnail((100,72))
+                    rgba = source.convert("RGBA")
+                    preview = QImage(rgba.tobytes(),rgba.width,rgba.height,rgba.width*4,
+                                     QImage.Format.Format_RGBA8888).copy()
+                    item.setIcon(QIcon(QPixmap.fromImage(preview)))
+            except Exception as exc:
+                item.setText(label + " | PREVIEW ERROR")
+                item.setToolTip(str(exc))
             self.workspace_items.addItem(item)
+            if asset["id"] == selected_id:
+                self.workspace_items.setCurrentItem(item)
+        self.workspace_count.setText(f"{self.workspace_offset+1 if matches else 0}–{min(self.workspace_offset+24,len(matches))} / {len(matches)}")
 
     def bind_workspace_material(self):
         item = self.workspace_items.currentItem()
