@@ -392,6 +392,12 @@ class TaxonomyAuthority:
                     raise ValueError("Historical category identity cannot change")
                 if not c["active"] and new["active"]:
                     raise ValueError("Retired category cannot reactivate")
+        attributes = {d["attributeId"]:d for d in candidate["attributeDefinitions"]}
+        for old in history:
+            for d in old["attributeDefinitions"]:
+                new = attributes.get(d["attributeId"])
+                if new and (new["type"],new["scope"]) != (d["type"],d["scope"]):
+                    raise ValueError("Historical attribute identity cannot change type or scope")
         return category_diff(previous,candidate)
 
     def activate(self, administrator, expected_generation, raw):
