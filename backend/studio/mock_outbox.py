@@ -1,6 +1,6 @@
 """Durable local outbox plus separate simulated authority receipt ledger.
 
-No network, upload progress, HTTP retry or independent review claim.
+No network, upload progress or HTTP retry. Review decisions are separate.
 The frozen ZIP is the authority's exact accepted byte sequence.
 """
 from __future__ import annotations
@@ -211,7 +211,7 @@ class MockOutbox:
                             raise CommitBlocked("LEASE_REQUIRED", "Active MOCK lease required")
                         receipt = {"receiptId":str(uuid.uuid4()),"operationId":operation_id,
                                    "mode":"MOCK","status":"MOCK_ACCEPTED","reviewStatus":"PENDING_REVIEW",
-                                   "reviewImplemented":False,"projectId":self.session.project_id,
+                                   "reviewImplemented":True,"projectId":self.session.project_id,
                                    "userId":self.session.user_id,"assetId":row["asset_id"],
                                    "revision":row["revision"],"manifestDigest":row["manifest_sha"],
                                    "archiveSha256":row["archive_sha"],"createdAt":utc_now()}
