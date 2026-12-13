@@ -19,7 +19,7 @@ from .geometry import validate_objects, coco_stats
 from .images import digest, MAX_PIXELS
 from .mock_qc import inspect_revision
 from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, validate_material
-from .project_taxonomy import fixture_snapshot, parse_snapshot, _unique, _invalid_constant
+from .project_taxonomy import TaxonomyAuthority, parse_snapshot, _unique, _invalid_constant
 from .mock_catalog import workspace_for
 
 MAX_PACKAGE = 128 * 1024 * 1024
@@ -81,7 +81,7 @@ def checksums(payload):
 
 def build(studio, session, authority, identifier, revision):
     require(studio.workspace == workspace_for(authority.root, session), "Foreign submission workspace")
-    descriptor, taxonomy = fixture_snapshot(session)
+    descriptor, taxonomy = TaxonomyAuthority(authority).current(session)
     with transaction(studio.db_path) as db:
         asset = studio._asset(db, identifier)
         rev = latest_revision(db, identifier)
@@ -171,7 +171,7 @@ def validate(raw, session, authority):
             and m["projectId"] == session.project_id and ID.fullmatch(m["packageId"]), "Manifest identity invalid")
     require(m["createdAt"].endswith("Z"), "UTC required")
     datetime.fromisoformat(m["createdAt"].replace("Z","+00:00"))
-    descriptor, trusted_taxonomy = fixture_snapshot(session)
+    descriptor, trusted_taxonomy = TaxonomyAuthority(authority).historical(session, digest(payload["taxonomy.json"]))
     require(payload["taxonomy.json"] == trusted_taxonomy and m["taxonomyVersion"] == descriptor.version,
             "Taxonomy not authorised")
     snap = parse_snapshot(descriptor, payload["taxonomy.json"])
