@@ -21,7 +21,7 @@ from .workspace_content import WorkspaceContent
 from .preparation import render
 from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
-    inherit_binding, record_revision_binding, revision_binding)
+    inherit_binding, record_revision_binding, revision_binding, classify_material)
 from .augmentation import apply
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -73,6 +73,9 @@ class Studio:
 
     def bind_project_taxonomy(self, cache, descriptor, identifier, material_categories):
         return bind_material(self, cache, descriptor, identifier, material_categories)
+
+    def set_material_categories(self, cache, identifier, expected, categories):
+        return classify_material(self, cache, identifier, expected, categories)
 
     def material_binding(self, identifier):
         with transaction(self.db_path) as db:
