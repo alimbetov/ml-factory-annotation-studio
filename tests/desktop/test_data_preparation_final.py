@@ -63,3 +63,50 @@ def test_postprocess_dialog_requires_fresh_preview_and_confirmation():
     d.confirm.setChecked(True);assert ok.isEnabled()
     d.value.setValue(2);assert d.result is None and not ok.isEnabled()
     d.close()
+
+
+def test_tile_batch_exact_lineage_and_atomic_rollback(tmp_path,monkeypatch):
+    import json
+    from backend.studio.service import Studio,ConflictError
+    from backend.studio.db import transaction
+    from backend.studio.preparation import Recipe,render
+    import backend.studio.service as service
+    with Studio(tmp_path/"tiles") as studio:
+        original=studio.get_image("demo-image")
+        parent=studio.get_asset("demo-image")
+        plan=plan_tiles(parent["width"],parent["height"],512,128)
+        before=len(studio.list_assets())
+        actual=service.inherit_binding
+        calls=[]
+        def fail_second(db,parent_id,child_id):
+            calls.append(child_id)
+            if len(calls)==2:raise RuntimeError("injected transaction failure")
+            return actual(db,parent_id,child_id)
+        monkeypatch.setattr(service,"inherit_binding",fail_second)
+        with pytest.raises(RuntimeError,match="injected"):
+            studio.prepare_tiles("demo-image",0,512,128)
+        assert len(studio.list_assets())==before
+        monkeypatch.setattr(service,"inherit_binding",actual)
+        children=studio.prepare_tiles("demo-image",0,512,128)
+        assert len(children)==len(plan)
+        assert studio.get_image("demo-image")==original
+        for child,tile in zip(children,plan):
+            assert child["revision"]==0 and child["groupId"]==parent["groupId"]
+            data,_,meta=render(original,Recipe(crop=tile.crop))
+            assert studio.get_image(child["id"])==data
+            with transaction(studio.db_path) as db:
+                row=db.execute("SELECT recipe_json FROM preparation_recipes WHERE asset_id=?",(child["id"],)).fetchone()
+                assert json.loads(row[0])==json.loads(json.dumps(meta))
+        assert len(studio.list_assets())==before+len(plan)
+        with pytest.raises(ConflictError):
+            studio.prepare_tiles("demo-image",1,512,128)
+
+
+def test_tile_cancel_before_publish(tmp_path):
+    from backend.studio.service import Studio
+    with Studio(tmp_path/"cancel") as studio:
+        before=len(studio.list_assets())
+        def cancel():raise RuntimeError("cancelled")
+        with pytest.raises(RuntimeError,match="cancelled"):
+            studio.prepare_tiles("demo-image",0,512,128,before_commit=cancel)
+        assert len(studio.list_assets())==before

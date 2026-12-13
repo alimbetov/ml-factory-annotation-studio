@@ -407,6 +407,58 @@ class Studio:
             inherit_binding(db, identifier, child)
             return self._current(db,self._asset(db,child))
 
+    def prepare_tiles(self, identifier, expected, size, overlap, *, checkpoint=lambda:None,
+                      progress=lambda message:None, before_commit=lambda:None):
+        """Atomically create unannotated PREPARE children, preserving source/group identity."""
+        from .dimensionality import plan_tiles
+        from .preparation import Recipe
+        from .storage_budget import sqlite_write_budget
+        with transaction(self.db_path) as db:
+            self.require_project_binding(db, identifier)
+        identity,png=self.segmentation_input(identifier)
+        if expected!=0 or identity.revision!=expected:
+            raise ConflictError("Tiling is available only before annotation")
+        tiles=plan_tiles(identity.width,identity.height,size,overlap)
+        if len(tiles)<2:
+            raise ValueError("Image fits one tile; use Crop/Preparation")
+        # Bound both decoded pixel work and encoded staging memory.
+        if sum(t.width*t.height for t in tiles)>60_000_000:
+            raise ValueError("Tile pixel budget exceeded")
+        sqlite_write_budget(self.workspace,sum(t.width*t.height*4 for t in tiles))
+        staged=[];total=0
+        for i,tile in enumerate(tiles,1):
+            checkpoint()
+            progress(f"Tiling {i}/{len(tiles)}")
+            data,(w,h),metadata=render(png,Recipe(crop=tile.crop))
+            total+=len(data)
+            if total>128*1024**2:
+                raise ValueError("Tile staging limit exceeded (128 MiB)")
+            staged.append((tile,data,w,h,metadata))
+        checkpoint()
+        sqlite_write_budget(self.workspace,total)
+        before_commit()
+        with transaction(self.db_path,write=True) as db:
+            parent=self._asset(db,identifier)
+            self.require_project_binding(db,identifier)
+            self._expect(db,parent,expected)
+            if parent["canonical_sha"]!=identity.sha256:
+                raise ConflictError("Source image changed")
+            children=[]
+            for tile,data,w,h,metadata in staged:
+                child=str(uuid.uuid4())
+                db.execute("""INSERT INTO assets
+                    (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                     canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (child,PROJECT_ID,parent["name"][:120]+f" · TILE {tile.x},{tile.y}","CANONICAL_IMAGE",
+                     parent["source_id"],None,parent["source_sha"],parent["source_format"],data,digest(data),
+                     w,h,parent["group_id"],identifier,None,"PREPARE",utc_now()))
+                db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
+                           (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
+                inherit_binding(db,identifier,child)
+                children.append(self._current(db,self._asset(db,child)))
+            return children
+
     def segmentation_input(self, identifier):
         with transaction(self.db_path) as db:
             asset = self._asset(db, identifier)

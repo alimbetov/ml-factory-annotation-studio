@@ -26,16 +26,17 @@ def propose(mask,operation,value):
         changed=a.copy()
         if operation=="REMOVE_SMALL":
             n,labels,stats,_=cv2.connectedComponentsWithStats(a,connectivity=8)
-            for i in range(1,n):
-                if stats[i,cv2.CC_STAT_AREA]<=value:changed[labels==i]=0
+            remove=stats[:,cv2.CC_STAT_AREA]<=value
+            remove[0]=False
+            changed[remove[labels]]=0
         else:
             # Pad background so exterior can never be mistaken for a hole.
             bg=np.pad(1-a,1,constant_values=1)
             n,labels,stats,_=cv2.connectedComponentsWithStats(bg,connectivity=4)
             exterior=labels[0,0]
-            for i in range(1,n):
-                if i!=exterior and stats[i,cv2.CC_STAT_AREA]<=value:
-                    changed[labels[1:-1,1:-1]==i]=1
+            fill=stats[:,cv2.CC_STAT_AREA]<=value
+            fill[0]=False;fill[exterior]=False
+            changed[fill[labels[1:-1,1:-1]]]=1
     mask_from_array(changed,w,h)  # empty output rejected, not a negative example
     before=topology(a);after=topology(changed)
     added=int(np.count_nonzero(changed & (1-a)))

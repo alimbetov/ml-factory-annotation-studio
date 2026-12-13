@@ -649,6 +649,10 @@ class StudioWindow(QMainWindow):
         self.prepare_btn=QPushButton("Подготовить фото")
         self.prepare_btn.clicked.connect(self.prepare_dialog)
         left_l.addWidget(self.prepare_btn)
+        self.tiles_btn=QPushButton("Tiling…")
+        self.tiles_btn.setObjectName("prepare_tiles")
+        self.tiles_btn.clicked.connect(self.tiles_dialog)
+        left_l.addWidget(self.tiles_btn)
         self.coco_import_btn=QPushButton("Импорт COCO…")
         self.coco_import_btn.clicked.connect(self.coco_import_dialog)
         left_l.addWidget(self.coco_import_btn)
@@ -1228,6 +1232,33 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def tiles_dialog(self):
+        if (self.asset is None or self.asset["revision"]!=0 or self._job is not None or self.dirty
+                or self.canvas.pending or self.canvas.stroke):
+            return
+        try:
+            from backend.studio.dimensionality import plan_tiles
+            size,ok=QInputDialog.getItem(self,"Tiling","Размер окна (px)",["512","640","1024"],0,False)
+            if not ok:return
+            size=int(size)
+            overlap,ok=QInputDialog.getInt(self,"Tiling","Перекрытие (px)",size//4,0,size-1,1)
+            if not ok:return
+            tiles=plan_tiles(self.asset["width"],self.asset["height"],size,overlap)
+            if len(tiles)<2:raise ValueError("Изображение помещается в одно окно; используйте Crop")
+            if QMessageBox.question(self,"Tiling",
+                f"Создать {len(tiles)} неразмеченных фрагментов без resize? "
+                f"Перекрытие не менее {overlap} px, общий source/group сохранён. "
+                "Аннотируйте перекрывающиеся области согласно правилам проекта. "
+                "Не используйте разные split для одного источника.")!=QMessageBox.StandardButton.Yes:return
+            identifier=self.asset["id"]
+            def success(children):
+                self.load_asset(children[0]["id"])
+                self.status.setText(f"Tiling: создано {len(children)} фрагментов; исходник сохранён.")
+            self.start_job("Tiling…",lambda control:self.studio.prepare_tiles(identifier,0,size,overlap,
+                 checkpoint=control.checkpoint,progress=control.progress,before_commit=control.publish),success)
+        except Exception as exc:
+            self.show_error(exc)
+
     def coco_import_dialog(self):
         from backend.studio.coco_import_preview import catalog,MAX_JSON
         from backend.studio.images import MAX_BYTES
@@ -1648,6 +1679,7 @@ class StudioWindow(QMainWindow):
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         self.postprocess_btn.setEnabled(active and self._job is None and not pending and bool(self.canvas.objects))
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
+        self.tiles_btn.setEnabled(self.prepare_btn.isEnabled() and self._job is None)
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None
             and not self.dirty and not pending and not self.canvas.ai_points
             and not self.canvas.ai_box and self.ai_proposal is None)
