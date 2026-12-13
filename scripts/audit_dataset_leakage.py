@@ -110,7 +110,7 @@ def audit_lineage(records,threshold=5):
             "trainingAuthorized":False}
 
 
-def audit_archive(path,threshold=5):
+def audit_archive(path,threshold=5,*,observation_manifest=None):
     path=Path(path)
     require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=MAX_BYTES,"Archive size/type")
     with path.open("rb") as stream:
@@ -213,6 +213,12 @@ def audit_archive(path,threshold=5):
                       datasetManifestSha256=digests["dataset-version.json"],datasetId=snapshot["datasetId"],
                       datasetVersion=snapshot["version"],augmentationPublication="UNSUPPORTED",
                       domainObservationCoverage="NOT_VERIFIED")
+        if observation_manifest is not None:
+            from scripts.audit_observation_groups import verify_observations
+            declared=verify_observations(records,observation_manifest,archive_sha,digests["dataset-version.json"])
+            report["observationAudit"]=declared
+            report["domainObservationCoverage"]="DECLARED_ONLY"
+            if declared["status"]=="FAIL":report["status"]="FAIL"
         return report
 
 
@@ -221,11 +227,16 @@ def main():
     p.add_argument("archive",type=Path)
     p.add_argument("report",type=Path)
     p.add_argument("--threshold",type=int,default=5)
+    p.add_argument("--observations",type=Path,help="Reviewed source-to-observation manifest bound to exact archive")
     a=p.parse_args()
     if a.report.exists():
         p.error("Report already exists")
     try:
-        result=audit_archive(a.archive,a.threshold)
+        observations=None
+        if a.observations is not None:
+            require(a.observations.is_file() and not a.observations.is_symlink() and a.observations.stat().st_size<=1024*1024,"Observation manifest size/type")
+            observations=strict(a.observations.read_bytes())
+        result=audit_archive(a.archive,a.threshold,observation_manifest=observations)
     except Exception as exc:
         result={"status":"FAIL","error":str(exc),"trainingAuthorized":False}
     result["sha"]=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
