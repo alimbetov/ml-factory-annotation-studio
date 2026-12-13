@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from .db import PROJECT_ID, latest_revision, transaction, utc_now
 from .images import digest
+from .geometry import validate_objects
 from .project_taxonomy import Descriptor, parse_snapshot, TaxonomyAuthority
 from .taxonomy import labels, catalog
 
@@ -121,12 +122,14 @@ def revision_binding(db, identifier, revision):
     if bound is None and row is None:
         return None
     if bound is None or row is None or any(row[k] != bound[k] for k in
-            ("project_id", "taxonomy_id", "version", "sha", "canonical_sha")):
+            ("project_id", "canonical_sha")):
         raise ValueError("Semantic revision binding mismatch")
-    snap = snapshot_for(db, bound)
+    # Historical revisions must be verified against their own immutable snapshot.
+    snap = snapshot_for(db, row)
     validate_material(snap, json.loads(row["material_json"]))
     latest = latest_revision(db, identifier)
-    if latest and latest["revision"] == revision and row["material_json"] != bound["material_json"]:
+    if latest and latest["revision"] == revision and any(row[k] != bound[k] for k in
+            ("taxonomy_id", "version", "sha", "material_json")):
         raise ValueError("Current material classification mismatch")
     return dict(row)
 
@@ -153,3 +156,58 @@ def classify_material(studio, cache, identifier, expected, categories):
             studio._insert_revision(db, identifier, expected+1, "DRAFT",
                                     json.loads(rev["objects_json"]), cache.session.user_id)
         return studio._current(db, asset)
+
+
+def rebind_material(studio, cache, descriptor, identifier, expected, categories, category_mapping):
+    """Explicit migration to current MOCK taxonomy; never silently relabel a revision.
+
+    Exact map required for every used instance category, including identity mappings.
+    A new DRAFT revision is created if an annotation exists. Old snapshot stays intact.
+    """
+    if cache.studio is not studio:
+        raise PermissionError("Foreign workspace cache")
+    current, _ = TaxonomyAuthority(cache.authority).current(cache.session)
+    if descriptor != current:
+        raise ValueError("TAXONOMY_VERSION_CONFLICT: refresh classifier")
+    with transaction(studio.db_path, write=True) as db:
+        asset = studio._asset(db, identifier)
+        rev = studio._expect(db, asset, expected)
+        old = binding(db, identifier)
+        if old is None:
+            raise ValueError("Explicit legacy adoption not implemented")
+        if old["project_id"] != descriptor.project_id or old["taxonomy_id"] != descriptor.taxonomy_id:
+            raise PermissionError("Foreign taxonomy family")
+        if old["sha"] == descriptor.sha256:
+            raise ValueError("Already bound to current taxonomy")
+        if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
+            raise ValueError("Canonical checksum mismatch")
+        if rev:
+            revision_binding(db, identifier, expected)
+        snapshot_for(db, old)
+        new = snapshot_for(db, {"project_id":descriptor.project_id,"taxonomy_id":descriptor.taxonomy_id,
+                               "version":descriptor.version,"sha":descriptor.sha256})
+        material = validate_material(new, categories)
+        if not material:
+            raise ValueError("Explicit material classification required for rebind")
+        objects = json.loads(rev["objects_json"]) if rev else []
+        used = {o["categoryId"] for o in objects}
+        valid = {c["id"]:c["name"] for c in instance_rows(new)}
+        if not isinstance(category_mapping,dict) or set(category_mapping) != used or any(
+                not isinstance(v,str) or v not in valid for v in category_mapping.values()):
+            raise ValueError("Explicit valid mapping required for every used category")
+        for obj in objects:
+            obj["categoryId"] = category_mapping[obj["categoryId"]]
+        checked = validate_objects(objects,asset["width"],asset["height"],valid)
+        # Recheck authority under the existing local -> authority lock ordering.
+        # No authority mutation here; a later activation is still fenced at send.
+        with transaction(cache.authority.db) as authority_db:
+            active = TaxonomyAuthority.current_row(authority_db,cache.session.project_id)
+            if active["sha"] != descriptor.sha256:
+                raise ValueError("TAXONOMY_VERSION_CONFLICT: refresh classifier")
+        db.execute("""UPDATE material_taxonomy_bindings SET version=?,sha=?,material_json=?,
+                      actor=?,created_at=? WHERE asset_id=?""",
+                   (descriptor.version,descriptor.sha256,json.dumps(material,ensure_ascii=False),
+                    cache.session.user_id,utc_now(),identifier))
+        if rev is not None:
+            studio._insert_revision(db,identifier,expected+1,"DRAFT",checked,cache.session.user_id)
+        return studio._current(db,asset)
