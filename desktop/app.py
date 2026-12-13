@@ -579,6 +579,7 @@ class StudioWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
+        self.editor_root_layout=layout
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(5)
         self.editor_header=QWidget()
@@ -657,6 +658,7 @@ class StudioWindow(QMainWindow):
         center = QFrame()
         center.setObjectName("panel")
         center_l = QVBoxLayout(center)
+        self.editor_center_layout=center_l
         center_l.setContentsMargins(4,4,4,4);center_l.setSpacing(3)
         self.image_title = QLabel("Изображение")
         self.image_title.setObjectName("section_title")
@@ -722,6 +724,7 @@ class StudioWindow(QMainWindow):
         self.ai_actions.setSpacing(3);self.edit_actions.setSpacing(3)
         center_l.addLayout(view_tools)
         actions=QHBoxLayout()
+        self.editor_actions_layout=actions
         actions.setSpacing(4)
         actions.addLayout(self.ai_actions)
         actions.addLayout(self.edit_actions)
@@ -993,12 +996,24 @@ class StudioWindow(QMainWindow):
             self._normal_sizes=self.splitter.sizes()
             self.editor_header_layout.removeWidget(self.focus_btn)
             self.editor_common_layout.addWidget(self.focus_btn)
+            self.editor_center_layout.removeItem(self.editor_actions_layout)
+            self.editor_common_layout.addLayout(self.editor_actions_layout)
+            self.editor_root_layout.setContentsMargins(2,2,2,2)
+            self.editor_root_layout.setSpacing(2)
+            self.editor_center_layout.setContentsMargins(1,1,1,1)
+            self.editor_center_layout.setSpacing(1)
             self.focus_btn.show()
             if hasattr(self,"nav_toggle"):
                 self._normal_nav_visible=self.nav_toggle.isChecked()
                 self.nav_toggle.setChecked(False)
         else:
             self.editor_common_layout.removeWidget(self.focus_btn)
+            self.editor_common_layout.removeItem(self.editor_actions_layout)
+            self.editor_center_layout.insertLayout(self.editor_center_layout.indexOf(self.editor_hint),self.editor_actions_layout)
+            self.editor_root_layout.setContentsMargins(6,6,6,6)
+            self.editor_root_layout.setSpacing(5)
+            self.editor_center_layout.setContentsMargins(4,4,4,4)
+            self.editor_center_layout.setSpacing(3)
             self.editor_header_layout.addWidget(self.focus_btn)
             self.focus_btn.show()
             if hasattr(self,"nav_toggle") and hasattr(self,"_normal_nav_visible"):

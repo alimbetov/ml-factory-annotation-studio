@@ -72,3 +72,67 @@ def test_import_reject_or_roll_back(material,case):
         studio.commit_coco_import(*edited,token,confirmed=confirmed,before_commit=before)
     assert studio.get_asset(asset["id"])["revision"]==0
     assert studio.coco_import_evidence(asset["id"],1) is None
+
+@pytest.mark.parametrize("confirm",[True,False])
+def test_actual_qt_coco_entry_mapping_and_confirmation(material,tmp_path,monkeypatch,confirm):
+    """Real window, button, worker, modal confirmation and persistence.
+    Native file chooser and selection inputs are deterministic test boundaries.
+    """
+    import time
+    from PySide6.QtCore import Qt,QTimer,QCoreApplication,QEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication,QFileDialog,QInputDialog,QMessageBox
+    from desktop.client_shell import ClientWindow
+    studio,asset,args=material
+    authority=MockCatalog(tmp_path/"authority")
+    session=MockSession("annotator-a","plants")
+    app=QApplication.instance() or QApplication([])
+    window=ClientWindow(studio,session,authority)
+    raw=tmp_path/"external.json";raw.write_bytes(args[2])
+    image=tmp_path/"canonical.png";image.write_bytes(args[3])
+    paths=iter((str(raw),str(image)))
+    monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *_:(next(paths),""))
+    seen=[]
+    def choose(parent,title,label,items,*unused):
+        seen.append(title)
+        if title=="COCO image": return items[0],True
+        assert items[0]=="— Выберите класс —"
+        return next(x for x in items if x.endswith("[PL-DAMAGE]")),True
+    monkeypatch.setattr(QInputDialog,"getItem",choose)
+    errors=[]
+    monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+    original_exec=QMessageBox.exec
+    clicked=[]
+    def modal(box):
+        assert box.windowTitle()=="Подтверждение COCO"
+        def act():
+            clicked.append(True)
+            QTest.mouseClick(box.button(QMessageBox.StandardButton.Yes if confirm else
+                                        QMessageBox.StandardButton.No),Qt.MouseButton.LeftButton)
+        QTimer.singleShot(0,act)
+        return original_exec(box)
+    monkeypatch.setattr(QMessageBox,"exec",modal)
+    try:
+        window.show()
+        window.load_asset(asset["id"])
+        window.open_page(window.editor_page)
+        app.processEvents()
+        assert window.coco_import_btn.isEnabled()
+        QTest.mouseClick(window.coco_import_btn,Qt.MouseButton.LeftButton)
+        deadline=time.monotonic()+20
+        while (window._job is not None or not clicked) and time.monotonic()<deadline:
+            QTest.qWait(20)
+        assert window._job is None and clicked and not errors,errors
+        assert seen==["COCO image","Сопоставление класса"]
+        saved=studio.get_asset(asset["id"])
+        assert saved["revision"]==int(confirm) and saved["status"]=="DRAFT"
+        assert bool(saved["objects"]) is confirm
+        assert bool(studio.coco_import_evidence(asset["id"],1)) is confirm
+        assert window.asset["revision"]==int(confirm)
+    finally:
+        window.dirty=False
+        window.canvas.cancel_pending()
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        app.processEvents()
