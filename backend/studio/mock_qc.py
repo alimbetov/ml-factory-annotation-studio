@@ -19,7 +19,11 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
     def check(name, fn):
         try:
             result = fn()
-            checks.append((name, "PASS", str(result or "")))
+            if isinstance(result, tuple):
+                state, detail = result
+                checks.append((name, state, detail))
+            else:
+                checks.append((name, "PASS", str(result or "")))
         except Exception as exc:
             checks.append((name, "FAIL", str(exc)))
 
@@ -66,11 +70,16 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
         def semantic_check():
             bound = binding(db, identifier)
             if bound is None:
-                return "Legacy unbound — not project semantic QC"
+                if studio.project_scope(db) is not None:
+                    raise ValueError("PROJECT_TAXONOMY_REQUIRED: material is unbound")
+                return ("NA", "Standalone legacy only — not project semantic QC")
             if revision is None:
                 raise ValueError("No saved semantic revision")
             revision_binding(db, identifier, expected_revision)
-            validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]))
+            studio.require_project_binding(db, identifier)
+            material = validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]))
+            if not material:
+                raise ValueError("MATERIAL_CLASSIFICATION_REQUIRED: material labels unresolved")
             return f"{bound['taxonomy_id']} v{bound['version']} SHA-256 {bound['sha']}"
 
         check("Project taxonomy binding", semantic_check)
@@ -101,5 +110,5 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
         check("Source / group lineage", lineage_check)
     return {"assetId": identifier, "revision": expected_revision,
             "mode": "MOCK", "checks": checks,
-            "preflightPassed": all(status == "PASS" for _, status, _ in checks),
+            "preflightPassed": all(status in ("PASS", "NA") for _, status, _ in checks),
             "fullQcQualified": False}
