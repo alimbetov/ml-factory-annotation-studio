@@ -17,6 +17,7 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
     workspace_for)
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
+from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.project_taxonomy import (TaxonomyCache, fixture_snapshot,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
@@ -231,6 +232,9 @@ class ClientWindow(StudioWindow):
         self.send_action = QPushButton("Сформировать и зарегистрировать MOCK receipt")
         self.send_action.clicked.connect(self.send_from_page)
         layout.addWidget(self.send_action)
+        self.semantic_export_action = QPushButton("COCO + метаданные выбранной проектной ревизии (локально)")
+        self.semantic_export_action.clicked.connect(self.export_semantic_from_page)
+        layout.addWidget(self.semantic_export_action)
 
     def _build_history(self):
         layout = QVBoxLayout(self.history)
@@ -246,11 +250,19 @@ class ClientWindow(StudioWindow):
         approved, drafts = self.studio.export_counts()
         self.outgoing_counts.setText(f"В наборе: {approved} | Исключено черновиков: {drafts}")
         self.outgoing_items.clear()
+        bound_count = 0
         for item in self.studio.list_assets():
             if item["status"] == "APPROVED":
-                self.outgoing_items.addItem(f"{item['name']} | revision {item['revision']} | {item['id']}")
-        self.send_action.setEnabled(approved > 0)
-        self.export_action.setEnabled(approved > 0)
+                bound = self.studio.material_binding(item["id"])
+                bound_count += int(bound is not None)
+                row = QListWidgetItem(f"{item['name']} | revision {item['revision']} | "
+                                      f"{'PROJECT BOUND' if bound else 'LEGACY'}")
+                row.setData(Qt.ItemDataRole.UserRole, (item["id"], item["revision"]))
+                self.outgoing_items.addItem(row)
+        self.outgoing_counts.setText(f"Подтверждено: {approved} | Черновики: {drafts} | Project bound: {bound_count}")
+        self.send_action.setEnabled(approved > 0 and bound_count == 0)
+        self.export_action.setEnabled(approved > 0 and bound_count == 0)
+        self.semantic_export_action.setEnabled(bound_count > 0)
 
     def refresh_receipts(self):
         self.receipt_list.clear()
@@ -614,6 +626,28 @@ class ClientWindow(StudioWindow):
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
         return self.studio.export_counts()[0] > 0
+
+    def export_semantic_from_page(self):
+        item = self.outgoing_items.currentItem()
+        if item is None or self._job is not None or not self._ready_to_submit():
+            return
+        identifier, revision = item.data(Qt.ItemDataRole.UserRole)
+        if self.studio.material_binding(identifier) is None:
+            self.show_error("Выберите проектную BOUND ревизию")
+            return
+        filename, _ = QFileDialog.getSaveFileName(self, "Локальный semantic COCO", "", "ZIP (*.zip)")
+        if not filename:
+            return
+        destination = Path(filename)
+        def operation(control):
+            control.progress("Проверка и построение semantic COCO…")
+            archive = export_semantic_revision(self.studio, identifier, revision)
+            self.studio.write_export(destination, archive, before_commit=control.publish)
+            return destination
+        def success(result):
+            self.status.setText("Локальный semantic COCO сохранён: " + str(result))
+            self.open_page(self.outgoing)
+        self.start_job("Semantic COCO preview…", operation, success)
 
     def export_from_page(self):
         if self._ready_to_submit():
