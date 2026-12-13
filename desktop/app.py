@@ -25,6 +25,7 @@ from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
 from backend.studio.segmentation_registry import ENGINES, verify_weights
+from backend.studio.model_manager import engine_spec, install_weights, remove_weights
 from backend.studio.augmentation import EXTRA_OPERATIONS
 import json
 
@@ -676,10 +677,18 @@ class StudioWindow(QMainWindow):
         self.ai_model.addItem("GrabCut (без весов)","grabcut")
         self.ai_model.addItem("EfficientSAM FP32 (experimental)","efficientsam-fp32")
         self.ai_model.addItem("EfficientSAM INT8 (experimental)","efficientsam-int8")
+        self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
         right_l.addWidget(self.ai_model)
         self.ai_weights=QPushButton("Проверить локальные веса")
         self.ai_weights.clicked.connect(self.check_ai_weights);right_l.addWidget(self.ai_weights)
+        self.ai_info=QLabel();self.ai_info.setWordWrap(True);right_l.addWidget(self.ai_info)
+        self.ai_install=QPushButton("Скачать проверенные веса…")
+        self.ai_install.clicked.connect(self.install_ai_weights);right_l.addWidget(self.ai_install)
+        self.ai_import=QPushButton("Импортировать локальные веса…")
+        self.ai_import.clicked.connect(lambda:self.install_ai_weights(local=True));right_l.addWidget(self.ai_import)
+        self.ai_remove=QPushButton("Удалить проверенные веса…")
+        self.ai_remove.clicked.connect(self.remove_ai_weights);right_l.addWidget(self.ai_remove)
         self.ai_run=QPushButton("Предложить / уточнить маску")
         self.ai_run.clicked.connect(self.run_ai);right_l.addWidget(self.ai_run)
         self.ai_accept=QPushButton("Принять AI-маску в черновик")
@@ -983,15 +992,51 @@ class StudioWindow(QMainWindow):
             return verify_weights(spec,checkpoint)
         self.start_job("Проверка весов…",operation,lambda path:self.status.setText(f"SHA-256 OK: {path.name}; не является проверкой inference"))
 
+    def install_ai_weights(self,local=False):
+        model=self.ai_model.currentData()
+        target=self.ai_checkpoint(model)
+        if target is None:return
+        source=None
+        if local:
+            source,_=QFileDialog.getOpenFileName(self,"Локальный checkpoint","","All files (*)")
+            if not source:return
+        elif QMessageBox.question(self,"Загрузка модели","Загрузить checkpoint из upstream? Изображения не передаются. Лицензия весов MobileSAM требует отдельной проверки.")!=QMessageBox.StandardButton.Yes:return
+        self.clear_ai()
+        def operation(control):
+            self.sam.close()
+            return install_weights(model,target.parent,source=source,checkpoint=control.checkpoint,publish=control.publish)
+        self.start_job("Установка весов…",operation,lambda path:self.status.setText(f"SHA-256 OK: {path.name}"))
+
+    def remove_ai_weights(self):
+        model=self.ai_model.currentData();target=self.ai_checkpoint(model)
+        if target is None:return
+        if QMessageBox.question(self,"Удаление модели",f"Удалить {target.name} из каталога моделей?")!=QMessageBox.StandardButton.Yes:return
+        self.clear_ai()
+        def operation(control):
+            self.sam.close()
+            remove_weights(model,target.parent,publish=control.publish)
+        self.start_job("Удаление весов…",operation,lambda _:self.status.setText("Веса удалены"))
+
+    def ai_prompt_ready(self):
+        model=self.ai_model.currentData();cap=engine_spec(model).capability
+        pts=self.canvas.ai_points;box=self.canvas.ai_box
+        if not (pts or box) or (pts and not cap.points) or (box and not cap.box):return False
+        slots=len(pts)+(2 if box and model.startswith("efficientsam-") else 0)
+        if slots>cap.max_points:return False
+        if model=="grabcut" and not box and {p[2] for p in pts}!={0,1}:return False
+        if model.startswith("efficientsam-") and not box and not any(p[2]==1 for p in pts):return False
+        return True
+
     def run_ai(self):
         if self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
             return
+        if not self.ai_prompt_ready():return
         model=self.ai_model.currentData()
         checkpoint=self.ai_checkpoint(model)
         identifier=self.asset["id"]
         category=self.category.currentData()
         prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
-        refine=self.ai_refine if model in {"tiny","small"} else None
+        refine=self.ai_refine if engine_spec(model).capability.refinement else None
         self.ai_proposal=None
         self.canvas.ai_preview=QImage()
         def operation(control):
@@ -1053,7 +1098,14 @@ class StudioWindow(QMainWindow):
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
         self.ai_run.setEnabled(active and not self.dirty and not pending and self.canvas.ai_corner is None
-                               and bool(self.canvas.ai_points or self.canvas.ai_box))
+                               and self.ai_prompt_ready())
+        model=self.ai_model.currentData();spec=engine_spec(model);target=self.ai_checkpoint(model)
+        if hasattr(self,"ai_info"):
+            state="без весов" if target is None else ("файл найден; SHA проверяется при загрузке" if target.is_file() and not target.is_symlink() else "веса отсутствуют")
+            self.ai_info.setText(f"{spec.runtime} CPU · {spec.code_license} · веса: {spec.weight_license or 'не квалифицированы' if target else 'не нужны'} · {state} · лимит {spec.capability.max_points} prompt slots")
+            self.ai_install.setEnabled(target is not None)
+            self.ai_import.setEnabled(target is not None)
+            self.ai_remove.setEnabled(target is not None and target.is_file() and not target.is_symlink())
         self.ai_accept.setEnabled(active and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)

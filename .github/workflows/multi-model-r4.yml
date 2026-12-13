@@ -1,0 +1,58 @@
+name: Multi-model R4 actual CPU and Qt
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/python-desktop-mock-r1]
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [mobilesam, efficientsam-fp32, efficientsam-int8, grabcut]
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: |
+          python -m venv /tmp/mlf-r4
+          /tmp/mlf-r4/bin/python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+          python -m venv /tmp/mlf-fixtures
+          /tmp/mlf-fixtures/bin/python -m pip install scikit-image==0.26.0
+          /tmp/mlf-fixtures/bin/python scripts/prepare_sam_smoke.py /tmp/mlf-smoke
+      - if: matrix.engine == 'mobilesam'
+        run: |
+          /tmp/mlf-r4/bin/python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/mlf-r4/bin/python -m pip install timm==0.6.13 'git+https://github.com/ChaoningZhang/MobileSAM.git@f706ad9c4eb7f219c00d9050e46328518ffb65d2'
+      - if: startsWith(matrix.engine, 'efficientsam-')
+        run: /tmp/mlf-r4/bin/python -m pip install -r backend/requirements-onnx.txt
+      - run: |
+          /tmp/mlf-r4/bin/python -m pip check
+          /tmp/mlf-r4/bin/python -m pytest -q tests/desktop/test_model_manager_r4.py
+      - if: matrix.engine != 'grabcut'
+        run: /tmp/mlf-r4/bin/python -m scripts.qualify_model_cpu_r4 ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-report
+      - run: /tmp/mlf-r4/bin/python -m scripts.qualify_multi_qt_r4 ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-qt
+      - name: Evidence
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          /tmp/mlf-r4/bin/python -m pip freeze > /tmp/mlf-evidence/dependencies.txt
+          /tmp/mlf-r4/bin/python -m pip inspect > /tmp/mlf-evidence/pip-inspect.json
+          if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/cpu-report.json; fi
+          if test -f /tmp/mlf-qt/report.json; then cp /tmp/mlf-qt/report.json /tmp/mlf-evidence/qt-report.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multi-r4-${{ matrix.engine }}-${{ github.sha }}
+          path: /tmp/mlf-evidence

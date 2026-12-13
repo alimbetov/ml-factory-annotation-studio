@@ -44,7 +44,9 @@ ENGINES = {
         EFFICIENT_SOURCE, "Apache-2.0", "5ecc8d59a2802c32246e68553e1cf8ce74cf74ba707b84f206eb9181ff774b4e",
         "image_segmentation_efficientsam_ti_2025april_int8.onnx", "Apache-2.0"),
     "mobilesam": EngineSpec("mobilesam", "torch", Capability(True, True, True, 256),
-        "https://github.com/ChaoningZhang/MobileSAM", "Apache-2.0", implemented=False),
+        "https://github.com/ChaoningZhang/MobileSAM", "Apache-2.0",
+        "6dbb90523a35330fedd7f1d3dfc66f995213d81b29a5ca8108dbcdd4e37d6c2f",
+        "mobile_sam.pt", None),
 }
 
 def verify_weights(spec: EngineSpec, checkpoint):
@@ -76,5 +78,8 @@ def create_engine(engine_id: str, checkpoint=None, *, threads=4) -> Segmentation
     if engine_id.startswith("efficientsam-"):
         from .efficient_cpu import EfficientCpu
         return EfficientCpu(spec, path, threads=threads)
+    if engine_id == "mobilesam":
+        from .mobile_cpu import MobileCpu
+        return MobileCpu(spec, path, threads=threads)
     from .sam_cpu import SamCpu
     return SamCpu(engine_id.removeprefix("sam21-"), path, threads=threads)
