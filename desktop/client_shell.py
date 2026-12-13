@@ -8,7 +8,7 @@ import sys
 
 from PySide6.QtWidgets import (
     QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton,
-    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox,
+    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem,
 )
 
 from PySide6.QtCore import Qt
@@ -17,6 +17,7 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
     workspace_for)
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
+from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
 
@@ -77,6 +78,9 @@ class ClientWindow(StudioWindow):
         self.session = session
         self.authority = authority
         self.intake = MockIntake(studio, session, authority)
+        self.taxonomy_cache = TaxonomyCache(studio, session, authority)
+        self.project_taxonomy = None
+        self.taxonomy_descriptor = None
         super().__init__(studio)
 
     def _build_ui(self):
@@ -90,12 +94,14 @@ class ClientWindow(StudioWindow):
         self.pages = QStackedWidget()
         self.incoming = QWidget()
         self.workspace_page = QWidget()
+        self.taxonomy_page = QWidget()
         self.transfers_page = QWidget()
         self.qc_page = QWidget()
         self.outgoing = QWidget()
         self.history = QWidget()
         for label, page in (
-            ("Входящие", self.incoming), ("Рабочая область", self.workspace_page), ("Редактор", editor),
+            ("Входящие", self.incoming), ("Классификатор", self.taxonomy_page),
+            ("Рабочая область", self.workspace_page), ("Редактор", editor),
             ("Загрузки", self.transfers_page), ("QC · preflight", self.qc_page),
             ("Исходящие", self.outgoing), ("История", self.history),
         ):
@@ -114,6 +120,7 @@ class ClientWindow(StudioWindow):
         layout.addLayout(body, 1)
         self.setCentralWidget(root)
         self._build_incoming()
+        self._build_taxonomy()
         self._build_workspace()
         self._build_transfers()
         self._build_qc()
@@ -258,6 +265,8 @@ class ClientWindow(StudioWindow):
         try:
             if page is self.incoming:
                 self.refresh_catalog()
+            elif page is self.taxonomy_page:
+                self.refresh_taxonomy_view()
             elif page is self.workspace_page:
                 self.refresh_workspace()
             elif page is self.transfers_page:
@@ -275,6 +284,106 @@ class ClientWindow(StudioWindow):
     def _local_intake(self, action):
         self.open_page(self.editor_page)
         action()
+
+    def _build_taxonomy(self):
+        layout = QVBoxLayout(self.taxonomy_page)
+        layout.addWidget(self._heading("Классификатор проекта"))
+        self.taxonomy_notice = QLabel("MOCK · справочник только для просмотра. Старый редактор ещё не привязан к нему.")
+        self.taxonomy_notice.setWordWrap(True)
+        layout.addWidget(self.taxonomy_notice)
+        self.taxonomy_state = QLabel("Снимок не загружен")
+        self.taxonomy_state.setWordWrap(True)
+        layout.addWidget(self.taxonomy_state)
+        self.taxonomy_search = QLineEdit()
+        self.taxonomy_search.setPlaceholderText("Поиск по коду или названию")
+        layout.addWidget(self.taxonomy_search)
+        self.taxonomy_tree = QTreeWidget()
+        self.taxonomy_tree.setHeaderLabels(["Класс", "Код", "Назначение", "COCO ID", "Доступность"])
+        layout.addWidget(self.taxonomy_tree)
+        self.taxonomy_detail = QLabel("")
+        self.taxonomy_detail.setWordWrap(True)
+        layout.addWidget(self.taxonomy_detail)
+        self.taxonomy_tree.currentItemChanged.connect(self.show_taxonomy_detail)
+        self.taxonomy_search.textChanged.connect(self.refresh_taxonomy_view)
+        button = QPushButton("Получить и проверить классификатор MOCK")
+        button.clicked.connect(self.download_taxonomy)
+        layout.addWidget(button)
+        cached = QPushButton("Открыть проверенный локальный снимок")
+        cached.clicked.connect(self.open_cached_taxonomy)
+        layout.addWidget(cached)
+
+    def _accept_taxonomy(self, descriptor, snapshot):
+        self.taxonomy_descriptor = descriptor
+        self.project_taxonomy = snapshot
+        self.taxonomy_state.setText(
+            f"{snapshot['displayName']} | v{descriptor.version} | SHA-256 {descriptor.sha256}")
+        self.refresh_taxonomy_view()
+
+    def download_taxonomy(self):
+        if self._job is not None:
+            return
+        def operation(control):
+            control.progress("Получение и проверка классификатора MOCK…")
+            descriptor, data = fixture_snapshot(self.session)
+            control.publish()
+            return descriptor, self.taxonomy_cache.store(descriptor, data)
+        def success(result):
+            self._accept_taxonomy(*result)
+            self.open_page(self.taxonomy_page)
+        self.start_job("MOCK taxonomy…", operation, success, cancellable=False)
+
+    def open_cached_taxonomy(self):
+        if self._job is not None:
+            return
+        try:
+            descriptor, _ = fixture_snapshot(self.session)
+            self._accept_taxonomy(descriptor, self.taxonomy_cache.load(descriptor))
+        except Exception as exc:
+            self.project_taxonomy = None
+            self.taxonomy_descriptor = None
+            self.taxonomy_state.setText("Снимок недоступен / не прошёл проверку")
+            self.refresh_taxonomy_view()
+            self.show_error(exc)
+
+    def refresh_taxonomy_view(self, *_):
+        self.taxonomy_tree.clear()
+        self.taxonomy_detail.clear()
+        if self.project_taxonomy is None:
+            return
+        query = self.taxonomy_search.text().strip().casefold()
+        categories = self.project_taxonomy["categories"]
+        by_id = {c["categoryId"]: c for c in categories}
+        visible = set()
+        for c in categories:
+            if not query or query in (c["name"] + " " + c["code"]).casefold():
+                node = c["categoryId"]
+                while node is not None and node not in visible:
+                    visible.add(node)
+                    node = by_id[node]["parentId"]
+        items = {}
+        for c in categories:
+            if c["categoryId"] not in visible:
+                continue
+            item = QTreeWidgetItem([c["name"], c["code"], c["scope"],
+                                    str(c["cocoId"]) if c["cocoId"] is not None else "—",
+                                    "ACTIVE" if c["active"] and c["assignable"] else "GROUP / INACTIVE"])
+            item.setData(0, Qt.ItemDataRole.UserRole, c)
+            items[c["categoryId"]] = item
+        for identifier, item in items.items():
+            parent = by_id[identifier]["parentId"]
+            if parent is None:
+                self.taxonomy_tree.addTopLevelItem(item)
+            else:
+                items[parent].addChild(item)
+        self.taxonomy_tree.expandAll()
+
+    def show_taxonomy_detail(self, current, previous):
+        if current is None:
+            self.taxonomy_detail.clear()
+            return
+        category = current.data(0, Qt.ItemDataRole.UserRole)
+        self.taxonomy_detail.setText(
+            f"ID: {category['categoryId']} | {category['description'] or 'Описание не задано'}")
 
     def _build_workspace(self):
         layout = QVBoxLayout(self.workspace_page)
