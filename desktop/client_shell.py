@@ -5,17 +5,17 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 from PySide6.QtWidgets import (
     QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton,
-    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem,
+    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox,
 )
 
 from PySide6.QtCore import Qt
 from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
-    workspace_for, ensure_mapping, mapped_asset, mapping_hook, verify_bytes)
+    workspace_for)
+from backend.studio.mock_intake import MockIntake
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
 
@@ -75,7 +75,7 @@ class ClientWindow(StudioWindow):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
         self.authority = authority
-        ensure_mapping(studio)
+        self.intake = MockIntake(studio, session, authority)
         super().__init__(studio)
 
     def _build_ui(self):
@@ -85,13 +85,16 @@ class ClientWindow(StudioWindow):
         layout = QVBoxLayout(root)
         layout.addWidget(QLabel(f"ML Factory · MOCK | {self.session.user_id} | {PROJECTS[self.session.project_id]}"))
         self.navigation = QWidget()
-        nav = QHBoxLayout(self.navigation)
+        nav = QVBoxLayout(self.navigation)
         self.pages = QStackedWidget()
         self.incoming = QWidget()
+        self.workspace_page = QWidget()
+        self.transfers_page = QWidget()
         self.outgoing = QWidget()
         self.history = QWidget()
         for label, page in (
-            ("Входящие", self.incoming), ("Редактор", editor),
+            ("Входящие", self.incoming), ("Рабочая область", self.workspace_page), ("Редактор", editor),
+            ("Загрузки", self.transfers_page),
             ("Исходящие", self.outgoing), ("История", self.history),
         ):
             self.pages.addWidget(page)
@@ -102,10 +105,15 @@ class ClientWindow(StudioWindow):
         logout = QPushButton("Выйти")
         logout.clicked.connect(self.close)
         nav.addWidget(logout)
-        layout.addWidget(self.navigation)
-        layout.addWidget(self.pages, 1)
+        nav.addStretch()
+        body = QHBoxLayout()
+        body.addWidget(self.navigation)
+        body.addWidget(self.pages, 1)
+        layout.addLayout(body, 1)
         self.setCentralWidget(root)
         self._build_incoming()
+        self._build_workspace()
+        self._build_transfers()
         self._build_outgoing()
         self._build_history()
         self.pages.setCurrentWidget(self.incoming)
@@ -113,15 +121,16 @@ class ClientWindow(StudioWindow):
     def _build_incoming(self):
         layout = QVBoxLayout(self.incoming)
         layout.addWidget(self._heading("Входящие материалы / задания"))
-        layout.addWidget(QLabel("MOCK · синтетический каталог PNG/JPEG · серверное видео пока недоступно"))
+        layout.addWidget(QLabel("MOCK · синтетический каталог PNG/JPEG/MP4"))
         self.query = QLineEdit()
         self.query.setPlaceholderText("Поиск по имени, ID, заданию")
         layout.addWidget(self.query)
         self.media = QComboBox()
-        for label, value in (("Все", "ALL"), ("Фото", "IMAGE"), ("Видео (пока нет)", "VIDEO")):
+        for label, value in (("Все", "ALL"), ("Фото", "IMAGE"), ("Видео", "VIDEO")):
             self.media.addItem(label, value)
         layout.addWidget(self.media)
         self.catalog = QListWidget()
+        self.catalog.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         layout.addWidget(self.catalog)
         self.query.textChanged.connect(self.refresh_catalog)
         self.media.currentIndexChanged.connect(self.refresh_catalog)
@@ -133,11 +142,17 @@ class ClientWindow(StudioWindow):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, a=action: self.change_lease(a))
             layout.addWidget(button)
-        button = QPushButton("Получить выбранный MOCK-файл в редактор")
+        self.interval = QSpinBox()
+        self.interval.setRange(1, 600)
+        self.interval.setValue(1)
+        self.interval.setSuffix(" с")
+        layout.addWidget(QLabel("Интервал извлечения кадров"))
+        layout.addWidget(self.interval)
+        button = QPushButton("Получить выбранные MOCK-файлы")
         button.clicked.connect(self.import_fixture)
         layout.addWidget(button)
-        local = QPushButton("Импортировать локальное фото")
-        local.clicked.connect(lambda: self._local_intake(self.import_dialog))
+        local = QPushButton("Импортировать локальные фото / видео (пакет)")
+        local.clicked.connect(self.import_local_batch)
         layout.addWidget(local)
         video = QPushButton("Импортировать локальное видео / извлечь кадры")
         video.clicked.connect(lambda: self._local_intake(self.video_dialog))
@@ -240,6 +255,10 @@ class ClientWindow(StudioWindow):
         try:
             if page is self.incoming:
                 self.refresh_catalog()
+            elif page is self.workspace_page:
+                self.refresh_workspace()
+            elif page is self.transfers_page:
+                self.refresh_transfers()
             elif page is self.outgoing:
                 self.refresh_outgoing()
             elif page is self.history:
@@ -252,28 +271,112 @@ class ClientWindow(StudioWindow):
         self.open_page(self.editor_page)
         action()
 
-    def import_fixture(self):
-        source = self.selected_source()
-        if source is None or self._job is not None or not self.confirm_discard():
+    def _build_workspace(self):
+        layout = QVBoxLayout(self.workspace_page)
+        layout.addWidget(self._heading("Локальные материалы"))
+        self.workspace_items = QListWidget()
+        self.workspace_items.itemDoubleClicked.connect(self.open_workspace_item)
+        layout.addWidget(self.workspace_items)
+        button = QPushButton("Открыть выбранную ревизию в редакторе")
+        button.clicked.connect(lambda: self.open_workspace_item(self.workspace_items.currentItem()))
+        layout.addWidget(button)
+
+    def refresh_workspace(self):
+        self.workspace_items.clear()
+        for asset in self.studio.list_assets():
+            item = QListWidgetItem(f"{asset['name']} | {asset['width']}×{asset['height']} | "
+                                   f"{asset['status']} | rev {asset['revision']} | group {asset['groupId']}")
+            item.setData(Qt.ItemDataRole.UserRole, asset["id"])
+            self.workspace_items.addItem(item)
+
+    def open_workspace_item(self, item):
+        if item is None or self._job is not None or not self.confirm_discard():
             return
+        self.open_page(self.editor_page)
+        self.load_asset(item.data(Qt.ItemDataRole.UserRole))
+
+    def _build_transfers(self):
+        layout = QVBoxLayout(self.transfers_page)
+        layout.addWidget(self._heading("Загрузки MOCK"))
+        layout.addWidget(QLabel("Восстановление: повтор точного источника, не HTTP Range."))
+        self.transfer_items = QListWidget()
+        layout.addWidget(self.transfer_items)
+        retry = QPushButton("Повторить выбранную неудачную / прерванную загрузку")
+        retry.clicked.connect(self.retry_intake)
+        layout.addWidget(retry)
+
+    def refresh_transfers(self):
+        self.transfer_items.clear()
+        for row in self.intake.jobs():
+            item = QListWidgetItem(f"{row['source_id']} v{row['version']} | {row['state']} | {row['detail']}")
+            item.setData(Qt.ItemDataRole.UserRole, row)
+            self.transfer_items.addItem(item)
+
+    def retry_intake(self):
+        item = self.transfer_items.currentItem()
+        if item is None or self._job is not None or not self.confirm_discard():
+            return
+        row = item.data(Qt.ItemDataRole.UserRole)
+        if row["state"] not in ("FAILED", "INTERRUPTED"):
+            return
+        self.open_page(self.editor_page)
+        def operation(control):
+            return self.intake.retry(row, progress=control.progress)
+        self.start_job("MOCK retry…", operation, lambda assets: self._show_batch(assets, []), cancellable=False)
+
+    def _show_batch(self, assets, errors):
+        if assets:
+            self.load_asset(assets[-1]["id"])
+        self.status.setText(f"Импортировано/открыто: {len(assets)} | Ошибок: {len(errors)}")
+        if errors:
+            QMessageBox.warning(self, "Результат импорта", "\n".join(errors))
+        self.open_page(self.transfers_page)
+
+    def import_fixture(self):
+        sources = [item.data(Qt.ItemDataRole.UserRole) for item in self.catalog.selectedItems()]
+        if not sources or self._job is not None or not self.confirm_discard():
+            return
+        interval = self.interval.value()
         self.open_page(self.editor_page)
 
         def operation(control):
-            control.progress("Проверка MOCK lease, версии и SHA-256…")
-            data = self.authority.download(self.session, source)
-            verify_bytes(source, data)
-            control.checkpoint()
-            existing = mapped_asset(self.studio, self.session, source)
-            if existing:
-                return self.studio.get_asset(existing)
-            with tempfile.TemporaryDirectory() as directory:
-                path = Path(directory) / source.name
-                path.write_bytes(data)
-                return self.studio.import_file(path, before_commit=control.publish,
-                                               on_import=mapping_hook(self.session, source))
+            assets, errors = [], []
+            for source in sources:
+                try:
+                    assets.extend(self.intake.receive(source, interval, progress=control.progress))
+                except Exception as exc:
+                    errors.append(f"{source.name}: {exc}")
+            return assets, errors
 
-        self.start_job("MOCK import…", operation,
-                       lambda asset: self.load_asset(asset["id"]))
+        self.start_job("MOCK batch intake…", operation,
+                       lambda result: self._show_batch(*result), cancellable=False)
+
+    def import_local_batch(self):
+        if self._job is not None or not self.confirm_discard():
+            return
+        paths, _ = QFileDialog.getOpenFileNames(self, "Импорт материалов", "",
+                                               "Материалы (*.png *.jpg *.jpeg *.mp4 *.mov *.avi)")
+        if not paths:
+            return
+        interval = self.interval.value()
+        self.open_page(self.editor_page)
+
+        def operation(control):
+            assets, errors = [], []
+            for filename in paths:
+                path = Path(filename)
+                try:
+                    control.progress(path.name)
+                    if path.suffix.lower() in (".mp4", ".mov", ".avi"):
+                        assets.extend(self.studio.import_video(path, interval, progress=control.progress))
+                    else:
+                        assets.append(self.studio.import_file(path))
+                except Exception as exc:
+                    errors.append(f"{path.name}: {exc}")
+            return assets, errors
+
+        self.start_job("Локальный пакет…", operation,
+                       lambda result: self._show_batch(*result), cancellable=False)
 
     def _ready_to_submit(self):
         if self.dirty or self.canvas.pending or self.canvas.stroke:
