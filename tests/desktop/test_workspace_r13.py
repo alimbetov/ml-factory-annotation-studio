@@ -26,6 +26,9 @@ def test_workspace_migration_and_interruption(tmp_path):
     with Studio(work) as studio:
         original = studio.get_image("demo-image")
         with sqlite3.connect(studio.db_path) as db:
+            db.execute("DROP TABLE semantic_revision_bindings")
+            db.execute("DROP TABLE material_taxonomy_bindings")
+            db.execute("DROP TABLE project_taxonomy_snapshots")
             db.execute("DROP TABLE desktop_jobs")
             db.execute("PRAGMA user_version=0")
     with Studio(work) as studio:
@@ -37,7 +40,10 @@ def test_workspace_migration_and_interruption(tmp_path):
         assert studio.interrupted_job_count() == 1
         assert studio.get_image("demo-image") == original
         with sqlite3.connect(studio.db_path) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (6,)
+            assert db.execute("PRAGMA user_version").fetchone() == (7,)
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            assert {"project_taxonomy_snapshots", "material_taxonomy_bindings", "semantic_revision_bindings"} <= tables
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
             assert dict(db.execute("SELECT id,state FROM desktop_jobs")) == {
                 "job-a": "INTERRUPTED_UNVERIFIED", "job-b": "SUCCEEDED"}
             db.execute("PRAGMA user_version=99")
