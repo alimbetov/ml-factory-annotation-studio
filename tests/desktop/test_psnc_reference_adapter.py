@@ -110,3 +110,41 @@ def test_multiframe_png_rejected():
     with Image.open(io.BytesIO(apng)) as im:
         with pytest.raises(ValueError,match="single PNG"):
             binary_mask(im)
+
+
+def test_public_boundary_recovery_is_opt_in():
+    a=np.zeros((160,160),dtype=np.uint8)
+    a[20:140,20:140]=255
+    a[20,20:140]=127
+    a[19,20:140]=20
+    with Image.open(io.BytesIO(encoded(Image.fromarray(a)))) as im:
+        with pytest.raises(ValueError,match="two-level"):
+            binary_mask(im)
+        mask,encoding=binary_mask(im,allow_public_boundary=True)
+    assert encoding=="psnc-derived-L128-IoU95-contour"
+    assert np.array_equal(mask,a>=128)
+
+
+@pytest.mark.parametrize("kind",["large_middle_region","remote_middle_island","no_white_endpoint"])
+def test_public_boundary_rejects_unstable_or_noncontour(kind):
+    a=np.zeros((160,160),dtype=np.uint8);a[20:140,20:140]=255
+    if kind=="large_middle_region":
+        a[40:110,40:110]=127
+    elif kind=="remote_middle_island":
+        a[5:7,5:7]=127
+    else:
+        a[20:140,20:140]=200
+        a[20,20:140]=127
+    # Interior island far from an actual contour must be uncertain below threshold.
+    with Image.open(io.BytesIO(encoded(Image.fromarray(a)))) as im:
+        with pytest.raises(ValueError):
+            binary_mask(im,allow_public_boundary=True)
+
+
+def test_actual_histogram_evidence():
+    from scripts.prepare_psnc_reference import grayscale_evidence
+    a=np.array([[0,0,32],[127,224,255]],dtype=np.uint8)
+    with Image.open(io.BytesIO(encoded(Image.fromarray(a)))) as im:
+        e=grayscale_evidence(im)
+    assert e["histogram"]=={"0":2,"32":1,"127":1,"224":1,"255":1}
+    assert e["levelCount"]==5 and e["thresholdIoU"]==.5

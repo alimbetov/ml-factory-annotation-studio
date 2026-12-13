@@ -39,14 +39,53 @@ def prompts(mask):
     return result
 
 
-def binary_mask(mask):
-    """Exact binary coding only; never threshold a soft or multi-class mask."""
+def grayscale_evidence(mask):
+    """Retain actual scalar values, not a guessed encoding, for each public pair."""
+    result={"mode":mask.mode,"format":mask.format,"size":list(mask.size),
+            "orientation":mask.getexif().get(274,1)}
+    if mask.mode in ("1","L","I","I;16","I;16B","I;16L"):
+        a=np.asarray(mask)
+        values,counts=np.unique(a,return_counts=True)
+        result.update(levelCount=len(values),minimum=int(values[0]),maximum=int(values[-1]),
+                      mostFrequent=[{"value":int(values[i]),"pixels":int(counts[i])}
+                                    for i in np.argsort(counts)[-16:][::-1]])
+        if len(values)<=256:
+            result["histogram"]={str(int(v)):int(n) for v,n in zip(values,counts)}
+        if mask.mode=="L":
+            lo=int(np.count_nonzero(a>=32));hi=int(np.count_nonzero(a>=224))
+            result.update(areaAt32=lo,areaAt128=int(np.count_nonzero(a>=128)),areaAt224=hi,
+                          thresholdIoU=hi/lo if lo else None)
+    return result
+
+
+def near_binary_boundary(a):
+    """PSNC-only derived 8-bit mask policy; fixed before evaluating any model.
+    Two strong endpoints, stable foreground, uncertainty near the contour only.
+    This is not recovery of arbitrary multiclass or soft segmentation labels.
+    """
+    require(a.dtype==np.uint8 and a.ndim==2 and a.min()==0 and a.max()==255,
+            "Derived mask requires black and white endpoints")
+    lo=(a>=32);hi=(a>=224);middle=(a>=128).astype(np.uint8)
+    lower=int(lo.sum());upper=int(hi.sum())
+    require(upper>=25 and int((~lo).sum())>=25,"Insufficient confident foreground/background")
+    require(upper/lower>=.95,"Unstable threshold IoU below 0.95")
+    boundary=cv2.morphologyEx(middle,cv2.MORPH_GRADIENT,np.ones((3,3),np.uint8))
+    near=cv2.dilate(boundary,np.ones((5,5),np.uint8)).astype(bool)
+    require(not np.any((lo & ~hi) & ~near),"Uncertain pixels outside contour band")
+    return middle
+
+
+def binary_mask(mask,*,allow_public_boundary=False):
+    """Exact binary by default; explicitly enabled bounded public derivation only."""
     require(mask.format=="PNG" and getattr(mask,"n_frames",1)==1,"Expected single PNG mask")
     if mask.mode in ("1","L","I","I;16","I;16B","I;16L"):
         a=np.asarray(mask)
         levels=np.unique(a)
-        require(len(levels)==2 and levels[0]==0 and levels[1]>0,"Not two-level zero-background mask")
-        return (a!=0).astype(np.uint8),"scalar-0-"+str(int(levels[1]))
+        if len(levels)==2 and levels[0]==0 and levels[1]>0:
+            return (a!=0).astype(np.uint8),"scalar-0-"+str(int(levels[1]))
+        if allow_public_boundary and mask.mode=="L":
+            return near_binary_boundary(a),"psnc-derived-L128-IoU95-contour"
+        raise ValueError("Not two-level zero-background mask")
     require(mask.mode in ("RGB","RGBA","LA","P"),"Unsupported mask mode")
     rgba=np.asarray(mask.convert("RGBA"))
     alpha=rgba[:,:,3]
@@ -65,11 +104,11 @@ def binary_mask(mask):
     return nonzero.astype(np.uint8),"black-rgb-"+",".join(str(int(v)) for v in foreground[0])
 
 
-def align(image,mask):
+def align(image,mask,*,allow_public_boundary=False):
     """Require dimension evidence for nonidentity orientation; no guessed flips."""
     orientation=image.getexif().get(274,1)
     require(orientation in range(1,9) and mask.getexif().get(274,1)==1,"Unsupported EXIF")
-    data,encoding=binary_mask(mask)
+    data,encoding=binary_mask(mask,allow_public_boundary=allow_public_boundary)
     oriented=ImageOps.exif_transpose(image)
     if orientation==1:
         require(image.size==mask.size,"Mask size mismatch")
@@ -87,11 +126,11 @@ def align(image,mask):
     return oriented,data,encoding,mode
 
 
-def pair(image_bytes,mask_bytes):
+def pair(image_bytes,mask_bytes,*,allow_public_boundary=False):
     with Image.open(io.BytesIO(image_bytes)) as image, Image.open(io.BytesIO(mask_bytes)) as mask:
         require(image.width*image.height<=60_000_000 and mask.width*mask.height<=60_000_000,"Pixel budget")
         require(image.format in ("JPEG","PNG") and getattr(image,"n_frames",1)==1,"Unsupported image format")
-        image,mask,encoding,orientation=align(image,mask)
+        image,mask,encoding,orientation=align(image,mask,allow_public_boundary=allow_public_boundary)
         image=image.convert("RGB")
         image.thumbnail((1024,1024),Image.Resampling.LANCZOS)
         mask=cv2.resize(mask,image.size,interpolation=cv2.INTER_NEAREST)
@@ -152,7 +191,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False)
     (a.output/"images").mkdir();(a.output/"masks").mkdir()
     candidates=[]; rejected=[]; seen=set(); raw_seen=set()
-    diagnostic={"status":"FAIL","archiveSha256":archive_sha,"eligible":0,"selected":0,"rejected":rejected}
+    diagnostic={"status":"FAIL","archiveSha256":archive_sha,"eligible":0,"selected":0,"rejected":rejected,"maskEvidence":[]}
     def save_diagnostic():
         diagnostic["eligible"]=len(candidates)
         diagnostic["rejectionCounts"]=dict(Counter(r["reason"] for r in rejected))
@@ -160,7 +199,7 @@ def main():
         diagnostic["orientationCounts"]=dict(Counter(c[-1] for c in candidates))
         (a.output/"selection.json").write_text(json.dumps(diagnostic,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         print("PSNC_SELECTION",json.dumps({k:v for k,v in diagnostic.items()
-              if k not in ("inventory","rejected","unmatchedImages","unmatchedMasks")}),flush=True)
+              if k not in ("inventory","rejected","unmatchedImages","unmatchedMasks","maskEvidence")}),flush=True)
     try:
         with zipfile.ZipFile(a.archive) as z:
             names,pairs=inventory(z,diagnostic)
@@ -172,7 +211,12 @@ def main():
                     with Image.open(io.BytesIO(ir)) as im, Image.open(io.BytesIO(mr)) as mk:
                         detail.update(imageSize=list(im.size),maskSize=list(mk.size),
                                       imageOrientation=im.getexif().get(274,1),maskMode=mk.mode)
-                    png,mask,area,points,encoding,orientation=pair(ir,mr)
+                        require(mk.width*mk.height<=60_000_000,"Mask pixel budget")
+                        evidence=grayscale_evidence(mk)
+                        diagnostic["maskEvidence"].append({"path":m,**evidence})
+                        detail["maskOrientation"]=evidence["orientation"]
+                        detail["maskLevelCount"]=evidence.get("levelCount")
+                    png,mask,area,points,encoding,orientation=pair(ir,mr,allow_public_boundary=True)
                     raw_sha,canonical_sha=sha(ir),sha(png)
                     require(raw_sha not in raw_seen and canonical_sha not in seen,"Duplicate image")
                     raw_seen.add(raw_sha);seen.add(canonical_sha)
@@ -202,7 +246,7 @@ def main():
     manifest={"version":"PUBLIC_PSNC_REFERENCE_1","purpose":"PUBLIC_EXTERNAL_MASK_BENCHMARK",
               "datasetDOI":DOI,"datasetVersion":"0.1.0","archiveSha256":archive_sha,
               "license":"https://creativecommons.org/licenses/by/4.0/",
-              "derivation":"Dimension-evidenced EXIF alignment; exact binary scalar/colour/alpha; RGB Lanczos <=1024; nearest binary mask; largest 8-connected component; area rank sampling; fixed oracle prompts",
+              "derivation":"Dimension-evidenced EXIF alignment; exact binary or bounded PSNC L128 (IoU@32/224 >= .95 and uncertain contour band); RGB Lanczos <=1024; nearest binary mask; largest 8-connected component; area rank sampling; fixed oracle prompts",
               "independentObservationVerified":False,"images":rows}
     (a.output/"manifest.json").write_text(json.dumps(manifest,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     diagnostic.update(status="PASS",selected=len(rows))
