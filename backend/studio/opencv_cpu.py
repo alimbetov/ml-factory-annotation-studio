@@ -7,7 +7,7 @@ import math
 import numpy as np
 from PIL import Image
 from .images import digest
-from .segmentation import Proposal
+from .segmentation import Proposal,consistent_mask,NoConsistentCandidate
 from .geometry import mask_from_array
 
 class GrabCutCpu:
@@ -77,6 +77,8 @@ class GrabCutCpu:
         fg = np.zeros((1,65),np.float64)
         cv.grabCut(self.rgb, mask, None, bg, fg, 5, cv.GC_INIT_WITH_MASK)
         binary = ((mask == cv.GC_FGD) | (mask == cv.GC_PR_FGD)).astype(np.uint8)
+        if not consistent_mask(binary,identity,prompts):
+            raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")
         # Classical algorithm provides no calibrated confidence. Score 0 is a legacy placeholder.
         return Proposal.from_mask(identity,category,binary,"grabcut",self.algorithm_sha,0.0)
 

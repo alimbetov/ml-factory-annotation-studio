@@ -6,7 +6,7 @@ import time
 import numpy as np
 from PIL import Image
 from .images import digest
-from .segmentation import Prompts, Proposal
+from .segmentation import Prompts, Proposal,point_matches,NoConsistentCandidate
 from .segmentation_registry import verify_weights
 
 INPUTS={"batched_images","batched_point_coords","batched_point_labels"}
@@ -33,10 +33,6 @@ def prompt_tensors(identity,prompts,label_rank=4):
         raise ValueError("Unsupported label tensor rank")
     return coords,labels
 
-class NoConsistentCandidate(ValueError):
-    """The engine did not produce a nonempty mask meeting every user prompt."""
-
-
 def select_mask(identity,prompts,logits,scores,*,diagnostics=None):
     prompts.arrays(identity)
     if (logits.ndim!=5 or logits.shape[:2]!=(1,1) or
@@ -49,7 +45,7 @@ def select_mask(identity,prompts,logits,scores,*,diagnostics=None):
         binary=(logits[0,0,i]>=0).astype(np.uint8)
         mask=np.asarray(Image.fromarray(binary).resize((identity.width,identity.height),
                         Image.Resampling.NEAREST),dtype=np.uint8)
-        checks=[int(mask[int(y),int(x)])==label for x,y,label in prompts.points]
+        checks=point_matches(mask,identity,prompts)
         area=int(np.count_nonzero(mask))
         eligible=bool(area and all(checks))
         if diagnostics is not None:

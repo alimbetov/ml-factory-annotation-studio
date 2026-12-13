@@ -77,6 +77,8 @@ class SamProcess:
             control.checkpoint()
             if result.image!=identity or result.category!=category or result.model!=model:
                 raise ValueError("SAM result identity mismatch")
+            from backend.studio.segmentation import require_consistent_proposal
+            require_consistent_proposal(result,prompts)
             return result
         except BaseException:
             self.close()

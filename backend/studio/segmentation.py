@@ -59,3 +59,27 @@ class Proposal:
     def object(self):
         return {"id": self.proposal_id, "categoryId": self.category, "geometryType": "MASK",
                 "maskRle": {"size": [self.image.height,self.image.width], "counts": self.counts}}
+
+
+class NoConsistentCandidate(ValueError):
+    """No nonempty prediction satisfying the original point prompts."""
+
+
+def point_matches(mask,identity,prompts):
+    prompts.arrays(identity)
+    if mask.shape!=(identity.height,identity.width):
+        raise ValueError("Mask shape mismatch")
+    return [int(mask[int(y),int(x)])==label for x,y,label in prompts.points]
+
+
+def consistent_mask(mask,identity,prompts):
+    return bool(mask.any() and all(point_matches(mask,identity,prompts)))
+
+
+def require_consistent_proposal(proposal,prompts):
+    from pycocotools import mask as cm
+    from .geometry import coco_stats
+    image=proposal.image
+    mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
+    if not consistent_mask(mask,image,prompts):
+        raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")

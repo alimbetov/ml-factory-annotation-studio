@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .images import digest
-from .segmentation import Proposal
+from .segmentation import Proposal,consistent_mask,NoConsistentCandidate
 
 SAM_CODE_COMMIT = "2b90b9f5ceec907a1c18123530e92e794ad901a4"
 MODELS = {
@@ -91,9 +91,9 @@ class SamCpu:
                 or not np.isfinite(scores).all() or not np.isfinite(logits).all()
                 or not np.all((masks == 0) | (masks == 1))):
             raise ValueError("Invalid predictor outputs")
-        candidates = [i for i in range(len(masks)) if masks[i].any()]
+        candidates = [i for i in range(len(masks)) if consistent_mask(masks[i],identity,prompts)]
         if not candidates:
-            raise ValueError("Model returned no nonempty mask")
+            raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")
         idx = max(candidates,key=lambda i: scores[i])
         proposal = Proposal.from_mask(identity, category, masks[idx].astype(np.uint8),
                                       self.model,self.model_sha,scores[idx])

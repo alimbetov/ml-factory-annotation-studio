@@ -4,7 +4,7 @@ import time
 import numpy as np
 from PIL import Image
 from .images import digest
-from .segmentation import Proposal
+from .segmentation import Proposal,consistent_mask,NoConsistentCandidate
 from .segmentation_registry import verify_weights
 
 MOBILE_CODE_COMMIT="f706ad9c4eb7f219c00d9050e46328518ffb65d2"
@@ -61,9 +61,9 @@ class MobileCpu:
             or not np.isfinite(scores).all() or not np.isfinite(logits).all()
             or not np.all((masks==0)|(masks==1))):
             raise ValueError("Invalid MobileSAM output")
-        candidates=[i for i in range(len(masks)) if masks[i].any()]
+        candidates=[i for i in range(len(masks)) if consistent_mask(masks[i],identity,prompts)]
         if not candidates:
-            raise ValueError("No nonempty MobileSAM candidate")
+            raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")
         i=max(candidates,key=lambda j:scores[j])
         proposal=Proposal.from_mask(identity,category,masks[i].astype(np.uint8),
                                      self.spec.id,self.spec.weight_sha256,scores[i])

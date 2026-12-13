@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from .images import digest
 from .sam_cpu import MODELS,SAM_CODE_COMMIT
-from .segmentation import Proposal
+from .segmentation import Proposal,consistent_mask,NoConsistentCandidate
 
 FEATURES={"high_res_0":(1,32,256,256),"high_res_1":(1,64,128,128),
           "image_embed":(1,256,64,64)}
@@ -162,8 +162,8 @@ class SamOnnxCpu:
         indices=[0] if refine is not None else sorted((1,2,3),key=lambda i:-scores[0,i])
         for i in indices:
             mask=resize_logits(masks[0,i],identity.height,identity.width)
-            if mask.any():
+            if consistent_mask(mask,identity,prompts):
                 proposal=Proposal.from_mask(identity,category,mask,self.model,self.model_sha,scores[0,i])
                 self.last=proposal;self.logits=np.clip(masks[:,i:i+1],-32,32).copy()
                 return proposal
-        raise ValueError("Model returned no nonempty mask")
+        raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")

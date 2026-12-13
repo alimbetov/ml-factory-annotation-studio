@@ -489,6 +489,9 @@ class Studio:
                     or (asset["width"],asset["height"]) != (image.width,image.height)):
                 raise ConflictError("Canonical image changed")
             prior = self._expect(db, asset, image.revision)
+            if prompts is not None:
+                from .segmentation import require_consistent_proposal
+                require_consistent_proposal(proposal,prompts)
             if roi is not None:
                 from .roi_inference import crop_input
                 from .geometry import coco_stats
