@@ -68,15 +68,15 @@ def main():
         app.processEvents()
         return w
 
-    def wait(predicate,seconds=400):
+    def wait(predicate,seconds=400,*,allow_errors=False):
         deadline=time.monotonic()+seconds
         while not predicate() and time.monotonic()<deadline:
             QTest.qWait(20)
         require(predicate(),"Timed out waiting for Qt/worker")
-        require(not errors,str(errors))
+        if not allow_errors: require(not errors,str(errors))
 
-    def idle():
-        wait(lambda:window._job is None and not window._ai_timer.isActive())
+    def idle(*,allow_errors=False):
+        wait(lambda:window._job is None and not window._ai_timer.isActive(),allow_errors=allow_errors)
 
     def click(tool,x,y):
         window.select_tool(tool)
@@ -129,11 +129,33 @@ def main():
         start=time.perf_counter()
         click("AI_NEG",.85*w,.85*h)
         require(window._ai_timer.isActive(),"Refinement not scheduled")
-        idle()
-        refined=window.ai_proposal
-        require(refined is not None and refined.proposal_id!=first.proposal_id and refined.image==identity,"Refinement identity")
+        idle(allow_errors=True)
         require(window.asset["revision"]==0 and len(window.canvas.ai_points)==2 and window.canvas.ai_points[-1][2]==0,"Negative point contract")
-        mark(4,elapsedMs=(time.perf_counter()-start)*1000,changedMask=refined.counts!=first.counts)
+        if errors:
+            # Preserve the original failure. Do not accept stale or nonconforming
+            # predictions, and do not count an alternative prompt as a pass.
+            require(a.model.startswith("efficientsam-") and errors==["No nonempty candidate consistent with point prompts"],str(errors))
+            require(window.ai_proposal is None and window.canvas.ai_preview.isNull() and not window.ai_accept.isEnabled(),"Rejected candidate was exposed for acceptance")
+            require(window.studio.get_asset(identifier)["revision"]==0,"Rejected candidate changed stored data")
+            report["controls"]["AI-E2E-04"]={"status":"FAIL","reason":errors[0],"safeRejectionVerified":True,"elapsedMs":(time.perf_counter()-start)*1000,
+                "originalPoints":[list(p) for p in window.canvas.ai_points]}
+            print("AI-E2E-04 FAIL (safe rejection; continue downstream controls)",flush=True)
+            errors.clear()
+            window.clear_ai()
+            # Explicit user retry using the previously qualified box smoke.
+            click("AI_BOX",.20*w,.10*h)
+            require(not window._ai_timer.isActive(),"Incomplete box scheduled")
+            click("AI_BOX",.75*w,.75*h)
+            require(window._ai_timer.isActive(),"Recovery box not scheduled")
+            idle()
+            refined=window.ai_proposal
+            require(refined is not None and refined.image==identity,"Recovery box failed")
+            report["recovery"]={"status":"PASS","method":"EXPLICIT_BOX_RETRY","proposalId":refined.proposal_id}
+        else:
+            refined=window.ai_proposal
+            require(refined is not None and refined.proposal_id!=first.proposal_id and refined.image==identity,"Refinement identity")
+            mark(4,elapsedMs=(time.perf_counter()-start)*1000,changedMask=refined.counts!=first.counts)
+        accepted_prompts={"points":[list(p) for p in window.canvas.ai_points],"box":list(window.canvas.ai_box) if window.canvas.ai_box is not None else None}
         accepted_mask=raster(refined.object(),identity)
         window.ai_accept.click()
         require(not errors and window.asset["revision"]==1 and window.asset["status"]=="DRAFT","Accept did not create DRAFT")
@@ -199,7 +221,7 @@ def main():
         require(len(evidence)==1,"Expected exactly one immutable AI event")
         ev=evidence[0]
         require(ev["proposalId"]==refined.proposal_id and ev["modelFingerprint"]==spec.weight_sha256 and ev["humanAccepted"] is True and ev["acceptedRevision"]==1 and ev["inputRevision"]==0,"AI evidence identity")
-        require(ev["presentInRevision"] and not ev["matchesAcceptedObject"] and len(ev["prompts"]["points"])==2,"AI evidence edit/prompt history")
+        require(ev["presentInRevision"] and not ev["matchesAcceptedObject"] and ev["prompts"]==accepted_prompts,"AI evidence edit/prompt history")
         mark(12,proposalId=ev["proposalId"],acceptedRevision=ev["acceptedRevision"])
         # Cold process: cancel via the actual UI button after worker starts.
         switch(second)
@@ -245,7 +267,9 @@ def main():
         require(window.studio.get_asset(second)==before and window.studio.get_asset(identifier)==stable and not window.dirty,"Display settings changed data")
         mark(15)
         require(len(report["controls"])==15 and not errors,"Incomplete matrix")
-        report["status"]="PASS"
+        report["status"]="PASS" if all(c["status"]=="PASS" for c in report["controls"].values()) else "FAIL"
+        report["passedControls"]=sum(c["status"]=="PASS" for c in report["controls"].values())
+        report["failedControls"]=sum(c["status"]=="FAIL" for c in report["controls"].values())
     except Exception as exc:
         report["error"]=str(exc)
         raise
@@ -261,6 +285,7 @@ def main():
                 window.close()
         (a.output/"report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
         print(json.dumps(report,ensure_ascii=True),flush=True)
+    if report["status"]!="PASS": raise SystemExit(1)
 
 
 if __name__=="__main__":
