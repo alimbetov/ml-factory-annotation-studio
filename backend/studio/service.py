@@ -16,6 +16,7 @@ from .export import build_dataset, collect_snapshot
 from .geometry import OPERATIONS, transform_objects, validate_objects
 from .images import MAX_BYTES, digest, import_image, transpose_png
 from .segmentation import ImageIdentity
+from .workspace_content import WorkspaceContent
 
 
 class ConflictError(ValueError):
@@ -34,6 +35,7 @@ class Studio:
         self.db_path = self.workspace / "studio.sqlite3"
         try:
             initialize(self.db_path)
+            self.content = WorkspaceContent(self.workspace,self.db_path)
         except Exception:
             self.lock.release()
             raise
@@ -77,6 +79,12 @@ class Studio:
             image = asset["canonical_blob"]
             if digest(image) != asset["canonical_sha"]:
                 raise ValueError("Контрольная сумма изображения не совпадает")
+            sha=asset["canonical_sha"]
+            state=db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone()
+            if state and state["state"]=="COMMITTED" and self.content.store.path_for(sha).exists():
+                # Validate the mirrored object; do not hide corruption.
+                return self.content.store.read(sha)
+            # A SQLite-only backup may be restored without the mirror.
             return image
 
     def import_file(self, path: Path, *, before_commit=lambda: None):
@@ -291,3 +299,6 @@ class Studio:
     def interrupted_job_count(self):
         with transaction(self.db_path) as db:
             return db.execute("SELECT count(*) FROM desktop_jobs WHERE state='INTERRUPTED_UNVERIFIED'").fetchone()[0]
+
+    def mirror_workspace(self, *, checkpoint=lambda: None, progress=lambda message: None):
+        return self.content.mirror(checkpoint=checkpoint,progress=progress)

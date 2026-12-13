@@ -38,7 +38,7 @@ class ContentStore:
             finally:
                 os.close(fd)
 
-    def put(self, data: bytes) -> str:
+    def put(self, data: bytes, *, on_written=lambda: None) -> str:
         sha = hashlib.sha256(data).hexdigest()
         path = self.path_for(sha)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +52,7 @@ class ContentStore:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
+            on_written()
             # Concurrent trusted writers may publish identical bytes. No different
             # payload can use this name through this API.
             os.replace(temporary, path)

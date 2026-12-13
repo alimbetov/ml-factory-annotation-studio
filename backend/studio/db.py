@@ -60,7 +60,7 @@ def initialize(path: Path) -> None:
     db = connect(path)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             raise ValueError("Версия workspace новее поддерживаемой")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
@@ -93,7 +93,12 @@ def initialize(path: Path) -> None:
                 state TEXT NOT NULL CHECK(state IN ('RUNNING','SUCCEEDED','CANCELLED','FAILED','INTERRUPTED_UNVERIFIED')),
                 created_at TEXT NOT NULL, finished_at TEXT
             );
-            PRAGMA user_version=1;
+            CREATE TABLE IF NOT EXISTS content_publications (
+                sha TEXT PRIMARY KEY,
+                state TEXT NOT NULL CHECK(state IN ('INTENT','WRITTEN','PUBLISHED','COMMITTED')),
+                updated_at TEXT NOT NULL
+            );
+            PRAGMA user_version=2;
         """)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))

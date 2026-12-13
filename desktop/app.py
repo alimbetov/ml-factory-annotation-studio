@@ -626,6 +626,9 @@ class StudioWindow(QMainWindow):
         backup = QPushButton("Резервная копия workspace")
         backup.clicked.connect(self.backup)
         right_l.addWidget(backup)
+        mirror = QPushButton("Проверить / восстановить копии объектов")
+        mirror.clicked.connect(self.mirror_workspace)
+        right_l.addWidget(mirror)
         export_note = QLabel("В архив входят только подтверждённые изображения. Все данные — TRAIN; отдельной оценки модели здесь нет.")
         export_note.setWordWrap(True)
         export_note.setObjectName("muted")
@@ -924,6 +927,13 @@ class StudioWindow(QMainWindow):
             self.studio.backup_workspace(Path(filename))
         self.start_job("Резервное копирование…", operation, lambda _: self.status.setText(
             "Резервная копия сохранённых ревизий создана."), cancellable=False)
+
+    def mirror_workspace(self):
+        def operation(control):
+            # Cancellation here can leave durable, replayable partial work.
+            return self.studio.mirror_workspace(checkpoint=control.checkpoint,progress=control.progress)
+        self.start_job("Копирование объектов…", operation, lambda count: self.status.setText(
+            f"Проверено объектов SHA-256: {count}. Исходная БД сохранена."))
 
     def closeEvent(self, event):
         if self._job is not None:
