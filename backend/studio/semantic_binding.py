@@ -204,6 +204,16 @@ def rebind_material(studio, cache, descriptor, identifier, expected, categories,
             active = TaxonomyAuthority.current_row(authority_db,cache.session.project_id)
             if active["sha"] != descriptor.sha256:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: refresh classifier")
+        db.execute("""CREATE TABLE IF NOT EXISTS taxonomy_rebind_events (
+            asset_id TEXT NOT NULL REFERENCES assets(id), from_revision INTEGER NOT NULL,
+            to_revision INTEGER NOT NULL, old_sha TEXT NOT NULL, new_sha TEXT NOT NULL,
+            mapping_json TEXT NOT NULL, old_material_json TEXT NOT NULL, new_material_json TEXT NOT NULL,
+            actor TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY(asset_id,old_sha,new_sha,from_revision))""")
+        db.execute("INSERT INTO taxonomy_rebind_events VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (identifier,expected,expected+1 if rev else 0,old["sha"],descriptor.sha256,
+                    json.dumps(category_mapping,sort_keys=True),old["material_json"],
+                    json.dumps(material,ensure_ascii=False),cache.session.user_id,utc_now()))
         db.execute("""UPDATE material_taxonomy_bindings SET version=?,sha=?,material_json=?,
                       actor=?,created_at=? WHERE asset_id=?""",
                    (descriptor.version,descriptor.sha256,json.dumps(material,ensure_ascii=False),
