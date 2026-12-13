@@ -281,6 +281,9 @@ def test_v5_workspace_upgrade_preserves_annotation(tmp_path):
         prior = studio.approve_mock("demo-image", saved["revision"])
         original = studio.get_image("demo-image")
     with sqlite3.connect(workspace / "studio.sqlite3") as db:
+        db.execute("DROP TABLE semantic_revision_bindings")
+        db.execute("DROP TABLE material_taxonomy_bindings")
+        db.execute("DROP TABLE project_taxonomy_snapshots")
         db.execute("DROP TABLE video_frames")
         db.execute("DROP TABLE video_sources")
         db.execute("PRAGMA user_version=5")
@@ -288,7 +291,10 @@ def test_v5_workspace_upgrade_preserves_annotation(tmp_path):
         assert reopened.get_asset("demo-image")["revision"] == prior["revision"]
         assert reopened.get_image("demo-image") == original
         with sqlite3.connect(reopened.db_path) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            assert {"project_taxonomy_snapshots", "material_taxonomy_bindings", "semantic_revision_bindings"} <= tables
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
             assert db.execute("SELECT count(*) FROM video_sources").fetchone()[0] == 0
 
 
