@@ -59,6 +59,9 @@ def parse_snapshot(descriptor, data):
         raise ValueError("Invalid taxonomy JSON") from exc
     if not isinstance(snapshot, dict):
         raise ValueError("Expected taxonomy object")
+    if set(snapshot) != {"schemaVersion", "projectId", "taxonomyId", "taxonomyVersion",
+                         "displayName", "categories", "attributeDefinitions", "materialRules"}:
+        raise ValueError("Unsupported or missing taxonomy fields")
     if type(snapshot.get("schemaVersion")) is not int or snapshot["schemaVersion"] != 1:
         raise ValueError("Unsupported taxonomy schema")
     for key, expected in (("projectId", descriptor.project_id),
@@ -78,6 +81,9 @@ def parse_snapshot(descriptor, data):
     for category in classes:
         if not isinstance(category, dict):
             raise ValueError("Invalid category")
+        if set(category) != {"categoryId", "code", "name", "parentId", "cocoId", "scope",
+                             "assignable", "active", "description"}:
+            raise ValueError("Unsupported or missing category fields")
         key = _id(category.get("categoryId"))
         code = _id(category.get("code"))
         if key in by_id or code in codes:
