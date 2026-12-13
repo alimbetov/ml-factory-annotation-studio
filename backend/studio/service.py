@@ -17,6 +17,7 @@ from .geometry import OPERATIONS, transform_objects, validate_objects
 from .images import MAX_BYTES, digest, import_image, transpose_png
 from .segmentation import ImageIdentity
 from .workspace_content import WorkspaceContent
+from .preparation import render
 
 
 class ConflictError(ValueError):
@@ -139,6 +140,31 @@ class Studio:
             checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"])
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
             return self._current(db, asset)
+
+    def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
+        identity,png=self.segmentation_input(identifier)
+        if identity.revision!=expected or expected!=0:
+            raise ConflictError("Подготовка допускается только до первой ревизии разметки")
+        data,(w,h),metadata=render(png,recipe)
+        if preview_sha is not None and metadata["outputSha256"]!=preview_sha:
+            raise ConflictError("Результат не совпадает с предпросмотром")
+        before_commit()
+        with transaction(self.db_path,write=True) as db:
+            parent=self._asset(db,identifier)
+            self._expect(db,parent,expected)
+            if parent["canonical_sha"]!=identity.sha256:
+                raise ConflictError("Исходное изображение изменилось")
+            child=str(uuid.uuid4())
+            db.execute("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (child,PROJECT_ID,parent["name"][:160]+" · PREPARED","CANONICAL_IMAGE",parent["source_id"],
+                 None,parent["source_sha"],parent["source_format"],data,digest(data),w,h,parent["group_id"],
+                 identifier,None,"PREPARE",utc_now()))
+            db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
+                       (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
+            return self._current(db,self._asset(db,child))
 
     def segmentation_input(self, identifier):
         with transaction(self.db_path) as db:

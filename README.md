@@ -101,3 +101,7 @@ Optional official Meta runtime, not imported by the manual editor. Models Tiny/S
 ### R1.3A.2–D: безопасная публикация файловых копий
 
 Кнопка «Проверить / восстановить копии объектов» создаёт SHA-256 адресуемые копии raw/canonical BLOB в workspace/objects, по одному объекту. SQLite user_version=2 добавляет content_publications с INTENT → WRITTEN → PUBLISHED → COMMITTED. Повтор команды после прерывания проверяет и допубликовывает копии. Существующий повреждённый объект не перезаписывается автоматически; сохранённый BLOB остаётся доступным для отдельного контролируемого восстановления. get_image проверяет опубликованную копию, если она существует. SQLite backup остаётся самодостаточным. Эта обратимая mirror-миграция ещё не освобождает BLOB, не переносит ZIP archives и не реализует автоматический GC/очистку orphan temp после hard crash. Не удаляйте BLOB вручную. Fault injection проверяет границы вызовов, но не эквивалентен физической потере питания.
+
+### Image Preparation (legacy-inspired)
+
+Before the first annotation revision, choose «Подготовить изображение». Enter rotation, crop coordinates/preset 256/512/1024, enhancement and optional contain/letterbox output; preview must be regenerated after every change. Commit creates an independent canonical child with immutable recipe metadata and inherited group, without modifying source. Preview rendering is synchronous and crop is numeric, not yet a draggable rectangle. SQLite v3 stores recipes; COCO provenance includes recipe. The 18 PRE operations and profile registry are not yet complete.

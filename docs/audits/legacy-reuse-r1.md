@@ -1,0 +1,2 @@
+# Legacy functional reuse
+Donor alimbetov/ml_img_marker at c7646ca692a1523e8c629efcfd7e6cf9a7fa47b9: cropmaster.py, polygonv12.py, ui.py, categories.json. No verbatim source copied; new implementation uses established canonical data contracts. No legacy binary or possible patient data imported. Crop, rotation, enhancements, contain/letterbox and versioned recipe first slice. Explicit numeric crop only; draggable frame, background preview, reusable profile catalog, taxonomy, legacy importer and DICOM are open. DICOM stays P2. No claim of full PRE-01–18 acceptance. 

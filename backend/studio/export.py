@@ -30,12 +30,22 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
             raise ValueError("Подтверждённая ревизия не содержит объектов")
         if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
             raise ValueError("Контрольная сумма изображения не совпадает; экспорт остановлен")
-        if asset["parent_id"]:
+        preparation = None
+        if asset["operation"] == "PREPARE":
+            row=db.execute("SELECT * FROM preparation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
+            parent=db.execute("SELECT canonical_sha,group_id FROM assets WHERE id=? AND project_id=?",(asset["parent_id"],project_id)).fetchone()
+            if row is None or parent is None or row["parent_id"]!=asset["parent_id"]:
+                raise ValueError("Missing preparation lineage")
+            preparation=json.loads(row["recipe_json"])
+            if (preparation["inputSha256"]!=parent["canonical_sha"] or preparation["outputSha256"]!=asset["canonical_sha"]
+                    or parent["group_id"]!=asset["group_id"]):
+                raise ValueError("Invalid preparation lineage")
+        elif asset["parent_id"]:
             parent = db.execute("SELECT status FROM annotation_revisions WHERE asset_id=? AND revision=?",
                                 (asset["parent_id"], asset["parent_revision"])).fetchone()
             if parent is None or parent["status"] != "APPROVED":
                 raise ValueError("Исходная ревизия аугментации не подтверждена")
-        approved.append((asset, revision, objects))
+        approved.append((dict(asset, preparation=preparation), revision, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
@@ -68,6 +78,8 @@ def build_dataset(project_id: str, approved, skipped: int) -> bytes:
                       "parentImageId": asset["parent_id"], "parentAnnotationRevision": asset["parent_revision"],
                       "operation": asset["operation"], "annotationRevision": revision["revision"],
                       "review": "MOCK_LOCAL", "split": "TRAIN", "groupId": asset["group_id"]}
+        if asset.get("preparation") is not None:
+            provenance["preparation"]=asset["preparation"]
         add(prov_path, json_bytes(provenance), f"provenance-{identifier}", "OTHER")
         add(image_path, asset["canonical_blob"], f"image-{identifier}", asset["kind"],
             imageId=identifier, imageVersion=1, width=asset["width"], height=asset["height"],

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
 from desktop.jobs import StudioJob
+from desktop.preparation_dialog import PreparationDialog
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 
@@ -485,6 +486,9 @@ class StudioWindow(QMainWindow):
         upload.setObjectName("import_button")
         upload.clicked.connect(self.import_dialog)
         left_l.addWidget(upload)
+        self.prepare_btn=QPushButton("Подготовить изображение")
+        self.prepare_btn.clicked.connect(self.prepare_dialog)
+        left_l.addWidget(self.prepare_btn)
         tip = QLabel("PNG или JPEG · до 50 МиБ\nМожно перетащить файл в окно")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
@@ -756,6 +760,21 @@ class StudioWindow(QMainWindow):
         self.refresh_assets(identifier)
         self.update_state()
 
+    def prepare_dialog(self):
+        if self.asset is None or self.asset["revision"]!=0 or self.dirty or self.canvas.pending or self.canvas.stroke:
+            return
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        try:
+            dialog=PreparationDialog(self.studio.get_image(identifier),self)
+            if not dialog.exec() or dialog.recipe is None:
+                return
+            recipe,sha=dialog.recipe,dialog.preview_sha
+            self.start_job("Подготовка изображения…",
+                lambda control:self.studio.prepare_image(identifier,revision,recipe,before_commit=control.publish,preview_sha=sha),
+                lambda result:self.load_asset(result["id"]))
+        except Exception as exc:
+            self.show_error(exc)
+
     def import_dialog(self):
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт изображения", "", "Изображения (*.png *.jpg *.jpeg)")
         if filename:
@@ -839,6 +858,7 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
+        self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
         self.tool.setEnabled(active and not pending)
         self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))
