@@ -5,6 +5,7 @@ import json
 import io
 import zipfile
 import os
+import time
 from pathlib import Path
 import sys
 
@@ -203,6 +204,7 @@ class ClientWindow(StudioWindow):
         settings.clicked.connect(lambda: ConnectionDialog(self.connection_profile,None,self,editable=False).exec())
         nav.addWidget(settings)
         storage = QPushButton("Хранилище · Retention")
+        storage.setObjectName("storage_retention")
         storage.clicked.connect(self.storage_report)
         nav.addWidget(storage)
         logout = QPushButton("Выйти")
@@ -236,6 +238,7 @@ class ClientWindow(StudioWindow):
             return result
         def success(result):
             dialog=QDialog(self)
+            dialog.setObjectName("retention_dialog")
             dialog.setWindowTitle("Хранилище · анализ без удаления")
             dialog.resize(760,580)
             layout=QVBoxLayout(dialog)
@@ -255,24 +258,28 @@ class ClientWindow(StudioWindow):
                                       ("temporary_days","Временные дубликаты (дней)",1),
                                       ("quarantine_days","Карантин (дней)",7)):
                 spin=QSpinBox();spin.setRange(minimum,3650);spin.setValue(result["policy"][key])
+                spin.setObjectName("retention_"+key)
                 fields[key]=spin;form.addRow(title,spin)
             layout.addLayout(form)
             actions=QHBoxLayout()
-            save=QPushButton("Сохранить политику");save.clicked.connect(dialog.accept)
+            save=QPushButton("Сохранить политику");save.setObjectName("retention_save");save.clicked.connect(dialog.accept)
             close=QPushButton("Закрыть без изменений");close.clicked.connect(dialog.reject)
             actions.addWidget(save);actions.addWidget(close);layout.addLayout(actions)
             # Individual verified scratch actions only. No bulk or material purge.
             choices=QComboBox()
+            choices.setObjectName("retention_choices")
             for row in result["scratchCandidates"]:
                 choices.addItem("Карантин: "+row["path"],("quarantine",row["path"]))
             for row in result["quarantineRecords"]:
                 if row["state"]=="QUARANTINED":
                     choices.addItem("Восстановить: "+row["id"],("restore",row["id"]))
-                    choices.addItem("Удалить после срока: "+row["id"],("purge",row["id"]))
+                    if row["purge_after"]<=time.time():
+                        choices.addItem("Удалить после срока: "+row["id"],("purge",row["id"]))
                 elif row["state"] in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT"):
                     choices.addItem("Восстановить операцию: "+row["id"],("recover",row["id"]))
             layout.addWidget(choices)
             apply=QPushButton("Выполнить выбранную операцию")
+            apply.setObjectName("retention_apply")
             apply.setEnabled(choices.count()>0)
             selected=[]
             def choose():

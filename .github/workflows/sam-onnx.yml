@@ -9,6 +9,7 @@ on:
   push:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
+      - 'backend/requirements*.txt'
       - 'backend/studio/sam_onnx_cpu.py'
       - 'backend/studio/segmentation_registry.py'
       - 'backend/studio/model_manager.py'
@@ -139,6 +140,7 @@ jobs:
         run: |
           python -m venv .venv-native-onnx
           if [ "${{ runner.os }}" = Windows ]; then py=.venv-native-onnx/Scripts/python.exe; else py=.venv-native-onnx/bin/python; fi
+          "$py" -m pip install --upgrade pip==26.2
           "$py" -m pip install -r backend/requirements-onnx.txt opencv-python-headless==4.11.0.86 pyinstaller==6.12.0
           "$py" -m pip check
           "$py" -m scripts.qualify_native_onnx qualification/native-input "${{ github.sha }}" qualification/native-source.json
