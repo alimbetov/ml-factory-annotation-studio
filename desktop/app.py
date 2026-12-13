@@ -1729,9 +1729,7 @@ class StudioWindow(QMainWindow):
             return
         def operation(control):
             control.progress("Подготовка COCO-архива…")
-            data = self.studio.export_bytes()
-            control.checkpoint()
-            self.studio.write_export(Path(filename), data, before_commit=control.publish)
+            self.studio.export_to(Path(filename),checkpoint=control.checkpoint,before_commit=control.publish)
         self.start_job("Экспорт…", operation, lambda _: self.status.setText(
             "COCO-архив сохранён. Данные размечены как TRAIN и MOCK."))
 

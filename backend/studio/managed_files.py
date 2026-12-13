@@ -103,7 +103,8 @@ class ManagedFileRegistry:
         if (asset_id is None)!=(revision is None):raise ValueError("Asset and revision required together")
         from .storage_inventory import require_ingest_capacity
         require_ingest_capacity(self.studio.workspace)
-        if asset_id is None:data=self.studio.export_bytes()
+        if asset_id is None:
+            return self._create("EXPORT",self.studio.write_dataset_file)
         else:
             from .semantic_export import export_semantic_revision
             if type(revision) is not int or revision<1:raise ValueError("Invalid revision")

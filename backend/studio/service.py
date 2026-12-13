@@ -556,27 +556,61 @@ class Studio:
             approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
             return build_dataset(PROJECT_ID, approved, skipped, catalog(db))
 
+    def write_dataset_file(self, path, *, checkpoint=lambda:None):
+        """Internal writer for an already-owned empty temporary file."""
+        from .storage_inventory import require_ingest_capacity
+        path=Path(path)
+        with transaction(self.db_path) as db:
+            self.require_legacy_workflow(db)
+            approved,skipped,_=collect_snapshot(db,PROJECT_ID,metadata_only=True,checkpoint=checkpoint)
+            require_ingest_capacity(path.parent,estimated_bytes=sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
+            with path.open("wb") as out:
+                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=out,db=db,checkpoint=checkpoint)
+                out.flush();os.fsync(out.fileno())
+
+    def export_to(self,path,*,checkpoint=lambda:None,before_commit=lambda:None):
+        from .protected_paths import publish_new
+        path=self._external_destination(path)
+        fd,temporary=tempfile.mkstemp(prefix=".mlf-export-",dir=path.parent)
+        os.close(fd)
+        try:
+            self.write_dataset_file(temporary,checkpoint=checkpoint)
+            before_commit()
+            publish_new(temporary,self._external_destination(path))
+        finally:Path(temporary).unlink(missing_ok=True)
+
     def mock_submit(self, idempotency_key: str | None = None):
         if idempotency_key is not None and (not idempotency_key or len(idempotency_key) > 128):
             raise ValueError("Некорректный ключ операции")
         with transaction(self.db_path, write=True) as db:
             self.require_legacy_workflow(db)
-            approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID)
+            approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID,metadata_only=True)
             # A repeated UI submit of the same immutable snapshot reuses its receipt.
             if idempotency_key is None:
                 idempotency_key = "snapshot:" + fingerprint
-            stored = db.execute("SELECT * FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
+            stored = db.execute("SELECT snapshot_hash,receipt FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
                                 (PROJECT_ID, idempotency_key)).fetchone()
             if stored:
                 if stored["snapshot_hash"] != fingerprint:
                     raise ConflictError("Этот ключ уже использован для другого набора данных")
                 return json.loads(stored["receipt"])
-            archive = build_dataset(PROJECT_ID, approved, skipped, catalog(db))
-            receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
-                       "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped}
-            db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,?,?)", (PROJECT_ID, idempotency_key,
-                       fingerprint, json.dumps(receipt, ensure_ascii=False), archive, receipt["createdAt"]))
-            return receipt
+            from .storage_inventory import require_ingest_capacity
+            from .storage_budget import sqlite_write_budget
+            require_ingest_capacity(self.workspace,estimated_bytes=3*sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
+            with tempfile.TemporaryFile(dir=self.workspace) as archive:
+                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=archive,db=db)
+                size=archive.tell()
+                # SQLite's BLOB limit is finite; do not attempt an oversized insert.
+                if size>512*1024**2:raise ValueError("MOCK archive exceeds 512 MiB; export to file instead")
+                sqlite_write_budget(self.workspace,size)
+                receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
+                           "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped}
+                cursor=db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,zeroblob(?),?)",(PROJECT_ID,idempotency_key,
+                    fingerprint,json.dumps(receipt,ensure_ascii=False),size,receipt["createdAt"]))
+                archive.seek(0)
+                with db.blobopen("mock_submissions","archive",cursor.lastrowid,readonly=False) as blob:
+                    while chunk:=archive.read(1024*1024):blob.write(chunk)
+                return receipt
 
     def _external_destination(self, path: Path, *, suffix=".zip") -> Path:
         from .protected_paths import external_destination

@@ -7,6 +7,10 @@ import json
 import sqlite3
 import uuid
 import zipfile
+
+MAX_METADATA_BYTES=64*1024*1024
+MAX_LEGACY_BYTES=128*1024*1024
+MAX_ASSETS=10000
 from fractions import Fraction
 
 from .db import latest_revision, utc_now
@@ -83,12 +87,18 @@ def video_lineage(db: sqlite3.Connection, asset, project_id: str, verified_sourc
     return None
 
 
-def collect_snapshot(db: sqlite3.Connection, project_id: str):
-    assets = db.execute("SELECT * FROM assets WHERE project_id=? ORDER BY created_at, id", (project_id,)).fetchall()
+def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=False, checkpoint=lambda:None):
+    # Select only metadata for all rows; load one approved image at a time.
+    assets = db.execute("""SELECT id,project_id,name,kind,source_id,source_sha,source_format,
+        canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at,
+        length(canonical_blob) AS canonical_size FROM assets WHERE project_id=? ORDER BY created_at,id""",(project_id,))
     approved = []
     skipped = 0
+    metadata_bytes=0
+    binary_bytes=0
     verified_sources: set[str] = set()
     for asset in assets:
+        checkpoint()
         revision = latest_revision(db, asset["id"])
         if revision is None or revision["status"] != "APPROVED":
             skipped += 1
@@ -96,11 +106,21 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
         if binding(db, asset["id"]) is not None:
             revision_binding(db, asset["id"], revision["revision"])
             raise ValueError("Project-bound annotations require semantic export; legacy TRAIN/MOCK export is blocked")
+        if len(approved)>=MAX_ASSETS:raise ValueError("Dataset image limit exceeded")
+        metadata_bytes+=len(revision["objects_json"].encode("utf-8"))+8192
+        if metadata_bytes>MAX_METADATA_BYTES:raise ValueError("Dataset annotation metadata budget exceeded")
+        binary_bytes+=asset["canonical_size"]
+        if not metadata_only and binary_bytes>MAX_LEGACY_BYTES:raise ValueError("In-memory export limit; use file export")
         objects = validate_objects(json.loads(revision["objects_json"]), asset["width"], asset["height"], labels(db))
         if not objects:
             raise ValueError("Подтверждённая ревизия не содержит объектов")
-        if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
-            raise ValueError("Контрольная сумма изображения не совпадает; экспорт остановлен")
+        rowid=db.execute("SELECT rowid FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
+        with db.blobopen("assets","canonical_blob",rowid,readonly=True) as blob:
+            sha=hashlib.sha256()
+            while chunk:=blob.read(1024*1024):
+                checkpoint();sha.update(chunk)
+            if sha.hexdigest()!=asset["canonical_sha"]:
+                raise ValueError("Контрольная сумма изображения не совпадает; экспорт остановлен")
         preparation = None
         if asset["operation"] == "PREPARE":
             row=db.execute("SELECT * FROM preparation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
@@ -124,9 +144,19 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
             augmentation=json.loads(row[0])
             if augmentation["inputSha256"]!=parent["canonical_sha"] or augmentation["outputSha256"]!=asset["canonical_sha"] or parent["group_id"]!=asset["group_id"]:
                 raise ValueError("Invalid augmentation lineage")
-        video = video_lineage(db, asset, project_id, verified_sources)
-        approved.append((dict(asset, preparation=preparation, augmentation=augmentation, video_frame=video,
-                              taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
+        # video_lineage needs the canonical bytes of a frame, but only one
+        # source/ancestor at a time; do not retain it in the snapshot.
+        current=dict(asset)
+        if asset["source_format"]=="VIDEO_FRAME":
+            current["canonical_blob"]=db.execute("SELECT canonical_blob FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
+            video=video_lineage(db,current,project_id,verified_sources)
+        else:
+            video=video_lineage(db,current,project_id,verified_sources)
+        current.pop("canonical_blob",None)
+        if not metadata_only:
+            current["canonical_blob"]=db.execute("SELECT canonical_blob FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
+        approved.append((dict(current, preparation=preparation, augmentation=augmentation, video_frame=video,
+                              taxonomy_version=revision_version(db,asset["id"],revision["revision"])), {"revision":revision["revision"]}, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
@@ -134,21 +164,45 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
     return approved, skipped, fingerprint
 
 
-def build_dataset(project_id: str, approved, skipped: int, categories=None) -> bytes:
+def build_dataset(project_id: str, approved, skipped: int, categories=None, *, output=None, db=None,
+                  checkpoint=lambda:None):
+    """Write directly to a seekable file when supplied; legacy bytes are bounded."""
+    if output is None:
+        out=io.BytesIO()
+    else:out=output
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED,allowZip64=True) as archive:
+        _write_dataset(archive,project_id,approved,skipped,categories,db=db,checkpoint=checkpoint)
+    if output is None:
+        if out.tell()>MAX_LEGACY_BYTES:raise ValueError("In-memory export limit; use file export")
+        return out.getvalue()
+
+def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoint):
     categories=categories if categories is not None else [{"id":key,"coco_id":n,"name":name,"supercategory":"object","introduced_version":1} for n,(key,name) in enumerate(CATEGORIES.items(),1)]
-    payload: dict[str, bytes] = {}
+    hashes: dict[str,str] = {}
     files: list[dict] = []
     coco: dict = {"info": {"description": "ML Factory MOCK preparation dataset; TRAIN only"},
                   "licenses": [], "images": [], "annotations": [],
                   "categories": [{"id": row["coco_id"],"name":row["name"],"supercategory":row["supercategory"]} for row in categories]}
     category_ids = {row["id"]:row["coco_id"] for row in categories}
 
-    def add(path: str, content: bytes, identifier: str, kind: str, **fields):
-        if path in payload:
+    def add(path: str, content: bytes, identifier: str, kind: str, *, asset=None, **fields):
+        checkpoint()
+        if path in hashes:
             raise ValueError("Повторяющийся путь в экспортируемом пакете")
-        payload[path] = content
-        files.append({"assetId": identifier, "kind": kind, "path": path, "sizeBytes": len(content),
-                      "sha256": digest(content), **fields})
+        if asset is not None and db is not None:
+            rowid=db.execute("SELECT rowid FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
+            sha=hashlib.sha256();size=0
+            with db.blobopen("assets","canonical_blob",rowid,readonly=True) as blob, archive.open(path,"w",force_zip64=True) as writer:
+                while chunk:=blob.read(1024*1024):
+                    checkpoint();writer.write(chunk);sha.update(chunk);size+=len(chunk)
+            checksum=sha.hexdigest()
+            if checksum!=asset["canonical_sha"] or size!=asset["canonical_size"]:
+                raise ValueError("Canonical export bytes changed")
+        else:
+            size=len(content);checksum=digest(content);archive.writestr(path,content)
+        hashes[path]=checksum
+        files.append({"assetId": identifier, "kind": kind, "path": path, "sizeBytes": size,
+                      "sha256": checksum, **fields})
 
     for image_id, (asset, revision, objects) in enumerate(approved, 1):
         identifier = asset["id"]
@@ -168,7 +222,7 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None) -> b
         add(prov_path, json_bytes(provenance), f"provenance-{identifier}", "OTHER")
         video_fields = ({"sourceVideoSha256": asset["video_frame"]["sourceVideoSha256"]}
                         if asset.get("video_frame") is not None else {})
-        add(image_path, asset["canonical_blob"], f"image-{identifier}", asset["kind"], **video_fields,
+        add(image_path, asset.get("canonical_blob"), f"image-{identifier}", asset["kind"], asset=asset, **video_fields,
             imageId=identifier, imageVersion=1, width=asset["width"], height=asset["height"],
             sourceAssetId=asset["parent_id"] or asset["source_id"], groupId=asset["group_id"],
             split="TRAIN", provenancePath=prov_path, annotationRevision=revision["revision"])
@@ -188,11 +242,8 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None) -> b
     manifest = {"schemaVersion": "2.0.0", "packageId": f"dataset-{uuid.uuid4()}",
                 "projectId": project_id, "packageType": "DATASET_EXPORT", "createdAt": utc_now(),
                 "taxonomyVersion": f"mock-v{max(row['introduced_version'] for row in categories)}", "files": files}
-    payload["manifest.json"] = json_bytes(manifest)
-    checksums = "".join(f"{digest(payload[path])}  {path}\n" for path in sorted(payload, key=lambda s: s.encode("utf-8")))
-    payload["checksums.sha256"] = checksums.encode("utf-8")
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(payload):
-            archive.writestr(path, payload[path])
-    return out.getvalue()
+    raw=json_bytes(manifest)
+    archive.writestr("manifest.json",raw)
+    hashes["manifest.json"]=digest(raw)
+    checksums = "".join(f"{hashes[path]}  {path}\n" for path in sorted(hashes,key=lambda s:s.encode("utf-8")))
+    archive.writestr("checksums.sha256",checksums.encode("utf-8"))

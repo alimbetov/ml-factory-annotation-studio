@@ -31,7 +31,7 @@ def test_managed_export_and_external_protection(tmp_path,monkeypatch):
     with Studio(tmp_path/"work") as studio:
         archive=io.BytesIO()
         with zipfile.ZipFile(archive,"w") as z:z.writestr("instances.json","{}")
-        monkeypatch.setattr(studio,"export_bytes",archive.getvalue)
+        monkeypatch.setattr(studio,"write_dataset_file",lambda path:path.write_bytes(archive.getvalue()))
         reg=ManagedFileRegistry(studio)
         result=reg.create_export()
         path=studio.workspace/result["path"]
