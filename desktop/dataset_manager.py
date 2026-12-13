@@ -5,7 +5,7 @@ import io
 import json
 import zipfile
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QDialog,QLabel,QLineEdit,QSpinBox,QPushButton,QVBoxLayout,
     QHBoxLayout,QListWidget,QListWidgetItem,QComboBox,QPlainTextEdit,QFileDialog,QMessageBox,
     QAbstractItemView)
@@ -21,6 +21,7 @@ class DatasetManagerDialog(QDialog):
         self.registry = MockDatasetRegistry(authority)
         self.reviewer = reviewer
         self.job = None
+        self._success = None
         self.setWindowTitle("Dataset Manager · MOCK")
         self.resize(920,680)
         layout = QVBoxLayout(self)
@@ -70,9 +71,21 @@ class DatasetManagerDialog(QDialog):
         self.status.setText("Выполняется…")
         job = StudioJob(operation,self)
         self.job = job
-        job.progress.connect(self.status.setText)
-        def finished():
-            self.job = None
+        self._success = success
+        job.progress.connect(self.status.setText,Qt.ConnectionType.QueuedConnection)
+        job.finished.connect(self._finish_task,Qt.ConnectionType.QueuedConnection)
+        job.start()
+
+    @Slot()
+    def _finish_task(self):
+        job = self.job
+        if job is None:
+            return
+        job.wait()
+        success = self._success
+        self._success = None
+        self.job = None
+        try:
             for control in self.controls:
                 control.setEnabled(True)
             if job.error:
@@ -81,9 +94,8 @@ class DatasetManagerDialog(QDialog):
             else:
                 self.status.setText("Готово")
                 success(job.result)
+        finally:
             job.deleteLater()
-        job.finished.connect(finished)
-        job.start()
 
     def load_receipts(self):
         def operation(control):

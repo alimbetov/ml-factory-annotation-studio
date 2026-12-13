@@ -1,6 +1,7 @@
 """Native Qt dialog route and explicit group selection (offscreen)."""
 import time
 from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtCore import QCoreApplication, QEvent
 from PIL import Image
 from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
 from backend.studio.mock_intake import MockIntake
@@ -31,3 +32,6 @@ def test_manager_group_selector(tmp_path):
     assert dialog.group_controls[group].currentText() == "TRAIN"
     assert any("Экспортировать" in b.text() for b in dialog.findChildren(QPushButton))
     dialog.close()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+    app.processEvents()
