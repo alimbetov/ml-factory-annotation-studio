@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import io
+import zipfile
 import os
 from pathlib import Path
 import sys
@@ -20,6 +22,7 @@ from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
+from backend.studio.mock_review import MockReview, REVIEWERS
 from backend.studio.project_taxonomy import (TaxonomyCache, fixture_snapshot,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
@@ -39,6 +42,7 @@ class DemoEntry(QDialog):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("ML Factory — вход")
+        self.review_mode = False
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("ML Factory Annotation Studio"))
         layout.addWidget(QLabel("MOCK · автономная демонстрация · без сети"))
@@ -54,6 +58,9 @@ class DemoEntry(QDialog):
         self.enter = QPushButton("Войти в MOCK и открыть проект")
         self.enter.clicked.connect(self.accept)
         layout.addWidget(self.enter)
+        review = QPushButton("MOCK · отдельный вход Reviewer")
+        review.clicked.connect(self.enter_review)
+        layout.addWidget(review)
         live = QPushButton("LIVE — подключение к серверу (не реализовано)")
         live.setEnabled(False)
         layout.addWidget(live)
@@ -63,6 +70,10 @@ class DemoEntry(QDialog):
         cancel = QPushButton("Выход")
         cancel.clicked.connect(self.reject)
         layout.addWidget(cancel)
+
+    def enter_review(self):
+        self.review_mode = True
+        self.accept()
 
     def refresh_projects(self, *_):
         self.project.clear()
@@ -84,6 +95,7 @@ class ClientWindow(StudioWindow):
         self.intake = MockIntake(studio, session, authority)
         self.taxonomy_cache = TaxonomyCache(studio, session, authority)
         self.outbox = MockOutbox(studio, session, authority)
+        self.review = MockReview(authority)
         self.project_taxonomy = None
         self.taxonomy_descriptor = None
         super().__init__(studio)
@@ -253,6 +265,23 @@ class ClientWindow(StudioWindow):
         refresh = QPushButton("Обновить историю")
         refresh.clicked.connect(self.refresh_receipts)
         layout.addWidget(refresh)
+        rework = QPushButton("Открыть возвращённую ревизию на доработку")
+        rework.clicked.connect(self.open_rework)
+        layout.addWidget(rework)
+
+    def open_rework(self):
+        item = self.receipt_list.currentItem()
+        if item is None or self._job is not None or not self.confirm_discard():
+            return
+        operation = item.data(Qt.ItemDataRole.UserRole)
+        if not operation:
+            return
+        try:
+            asset = self.review.rework(self.studio, self.session, operation)
+            self.open_page(self.editor_page)
+            self.load_asset(asset["id"])
+        except Exception as exc:
+            self.show_error(exc)
 
     def refresh_outgoing(self):
         approved, drafts = self.studio.export_counts()
@@ -274,11 +303,18 @@ class ClientWindow(StudioWindow):
 
     def refresh_receipts(self):
         self.receipt_list.clear()
+        decisions = {d["operation_id"]: d for d in self.review.own_decisions(self.session)}
         for job in self.outbox.jobs():
             if job["state"] == "ACCEPTED" and job["receipt"]:
                 receipt = json.loads(job["receipt"])
-                self.receipt_list.addItem(f"{receipt['status']} | {receipt['reviewStatus']} | "
-                                          f"rev {receipt['revision']} | {receipt['receiptId']}")
+                decision = decisions.get(job["id"])
+                state = decision["decision"] if decision else "PENDING_REVIEW"
+                detail = f" | {decision['reviewer']}: {decision['comment']}" if decision else ""
+                item = QListWidgetItem(f"{receipt['status']} | {state} | "
+                                       f"rev {receipt['revision']} | {receipt['receiptId']}" + detail)
+                if decision and state == "CHANGES_REQUESTED":
+                    item.setData(Qt.ItemDataRole.UserRole, job["id"])
+                self.receipt_list.addItem(item)
         for receipt in mock_receipts(self.studio):
             self.receipt_list.addItem(
                 f"{receipt['status']} | {receipt['createdAt']} | "
@@ -822,6 +858,97 @@ class ClientWindow(StudioWindow):
             self.navigation.setEnabled(True)
 
 
+class ReviewDialog(QDialog):
+    """Separate synthetic identity and read-only authority queue; no local editor access."""
+    def __init__(self, authority):
+        super().__init__()
+        self.service = MockReview(authority)
+        self.setWindowTitle("MOCK Reviewer — независимый демонстрационный сеанс")
+        self.resize(1050, 720)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Выберите отдельную демонстрационную роль. Это не реальная аутентификация."))
+        self.identity = QComboBox()
+        self.identity.addItems(list(REVIEWERS))
+        layout.addWidget(self.identity)
+        self.queue = QListWidget()
+        layout.addWidget(self.queue)
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        layout.addWidget(self.detail)
+        self.image = QLabel()
+        layout.addWidget(self.image)
+        self.comment = QLineEdit()
+        self.comment.setMaxLength(2000)
+        self.comment.setPlaceholderText("Комментарий (обязателен при возврате)")
+        layout.addWidget(self.comment)
+        self.verified = None
+        self.buttons = []
+        for title, decision in (("Утвердить MOCK", "APPROVED"), ("Вернуть на доработку", "CHANGES_REQUESTED")):
+            button = QPushButton(title)
+            button.clicked.connect(lambda checked=False, d=decision: self.decide(d))
+            layout.addWidget(button)
+            self.buttons.append(button)
+        refresh = QPushButton("Обновить очередь")
+        refresh.clicked.connect(self.reload)
+        layout.addWidget(refresh)
+        self.identity.currentTextChanged.connect(self.reload)
+        self.queue.currentItemChanged.connect(self.inspect)
+        self.reload()
+
+    def reset_preview(self):
+        self.verified = None
+        self.detail.clear()
+        self.image.clear()
+        self.comment.clear()
+        for b in self.buttons:
+            b.setEnabled(False)
+
+    def reload(self, *_):
+        self.queue.clear()
+        self.reset_preview()
+        try:
+            for row in self.service.queue(self.identity.currentText()):
+                receipt = row["receipt"]
+                item = QListWidgetItem(f"{row['decision']} | {row['userId']} | rev {receipt['revision']} | {receipt['receiptId']}")
+                item.setData(Qt.ItemDataRole.UserRole, row)
+                self.queue.addItem(item)
+        except Exception as exc:
+            QMessageBox.warning(self, "MOCK Reviewer", str(exc))
+
+    def inspect(self, current, previous):
+        self.reset_preview()
+        if current is None:
+            return
+        row = current.data(Qt.ItemDataRole.UserRole)
+        try:
+            identity = self.identity.currentText()
+            receipt, raw = self.service.preview(identity, row["userId"], row["operationId"])
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                p = QPixmap()
+                if not p.loadFromData(z.read("images/canonical.png")):
+                    raise ValueError("Cannot display canonical PNG")
+                self.image.setPixmap(p.scaled(420, 240, Qt.AspectRatioMode.KeepAspectRatio))
+                self.detail.setPlainText(json.dumps({"receipt":receipt,"review":row,
+                    "annotation":json.loads(z.read("annotation.json")),
+                    "metadata":json.loads(z.read("metadata.json"))}, ensure_ascii=False, indent=2))
+            self.verified = (identity,row["userId"],row["operationId"],receipt["receiptId"])
+            for b in self.buttons:
+                b.setEnabled(row["decision"] == "PENDING_REVIEW")
+        except Exception as exc:
+            QMessageBox.warning(self, "MOCK Reviewer", str(exc))
+
+    def decide(self, decision):
+        if self.verified is None or self.verified[0] != self.identity.currentText():
+            return
+        if QMessageBox.question(self, "MOCK Reviewer", "Зафиксировать неизменяемое решение?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.decide(*self.verified, decision, self.comment.text())
+            self.reload()
+        except Exception as exc:
+            QMessageBox.warning(self, "MOCK Reviewer", str(exc))
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ML Factory Client Shell")
@@ -835,6 +962,9 @@ def main():
     studio = None
     try:
         authority = MockCatalog(root)
+        if entry.review_mode:
+            ReviewDialog(authority).exec()
+            return 0
         studio = Studio(workspace_for(root, session))
         window = ClientWindow(studio, session, authority)
         window.show()
