@@ -55,12 +55,16 @@ jobs:
         env:
           QT_SCALE_FACTOR: '2'
         run: python -m scripts.qualify_professional_workspace ux-hidpi --assets 1 --visual-only
+      - name: Exact-SHA visual qualification summary (separate from engineering CI)
+        if: always()
+        run: python -m scripts.check_visual_qualification ux-evidence/report.json ux-hidpi/report.json visual-qualification.json
       - name: Upload actual Qt captures and engineering measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: professional-workspace-${{ matrix.os }}
           path: |
+            visual-qualification.json
             ux-evidence/report.json
             ux-evidence/cycles.jsonl
             ux-evidence/screenshots/

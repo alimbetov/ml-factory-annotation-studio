@@ -17,3 +17,10 @@ Use a distinct new output path for each model. Single-model example:
 ```
 Per-case mask, 6 stages, IoU/Dice, boundary F1 (2px Euclidean tolerance, four-neighbor inner boundary), FP/FN pixels, latency, first crossing and per-stratum summaries. 200 model/case pairs, 1200 predictions when actual dataset is present. Status PASS means all model/cases executed, separate proposedQualityCriteriaMet uses fixed provisional gates. Technical failures remain in denominators and gate fails. Latency excludes UI/human time; memory not measured by this runner. Must compare reports with same manifest SHA, hardware, thread count; do not infer human productivity.
 R5: two operators, counterbalanced manual vs AI on same comparable task blocks, blinded reviewer, record elapsed including correction/fallback, actions, final IoU, completeness and review time. Compare time-to-approved, all failures, per-group and paired uncertainty; targets >=30% time saving and <=0.02 loss of average final IoU provisional. No actual R5/long session completed.
+
+## Preflight before four-model execution (Competitive PRO-R3A)
+Run from repo root, using authorized local data only:
+```bash
+.venv-pilot/bin/python -m scripts.preflight_golden_reference ~/MLF_GOLDEN ~/MLF_GOLDEN_PREFLIGHT.json
+```
+Use a new report path outside the dataset. Preflight validates all 50 records, exact original/canonical/mask hashes, six fixed prompts, binary reference pixels and five balanced groups in isolated temporary workspaces. It does not download models, generate reference masks, modify input data or certify independent human review. Owner/reviewer approval and a frozen manifest are separately required before inference. Missing input is BLOCKED, not PASS. Do not place real photos in public CI.

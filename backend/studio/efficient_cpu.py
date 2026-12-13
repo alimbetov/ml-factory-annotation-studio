@@ -6,7 +6,7 @@ import time
 import numpy as np
 from PIL import Image
 from .images import digest
-from .segmentation import Proposal
+from .segmentation import Prompts, Proposal
 from .segmentation_registry import verify_weights
 
 INPUTS={"batched_images","batched_point_coords","batched_point_labels"}
