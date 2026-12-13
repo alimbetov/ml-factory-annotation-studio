@@ -1,0 +1,22 @@
+name: Segmentation R4 classical CPU
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  classical-cpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+      - run: python -m pip check
+      - run: python -c "import cv2; print(cv2.__version__)"
+      - run: python -m pytest -q tests/desktop/test_segmentation_registry_r4.py tests/desktop/test_segmentation_contract.py

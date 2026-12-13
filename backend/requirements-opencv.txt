@@ -1,0 +1,3 @@
+-r requirements.txt
+# Candidate compatible with existing NumPy 1.26; qualify wheels and bundled licenses before distribution.
+opencv-python-headless==4.11.0.86
