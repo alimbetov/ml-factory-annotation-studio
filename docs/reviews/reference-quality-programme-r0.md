@@ -1,0 +1,21 @@
+# Reference-quality engineering programme — MLF-AS-GAZ-REFERENCE-R0
+2026-12-13. Owner approved direction of improving to industry reference level; this is an engineering roadmap, not a new normative specification or benchmark claim. Existing v1.6–v1.7.1 and A01–A12/B01–B04 remain authoritative. No expansion of model catalogue or export formats.
+
+## R0 delivery and limits
+Code through 44b536230c336f4559fc34972630d5957a36b299:
+- B01 writable fsync descriptor for SQLite backup; B02 exact-byte Git attributes for hashed fixtures (CRLF suspected, actual Windows recovery required); B03 ASCII-escaped COCO JSON in all three exporters, preserving decoded Unicode names and numerical IDs. Existing frozen packages unchanged.
+- A01 persistent project_workflow_scope singleton created at MOCK intake/client entry, scoped by project/user, persists across reopening. All scoped material save, AI proposal acceptance, preparation, approval and augmentation require bound snapshot; legacy category creation and legacy batch publication rejected. UI hides old publication, disables unbound save/prep/AI/approval actions. Old unbound revisions remain readable, not automatically migrated. Workspaces not yet opened in new project mode have not been tagged; this is a local workflow guard, not an adversarial security boundary. Central migration registration remains open.
+- A02 QC marks standalone legacy semantics NA; project unbound or empty material classification FAIL. Bound local approval checks same preflight as local export and submission builder. Full QC, typed rules, verified negative disposition and source provenance admission are still open. Drafts may have unresolved material labels; derivatives require explicit confirmation. 
+- Regression tests for project scope/reopen, unbound save/augmentation/export, missing labels/approval, real project receipt in shell. No runtime PASS claimed for these new tests. At observation platform-only SHA 40b73778264205d85029fe92fd721407d030f139 classical CPU all three OS succeeded; Desktop running. Latest code SHA had no visible push runs yet.
+
+## Milestones and reference-quality evidence
+| Milestone | Exit evidence (proposal unless already normative) |
+|---|---|
+| R0 Recovery | Exact-SHA Linux/Windows/macOS; all 6 prior Windows failures recovered; no hidden skipped required scenarios; A01/A02 negatives; preserve legacy standalone and old data. |
+| R1 Semantic closure | Classifier import/activation and version conflict; typed attributes and rules; explicit NEGATIVE versus UNANNOTATED; guideline ID/version and uncertainty; 13 mandatory TAX gates with evidence. |
+| R2 Source closure | 4/4 actual native routes through receipt and review; real FFmpeg/provenance; raw policy, prepared derivatives; immutable source versions; single authority for group identity. |
+| R3 Lifecycle closure | task CAS, reviewer overlay, immutable decision and supersession, one eligible current revision; group split/no leakage; schema and independent consumer; outbox retry/reconcile and coordinated backup/restore. |
+| R4 Practical qualification | representative permitted data (suggest 100 photos + video, 2 annotators, 1 reviewer, 20–30 double annotations), manual versus assisted time and first-pass approval, golden labels; per-class missed/spurious objects, class agreement, IoU/Dice; actual CPU latency/RAM. Domain and thresholds to be approved. |
+| R5 Consumer and integration | versioned dataset loader and tiny external training smoke, no claims of model accuracy from smoke; real server contracts/IdP/storage separate; physical install/UAT/license/SBOM prior to distribution. |
+
+Quality targets: zero silent corruption, unauthorized admission, duplicate logical commit and group leakage in acceptance suite; all required negatives rejected; exact published package and reviewed revision reproducible. Business metrics: accepted samples per hour, first-pass acceptance, rework time, cost per accepted sample. 30% time reduction is an initial pilot hypothesis, not achieved target or SLA. Avoid false precision: quality and latency thresholds set after actual domain/hardware baseline. No declaration of industry leadership without external comparison on matched tasks and data.
