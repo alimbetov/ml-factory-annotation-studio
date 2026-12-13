@@ -185,6 +185,8 @@ class MockOutbox:
             # Hold local write lock across simulated authority commit so latest
             # revision cannot change before acceptance. No reverse lock ordering.
             with transaction(self.studio.db_path, write=True) as db:
+                current = self._row(db, operation_id)
+                require(current["state"] == "COMMIT_UNKNOWN", "Operation state changed; retry reconciliation")
                 latest = latest_revision(db, row["asset_id"])
                 if latest is None or latest["revision"] != row["revision"] or latest["status"] != "APPROVED":
                     raise CommitBlocked("STALE_REVISION", "Stale revision; do not publish")
