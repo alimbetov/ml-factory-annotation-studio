@@ -11,7 +11,7 @@ from backend.studio.export import video_lineage
 from backend.studio.geometry import validate_objects, coco_stats
 from backend.studio.images import digest
 from backend.studio.taxonomy import catalog, revision_version
-from backend.studio.semantic_binding import binding, revision_binding, labels_for, snapshot_for, validate_material
+from backend.studio.semantic_binding import binding, revision_binding, labels_for, snapshot_for, validate_material, image_disposition, validate_disposition
 
 
 def inspect_revision(studio, identifier, expected_revision, *, connection=None):
@@ -57,7 +57,9 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
             labels = (labels_for(db, identifier) if bound else
                       {c["id"]: c["name"] for c in catalog(db) if c["introduced_version"] <= version})
             objects = validate_objects(json.loads(revision["objects_json"]), width, height, labels)
-            if not objects:
+            if bound:
+                validate_disposition(snapshot_for(db,bound),image_disposition(db,identifier,expected_revision,objects),objects)
+            elif not objects:
                 raise ValueError("No annotation objects")
             for obj in objects:
                 stats = coco_stats(obj, width, height)
@@ -77,9 +79,7 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
                 raise ValueError("No saved semantic revision")
             revision_binding(db, identifier, expected_revision)
             studio.require_project_binding(db, identifier)
-            material = validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]))
-            if not material:
-                raise ValueError("MATERIAL_CLASSIFICATION_REQUIRED: material labels unresolved")
+            validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]), complete=True)
             return f"{bound['taxonomy_id']} v{bound['version']} SHA-256 {bound['sha']}"
 
         check("Project taxonomy binding", semantic_check)
