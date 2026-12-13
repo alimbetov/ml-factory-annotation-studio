@@ -30,6 +30,9 @@ class ConflictError(ValueError):
     pass
 
 
+from . import typed_attributes
+
+
 class Studio:
     @staticmethod
     def project_scope(db):
@@ -273,12 +276,37 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
         record_revision_binding(db, asset_id, number)
         record_disposition(db,asset_id,number,objects,disposition)
+        typed_attributes.record(db,asset_id,number,objects,attributes)
+
+    def semantic_attributes(self, identifier):
+        with transaction(self.db_path) as db:
+            asset = self._asset(db,identifier)
+            bound = binding(db,identifier)
+            if bound is None: raise ValueError("Project taxonomy required")
+            rev = latest_revision(db,identifier)
+            return {"snapshot":snapshot_for(db,bound),"labels":json.loads(bound["material_json"]),
+                    "revision":rev["revision"] if rev else 0,
+                    "objects":json.loads(rev["objects_json"]) if rev else [],
+                    "values":typed_attributes.read(db,identifier,rev["revision"]) if rev else {"material":{},"instances":{}}}
+
+    def set_semantic_attributes(self, identifier, expected, values):
+        with transaction(self.db_path,write=True) as db:
+            asset = self._asset(db,identifier)
+            self.require_project_binding(db,identifier)
+            rev = self._expect(db,asset,expected)
+            bound = binding(db,identifier)
+            if bound is None: raise ValueError("Project taxonomy required")
+            objects = json.loads(rev["objects_json"]) if rev else []
+            state = image_disposition(db,identifier,expected,objects) if rev else "UNLABELED"
+            typed_attributes.check_payload(snapshot_for(db,bound),json.loads(bound["material_json"]),objects,values)
+            self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values)
+            return self._current(db,asset)
 
     def save(self, identifier, expected, objects):
         with transaction(self.db_path, write=True) as db:
