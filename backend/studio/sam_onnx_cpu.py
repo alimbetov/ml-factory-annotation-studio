@@ -60,12 +60,16 @@ def preprocess(identity,png):
             "Canonical image integrity/size")
     with Image.open(io.BytesIO(png)) as im:
         require(im.size==(identity.width,identity.height),"Canonical dimensions")
-        rgb=np.asarray(im.convert("RGB"),dtype=np.float32)/np.float32(255)
-    # Float-channel antialiased bilinear, unlike resizing quantized RGB first.
-    # Actual equivalence to TorchVision antialias is measured, not assumed.
-    channels=[np.asarray(Image.fromarray(rgb[:,:,c]).resize((1024,1024),Image.Resampling.BILINEAR))
-              for c in range(3)]
-    return np.ascontiguousarray((np.stack(channels)[None]-MEAN)/STD,dtype=np.float32)
+        rgb = im.convert("RGB")
+    # Resize one float plane at a time and normalize directly in the NCHW buffer.
+    tensor = np.empty((1, 3, 1024, 1024), dtype=np.float32)
+    for index, channel in enumerate("RGB"):
+        plane = np.asarray(rgb.getchannel(channel), dtype=np.float32)
+        plane /= np.float32(255)
+        resized = Image.fromarray(plane).resize((1024, 1024), Image.Resampling.BILINEAR)
+        np.subtract(np.asarray(resized), MEAN[0, index, 0, 0], out=tensor[0, index])
+        tensor[0, index] /= STD[0, index, 0, 0]
+    return tensor
 
 
 def prompt_arrays(identity,prompts):
