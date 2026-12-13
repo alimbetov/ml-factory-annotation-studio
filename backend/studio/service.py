@@ -447,7 +447,7 @@ class Studio:
                         raise ValueError("Резервная копия не прошла проверку целостности")
                 finally:
                     target.close()
-            with open(temporary, "rb") as result:
+            with open(temporary, "r+b") as result:
                 os.fsync(result.fileno())
             os.replace(temporary, path)
         finally:
