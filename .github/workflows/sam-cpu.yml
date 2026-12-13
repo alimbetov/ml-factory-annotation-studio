@@ -48,6 +48,8 @@ jobs:
           python -m scripts.qualify_sam_cpu ${{ matrix.model }} /tmp/mlf-smoke "/tmp/mlf-weights/sam2.1_hiera_${{ matrix.model }}.pt" /tmp/mlf-report --threads 4
       - name: Actual prepared image to Qt SAM worker and COCO
         run: python -m scripts.qualify_sam_qt ${{ matrix.model }} /tmp/mlf-smoke /tmp/mlf-qt-report
+      - name: AI-assisted user workflow (15 controls)
+        run: python -m scripts.qualify_ai_e2e ${{ matrix.model }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-ai-e2e
       - name: Record environment and evidence
         if: always()
         run: |
@@ -56,6 +58,7 @@ jobs:
           git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
           lscpu > /tmp/mlf-evidence/cpu.txt
           if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/; cat /tmp/mlf-report/report.json; fi
+          if test -f /tmp/mlf-ai-e2e/report.json; then cp /tmp/mlf-ai-e2e/report.json /tmp/mlf-evidence/ai-e2e.json; fi
           if test -f /tmp/mlf-qt-report/report.json; then cp /tmp/mlf-qt-report/report.json /tmp/mlf-evidence/qt-report.json; cat /tmp/mlf-qt-report/report.json; fi
       - uses: actions/upload-artifact@v4
         if: always()
