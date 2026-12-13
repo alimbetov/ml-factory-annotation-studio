@@ -73,6 +73,12 @@ class MockCatalog:
                 project TEXT NOT NULL, task TEXT NOT NULL, owner TEXT,
                 revision INTEGER NOT NULL, expires REAL NOT NULL,
                 PRIMARY KEY(project, task))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS mock_local_images (
+                project TEXT NOT NULL, user_id TEXT NOT NULL, source_id TEXT NOT NULL,
+                local_source_id TEXT NOT NULL, task_id TEXT NOT NULL, media_type TEXT NOT NULL,
+                sha TEXT NOT NULL, size INTEGER NOT NULL, raw BLOB NOT NULL,
+                PRIMARY KEY(project,user_id,source_id),
+                UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
 
     def list_sources(self, session, query="", media="ALL", *, offset=0, limit=20):
         authorize(session)
@@ -93,11 +99,19 @@ class MockCatalog:
         for source in sources:
             if source.id == identifier and source.version == version:
                 return source
+        if type(version) is int and version == 1 and isinstance(identifier, str) and identifier.startswith("local-image-"):
+            from .source_local import lookup
+            return lookup(self, session, identifier)
         raise PermissionError("MOCK: неизвестный или недоступный источник/версия")
 
     def _task(self, session, task):
         authorize(session)
-        if task not in {s.task_id for s in self.list_sources(session)}:
+        if task in {s.task_id for s in self.list_sources(session)}:
+            return
+        with transaction(self.db) as db:
+            row = db.execute("SELECT 1 FROM mock_local_images WHERE project=? AND user_id=? AND task_id=?",
+                             (session.project_id, session.user_id, task)).fetchone()
+        if row is None:
             raise PermissionError("MOCK: неизвестное задание")
 
     def lease(self, session, task):

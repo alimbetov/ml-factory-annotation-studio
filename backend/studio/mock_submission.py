@@ -1,6 +1,6 @@
-"""Bounded embedded SERVER_IMAGE submission v2 subset, offline MOCK only.
+"""Bounded embedded image/frame submission v2 subset, offline MOCK only.
 
-Supports direct and bounded PREPARE descendants. No raw registration, augmentation, video, LIVE, or dataset split admission.
+Supports server image/video and explicitly registered local images, direct and PREPARE descendants. No local video, augmentation, LIVE, or dataset split admission.
 The manifest/annotation schemas are unchanged; metadata is a proposed MOCK overlay.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ from .mock_catalog import workspace_for, _fixtures
 from .source_preparation import collect, replay
 from .source_video import resolve as resolve_video, replay_frame
 from .source_groups import group_for
+from .source_local import resolve as resolve_local, is_local, raw_bytes as registered_raw
 
 MAX_PACKAGE = 128 * 1024 * 1024
 NAMES = {"annotation.json", "instances.coco.json", "metadata.json", "taxonomy.json",
@@ -100,7 +101,9 @@ def build(studio, session, authority, identifier, revision):
             source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
                                 (root["id"], session.project_id, session.user_id)).fetchone()
             original = root["source_blob"]
-        require(source is not None, "Only acquired server sources supported; raw registration is open")
+            if source is None:
+                source = resolve_local(db, root, session)
+        require(source is not None, "Source not acquired or explicitly registered")
         remote = authority._source(session, source["source_id"], source["version"])
         require(remote.media_type.startswith("video/" if video else "image/")
                 and source["sha"] == remote.sha256 == root["source_sha"] == asset["source_sha"],
@@ -147,6 +150,12 @@ def build(studio, session, authority, identifier, revision):
             meta["videoFrame"] = frame
             meta["preparation"] = preparation
             meta["groupId"] = group_for(authority, session, remote)
+        if is_local(remote.id):
+            require(not video, "Local video registration not supported")
+            meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_5", sourceOrigin="LOCAL_IMAGE",
+                        rawDisposition="UPLOADED", preparation=preparation,
+                        groupId=group_for(authority, session, remote))
+            require(registered_raw(authority, session, remote) == original, "Registered raw mismatch")
         # Fail closed before creating a ZIP; authority repeats this independently.
         replay(original, preparation, image, asset["canonical_blob"])
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
@@ -248,10 +257,19 @@ def validate(raw, session, authority):
         expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_4", sourceOrigin="SERVER_VIDEO",
                              videoFrame=frame, preparation=preparation,
                              groupId=group_for(authority, session, remote))
+    local = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_5"
+    require(local == is_local(remote.id), "Local source origin mismatch")
+    if local:
+        preparation = meta.get("preparation")
+        require(preparation is None or isinstance(preparation, dict), "Invalid preparation provenance")
+        expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_5", sourceOrigin="LOCAL_IMAGE",
+                             rawDisposition="UPLOADED", preparation=preparation,
+                             groupId=group_for(authority, session, remote))
     require(meta == expected_meta and remote.media_type.startswith("video/" if video else "image/")
             and ID.fullmatch(meta["groupId"]), "Metadata context mismatch")
     validate_material(snap,meta["materialCategoryIds"],complete=True)
-    original = next(data for name, _, data in _fixtures(session.project_id) if name == remote.name)
+    original = (registered_raw(authority, session, remote) if local else
+                next(data for name, _, data in _fixtures(session.project_id) if name == remote.name))
     require(digest(original) == remote.sha256, "Authority source checksum mismatch")
     if video:
         original = replay_frame(original, remote, frame)

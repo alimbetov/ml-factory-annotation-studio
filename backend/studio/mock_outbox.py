@@ -20,6 +20,7 @@ from .geometry import validate_objects
 from .source_preparation import collect, same_json
 from .source_video import resolve as resolve_video
 from .source_groups import group_for
+from .source_local import resolve as resolve_local, is_local
 
 
 class CommitBlocked(ValueError):
@@ -211,7 +212,13 @@ class MockOutbox:
                 else:
                     source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
                                         (root["id"], self.session.project_id, self.session.user_id)).fetchone()
+                    if source is None:
+                        source = resolve_local(db, root, self.session)
                     frame, expected_group, origin = None, asset["group_id"], "SERVER_IMAGE"
+                    if source is not None and is_local(source["source_id"]):
+                        origin = "LOCAL_IMAGE"
+                        expected_group = group_for(self.authority, self.session,
+                            self.authority._source(self.session, source["source_id"], source["version"]))
                 require(source is not None and source["source_id"] == info["sourceId"]
                         and source["version"] == info["sourceVersion"]
                         and source["sha"] == root["source_sha"]
