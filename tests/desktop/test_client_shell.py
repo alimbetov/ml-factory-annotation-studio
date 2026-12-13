@@ -76,3 +76,41 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             window.close()
     with Studio(workspace) as studio:
         assert mock_receipts(studio)[0]["receiptId"] == receipt["receiptId"]
+
+
+def test_project_palette_reclassifies_only_selected_object(tmp_path):
+    from backend.studio.project_taxonomy import fixture_snapshot
+
+    app = QApplication.instance() or QApplication([])
+    authority = MockCatalog(tmp_path)
+    session = MockSession("annotator-a", "plants")
+    with Studio(workspace_for(tmp_path, session)) as studio:
+        window = ClientWindow(studio, session, authority)
+        try:
+            descriptor, raw = fixture_snapshot(session)
+            snapshot = window.taxonomy_cache.store(descriptor, raw)
+            window._accept_taxonomy(descriptor, snapshot)
+            identifier = studio.list_assets()[0]["id"]
+            studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, identifier, ["PL-LEAF"])
+            saved = studio.save(identifier, 0, [
+                {"id":"a","categoryId":"PL-HEALTHY","points":[[10,10],[40,10],[40,40],[10,40]]},
+                {"id":"b","categoryId":"PL-DAMAGE","points":[[70,70],[100,70],[100,100],[70,100]]}
+            ])
+            window.load_asset(identifier)
+            assert window.category.findData("class-1") == -1
+            assert window.category.findData("PL-DAMAGE") >= 0
+            window.object_list.setCurrentRow(0)
+            window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
+            window.reclassify_object()
+            assert window.dirty
+            assert [o["categoryId"] for o in window.canvas.objects] == ["PL-DAMAGE","PL-DAMAGE"]
+            window.canvas.undo()
+            assert [o["categoryId"] for o in window.canvas.objects] == ["PL-HEALTHY","PL-DAMAGE"]
+            window.canvas.redo()
+            window.save()
+            assert studio.get_asset(identifier)["revision"] == saved["revision"]+1
+            assert studio.get_asset(identifier)["objects"][1]["categoryId"] == "PL-DAMAGE"
+        finally:
+            if window.dirty:
+                window.load_asset(identifier)
+            window.close()
