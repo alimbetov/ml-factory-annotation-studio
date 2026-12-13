@@ -14,10 +14,11 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar)
 
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects
 from backend.studio.service import Studio
+from desktop.jobs import StudioJob
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 
@@ -231,6 +232,8 @@ class StudioWindow(QMainWindow):
         self.asset = None
         self.dirty = False
         self._switching = False
+        self._job = None
+        self._job_done = None
         self.setWindowTitle("ML Factory Annotation Studio — MOCK")
         self.resize(1420, 880)
         self.setMinimumSize(980, 640)
@@ -259,6 +262,7 @@ class StudioWindow(QMainWindow):
         caption.setObjectName("muted")
         layout.addWidget(caption)
         splitter = QSplitter()
+        self.splitter = splitter
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
         left = QFrame()
@@ -403,8 +407,61 @@ class StudioWindow(QMainWindow):
         self.status = QLabel("Готово")
         self.status.setObjectName("status")
         layout.addWidget(self.status)
+        job_bar = QHBoxLayout()
+        self.job_progress = QProgressBar()
+        self.job_progress.setRange(0, 0)
+        self.job_progress.hide()
+        self.job_cancel = QPushButton("Отменить операцию")
+        self.job_cancel.hide()
+        self.job_cancel.clicked.connect(self.cancel_job)
+        job_bar.addWidget(self.job_progress, 1)
+        job_bar.addWidget(self.job_cancel)
+        layout.addLayout(job_bar)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.canvas.cancel_pending)
         self.setStyleSheet(STYLE)
+
+    def start_job(self, label, operation, on_success, *, cancellable=True):
+        if self._job is not None:
+            return
+        self._job_done = on_success
+        self._job = StudioJob(operation, self)
+        self.splitter.setEnabled(False)
+        self.setAcceptDrops(False)
+        self.status.setText(label)
+        self.job_progress.show()
+        self.job_cancel.setEnabled(cancellable)
+        self.job_cancel.show()
+        self._job.progress.connect(self.status.setText)
+        self._job.finished.connect(self.finish_job)
+        self._job.start()
+
+    def cancel_job(self):
+        if self._job is not None:
+            accepted = self._job.control.cancel()
+            self.job_cancel.setEnabled(False)
+            self.status.setText("Запрошена отмена…" if accepted else "Публикация уже началась; ожидается результат")
+
+    def finish_job(self):
+        job, callback = self._job, self._job_done
+        if job is None:
+            return
+        self._job = self._job_done = None
+        self.job_progress.hide()
+        self.job_cancel.hide()
+        self.splitter.setEnabled(True)
+        self.setAcceptDrops(True)
+        try:
+            if job.cancelled:
+                self.status.setText(job.error)
+            elif job.error is not None:
+                self.show_error(job.error)
+            else:
+                callback(job.result)
+        except Exception as exc:
+            self.show_error(exc)
+        finally:
+            job.deleteLater()
+            self.update_state()
 
     @staticmethod
     def _heading(text):
@@ -472,14 +529,15 @@ class StudioWindow(QMainWindow):
             self.import_path(Path(filename))
 
     def import_path(self, path):
-        if not self.confirm_discard():
+        if self._job is not None or not self.confirm_discard():
             return
-        try:
-            asset = self.studio.import_file(path)
+        def operation(control):
+            control.progress("Чтение и нормализация изображения…")
+            return self.studio.import_file(path, before_commit=control.publish)
+        def success(asset):
             self.load_asset(asset["id"])
             self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
-        except Exception as exc:
-            self.show_error(exc)
+        self.start_job("Импорт…", operation, success)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() and len(event.mimeData().urls()) == 1 and event.mimeData().urls()[0].isLocalFile():
@@ -570,12 +628,14 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def augment(self):
-        try:
-            result = self.studio.augment(self.asset["id"], self.asset["revision"], self.operation.currentData())
+        identifier, revision, kind = self.asset["id"], self.asset["revision"], self.operation.currentData()
+        def operation(control):
+            control.publish()
+            return self.studio.augment(identifier, revision, kind)
+        def success(result):
             self.load_asset(result["id"])
             self.status.setText("Вариант создан. Проверьте и подтвердите его разметку.")
-        except Exception as exc:
-            self.show_error(exc)
+        self.start_job("Аугментация…", operation, success, cancellable=False)
 
     def confirm_export(self):
         approved, drafts = self.studio.export_counts()
@@ -590,34 +650,40 @@ class StudioWindow(QMainWindow):
         filename, _ = QFileDialog.getSaveFileName(self, "Сохранить COCO", "ml-factory-mock-dataset.zip", "ZIP (*.zip)")
         if not filename:
             return
-        try:
-            self.studio.write_export(Path(filename), self.studio.export_bytes())
-            self.status.setText("COCO-архив сохранён. Данные размечены как TRAIN и MOCK.")
-        except Exception as exc:
-            self.show_error(exc)
+        def operation(control):
+            control.progress("Подготовка COCO-архива…")
+            data = self.studio.export_bytes()
+            control.checkpoint()
+            self.studio.write_export(Path(filename), data, before_commit=control.publish)
+        self.start_job("Экспорт…", operation, lambda _: self.status.setText(
+            "COCO-архив сохранён. Данные размечены как TRAIN и MOCK."))
 
     def submit(self):
         if not self.confirm_export():
             return
-        try:
-            receipt = self.studio.mock_submit()
+        def operation(control):
+            control.publish()
+            return self.studio.mock_submit()
+        def success(receipt):
             text = f"Локальная имитация завершена: {receipt['status']}\nИзображений: {receipt['includedImages']}\nНа сервер данные не отправлялись."
             self.status.setText(text.replace("\n", "  ·  "))
             QMessageBox.information(self, "MOCK", text)
-        except Exception as exc:
-            self.show_error(exc)
+        self.start_job("Mock submission…", operation, success, cancellable=False)
 
     def backup(self):
         filename, _ = QFileDialog.getSaveFileName(self, "Сохранить резервную копию", "studio-backup.sqlite3", "SQLite (*.sqlite3)")
         if not filename:
             return
-        try:
+        def operation(control):
+            control.publish()
             self.studio.backup_workspace(Path(filename))
-            self.status.setText("Резервная копия сохранённых ревизий создана.")
-        except Exception as exc:
-            self.show_error(exc)
+        self.start_job("Резервное копирование…", operation, lambda _: self.status.setText(
+            "Резервная копия сохранённых ревизий создана."), cancellable=False)
 
     def closeEvent(self, event):
+        if self._job is not None:
+            event.ignore()
+            return
         if self.confirm_discard():
             self.studio.close()
             event.accept()

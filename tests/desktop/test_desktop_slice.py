@@ -83,8 +83,17 @@ def test_actual_qt_flow_with_two_objects_rotation_and_coco(tmp_path, qt_app, mon
     window = StudioWindow(Studio(workspace))
     window.show()
     qt_app.processEvents()
+
+    def wait_job():
+        for _ in range(1000):
+            if window._job is None:
+                return
+            QTest.qWait(10)
+        pytest.fail("Background job did not finish")
+
     assert window.findChild(type(window.save_btn), "import_button").isVisible()
     QTest.mouseClick(window.findChild(type(window.save_btn), "import_button"), Qt.MouseButton.LeftButton)
+    wait_job()
     assert window.asset["name"] == "source.png"
     source_id = window.asset["id"]
 
@@ -107,6 +116,7 @@ def test_actual_qt_flow_with_two_objects_rotation_and_coco(tmp_path, qt_app, mon
     original_points = [item["points"] for item in window.canvas.objects]
     window.operation.setCurrentIndex(window.operation.findData("ROTATE_90_CW"))
     QTest.mouseClick(window.augment_btn, Qt.MouseButton.LeftButton)
+    wait_job()
     assert not warnings
     child_id = window.asset["id"]
     assert (window.asset["width"], window.asset["height"], window.asset["status"]) == (80, 120, "DRAFT")
@@ -123,8 +133,10 @@ def test_actual_qt_flow_with_two_objects_rotation_and_coco(tmp_path, qt_app, mon
     QTest.mouseClick(window.approve_btn, Qt.MouseButton.LeftButton)
     assert window.asset["status"] == "APPROVED"
     QTest.mouseClick(window.export_btn, Qt.MouseButton.LeftButton)
+    wait_job()
     assert destination.is_file() and not warnings
     QTest.mouseClick(window.submit_btn, Qt.MouseButton.LeftButton)
+    wait_job()
     assert notices and "MOCK_ACCEPTED" in notices[-1] and "На сервер данные не отправлялись" in notices[-1]
     window.close()
     qt_app.processEvents()

@@ -78,13 +78,14 @@ class Studio:
                 raise ValueError("Контрольная сумма изображения не совпадает")
             return image
 
-    def import_file(self, path: Path):
+    def import_file(self, path: Path, *, before_commit=lambda: None):
         path = Path(path)
         with path.open("rb") as src:
             data = src.read(MAX_BYTES + 1)
         decoded = import_image(data)
         identifier = str(uuid.uuid4())
         now = utc_now()
+        before_commit()
         with transaction(self.db_path, write=True) as db:
             duplicate = db.execute("SELECT group_id FROM assets WHERE project_id=? AND source_sha=? ORDER BY created_at,id LIMIT 1",
                                    (PROJECT_ID, decoded["sourceSha256"])).fetchone()
@@ -207,7 +208,7 @@ class Studio:
             raise ValueError("Путь результата не является файлом")
         return target
 
-    def write_export(self, path: Path, data: bytes):
+    def write_export(self, path: Path, data: bytes, *, before_commit=lambda: None):
         path = self._external_destination(path)
         fd, temporary = tempfile.mkstemp(prefix=".mlf-export-", dir=path.parent)
         try:
@@ -215,6 +216,7 @@ class Studio:
                 out.write(data)
                 out.flush()
                 os.fsync(out.fileno())
+            before_commit()
             os.replace(temporary, path)
         except Exception:
             try:

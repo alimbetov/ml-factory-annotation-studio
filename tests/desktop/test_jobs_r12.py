@@ -1,0 +1,75 @@
+"""Cooperative cancel, publication boundary and real Qt worker failure/retry."""
+import threading
+
+import pytest
+from PIL import Image
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from desktop.jobs import JobCancelled, JobControl
+from desktop.app import StudioWindow
+from backend.studio.service import Studio
+
+
+def test_cancel_before_publication_leaves_previous_data(tmp_path):
+    with Studio(tmp_path / "work") as studio:
+        source = tmp_path / "source.png"
+        Image.new("RGB", (10, 10)).save(source)
+        token = JobControl()
+        assert token.cancel()
+        with pytest.raises(JobCancelled):
+            studio.import_file(source, before_commit=token.publish)
+        assert len(studio.list_assets()) == 1
+        destination = tmp_path / "result.zip"
+        destination.write_bytes(b"previous")
+        with pytest.raises(JobCancelled):
+            studio.write_export(destination, b"new", before_commit=token.publish)
+        assert destination.read_bytes() == b"previous"
+        assert not list(tmp_path.glob(".mlf-export-*"))
+        token = JobControl()
+        token.publish()
+        assert not token.cancel()
+        token.checkpoint()
+
+
+def test_worker_failure_and_retry_keep_gui_alive(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    errors = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(str(args[-1])))
+    window = StudioWindow(Studio(tmp_path / "work"))
+    window.show()
+    entered, release = threading.Event(), threading.Event()
+    completed = []
+
+    def fail(control):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("test timeout")
+        raise ValueError("injected failure")
+
+    def wait():
+        for _ in range(1000):
+            if window._job is None:
+                return
+            QTest.qWait(10)
+        pytest.fail("worker timeout")
+
+    try:
+        window.start_job("test", fail, completed.append)
+        assert entered.wait(2)
+        assert not window.splitter.isEnabled()
+        window.close()
+        assert window.isVisible()
+        release.set()
+        wait()
+        assert errors == ["injected failure"]
+        assert window.splitter.isEnabled()
+        window.start_job("retry", lambda control: 42, completed.append)
+        wait()
+        assert completed == [42]
+    finally:
+        release.set()
+        if window._job:
+            window._job.wait(5000)
+            app.processEvents()
+        window.close()
