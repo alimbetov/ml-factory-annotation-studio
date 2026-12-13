@@ -14,11 +14,12 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("output",type=Path)
+    p.add_argument("--onnx",action="store_true",help="Torch-free ONNX candidate bundle")
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     os_name=platform.system()
     if os_name not in ("Darwin","Windows"): p.error("Build on native macOS or Windows")
     if sys.version_info[:2]!=(3,12): p.error("Python 3.12 required")
-    name="MLFactoryStudio"
+    name="MLFactoryStudioONNX" if a.onnx else "MLFactoryStudio"
     report={"scope":"UNSIGNED_BASE_RUNTIME_BUNDLE_NOT_INSTALLER","os":os_name,
             "machine":platform.machine(),"sha":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
             "status":"FAIL","optionalAIAndFFmpegBundled":False}
@@ -27,14 +28,22 @@ def main():
               "--name",name,"--paths",str(ROOT),"--distpath",str(out/"dist"),
               "--workpath",str(out/"work"),"--specpath",str(out),
               "--collect-submodules","backend.studio",str(ROOT/"scripts"/"frozen_desktop_entry.py")]
+        if a.onnx:
+            import importlib.util
+            if any(importlib.util.find_spec(n) is not None for n in ("torch","torchvision")):
+                raise ValueError("ONNX build environment contains torch")
+            args[-1:-1]=["--exclude-module","torch","--exclude-module","torchvision",
+                         "--hidden-import","onnxruntime","--collect-all","onnxruntime",
+                         "--hidden-import","cv2"]
         subprocess.run(args,cwd=ROOT,check=True)
         target=out/"dist"/(name+".app" if os_name=="Darwin" else name)
         exe=target/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
         smoke=out/"frozen-smoke.json"
-        subprocess.run([str(exe),"--self-test",str(smoke)],cwd=out,
+        subprocess.run([str(exe),"--self-test",str(smoke),*(["--onnx"] if a.onnx else [])],cwd=out,
                        env=dict(os.environ,QT_QPA_PLATFORM="offscreen"),timeout=120,check=True)
         evidence=json.loads(smoke.read_text())
         assert evidence["status"]=="PASS" and evidence["frozen"] is True
+        if a.onnx: assert evidence["torchAbsent"] and evidence["onnxCpuProvider"]
         # Preserve macOS symlinks and executable mode with ditto; zip Windows directory.
         if os_name=="Darwin":
             archive=out/(name+"-macOS.zip")

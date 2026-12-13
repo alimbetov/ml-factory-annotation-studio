@@ -45,10 +45,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r backend/requirements.txt pyinstaller==6.12.0
-      - run: python -m pip check
-      - run: python -m pip freeze
-      - run: python -m scripts.build_desktop_bundle bundle-evidence
+      - name: Isolated native packaging venv (no runner pipx dependency)
+        shell: bash
+        run: |
+          python -m venv .bundle-venv
+          if [ "${{ runner.os }}" = Windows ]; then py=.bundle-venv/Scripts/python.exe; else py=.bundle-venv/bin/python; fi
+          "$py" -m pip install -r backend/requirements-onnx.txt opencv-python-headless==4.11.0.86 pyinstaller==6.12.0
+          "$py" -m pip check
+          "$py" -m pip freeze
+          "$py" -m scripts.build_desktop_bundle bundle-evidence --onnx
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -30,6 +30,13 @@ class SegmentationAdapter(Protocol):
     def predict(self, identity: ImageIdentity, category: str, prompts: Prompts,
                 refine: str | None = None) -> Proposal: ...
 
+# Exact artifact digests observed in successful CI 49113729425, f9afd7c.
+# Engineering candidate admission only; never accept a self-asserted manifest hash.
+SAM_ONNX_MANIFESTS = {
+    "tiny": "cff8c857f57de80d735454ee76a1c667d53d7a78b3ff81e3b717e1e1b4a1a7bd",
+    "small": "64f2f669267e6f60c8be0879eba0f30f87d7583b13fbd8ba499185e333862302",
+}
+
 EFFICIENT_SOURCE = "https://huggingface.co/opencv/image_segmentation_efficientsam"
 ENGINES = {
     "grabcut": EngineSpec("grabcut", "opencv", Capability(True, True, False, 256),
@@ -37,6 +44,10 @@ ENGINES = {
     **{f"sam21-{m}": EngineSpec(f"sam21-{m}", "torch", Capability(True, True, True, 256),
         "https://github.com/facebookresearch/sam2", "Apache-2.0", v[2], v[1], "Apache-2.0")
         for m,v in MODELS.items()},
+    **{f"sam21-{m}-onnx-fp32": EngineSpec(f"sam21-{m}-onnx-fp32","onnxruntime",
+        Capability(True,True,True,256),"https://github.com/facebookresearch/sam2",
+        "Apache-2.0",sha,f"sam21-{m}-onnx-fp32","Apache-2.0")
+        for m,sha in SAM_ONNX_MANIFESTS.items()},
     "efficientsam-fp32": EngineSpec("efficientsam-fp32", "onnxruntime", Capability(True, True, False, 6),
         EFFICIENT_SOURCE, "Apache-2.0", "4eb496e0a7259d435b49b66faf1754aa45a5c382a34558ddda9a8c6fe5915d77",
         "image_segmentation_efficientsam_ti_2025april.onnx", "Apache-2.0"),
@@ -53,6 +64,12 @@ def verify_weights(spec: EngineSpec, checkpoint):
     if not spec.weight_sha256 or not spec.weight_name or checkpoint is None:
         raise ValueError("No admitted checkpoint")
     path = Path(checkpoint)
+    if spec.id in {f"sam21-{m}-onnx-fp32" for m in SAM_ONNX_MANIFESTS}:
+        from .sam_onnx_cpu import load_bundle
+        manifest=load_bundle(path,spec.weight_sha256)
+        if spec.id!=f"sam21-{manifest['variant']}-onnx-fp32":
+            raise ValueError("ONNX variant mismatch")
+        return path
     if path.is_symlink() or not path.is_file():
         raise ValueError("Missing checkpoint or symbolic link")
     with path.open("rb") as stream:
@@ -75,6 +92,9 @@ def create_engine(engine_id: str, checkpoint=None, *, threads=4) -> Segmentation
         from .opencv_cpu import GrabCutCpu
         return GrabCutCpu()
     path = verify_weights(spec, checkpoint)
+    if engine_id in {f"sam21-{m}-onnx-fp32" for m in SAM_ONNX_MANIFESTS}:
+        from .sam_onnx_cpu import SamOnnxCpu
+        return SamOnnxCpu(path,spec.weight_sha256,threads=threads)
     if engine_id.startswith("efficientsam-"):
         from .efficient_cpu import EfficientCpu
         return EfficientCpu(spec, path, threads=threads)

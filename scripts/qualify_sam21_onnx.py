@@ -6,6 +6,7 @@ import importlib.util
 import json
 import subprocess
 import time
+import psutil
 from pathlib import Path
 import numpy as np
 from pycocotools import mask as cm
@@ -31,6 +32,8 @@ def main():
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     report={"scope":"PUBLIC_SMOKE_PARITY_NOT_GOLDEN_OR_UI","variant":a.variant,"runtime":a.mode,
         "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"cases":[],"status":"FAIL"}
+    proc=psutil.Process()
+    report["rssBeforeModelBytes"]=proc.memory_info().rss
     try:
         if a.mode=="onnx":
             assert importlib.util.find_spec("torch") is None and importlib.util.find_spec("torchvision") is None
@@ -38,6 +41,8 @@ def main():
             engine=SamOnnxCpu(a.model,file_sha(a.model/"manifest.json"))
         else: engine=SamCpu(a.variant,a.model)
         report["loadMs"]=engine.load_ms
+        report["rssAfterLoadBytes"]=proc.memory_info().rss
+        report["modelBytes"]=sum(p.stat().st_size for p in a.model.iterdir()) if a.mode=="onnx" else a.model.stat().st_size
         records=json.loads((a.dataset/"manifest.json").read_text())["images"]
         for name in ("coffee.png","chelsea.png"):
             rec=next(x for x in records if x["file"]==name)
@@ -52,7 +57,8 @@ def main():
                  ("refine",Prompts(((.48*w,.29*h,1),(.85*w,.85*h,0))),True),
                  ("box",Prompts((),(.2*w,.15*h,.8*w,.8*h)),False),
                  ("box_point",Prompts(((.48*w,.29*h,1),),(.2*w,.15*h,.8*w,.8*h)),False)]
-            case={"image":name,"canonicalSha256":identity.sha256,"encoderMs":encoder,"stages":[]}
+            case={"image":name,"canonicalSha256":identity.sha256,"encoderMs":encoder,
+                  "rssAfterEncoderBytes":proc.memory_info().rss,"stages":[]}
             report["cases"].append(case);previous=None
             for label,prompts,refine in seq:
                 start=time.perf_counter()
@@ -61,7 +67,8 @@ def main():
                     result=engine.predict(identity,"class-1",prompts,refine=previous.proposal_id if refine else None)
                     raster=mask(result);previous=result
                     np.save(a.output/(name+"-"+label+".npy"),raster,allow_pickle=False)
-                    stage.update(status="PASS",elapsedMs=(time.perf_counter()-start)*1000,score=result.score)
+                    stage.update(status="PASS",elapsedMs=(time.perf_counter()-start)*1000,score=result.score,
+                                 rssBytes=proc.memory_info().rss)
                     if a.mode=="onnx":
                         before=np.load(a.baseline/(name+"-"+label+".npy"),allow_pickle=False)
                         assert before.shape==raster.shape
@@ -79,6 +86,8 @@ def main():
             values=[s["iou"] for s in stages]
             report.update(minIoU=min(values),medianIoU=float(np.median(values)),encoderRuns=engine.encoder_runs)
             assert min(values)>=.98 and report["medianIoU"]>=.99,"Smoke parity threshold not met"
+        report["sampledPeakRssBytes"]=max([report["rssBeforeModelBytes"],report["rssAfterLoadBytes"]]+
+            [c["rssAfterEncoderBytes"] for c in report["cases"]]+[s["rssBytes"] for s in stages])
         report["status"]="PASS"
     finally:
         (a.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")

@@ -26,7 +26,7 @@ from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
 from backend.studio.segmentation_registry import ENGINES, verify_weights
-from backend.studio.model_manager import engine_spec, install_weights, remove_weights
+from backend.studio.model_manager import engine_spec, install_weights, remove_weights, is_model_pack, weights_present
 from backend.studio.augmentation import EXTRA_OPERATIONS
 import json
 
@@ -851,11 +851,16 @@ class StudioWindow(QMainWindow):
         right_l = inspector_page("AI")
         right_l.addWidget(self._heading("Segmentation CPU"))
         self.ai_model=QComboBox()
-        self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
+        onnx_only=os.environ.get("MLF_ONNX_ONLY")=="1"
+        if not onnx_only:
+            self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
+        self.ai_model.addItem("SAM Tiny ONNX (candidate)","sam21-tiny-onnx-fp32")
+        self.ai_model.addItem("SAM Small ONNX (candidate)","sam21-small-onnx-fp32")
         self.ai_model.addItem("GrabCut (без весов)","grabcut")
         self.ai_model.addItem("EfficientSAM FP32 (experimental)","efficientsam-fp32")
         self.ai_model.addItem("EfficientSAM INT8 (experimental)","efficientsam-int8")
-        self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
+        if not onnx_only:
+            self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
         self.ai_model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.ai_model.setMinimumContentsLength(14)
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
@@ -1228,6 +1233,7 @@ class StudioWindow(QMainWindow):
                 warnings="\n".join(f"{w['externalId']}: {w['code']} ({w['external']} → {w['canonical']})"
                                    for w in result["warnings"])
                 dialog=QMessageBox(self)
+                dialog.setObjectName("coco_import_confirmation")
                 dialog.setWindowTitle("Подтверждение COCO")
                 dialog.setTextFormat(Qt.TextFormat.PlainText)
                 dialog.setText(f"Изображение: {result['fileName']}\nОбъектов: {len(result['objects'])}\n"
@@ -1398,7 +1404,7 @@ class StudioWindow(QMainWindow):
         if not (self.canvas.ai_box or any(p[2]==1 for p in self.canvas.ai_points)):
             return
         target=self.ai_checkpoint(self.ai_model.currentData())
-        if target is not None and (not target.is_file() or target.is_symlink()):
+        if target is not None and not weights_present(engine_spec(self.ai_model.currentData()),target):
             self.status.setText("Smart Click: веса модели отсутствуют или недоступны. Установите проверенные веса.")
             return
         self.run_ai()
@@ -1428,7 +1434,13 @@ class StudioWindow(QMainWindow):
         target=self.ai_checkpoint(model)
         if target is None:return
         source=None
-        if local:
+        if is_model_pack(engine_spec(model)):
+            if not local:
+                self.status.setText("ONNX: импортируйте проверенный локальный каталог модели.")
+                return
+            source=QFileDialog.getExistingDirectory(self,"Проверенный каталог ONNX")
+            if not source:return
+        elif local:
             source,_=QFileDialog.getOpenFileName(self,"Локальный checkpoint","","All files (*)")
             if not source:return
         elif QMessageBox.question(self,"Загрузка модели","Загрузить checkpoint из upstream? Изображения не передаются. Лицензия весов MobileSAM требует отдельной проверки.")!=QMessageBox.StandardButton.Yes:return
@@ -1564,11 +1576,11 @@ class StudioWindow(QMainWindow):
                                and self.ai_prompt_ready())
         model=self.ai_model.currentData();spec=engine_spec(model);target=self.ai_checkpoint(model)
         if hasattr(self,"ai_info"):
-            state="без весов" if target is None else ("файл найден; SHA проверяется при загрузке" if target.is_file() and not target.is_symlink() else "веса отсутствуют")
+            state="без весов" if target is None else ("артефакт найден; SHA проверяется при загрузке" if weights_present(spec,target) else "веса отсутствуют")
             self.ai_info.setText(f"{spec.runtime} CPU · {spec.code_license} · веса: {spec.weight_license or 'не квалифицированы' if target else 'не нужны'} · {state} · лимит {spec.capability.max_points} prompt slots")
-            self.ai_install.setEnabled(target is not None)
+            self.ai_install.setEnabled(target is not None and not is_model_pack(spec))
             self.ai_import.setEnabled(target is not None)
-            self.ai_remove.setEnabled(target is not None and target.is_file() and not target.is_symlink())
+            self.ai_remove.setEnabled(weights_present(spec,target))
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None

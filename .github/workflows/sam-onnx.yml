@@ -5,6 +5,10 @@ on:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
       - 'backend/studio/sam_onnx_cpu.py'
+      - 'backend/studio/segmentation_registry.py'
+      - 'backend/studio/model_manager.py'
+      - 'desktop/**'
+      - 'scripts/qualify_ai_e2e.py'
       - 'scripts/export_sam21_onnx.py'
       - 'scripts/qualify_sam21_onnx.py'
       - '.github/workflows/sam-onnx.yml'
@@ -27,12 +31,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Qt system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
       - name: Install isolated exporter
         run: |
           python -m venv /tmp/mlf-export
           /tmp/mlf-export/bin/python -m pip install --upgrade pip setuptools wheel
           /tmp/mlf-export/bin/python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-          /tmp/mlf-export/bin/python -m pip install -r backend/requirements.txt onnx==1.17.0
+          /tmp/mlf-export/bin/python -m pip install -r backend/requirements.txt onnx==1.17.0 psutil==7.0.0
           /tmp/mlf-export/bin/python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
           /tmp/mlf-export/bin/python -m pip check
       - name: Prepare public fixtures and pinned weights
@@ -48,9 +54,17 @@ jobs:
       - name: Fresh torch-free inference environment
         run: |
           python -m venv /tmp/mlf-onnx
-          /tmp/mlf-onnx/bin/python -m pip install -r backend/requirements-onnx.txt
+          /tmp/mlf-onnx/bin/python -m pip install -r backend/requirements-onnx.txt psutil==7.0.0
           /tmp/mlf-onnx/bin/python -m pip check
           /tmp/mlf-onnx/bin/python -m scripts.qualify_sam21_onnx onnx ${{ matrix.variant }} /tmp/mlf-smoke /tmp/mlf-bundle /tmp/mlf-torch /tmp/mlf-ort
+      - name: Verify pinned pack and run existing 15 Qt controls
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MLF_ONNX_ONLY: '1'
+        run: |
+          mkdir -p /tmp/mlf-installed
+          /tmp/mlf-onnx/bin/python -c "from backend.studio.model_manager import install_weights; install_weights('sam21-${{ matrix.variant }}-onnx-fp32','/tmp/mlf-installed',source='/tmp/mlf-bundle')"
+          /tmp/mlf-onnx/bin/python -m scripts.qualify_ai_e2e sam21-${{ matrix.variant }}-onnx-fp32 /tmp/mlf-smoke /tmp/mlf-installed /tmp/mlf-qt
       - name: Record evidence
         if: always()
         run: |
@@ -60,6 +74,7 @@ jobs:
           for item in torch ort; do
             if test -f /tmp/mlf-$item/report.json; then cp /tmp/mlf-$item/report.json /tmp/mlf-evidence/$item.json; fi
           done
+          if test -f /tmp/mlf-qt/report.json; then cp /tmp/mlf-qt/report.json /tmp/mlf-evidence/qt.json; fi
           if test -f /tmp/mlf-bundle/manifest.json; then cp /tmp/mlf-bundle/manifest.json /tmp/mlf-evidence/manifest.json; fi
           /tmp/mlf-export/bin/python -m pip freeze > /tmp/mlf-evidence/export-deps.txt
           if test -x /tmp/mlf-onnx/bin/python; then /tmp/mlf-onnx/bin/python -m pip freeze > /tmp/mlf-evidence/runtime-deps.txt; fi

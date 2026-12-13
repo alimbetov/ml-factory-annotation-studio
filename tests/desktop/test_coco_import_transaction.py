@@ -104,7 +104,9 @@ def test_actual_qt_coco_entry_mapping_and_confirmation(material,tmp_path,monkeyp
     original_exec=QMessageBox.exec
     clicked=[]
     def modal(box):
-        assert box.windowTitle()=="Подтверждение COCO"
+        # macOS may intentionally suppress QMessageBox window titles.
+        assert box.objectName()=="coco_import_confirmation"
+        assert "Подтвердите соответствие" in box.text()
         def act():
             clicked.append(True)
             QTest.mouseClick(box.button(QMessageBox.StandardButton.Yes if confirm else

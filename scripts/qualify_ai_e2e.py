@@ -24,7 +24,8 @@ from desktop.app import StudioWindow
 from scripts.qualify_sam_cpu import archive_check, raster
 
 
-MODELS=("tiny","small","efficientsam-fp32","efficientsam-int8")
+MODELS=("tiny","small","efficientsam-fp32","efficientsam-int8",
+        "sam21-tiny-onnx-fp32","sam21-small-onnx-fp32")
 
 
 def require(condition,message):
