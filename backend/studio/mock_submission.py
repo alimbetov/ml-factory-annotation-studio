@@ -123,7 +123,7 @@ def build(studio, session, authority, identifier, revision):
                 "taxonomyVersion":descriptor.version, "taxonomySha256":descriptor.sha256,
                 "image":image, "annotationRevision":revision, "groupId":asset["group_id"],
                 "split":"UNASSIGNED", "materialCategoryIds":material, "localReview":"LOCAL_ONLY"}
-        payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects)),
+        payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
     kinds = {"annotation.json":"ANNOTATION", "instances.coco.json":"COCO", "metadata.json":"METADATA",
