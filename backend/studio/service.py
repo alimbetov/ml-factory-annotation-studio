@@ -109,7 +109,7 @@ class Studio:
             # A SQLite-only backup may be restored without the mirror.
             return image
 
-    def import_file(self, path: Path, *, before_commit=lambda: None):
+    def import_file(self, path: Path, *, before_commit=lambda: None, on_import=None):
         path = Path(path)
         with path.open("rb") as src:
             data = src.read(MAX_BYTES + 1)
@@ -129,6 +129,8 @@ class Studio:
                  decoded["source"], decoded["sourceSha256"], decoded["sourceFormat"], decoded["canonical"],
                  decoded["canonicalSha256"], decoded["width"], decoded["height"], group,
                  None, None, None, now))
+            if on_import is not None:
+                on_import(db, identifier, decoded["sourceSha256"])
             return self._current(db, self._asset(db, identifier))
 
     def import_video(self, path: Path, interval_seconds: int, *, checkpoint=lambda: None,
