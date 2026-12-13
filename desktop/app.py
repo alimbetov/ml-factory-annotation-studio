@@ -674,6 +674,9 @@ class StudioWindow(QMainWindow):
         self.save_btn.setObjectName("save_button")
         self.save_btn.clicked.connect(self.save)
         right_l.addWidget(self.save_btn)
+        self.negative_btn = QPushButton("Подтвердить отсутствие целевых объектов")
+        self.negative_btn.clicked.connect(self.mark_negative)
+        right_l.addWidget(self.negative_btn)
         self.approve_btn = QPushButton("Подтвердить локально")
         self.approve_btn.setObjectName("approve_button")
         self.approve_btn.clicked.connect(self.approve)
@@ -1168,9 +1171,13 @@ class StudioWindow(QMainWindow):
         self.redo_btn.setEnabled(active and not pending and bool(self.canvas._redo))
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
         self.save_btn.setEnabled(active and self.dirty and not pending)
+        negative = active and self.asset.get("imageDisposition") == "NEGATIVE"
+        bound = self.studio.material_binding(self.asset["id"]) if active else None
+        self.negative_btn.setVisible(bound is not None)
+        self.negative_btn.setEnabled(bool(bound) and not self.dirty and not pending and not self.canvas.objects and not negative)
         self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0
-                                    and self.asset["status"] == "DRAFT" and bool(self.canvas.objects))
-        self.augment_btn.setEnabled(active and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+                                    and self.asset["status"] == "DRAFT" and (bool(self.canvas.objects) or negative))
+        self.augment_btn.setEnabled(active and not negative and not self.dirty and not pending and self.asset["status"] == "APPROVED")
         self.batch_btn.setEnabled(self.augment_btn.isEnabled())
         self.extra_aug.setEnabled(self.augment_btn.isEnabled())
         approved, _ = self.studio.export_counts()
@@ -1182,13 +1189,25 @@ class StudioWindow(QMainWindow):
             if self.dirty:
                 state += " · есть несохранённые изменения"
             mask_note = "  ·  точная маска COCO RLE" if any("maskRle" in obj for obj in self.canvas.objects) else ""
-            self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  ревизия {self.asset['revision']}{mask_note}")
+            self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  {self.asset.get('imageDisposition', 'UNLABELED')}  ·  ревизия {self.asset['revision']}{mask_note}")
 
     def save(self):
         try:
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects)
             self.load_asset(result["id"])
             self.status.setText("Черновик сохранён в рабочей папке.")
+        except Exception as exc:
+            self.show_error(exc)
+
+    def mark_negative(self):
+        if self.asset is None or self.dirty or self.canvas.objects or self.canvas.pending or self.canvas.stroke:
+            return
+        if QMessageBox.question(self, "Отрицательный пример", "Подтверждаете, что на изображении отсутствуют все целевые объекты проекта?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = self.studio.mark_negative(self.asset["id"], self.asset["revision"])
+            self.load_asset(result["id"])
+            self.status.setText("Отрицательный пример сохранён как черновик. Требуется локальное подтверждение и Reviewer.")
         except Exception as exc:
             self.show_error(exc)
 
