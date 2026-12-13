@@ -41,6 +41,9 @@ jobs:
       - if: matrix.engine != 'grabcut'
         run: /tmp/mlf-r4/bin/python -m scripts.qualify_model_cpu_r4 ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-report
       - run: /tmp/mlf-r4/bin/python -m scripts.qualify_multi_qt_r4 ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-qt
+      - name: Actual EfficientSAM candidate and transform diagnostics
+        if: startsWith(matrix.engine, 'efficientsam-')
+        run: /tmp/mlf-r4/bin/python -m scripts.diagnose_efficient_refinement ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-refinement
       - name: AI-assisted user workflow (15 controls)
         if: startsWith(matrix.engine, 'efficientsam-')
         run: /tmp/mlf-r4/bin/python -m scripts.qualify_ai_e2e ${{ matrix.engine }} /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-ai-e2e
@@ -54,6 +57,7 @@ jobs:
           /tmp/mlf-r4/bin/python -m pip inspect > /tmp/mlf-evidence/pip-inspect.json
           if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/cpu-report.json; fi
           if test -f /tmp/mlf-ai-e2e/report.json; then cp /tmp/mlf-ai-e2e/report.json /tmp/mlf-evidence/ai-e2e.json; fi
+          if test -f /tmp/mlf-refinement/report.json; then cp /tmp/mlf-refinement/report.json /tmp/mlf-evidence/efficient-refinement.json; fi
           if test -f /tmp/mlf-qt/report.json; then cp /tmp/mlf-qt/report.json /tmp/mlf-evidence/qt-report.json; fi
       - uses: actions/upload-artifact@v4
         if: always()

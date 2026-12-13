@@ -137,3 +137,27 @@ def test_repeated_view_changes_do_not_change_data(editor):
     window.focus_btn.setChecked(False)
     assert window.studio.get_asset(initial["id"])==initial
     assert not window.dirty
+
+def test_compact_focus_keeps_critical_controls_and_restores_chrome(editor):
+    window=editor
+    QTest.qWait(30)
+    before=window.canvas.width()*window.canvas.height()
+    initial=copy.deepcopy(window.asset)
+    window.canvas.setFocus()
+    QTest.keyClick(window.canvas,Qt.Key.Key_F11)
+    QTest.qWait(50)
+    assert window.focus_btn.isChecked()
+    assert not window.editor_header.isVisible()
+    assert not window.image_title.isVisible() and not window.image_meta.isVisible()
+    assert window.canvas.width()*window.canvas.height()>before
+    for widget in (window.focus_btn,window.category,window.ai_model,window.ai_smart_click,
+                   window.save_btn,window.ai_accept,window.ai_run,window.overlay,
+                   *window.tool_buttons.values()):
+        assert widget.isVisible()
+    assert window.tool_buttons["DRAW"].text()=="P"
+    QTest.keyClick(window.canvas,Qt.Key.Key_F11)
+    QTest.qWait(50)
+    assert not window.focus_btn.isChecked()
+    assert window.editor_header.isVisible() and window.image_title.isVisible()
+    assert window.tool_buttons["DRAW"].text()=="Полигон"
+    assert window.asset==initial and not window.dirty

@@ -581,7 +581,11 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(5)
-        header = QHBoxLayout()
+        self.editor_header=QWidget()
+        header = QHBoxLayout(self.editor_header)
+        header.setContentsMargins(0,0,0,0)
+        header.setSpacing(4)
+        self.editor_header_layout=header
         title = QLabel("Annotation Studio")
         title.setObjectName("title")
         badge = QLabel("MOCK · ЛОКАЛЬНО")
@@ -607,7 +611,7 @@ class StudioWindow(QMainWindow):
         self.focus_btn.setToolTip("Скрыть боковые панели (F11); повторное нажатие возвращает их")
         self.focus_btn.toggled.connect(self.set_focus_mode)
         header.addWidget(self.focus_btn)
-        layout.addLayout(header)
+        layout.addWidget(self.editor_header)
         splitter = QSplitter()
         self.splitter = splitter
         splitter.setChildrenCollapsible(False)
@@ -734,6 +738,7 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs = QTabWidget()
         self.inspector_tabs.setObjectName("inspector_tabs")
         common=QHBoxLayout()
+        self.editor_common_layout=common
         common.setSpacing(4)
         # Keep task-critical selectors outside the collapsible inspector.
         # The splitter owns worker enable/disable; no action bypasses that guard.
@@ -775,6 +780,7 @@ class StudioWindow(QMainWindow):
         common.addWidget(self.tool)
         self.tool.hide()
         self.tool_buttons={}
+        self.tool_labels={}
         for code,label,key in (("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")):
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
@@ -782,6 +788,7 @@ class StudioWindow(QMainWindow):
             button.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda checked=False,c=code:self.select_tool(c))
             self.rail_layout.addWidget(button);self.tool_buttons[code]=button
+            self.tool_labels[code]=(label,key)
             self.editor_shortcut(key,lambda c=code:self.select_tool(c))
         self.rail_layout.addStretch()
         self.sync_tools()
@@ -981,15 +988,31 @@ class StudioWindow(QMainWindow):
     def set_focus_mode(self,enabled):
         if enabled:
             self._normal_sizes=self.splitter.sizes()
+            self.editor_header_layout.removeWidget(self.focus_btn)
+            self.editor_common_layout.addWidget(self.focus_btn)
+            self.focus_btn.show()
+            if hasattr(self,"nav_toggle"):
+                self._normal_nav_visible=self.nav_toggle.isChecked()
+                self.nav_toggle.setChecked(False)
+        else:
+            self.editor_common_layout.removeWidget(self.focus_btn)
+            self.editor_header_layout.addWidget(self.focus_btn)
+            self.focus_btn.show()
+            if hasattr(self,"nav_toggle") and hasattr(self,"_normal_nav_visible"):
+                self.nav_toggle.setChecked(self._normal_nav_visible)
+        self.editor_header.setVisible(not enabled)
+        self.image_title.setVisible(not enabled)
+        self.image_meta.setVisible(not enabled)
         self.materials_btn.setEnabled(not enabled)
         self.left_panel.setVisible(not enabled and self.materials_btn.isChecked())
         self.right_panel.setVisible(not enabled)
         self.editor_hint.setVisible(not enabled)
-        if enabled and hasattr(self,"nav_toggle"):
-            self.nav_toggle.setChecked(False)
+        for code,button in self.tool_buttons.items():
+            label,key=self.tool_labels[code]
+            button.setText(key if enabled else label)
         if not enabled and hasattr(self,"_normal_sizes"):
             self.splitter.setSizes(self._normal_sizes)
-        self.focus_btn.setText("Выйти из фокуса" if enabled else "Фокус")
+        self.focus_btn.setText("Фокус · F11" if enabled else "Фокус")
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def cancel_editor_action(self):

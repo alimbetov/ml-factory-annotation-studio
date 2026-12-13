@@ -33,18 +33,38 @@ def prompt_tensors(identity,prompts,label_rank=4):
         raise ValueError("Unsupported label tensor rank")
     return coords,labels
 
-def select_mask(identity,prompts,logits,scores):
+class NoConsistentCandidate(ValueError):
+    """The engine did not produce a nonempty mask meeting every user prompt."""
+
+
+def select_mask(identity,prompts,logits,scores,*,diagnostics=None):
+    prompts.arrays(identity)
     if (logits.ndim!=5 or logits.shape[:2]!=(1,1) or
-        scores.shape!=(1,1,logits.shape[2]) or not np.isfinite(logits).all()
-        or not np.isfinite(scores).all()):
+        min(logits.shape[2:])<1 or scores.shape!=(1,1,logits.shape[2])
+        or not np.isfinite(logits).all() or not np.isfinite(scores).all()):
         raise ValueError("Invalid ONNX output tensors")
+    chosen=None
+    candidates=[]
     for i in np.argsort(-scores[0,0],kind="stable"):
         binary=(logits[0,0,i]>=0).astype(np.uint8)
         mask=np.asarray(Image.fromarray(binary).resize((identity.width,identity.height),
                         Image.Resampling.NEAREST),dtype=np.uint8)
-        if mask.any() and all(int(mask[int(y),int(x)])==label for x,y,label in prompts.points):
-            return mask,float(scores[0,0,i])
-    raise ValueError("No nonempty candidate consistent with point prompts")
+        checks=[int(mask[int(y),int(x)])==label for x,y,label in prompts.points]
+        area=int(np.count_nonzero(mask))
+        eligible=bool(area and all(checks))
+        if diagnostics is not None:
+            candidates.append({"index":int(i),"score":float(scores[0,0,i]),
+                "area":area,"pointMatches":checks,"eligible":eligible,
+                "nativeShape":list(binary.shape)})
+        if eligible and chosen is None:
+            chosen=(mask,float(scores[0,0,i]))
+            if diagnostics is None:
+                return chosen
+    if diagnostics is not None:
+        diagnostics["candidates"]=candidates
+    if chosen is not None:
+        return chosen
+    raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")
 
 class EfficientCpu:
     def __init__(self,spec,checkpoint,threads=4):
@@ -67,6 +87,7 @@ class EfficientCpu:
             raise ValueError("Unexpected label shape")
         self.identity=None
         self.pixels=None
+        self.last_diagnostics=None
 
     def set_image(self,identity,png):
         if digest(png)!=identity.sha256:
@@ -90,8 +111,35 @@ class EfficientCpu:
             raise ValueError("Stale or unset image")
         if refine is not None:
             raise ValueError("Resubmit complete prompts; no private refinement state")
-        coords,labels=prompt_tensors(identity,prompts,self.label_rank)
-        logits,scores=self.session.run(OUTPUTS,{"batched_images":self.pixels,
-                "batched_point_coords":coords,"batched_point_labels":labels})
-        mask,score=select_mask(identity,prompts,logits,scores)
+        self.last_diagnostics=None
+        # Validate the complete user request including the six-slot limit before
+        # any retry. A retry never permits an otherwise invalid request.
+        prompt_tensors(identity,prompts,self.label_rank)
+        report={"model":self.spec.id,"weightSha256":self.spec.weight_sha256,
+                "canonicalSize":[identity.width,identity.height],"attempts":[]}
+        self.last_diagnostics=report
+
+        def attempt(graph_prompts,strategy):
+            coords,labels=prompt_tensors(identity,graph_prompts,self.label_rank)
+            evidence={"strategy":strategy,"graphCoords":coords.tolist(),
+                      "graphLabels":labels.tolist()}
+            report["attempts"].append(evidence)
+            logits,scores=self.session.run(OUTPUTS,{"batched_images":self.pixels,
+                    "batched_point_coords":coords,"batched_point_labels":labels})
+            # All candidates, including those from the second graph request,
+            # must satisfy the ORIGINAL positive and negative canonical points.
+            return select_mask(identity,prompts,logits,scores,diagnostics=evidence)
+
+        try:
+            mask,score=attempt(prompts,"ALL_POINTS_IN_GRAPH")
+        except NoConsistentCandidate:
+            if not any(label==0 for _,_,label in prompts.points):
+                raise
+            # OpenCV Zoo also uses background points as a candidate exclusion
+            # filter. Retain the original user request and generate another
+            # candidate set from positive points/box only. No pixel painting,
+            # prompt weakening, stale proposal, or unconstrained mask return.
+            positive=Prompts(tuple(p for p in prompts.points if p[2]==1),prompts.box)
+            mask,score=attempt(positive,"POSITIVE_BOX_GRAPH_NEGATIVE_CANONICAL_FILTER")
+        report["selectedStrategy"]=report["attempts"][-1]["strategy"]
         return Proposal.from_mask(identity,category,mask,self.spec.id,self.spec.weight_sha256,score)
