@@ -95,9 +95,11 @@ def check_payload(snapshot, labels, objects, payload, *, complete=False):
     return payload
 
 
-def read(db, identifier, revision):
+def read(db, identifier, revision, *, required_record=False):
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revision_attributes'").fetchone()
     row = db.execute("SELECT payload FROM revision_attributes WHERE asset_id=? AND revision=?",(identifier,revision)).fetchone() if exists else None
+    if row is None and required_record:
+        raise ValueError("Missing immutable attribute revision")
     return json.loads(row["payload"]) if row else {"material":{},"instances":{}}
 
 
@@ -116,7 +118,7 @@ def record(db, identifier, revision, objects, supplied=None):
             JOIN annotation_revisions a ON a.asset_id=s.asset_id AND a.revision=s.revision
             WHERE s.asset_id=? AND s.revision=?""",(identifier,revision-1)).fetchone()
         if previous and previous["sha"]==bound["sha"]:
-            old = read(db,identifier,revision-1)
+            old = read(db,identifier,revision-1,required_record=bool(definitions(snapshot)))
             if previous["material_json"]==bound["material_json"]:
                 payload["material"] = old["material"]
             by_id = {o["id"]:o for o in json.loads(previous["objects_json"])}
