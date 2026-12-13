@@ -2,7 +2,7 @@
 
 Настольное приложение на **Python + PySide6** для подготовки разметки изображений. Браузер, React, Node.js и сервер для локальной работы не нужны.
 
-Первый реализованный срез — **Mock**: импорт PNG/JPEG, ручные полигоны двух демонстрационных классов, локальные ревизии и подтверждение, отражение и поворот изображения вместе с полигонами, экспорт COCO и имитация отправки. Есть встроенное синтетическое изображение. Всё работает локально после установки зависимостей.
+Текущий **локальный Mock pilot** включает PNG/JPEG, подготовку изображения с CropMaster, ручной Polygon/Mask editor, append-only категории, опциональный SAM 2.1 Tiny/Small CPU, локальные ревизии, 13 операций аугментации и COCO export. Статус фактической квалификации см. в Actions; это не полный P0 релиз.
 
 ## Запуск из исходного кода
 
@@ -48,9 +48,7 @@ python -m desktop.app
 
 ## Границы реализации
 
-Это начальный срез, а не полный P0 из v1.5 и не релиз. Пока отсутствуют SAM, видео, полноценный review с ролями, настройка таксономии, split на train/val/test, crop/resize и остальные аугментации, LIVE-интеграция, фоновые задания и установщики. Импорт и экспорт выполняются в UI-потоке. Доступны только PNG/JPEG (до 50 МиБ и 60 Мп, поддерживаемые варианты цвета); отсутствует квалификация работы с персональными данными и восстановления после сбоя. Данные Mock не отправляются на сервер. Большие данные могут заметно замедлять интерфейс.
-
-Лицензии и состав зависимостей, включая условия распространения Qt/PySide6, должны быть проверены перед созданием распространяемой сборки.
+Это source-based pilot, не подписанный DMG/MSI. LIVE, видео, полная поддержка форматов, независимый review, split train/val/test, окончательный CAS cutover и полный PRE-01–18 остаются открытыми. Подготовка разрешена только до первой ревизии; preview и часть операций Canvas синхронны. 13 аугментаций доступны по отдельности, общий batch пока для 5 ортогональных операций. DICOM и клиническая валидация не входят в pilot. Не используйте конфиденциальные данные в публичном CI. Лицензии и SBOM должны быть проверены перед распространением сборок.
 
 ## Проверка разработчиком
 
@@ -111,3 +109,7 @@ Before the first annotation revision, choose «Подготовить изобр
 Install optional CPU runtime and verified checkpoints as documented in docs/audits/sam-cpu-r3.md; set MLF_MODELS to their folder (default ~/MLF_Models). Choose Tiny or Small, select SAM +/− points or two box corners in Canvas, then request/refine a proposal. Blue overlay is not persisted. Accept creates DRAFT only; reset discards it. Save manual changes before prediction. A spawned local subprocess holds the model/embedding and is terminated on cancel/error/close; no network requests in inference. The UI test uses a synthetic proposal; real subprocess and physical desktop qualification still required.
 
 Batch augmentation: all five existing orthogonal operations run in one transaction, with cancellation checkpoints before final commit. Every child remains DRAFT and inherits the source group. XY toggles vertex coordinates in vertex editing modes. Dynamic taxonomy and legacy JSON import remain open.
+
+## Desktop Pilot — запуск и установка
+
+См. [инструкцию пилота](docs/runbooks/desktop-pilot.md). Скрипт `scripts/desktop_pilot.py` подготавливает отдельное venv из Python 3.12, при явном флаге `--sam` устанавливает CPU runtime и оба проверяемых checkpoint. Скрипт `--launch` запускает существующее venv без установки и без сети. SQLite v5 поддерживает append-only taxonomy и parameterized augmentation recipes. В CropMaster используйте мышь, обновляйте rotated view после смены угла; затем Preview и Commit. Дополнительные операции AUG вводятся через JSON-параметры, ещё не полноценные формы. Не заменяйте production workspace этим пилотом.
