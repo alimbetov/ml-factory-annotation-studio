@@ -1,0 +1,112 @@
+"""Draft server image/video acquisition into a scope-isolated verified cache."""
+from __future__ import annotations
+
+from pathlib import Path
+import hashlib
+import json
+import os
+import tempfile
+from dataclasses import dataclass
+
+from .exchange_context import data, key_for, require, verify_active
+from .rest_transport import identifier
+from .signed_storage import expected_integrity, signed_target
+from backend.studio.images import import_image
+
+IMAGE_TYPES = {"image/png":".png","image/jpeg":".jpg"}
+VIDEO_TYPES = {"video/mp4":".mp4","video/quicktime":".mov","video/x-msvideo":".avi"}
+
+def file_digest(path):
+    sha = hashlib.sha256()
+    size = 0
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""):
+            size += len(block)
+            sha.update(block)
+    return size,sha.hexdigest()
+
+@dataclass(frozen=True)
+class SourceRef:
+    source_id: str
+    version: int
+    media_type: str
+    size: int
+    sha: str
+    group_id: str
+
+    @classmethod
+    def parse(cls,raw,context,source_id,version):
+        require(all(raw.get(k)==v for k,v in context.scope_fields().items()),"Source context mismatch")
+        require(raw.get("sourceId")==source_id and type(raw.get("version")) is int and raw["version"]==version,
+                "Source version mismatch")
+        require(raw.get("mediaType") in IMAGE_TYPES.keys()|VIDEO_TYPES.keys(),"Unsupported media type")
+        require(raw.get("canDownload") is True,"Source download not authorised")
+        expected_integrity(raw.get("sizeBytes"),raw.get("sha256"))
+        return cls(source_id,version,raw["mediaType"],raw["sizeBytes"],raw["sha256"],identifier(raw.get("groupId")))
+
+    def fields(self):
+        return {"sourceId":self.source_id,"version":self.version,"mediaType":self.media_type,
+                "sizeBytes":self.size,"sha256":self.sha,"groupId":self.group_id}
+
+
+def download_source(api,storage,context,cache_root,source_id,version,*,checkpoint=lambda:None,video_probe=None):
+    """Exact-byte acquisition. video_probe is a required real media validator for video.
+
+    Does not create a Studio asset; caller must import verified bytes and persist
+    the authoritative source mapping in its own transaction. No network fallback.
+    """
+    context.require_capability("SOURCE_DOWNLOAD")
+    require(frozenset(storage.origins)==context.storage_origins,"Storage policy mismatch")
+    require(type(version) is int and version>0,"Invalid source version")
+    source_id = identifier(source_id)
+    verify_active(api,context)
+    source = SourceRef.parse(data(api.asset(source_id,{"version":version})),context,source_id,version)
+    scope = Path(cache_root).resolve()/context.scope_key
+    scope.mkdir(parents=True,exist_ok=True)
+    require(not scope.is_symlink(),"Invalid cache scope")
+    identity = key_for(context.scope_key,source_id,version)
+    suffix = (IMAGE_TYPES|VIDEO_TYPES)[source.media_type]
+    final = scope/(identity+suffix)
+    mapping = scope/(identity+".json")
+    expected = dict(context.scope_fields(),**source.fields())
+    def check_media(path):
+        if source.media_type in IMAGE_TYPES:
+            decoded = import_image(path.read_bytes())
+            require(decoded["sourceSha256"]==source.sha and
+                    decoded["sourceFormat"]==("PNG" if source.media_type=="image/png" else "JPEG"),"Image media mismatch")
+        else:
+            require(callable(video_probe),"Video probe required")
+            video_probe(path,source.media_type)
+    if final.exists() or mapping.exists():
+        require(final.is_file() and mapping.is_file() and not final.is_symlink() and not mapping.is_symlink(),
+                "Incomplete or unsafe cache entry")
+        require(mapping.read_bytes()==json.dumps(expected,sort_keys=True,separators=(",",":")).encode(),
+                "Cached source mapping mismatch")
+        require(file_digest(final)==(source.size,source.sha),"Cached source corrupted")
+        check_media(final)
+        return final,source
+    ticket = data(api.download_url(source_id,{"version":version,"sha256":source.sha},
+                                   key_for("download",context.scope_key,source_id,version,source.sha)))
+    require(all(ticket.get(k)==v for k,v in source.fields().items()),"Download grant mismatch")
+    signed_target(ticket.get("url"),context.storage_origins)
+    # Temp directory is same filesystem and only verified media is published.
+    with tempfile.TemporaryDirectory(prefix=".intake-",dir=scope) as directory:
+        candidate = Path(directory)/("source"+suffix)
+        result = storage.download(ticket["url"],candidate,source.size,source.sha,checkpoint=checkpoint)
+        require(result=={"sizeBytes":source.size,"sha256":source.sha} and
+                file_digest(candidate)==(source.size,source.sha),"Download verification failed")
+        check_media(candidate)
+        verify_active(api,context)
+        checkpoint()
+        record = Path(directory)/"mapping.json"
+        with record.open("wb") as out:
+            out.write(json.dumps(expected,sort_keys=True,separators=(",",":")).encode())
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(candidate,final)
+        try:
+            os.link(record,mapping)
+        except Exception:
+            final.unlink(missing_ok=True)
+            raise
+    return final,source
