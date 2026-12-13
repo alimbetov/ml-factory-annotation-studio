@@ -11,7 +11,7 @@ Desktop-first рабочее место ML Data Factory для получени�
 ## 2. Объём и приоритеты
 
 - **P0 по v1.2:** импорт JPEG/PNG/TIFF/BMP/WebP, MP4/MOV/AVI; 18 операций предобработки PRE-01…18, выбранные профилем; восемь возможностей работы с видео; контроль качества; ручные Polygon/BBox/Mask; локальные SAM 2.1 Hiera Tiny и Small на CPU; сохранение, задания, 13 аугментаций, COCO, lineage, Mock Storage, QC и dataset export. Отсутствие или провал даже одной подтверждённой P0-возможности означает, что полный P0 релиз не принят.
-- **P1:** HEIC/HEIF и camera RAW DNG/CR2/CR3/NEF/ARW после проверки конкретных камер; MKV; ZIP; внешние API; PRE-19…25; motion/object detection и SAM video propagation. **P2:** DICOM с отдельным профилем; live camera/RTSP; multi-object tracking и автоматическая разметка всего видео.
+- **P1:** HEIC/HEIF и camera RAW DNG/CR2/CR3/NEF/ARW после проверки конкретных камер; MKV; ZIP-импорт сторонних пакетов; внешние API третьих сторон (собственный LIVE API — P0); PRE-19…25; motion/object detection и SAM video propagation. **P2:** DICOM с отдельным профилем; live camera/RTSP; multi-object tracking и автоматическая разметка всего видео.
 - **D1 — уточнено владельцем:** двусторонний LIVE (четыре пути поступления фото/видео, регистрация локальных источников, серверная приёмка COCO+metadata+canonical) — P0 полной поставки Annotation Studio. LOCAL и MOCK также P0. Ранний Desktop Pilot остаётся самостоятельным промежуточным срезом, не полным P0 релизом. Реализация центрального API/Storage и server review — обязательная внешняя зависимость LIVE. Training orchestration, обучение и deployment не входят в Desktop P0.
 - SAM inference без NVIDIA/CUDA возможен как инженерная цель, а не подтверждённое время работы. Веса поставляются отдельно по лицензии; Tiny и Small — оба P0. Отсутствие модели не блокирует ручную работу, но ручная работа не заменяет успешную приёмку SAM.
 - Приоритеты относятся к возможностям, а не к обязательному применению каждого фильтра к каждому файлу. Изменения качества изображения — opt-in. Оригиналы не удаляются в ходе QC.
@@ -369,10 +369,28 @@ Mock после установки, демо-данных и установки 
 - При частичном видимом объекте ниже порога отклоняется весь crop, а не удаляется только аннотация. Полностью невидимый объект может быть исключён из производного.
 - Resize, уничтоживший компоненту/отверстие или объект, отклоняется по умолчанию; учитывается topology-aware результат предшествующего crop.
 - Для LIVE публикация привязана к защищённой версии объекта; для оценки датасета фиксируются независимые группы и стратегия.
-- Валидация схемы и успешный synthetic reference-run не считаются подтверждением семантического валидатора, GUI, COCO/CVAT, SAM или RustFS. Все AC-01…AC-53 остаются `PLANNED`.
+- Валидация схемы и успешный synthetic reference-run не считаются подтверждением семантического валидатора, GUI, COCO/CVAT, SAM или RustFS. В исторической симуляции v1.5 все AC-01…AC-53 оставались `PLANNED`; для v1.6 учитываются только фактические доказательства с привязкой к сборке.
 
 ## 26. Контроль согласованности v1.6
 
 - 53 исходных AC + 23 дополнительных = 76 идентификаторов. Ни один не удалён. Все новые AC PLANNED; покрытие старых проверяется по фактическим evidence.
 - Нормативное приложение LIVE exchange разрешает противоречия single-image submission vs batch, LOCAL vs MOCK, raw vs canonical, upload vs review vs dataset, server-approved TRAIN parent vs локальный draft. Схемы v1.0.0/v2.0.0 не меняются неявно. Formal DTO/OpenAPI и metadata schema — R0/R5 deliverables, не действующий API.
 - Реализованный код не расширяется этим документом; source-based pilot не является P0 release. Текущая реализация SQLite/Qt/SAM/COCO используется как ядро. GrabCut/другие модели — расширяемые кандидаты по admission gate, не добавляются в P0 автоматически.
+
+## 27. Матрица обязательных рабочих экранов (P0)
+
+| ID | Экран / рабочая область | Минимальный результат |
+|---|---|---|
+| UI-01 | Connection / Mode / Workspace | Явный режим; HTTPS server base, login/logout, offline indicator, изоляция context; без хранения пароля в конфиге. |
+| UI-02 | Project & Task Browser | Проекты, роли, версии контекста, задания, claim/renew/release, feedback. |
+| UI-03 | Source Library & Import | SERVER_IMAGE/VIDEO, LOCAL_IMAGE/VIDEO, массовый выбор, источник/хеш/размер, raw policy, прогресс/ошибка каждого элемента. |
+| UI-04 | Video Studio | Stream, player/preview, timeline, interval/manual frames, QC, PTS/lineage. |
+| UI-05 | Preparation Studio | Preview/commit, versioned profile, crop, rotate, resize, batch, QC. |
+| UI-06 | Annotation Studio | Taxonomy, polygon/BBox/mask, SAM prompts, review, save, geometry validation. |
+| UI-07 | Augmentation Studio | Только разрешённые операции; preview, parent revision, group/split, batch, warnings. |
+| UI-08 | Submission & Outbox | Package summary, raw disclosure, bytes, per-image progress, retry/cancel, stable receipt. |
+| UI-09 | Review & Conflict | ACCEPTED/APPROVED различаются; feedback, local/server revisions, rebase/explicit mapping. |
+| UI-10 | Dataset Export / Registry | LOCAL/MOCK export; LIVE server-owned snapshot view/create request, eligibility and split diagnostics. |
+| UI-11 | Workspace / Diagnostics | Backup/restore, cache/retention, interrupted jobs, storage/model manifest, safe error codes. |
+
+Экраны могут быть вкладками или частями окна, но каждый бизнес-сценарий должен иметь проверяемый маршрут. Отсутствие UI не компенсируется вызовом service/test напрямую. Server admin UI — внешний компонент, его реализация не входит в этот репозиторий.
