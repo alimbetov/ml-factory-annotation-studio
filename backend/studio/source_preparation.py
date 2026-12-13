@@ -61,8 +61,8 @@ def collect(db, asset):
         chain.append({"parentImageId": parent["id"], "imageId": current["id"], "metadata": metadata})
         current = parent
     require(current["kind"] == "CANONICAL_IMAGE" and current["id"] not in seen
-            and current["source_blob"] is not None
-            and digest(current["source_blob"]) == current["source_sha"]
+            and ((current["source_format"] == "VIDEO_FRAME" and current["source_blob"] is None)
+                 or (current["source_blob"] is not None and digest(current["source_blob"]) == current["source_sha"]))
             and digest(current["canonical_blob"]) == current["canonical_sha"],
             "Invalid preparation source root")
     if not chain:

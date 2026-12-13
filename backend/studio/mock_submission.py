@@ -23,6 +23,8 @@ from .semantic_binding import binding, revision_binding, snapshot_for, instance_
 from .project_taxonomy import TaxonomyAuthority, parse_snapshot, _unique, _invalid_constant
 from .mock_catalog import workspace_for, _fixtures
 from .source_preparation import collect, replay
+from .source_video import resolve as resolve_video, replay_frame
+from .source_groups import group_for
 
 MAX_PACKAGE = 128 * 1024 * 1024
 NAMES = {"annotation.json", "instances.coco.json", "metadata.json", "taxonomy.json",
@@ -90,11 +92,18 @@ def build(studio, session, authority, identifier, revision):
         require(rev is not None and rev["revision"] == revision and rev["status"] == "APPROVED",
                 "Select exact locally approved revision")
         root, preparation = collect(db, asset)
-        source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
-                            (root["id"], session.project_id, session.user_id)).fetchone()
-        require(source is not None, "Only acquired SERVER_IMAGE supported; raw registration is open")
+        video = root["source_format"] == "VIDEO_FRAME"
+        frame = None
+        if video:
+            source, frame, original = resolve_video(db, root, session)
+        else:
+            source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
+                                (root["id"], session.project_id, session.user_id)).fetchone()
+            original = root["source_blob"]
+        require(source is not None, "Only acquired server sources supported; raw registration is open")
         remote = authority._source(session, source["source_id"], source["version"])
-        require(remote.media_type.startswith("image/") and source["sha"] == remote.sha256 == root["source_sha"] == asset["source_sha"],
+        require(remote.media_type.startswith("video/" if video else "image/")
+                and source["sha"] == remote.sha256 == root["source_sha"] == asset["source_sha"],
                 "Source identity mismatch")
         bound = binding(db, identifier)
         pinned = revision_binding(db, identifier, revision)
@@ -132,8 +141,14 @@ def build(studio, session, authority, identifier, revision):
         if preparation is not None:
             meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_3"
             meta["preparation"] = preparation
+        if video:
+            meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_4"
+            meta["sourceOrigin"] = "SERVER_VIDEO"
+            meta["videoFrame"] = frame
+            meta["preparation"] = preparation
+            meta["groupId"] = group_for(authority, session, remote)
         # Fail closed before creating a ZIP; authority repeats this independently.
-        replay(root["source_blob"], preparation, image, asset["canonical_blob"])
+        replay(original, preparation, image, asset["canonical_blob"])
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
@@ -223,11 +238,23 @@ def validate(raw, session, authority):
         require(isinstance(preparation, dict), "Preparation provenance required")
         expected_meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_3"
         expected_meta["preparation"] = preparation
-    require(meta == expected_meta and remote.media_type.startswith("image/") and ID.fullmatch(meta["groupId"]),
-            "Metadata context mismatch")
+    frame = None
+    video = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_4"
+    if video:
+        frame = meta.get("videoFrame")
+        preparation = meta.get("preparation")
+        require(isinstance(frame, dict) and (preparation is None or isinstance(preparation, dict)),
+                "Video frame provenance required")
+        expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_4", sourceOrigin="SERVER_VIDEO",
+                             videoFrame=frame, preparation=preparation,
+                             groupId=group_for(authority, session, remote))
+    require(meta == expected_meta and remote.media_type.startswith("video/" if video else "image/")
+            and ID.fullmatch(meta["groupId"]), "Metadata context mismatch")
     validate_material(snap,meta["materialCategoryIds"],complete=True)
     original = next(data for name, _, data in _fixtures(session.project_id) if name == remote.name)
     require(digest(original) == remote.sha256, "Authority source checksum mismatch")
+    if video:
+        original = replay_frame(original, remote, frame)
     replay(original, preparation, image, payload["images/canonical.png"])
     objects = validate_objects([geometry_local(o) for o in a["instances"]], image["width"], image["height"],
                                {c["id"]:c["name"] for c in rows})
@@ -258,5 +285,6 @@ def validate(raw, session, authority):
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
             "imageSha256":image["sha256"], "groupId":meta["groupId"], "preparation":preparation,
+            "sourceOrigin":meta["sourceOrigin"], "videoFrame":frame,
             "materialCategoryIds":meta["materialCategoryIds"],
             "instances":a["instances"], "imageDisposition":a["imageDisposition"], "attributes":attributes}

@@ -18,6 +18,8 @@ from .project_taxonomy import TaxonomyAuthority
 from .semantic_binding import revision_binding, labels_for, image_disposition
 from .geometry import validate_objects
 from .source_preparation import collect, same_json
+from .source_video import resolve as resolve_video
+from .source_groups import group_for
 
 
 class CommitBlocked(ValueError):
@@ -201,12 +203,20 @@ class MockOutbox:
                         and digest(asset["canonical_blob"]) == info["imageSha256"],
                         "Frozen material changed")
                 root, preparation = collect(db, asset)
-                source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
-                                    (root["id"], self.session.project_id, self.session.user_id)).fetchone()
+                if root["source_format"] == "VIDEO_FRAME":
+                    source, frame, _ = resolve_video(db, root, self.session)
+                    expected_group = group_for(self.authority, self.session,
+                        self.authority._source(self.session, source["source_id"], source["version"]))
+                    origin = "SERVER_VIDEO"
+                else:
+                    source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
+                                        (root["id"], self.session.project_id, self.session.user_id)).fetchone()
+                    frame, expected_group, origin = None, asset["group_id"], "SERVER_IMAGE"
                 require(source is not None and source["source_id"] == info["sourceId"]
                         and source["version"] == info["sourceVersion"]
                         and source["sha"] == root["source_sha"]
-                        and asset["group_id"] == info["groupId"]
+                        and expected_group == info["groupId"] and origin == info["sourceOrigin"]
+                        and same_json(frame, info["videoFrame"])
                         and same_json(preparation, info["preparation"]),
                         "Frozen source lineage changed")
                 objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],

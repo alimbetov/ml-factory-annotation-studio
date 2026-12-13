@@ -321,7 +321,7 @@ class ClientWindow(StudioWindow):
         self.semantic_export_action = QPushButton("COCO + метаданные выбранной проектной ревизии (локально)")
         self.semantic_export_action.clicked.connect(self.export_semantic_from_page)
         layout.addWidget(self.semantic_export_action)
-        stage = QPushButton("Подготовить пакет v2 · MOCK SERVER_IMAGE")
+        stage = QPushButton("Подготовить пакет v2 · MOCK Server Image / Video")
         stage.clicked.connect(self.stage_submission)
         layout.addWidget(stage)
 
@@ -988,7 +988,7 @@ class ClientWindow(StudioWindow):
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
         layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
-        note = QLabel("SERVER_IMAGE: оригинал или подтверждённая PREPARE-цепочка. Пакет фиксируется до отправки. "
+        note = QLabel("SERVER_IMAGE / SERVER_VIDEO: оригинал, кадр или проверенная PREPARE-цепочка. Пакет фиксируется до отправки. "
                       "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
         note.setWordWrap(True)
         layout.addWidget(note)
