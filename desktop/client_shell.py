@@ -18,6 +18,7 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
 from backend.studio.semantic_export import export_semantic_revision
+from backend.studio.mock_outbox import MockOutbox
 from backend.studio.project_taxonomy import (TaxonomyCache, fixture_snapshot,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
@@ -81,6 +82,7 @@ class ClientWindow(StudioWindow):
         self.authority = authority
         self.intake = MockIntake(studio, session, authority)
         self.taxonomy_cache = TaxonomyCache(studio, session, authority)
+        self.outbox = MockOutbox(studio, session, authority)
         self.project_taxonomy = None
         self.taxonomy_descriptor = None
         super().__init__(studio)
@@ -101,11 +103,12 @@ class ClientWindow(StudioWindow):
         self.qc_page = QWidget()
         self.outgoing = QWidget()
         self.history = QWidget()
+        self.outbox_page = QWidget()
         for label, page in (
             ("Входящие", self.incoming), ("Классификатор", self.taxonomy_page),
             ("Рабочая область", self.workspace_page), ("Редактор", editor),
             ("Загрузки", self.transfers_page), ("QC · preflight", self.qc_page),
-            ("Исходящие", self.outgoing), ("История", self.history),
+            ("Исходящие", self.outgoing), ("Очередь отправки", self.outbox_page), ("История", self.history),
         ):
             self.pages.addWidget(page)
             button = QPushButton(label)
@@ -128,6 +131,7 @@ class ClientWindow(StudioWindow):
         self._build_qc()
         self._build_outgoing()
         self._build_history()
+        self._build_outbox()
         self.pages.setCurrentWidget(self.incoming)
 
     def _build_incoming(self):
@@ -235,6 +239,9 @@ class ClientWindow(StudioWindow):
         self.semantic_export_action = QPushButton("COCO + метаданные выбранной проектной ревизии (локально)")
         self.semantic_export_action.clicked.connect(self.export_semantic_from_page)
         layout.addWidget(self.semantic_export_action)
+        stage = QPushButton("Подготовить пакет v2 · MOCK SERVER_IMAGE")
+        stage.clicked.connect(self.stage_submission)
+        layout.addWidget(stage)
 
     def _build_history(self):
         layout = QVBoxLayout(self.history)
@@ -266,6 +273,11 @@ class ClientWindow(StudioWindow):
 
     def refresh_receipts(self):
         self.receipt_list.clear()
+        for job in self.outbox.jobs():
+            if job["state"] == "ACCEPTED" and job["receipt"]:
+                receipt = json.loads(job["receipt"])
+                self.receipt_list.addItem(f"{receipt['status']} | {receipt['reviewStatus']} | "
+                                          f"rev {receipt['revision']} | {receipt['receiptId']}")
         for receipt in mock_receipts(self.studio):
             self.receipt_list.addItem(
                 f"{receipt['status']} | {receipt['createdAt']} | "
@@ -288,6 +300,8 @@ class ClientWindow(StudioWindow):
                 self.refresh_qc()
             elif page is self.outgoing:
                 self.refresh_outgoing()
+            elif page is self.outbox_page:
+                self.refresh_outbox()
             elif page is self.history:
                 self.refresh_receipts()
             self.pages.setCurrentWidget(page)
@@ -626,6 +640,65 @@ class ClientWindow(StudioWindow):
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
         return self.studio.export_counts()[0] > 0
+
+    def _build_outbox(self):
+        layout = QVBoxLayout(self.outbox_page)
+        layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
+        note = QLabel("Только исходное SERVER_IMAGE. Пакет фиксируется до отправки. "
+                      "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.outbox_items = QListWidget()
+        layout.addWidget(self.outbox_items)
+        for name, action in (("Отправить / сверить квитанцию", self.send_staged),
+                             ("Отменить подготовленный пакет", self.cancel_staged)):
+            button = QPushButton(name)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+
+    def refresh_outbox(self):
+        self.outbox_items.clear()
+        for job in self.outbox.jobs():
+            row = QListWidgetItem(f"{job['state']} | rev {job['revision']} | {job['size_bytes']} bytes | "
+                                  f"{job['asset_id']} | manifest SHA-256 {job['manifest_sha']}")
+            row.setData(Qt.ItemDataRole.UserRole, job["id"])
+            self.outbox_items.addItem(row)
+
+    def stage_submission(self):
+        item = self.outgoing_items.currentItem()
+        if item is None or self._job is not None or not self._ready_to_submit():
+            return
+        identifier, revision = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            control.progress("QC и фиксация пакета v2…")
+            control.publish()
+            return self.outbox.stage(identifier, revision)
+        self.start_job("Stage MOCK submission…", operation,
+                       lambda _: self.open_page(self.outbox_page), cancellable=False)
+
+    def send_staged(self):
+        item = self.outbox_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        if QMessageBox.question(self, "MOCK", "Отправить точный сохранённый пакет в локальную MOCK authority?") != QMessageBox.StandardButton.Yes:
+            return
+        operation_id = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            control.progress("Проверка пакета и MOCK commit…")
+            control.publish()
+            return self.outbox.send(operation_id)
+        self.start_job("MOCK submission commit…", operation,
+                       lambda _: self.open_page(self.history), cancellable=False)
+
+    def cancel_staged(self):
+        item = self.outbox_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        try:
+            self.outbox.cancel(item.data(Qt.ItemDataRole.UserRole))
+            self.refresh_outbox()
+        except Exception as exc:
+            self.show_error(exc)
 
     def export_semantic_from_page(self):
         item = self.outgoing_items.currentItem()
