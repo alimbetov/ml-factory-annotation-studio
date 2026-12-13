@@ -11,7 +11,7 @@ from desktop.task_repository import MockTaskRepository,LiveTaskRepository
 ROOT=Path(__file__).resolve().parents[2]
 
 def test_openapi_exact_and_26_routes():
-    assert json.loads((ROOT/"docs/contracts/openapi-v1.json").read_text())==_DOCUMENT
+    assert json.loads((ROOT/"docs/contracts/openapi-v1.json").read_text(encoding="utf-8"))==_DOCUMENT
     seen=[]
     class Recorder:
         def request(self,method,path,**kwargs):
@@ -96,7 +96,7 @@ def test_all_component_schemas_well_formed():
     for schema in _DOCUMENT["components"]["schemas"].values():
         Draft202012Validator.check_schema(schema)
     from scripts.generate_api_contract import render
-    assert render()==(ROOT/"desktop/api_contract.py").read_text()
+    assert render()==(ROOT/"desktop/api_contract.py").read_text(encoding="utf-8")
 
 
 def test_large_image_rejected_before_download_and_read(tmp_path,monkeypatch):
