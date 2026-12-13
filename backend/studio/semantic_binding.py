@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from .db import PROJECT_ID, latest_revision, transaction, utc_now
 from .images import digest
-from .project_taxonomy import Descriptor, parse_snapshot, fixture_snapshot
+from .project_taxonomy import Descriptor, parse_snapshot, TaxonomyAuthority
 from .taxonomy import labels, catalog
 
 
@@ -51,7 +51,7 @@ def validate_material(snapshot, categories):
 def bind_material(studio, cache, descriptor, identifier, material_categories):
     if cache.studio is not studio:
         raise PermissionError("Foreign workspace cache")
-    authority, _ = fixture_snapshot(cache.session)
+    authority, _ = TaxonomyAuthority(cache.authority).current(cache.session)
     if descriptor != authority:
         raise PermissionError("Only current authorised MOCK taxonomy may bind")
     with transaction(studio.db_path, write=True) as db:
@@ -135,7 +135,7 @@ def classify_material(studio, cache, identifier, expected, categories):
     """Change material labels explicitly; saved geometry gets a new DRAFT revision."""
     if cache.studio is not studio:
         raise PermissionError("Foreign workspace cache")
-    authority, _ = fixture_snapshot(cache.session)
+    authority, _ = TaxonomyAuthority(cache.authority).current(cache.session)
     with transaction(studio.db_path, write=True) as db:
         asset = studio._asset(db, identifier)
         rev = studio._expect(db, asset, expected)
