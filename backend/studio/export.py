@@ -38,8 +38,8 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
         approved.append((asset, revision, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
-    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"]]
-                                                  for a, r, _ in approved], "skipped": skipped}))
+    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
+                                                  for a, r, objects in approved], "skipped": skipped}))
     return approved, skipped, fingerprint
 
 

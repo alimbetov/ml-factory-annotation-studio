@@ -65,3 +65,7 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests/contracts tests/simulations 
 - [Контракт геометрии аугментаций](docs/contracts/augmentation-geometry-contract-v1.5.md)
 - [Контракт пакета и контроль целостности](docs/contracts/package-semantic-contract-v2.md)
 - [Сквозная симуляция процесса](docs/simulations/process-simulation-v1.4.md)
+
+### Надёжность workspace (R1.1)
+
+Повтор Mock submission неизменённого снимка через UI возвращает тот же receipt. Повторный импорт идентичных исходных байтов наследует группу (полная политика split ещё не реализована). Экспорт и резервная копия не могут записываться внутри служебного workspace. Кнопка резервного копирования сохраняет согласованный SQLite snapshot, включая BLOB и подтверждённые транзакции WAL; несохранённые изменения Canvas в него не входят. Для ручного восстановления при закрытом приложении используйте новую пустую папку, скопируйте backup как studio.sqlite3 и запустите с MLF_WORKSPACE, указывающим на эту папку. Не заменяйте активную базу. Автоматическое recovery и power-loss qualification ещё впереди.

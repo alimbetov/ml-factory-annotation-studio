@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
@@ -63,7 +64,7 @@ class Studio:
     def list_assets(self):
         with transaction(self.db_path) as db:
             return [self._current(db, row) for row in db.execute(
-                "SELECT * FROM assets WHERE project_id=? ORDER BY created_at, id", (PROJECT_ID,)).fetchall()]
+                "SELECT id,name,kind,width,height,parent_id,operation,group_id FROM assets WHERE project_id=? ORDER BY created_at, id", (PROJECT_ID,)).fetchall()]
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:
@@ -85,13 +86,16 @@ class Studio:
         identifier = str(uuid.uuid4())
         now = utc_now()
         with transaction(self.db_path, write=True) as db:
+            duplicate = db.execute("SELECT group_id FROM assets WHERE project_id=? AND source_sha=? ORDER BY created_at,id LIMIT 1",
+                                   (PROJECT_ID, decoded["sourceSha256"])).fetchone()
+            group = duplicate["group_id"] if duplicate else f"group-{identifier}"
             db.execute("""INSERT INTO assets
                 (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
                  canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (identifier, PROJECT_ID, path.name[:200], "CANONICAL_IMAGE", f"source-{identifier}",
                  decoded["source"], decoded["sourceSha256"], decoded["sourceFormat"], decoded["canonical"],
-                 decoded["canonicalSha256"], decoded["width"], decoded["height"], f"group-{identifier}",
+                 decoded["canonicalSha256"], decoded["width"], decoded["height"], group,
                  None, None, None, now))
             return self._current(db, self._asset(db, identifier))
 
@@ -160,19 +164,25 @@ class Studio:
             return self._current(db, self._asset(db, child))
 
     def export_counts(self):
-        assets = self.list_assets()
-        return sum(a["status"] == "APPROVED" for a in assets), sum(a["status"] != "APPROVED" for a in assets)
+        with transaction(self.db_path) as db:
+            total, approved = db.execute("""SELECT count(*), coalesce(sum(CASE WHEN
+                (SELECT status FROM annotation_revisions r WHERE r.asset_id=a.id ORDER BY revision DESC LIMIT 1)
+                = 'APPROVED' THEN 1 ELSE 0 END),0) FROM assets a WHERE project_id=?""", (PROJECT_ID,)).fetchone()
+            return approved, total - approved
 
     def export_bytes(self):
         with transaction(self.db_path) as db:
             approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
             return build_dataset(PROJECT_ID, approved, skipped)
 
-    def mock_submit(self, idempotency_key: str):
-        if not idempotency_key or len(idempotency_key) > 128:
+    def mock_submit(self, idempotency_key: str | None = None):
+        if idempotency_key is not None and (not idempotency_key or len(idempotency_key) > 128):
             raise ValueError("Некорректный ключ операции")
         with transaction(self.db_path, write=True) as db:
             approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID)
+            # A repeated UI submit of the same immutable snapshot reuses its receipt.
+            if idempotency_key is None:
+                idempotency_key = "snapshot:" + fingerprint
             stored = db.execute("SELECT * FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
                                 (PROJECT_ID, idempotency_key)).fetchone()
             if stored:
@@ -186,9 +196,19 @@ class Studio:
                        fingerprint, json.dumps(receipt, ensure_ascii=False), archive, receipt["createdAt"]))
             return receipt
 
-    @staticmethod
-    def write_export(path: Path, data: bytes):
-        path = Path(path)
+    def _external_destination(self, path: Path) -> Path:
+        requested = Path(path).expanduser()
+        if requested.is_symlink():
+            raise ValueError("Нельзя записывать результат через символическую ссылку")
+        target = requested.resolve()
+        if target == self.workspace or self.workspace in target.parents:
+            raise ValueError("Нельзя записывать результат в служебную рабочую папку")
+        if target.exists() and not target.is_file():
+            raise ValueError("Путь результата не является файлом")
+        return target
+
+    def write_export(self, path: Path, data: bytes):
+        path = self._external_destination(path)
         fd, temporary = tempfile.mkstemp(prefix=".mlf-export-", dir=path.parent)
         try:
             with os.fdopen(fd, "wb") as out:
@@ -202,3 +222,24 @@ class Studio:
             except OSError:
                 pass
             raise
+
+    def backup_workspace(self, path: Path):
+        """Consistent SQLite backup, including committed WAL data; no raw file copy."""
+        path = self._external_destination(path)
+        fd, temporary = tempfile.mkstemp(prefix=".mlf-backup-", dir=path.parent)
+        os.close(fd)
+        try:
+            with transaction(self.db_path) as source:
+                target = sqlite3.connect(temporary)
+                try:
+                    source.backup(target)
+                    if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise ValueError("Резервная копия не прошла проверку целостности")
+                finally:
+                    target.close()
+            with open(temporary, "rb") as result:
+                os.fsync(result.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)

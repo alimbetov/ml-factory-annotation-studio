@@ -263,6 +263,9 @@ class StudioWindow(QMainWindow):
         self.submit_btn.setObjectName("submit_button")
         self.submit_btn.clicked.connect(self.submit)
         right_l.addWidget(self.submit_btn)
+        backup = QPushButton("Резервная копия workspace")
+        backup.clicked.connect(self.backup)
+        right_l.addWidget(backup)
         export_note = QLabel("В архив входят только подтверждённые изображения. Все данные — TRAIN; отдельной оценки модели здесь нет.")
         export_note.setWordWrap(True)
         export_note.setObjectName("muted")
@@ -458,10 +461,20 @@ class StudioWindow(QMainWindow):
         if not self.confirm_export():
             return
         try:
-            receipt = self.studio.mock_submit(str(uuid.uuid4()))
+            receipt = self.studio.mock_submit()
             text = f"Локальная имитация завершена: {receipt['status']}\nИзображений: {receipt['includedImages']}\nНа сервер данные не отправлялись."
             self.status.setText(text.replace("\n", "  ·  "))
             QMessageBox.information(self, "MOCK", text)
+        except Exception as exc:
+            self.show_error(exc)
+
+    def backup(self):
+        filename, _ = QFileDialog.getSaveFileName(self, "Сохранить резервную копию", "studio-backup.sqlite3", "SQLite (*.sqlite3)")
+        if not filename:
+            return
+        try:
+            self.studio.backup_workspace(Path(filename))
+            self.status.setText("Резервная копия сохранённых ревизий создана.")
         except Exception as exc:
             self.show_error(exc)
 
