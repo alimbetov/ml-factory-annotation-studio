@@ -28,6 +28,9 @@ from backend.studio.images import MAX_BYTES, MAX_PIXELS
 MODELS=("sam21-tiny","sam21-small","efficientsam-fp32","efficientsam-int8")
 GROUPS=("simple","overlap","small","complex","low-contrast")
 PUBLIC_GROUPS=("area-q1","area-q2","area-q3","area-q4","area-q5")
+PUBLIC_VERSION="PUBLIC_PSNC_REFERENCE_3"
+PUBLIC_STRATA={"LESION":(6,7,6,7,6),"LEAF":(4,3,4,3,4)}
+PUBLIC_COHORTS={t:sum(counts) for t,counts in PUBLIC_STRATA.items()}
 
 
 def sha(raw):
@@ -69,7 +72,7 @@ def load_manifest(root,*,public_reference=False):
     def invalid(value):
         raise ValueError("Invalid manifest constant: "+value)
     m=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=invalid)
-    require(m["version"]==("PUBLIC_PSNC_REFERENCE_2" if public_reference else "GOLDEN_REAL_PHOTO_1"),"Unsupported golden contract")
+    require(m["version"]==(PUBLIC_VERSION if public_reference else "GOLDEN_REAL_PHOTO_1"),"Unsupported golden contract")
     require(m["purpose"]==("PUBLIC_EXTERNAL_MASK_BENCHMARK" if public_reference else "INDEPENDENT_REFERENCE_EVALUATION"),"Incorrect purpose")
     groups=PUBLIC_GROUPS if public_reference else GROUPS
     rows=m["images"]
@@ -79,9 +82,9 @@ def load_manifest(root,*,public_reference=False):
     require(len({r["observationId"] for r in rows})==50,"Independent observations required")
     require(all(sum(r["group"]==g for r in rows)==10 for g in groups),"Five balanced groups of ten")
     if public_reference:
-        require(m.get("cohorts")=={"LESION":30,"LEAF":20},"Public cohort contract")
+        require(m.get("cohorts")==PUBLIC_COHORTS,"Public cohort contract")
         require(all(sum(r.get("targetType")==t and r["group"]==g for r in rows)==n
-                    for g in PUBLIC_GROUPS for t,n in (("LESION",6),("LEAF",4))),"Public cohort balance")
+                    for t,counts in PUBLIC_STRATA.items() for g,n in zip(PUBLIC_GROUPS,counts)), "Public cohort balance")
         require(len({r["originalImageSha256"] for r in rows})==50,"Duplicate original image")
         for row in rows:
             expected="disease_segmentation" if row["targetType"]=="LESION" else "leaves_segmentation"

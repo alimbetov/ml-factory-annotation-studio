@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 from backend.studio.images import import_image
-from scripts.qualify_ai_reference import PUBLIC_GROUPS, require, sha
+from scripts.qualify_ai_reference import PUBLIC_GROUPS, PUBLIC_VERSION, PUBLIC_STRATA, PUBLIC_COHORTS, require, sha
 
 DOI="https://doi.org/10.5281/zenodo.14707857"
 MD5="ea5fa4b2b38cf9be498a20af37ceb183"
@@ -152,15 +152,17 @@ def target_type(path):
 
 
 def select_mixed(candidates):
-    """Fixed 30 lesion + 20 leaf cases, sampled separately by area rank.
-    Input candidates have already passed identical quality and uniqueness gates.
+    """V3: fixed 32 lesion + 18 leaf, separate area-ranked strata.
+    Identical mask gates; quotas fixed from V2 inventory before any inference.
     """
     result=[]
-    for target,count,per_group in (("LESION",30,6),("LEAF",20,4)):
+    for target,counts in PUBLIC_STRATA.items():
+        count=PUBLIC_COHORTS[target]
         cohort=sorted((c for c in candidates if target_type(c[1])==target),key=lambda c:(c[0],c[1]))
         require(len(cohort)>=count,"Insufficient eligible "+target+" references: "+str(len(cohort))+"/"+str(count))
-        for j in range(count):
-            result.append((cohort[(2*j+1)*len(cohort)//(2*count)],PUBLIC_GROUPS[j//per_group],target))
+        groups=[g for g,n in zip(PUBLIC_GROUPS,counts) for _ in range(n)]
+        for j,group in enumerate(groups):
+            result.append((cohort[(2*j+1)*len(cohort)//(2*count)],group,target))
     return result
 
 
@@ -264,7 +266,7 @@ def main():
                      "originalMaskSha256":mask_sha,"image":name,"imageSha256":canonical_sha,
                      "canonicalSha256":canonical_sha,"mask":name,"maskSha256":sha(mask),
                      "maskFraction":area,"points":points,"maskEncoding":encoding,"orientationPolicy":orientation})
-    manifest={"version":"PUBLIC_PSNC_REFERENCE_2","purpose":"PUBLIC_EXTERNAL_MASK_BENCHMARK","cohorts":{"LESION":30,"LEAF":20},
+    manifest={"version":PUBLIC_VERSION,"purpose":"PUBLIC_EXTERNAL_MASK_BENCHMARK","cohorts":PUBLIC_COHORTS,
               "datasetDOI":DOI,"datasetVersion":"0.1.0","archiveSha256":archive_sha,
               "license":"https://creativecommons.org/licenses/by/4.0/",
               "derivation":"Dimension-evidenced EXIF alignment; exact binary or bounded PSNC L128 (IoU@32/224 >= .95 and uncertain contour band); RGB Lanczos <=1024; nearest binary mask; largest 8-connected component; separate lesion and leaf area rank sampling; fixed oracle prompts",

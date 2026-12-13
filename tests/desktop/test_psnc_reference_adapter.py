@@ -154,13 +154,17 @@ def test_mixed_selection_preserves_fixed_cohorts():
     from collections import Counter
     from scripts.prepare_psnc_reference import select_mixed
     candidates=[(i/1000,f"beet/{kind}/images/{i}.jpg")
-                for kind,n in (("disease_segmentation",34),("leaves_segmentation",50))
+                for kind,n in (("disease_segmentation",34),("leaves_segmentation",18))
                 for i in range(n)]
     result=select_mixed(candidates)
     assert len(result)==50 and len({c[0][1] for c in result})==50
-    assert Counter(t for c,g,t in result)=={"LESION":30,"LEAF":20}
+    assert Counter(t for c,g,t in result)=={"LESION":32,"LEAF":18}
     counts=Counter((g,t) for c,g,t in result)
-    assert sorted(counts.values())==[4]*5+[6]*5
+    from scripts.qualify_ai_reference import PUBLIC_GROUPS, PUBLIC_STRATA
+    assert counts=={(g,t):n for t,ns in PUBLIC_STRATA.items() for g,n in zip(PUBLIC_GROUPS,ns)}
+    assert all(sum(g==group for c,g,t in result)==10 for group in PUBLIC_GROUPS)
+    assert result==select_mixed(list(reversed(candidates)))
+    assert sum(t=="LEAF" for c,g,t in result)==18
     with pytest.raises(ValueError,match="Insufficient eligible LESION"):
         select_mixed([c for c in candidates if "leaves_segmentation" in c[1]])
     with pytest.raises(ValueError,match="Insufficient eligible LEAF"):
@@ -178,3 +182,44 @@ def test_inventory_separates_targets():
         _,pairs=inventory(z,diag)
     assert len(pairs)==2 and diag["matchedByTarget"]=={"LESION":1,"LEAF":1}
     assert all(i.split("/")[2]==m.split("/")[2] for i,m in pairs)
+
+
+def test_v3_archive_to_manifest_and_preflight(tmp_path,monkeypatch):
+    import hashlib
+    import json
+    import sys
+    from scripts import prepare_psnc_reference as adapter
+    from scripts.qualify_ai_reference import load_manifest,reference,checked_path
+    from backend.studio.service import Studio
+    archive=tmp_path/"synthetic-contract.zip"
+    with zipfile.ZipFile(archive,"w") as z:
+        idx=0
+        for kind,count in (("disease_segmentation",34),("leaves_segmentation",18)):
+            for i in range(count):
+                idx+=1
+                image=Image.new("RGB",(96,64),(idx,80,120))
+                a=np.zeros((64,96),dtype=np.uint8);a[10:30+i%10,20:45]=255
+                prefix=f"dataset/beet/{kind}"
+                z.writestr(f"{prefix}/images/{i}.png",encoded(image))
+                z.writestr(f"{prefix}/masks/{i}.png",encoded(Image.fromarray(a)))
+    monkeypatch.setattr(adapter,"MD5",hashlib.md5(archive.read_bytes()).hexdigest())
+    out=tmp_path/"public"
+    monkeypatch.setattr(sys,"argv",["prepare",str(archive),str(out)])
+    adapter.main()
+    rows,digest=load_manifest(out,public_reference=True)
+    assert len(rows)==50 and len(digest)==64
+    report=json.loads((out/"selection.json").read_text())
+    assert report["eligible"]==52 and report["selectedByTarget"]=={"LESION":32,"LEAF":18}
+    for row in rows:
+        path,_=checked_path(out/"images",row,"image","imageSha256")
+        with Studio(tmp_path/row["id"]) as studio:
+            asset=studio.import_file(path)
+            identity,png=studio.segmentation_input(asset["id"])
+            assert identity.sha256==row["canonicalSha256"]
+            gt,points=reference(out,row,identity)
+            assert len(points)==6 and gt.any()
+    m=json.loads((out/"manifest.json").read_text())
+    m["cohorts"]={"LESION":30,"LEAF":20}
+    (out/"manifest.json").write_text(json.dumps(m),encoding="utf-8")
+    with pytest.raises(ValueError,match="Public cohort contract"):
+        load_manifest(out,public_reference=True)

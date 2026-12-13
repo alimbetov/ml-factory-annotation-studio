@@ -53,6 +53,11 @@ def run_suite(dataset,weights,output,threads,*,public_reference=False):
                           and data.get("model")==model and data.get("threads")==threads
                           and data.get("platform")==report["platform"])
                 cases=data.get("cases",[])
+                if public_reference:
+                    expected={c["id"] for c in pre.get("cases",[])}
+                    identity=identity and len(expected)==50 and {c.get("id") for c in cases}==expected
+                    record["byTarget"]=data.get("byTarget")
+                    identity=identity and isinstance(record["byTarget"],dict) and all(record["byTarget"].get(t,{}).get("cases")==n for t,n in (("LESION",32),("LEAF",18)))
                 record.update(reportIdentityMatches=identity,summary=data.get("summary"),
                               proposedQualityCriteriaMet=data.get("proposedQualityCriteriaMet"),
                               runtimeVersion=data.get("runtimeVersion"),weightsSha256=data.get("weightsSha256"))
