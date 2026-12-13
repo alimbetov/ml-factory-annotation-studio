@@ -43,6 +43,8 @@ def verify_database(db,*,checkpoint=lambda:None):
                                       ("video_sources","source_blob","size_bytes")):
         if table in tables and db.execute(f"SELECT 1 FROM {table} WHERE length({column})!={size_column} LIMIT 1").fetchone():
             raise ValueError("Backup BLOB size descriptor mismatch: "+table)
+    from .restore_provenance import verify
+    verify(db,tables,checkpoint)
     return tables,count,total
 
 def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):

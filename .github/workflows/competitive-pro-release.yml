@@ -2,7 +2,7 @@ name: Competitive PRO external consumer and native bundle
 on:
   workflow_dispatch:
   push:
-    branches: [feat/desktop-client-shell-r1, main]
+    branches: [feat/desktop-client-shell-r1, main, audit/user-journey-r1-dc41218]
     paths:
       - 'docs/qualification/standalone-candidate.json'
       - 'backend/**'
