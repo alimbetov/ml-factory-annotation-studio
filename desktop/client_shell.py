@@ -8,10 +8,11 @@ import sys
 
 from PySide6.QtWidgets import (
     QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton,
-    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem,
+    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea,
 )
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
@@ -650,8 +651,10 @@ class ClientWindow(StudioWindow):
         layout.addWidget(note)
         self.outbox_items = QListWidget()
         layout.addWidget(self.outbox_items)
-        for name, action in (("Отправить / сверить квитанцию", self.send_staged),
-                             ("Отменить подготовленный пакет", self.cancel_staged)):
+        for name, action in (("Просмотреть точный сохранённый пакет", self.preview_staged),
+                             ("Отправить / сверить квитанцию", self.send_staged),
+                             ("Отменить подготовленный пакет", self.cancel_staged),
+                             ("Восстановить отменённый пакет", self.reopen_staged)):
             button = QPushButton(name)
             button.clicked.connect(action)
             layout.addWidget(button)
@@ -660,7 +663,7 @@ class ClientWindow(StudioWindow):
         self.outbox_items.clear()
         for job in self.outbox.jobs():
             row = QListWidgetItem(f"{job['state']} | rev {job['revision']} | {job['size_bytes']} bytes | "
-                                  f"{job['asset_id']} | manifest SHA-256 {job['manifest_sha']}")
+                                  f"{job['asset_id']} | manifest SHA-256 {job['manifest_sha']} | {job['error_code'] or '—'}")
             row.setData(Qt.ItemDataRole.UserRole, job["id"])
             self.outbox_items.addItem(row)
 
@@ -676,6 +679,55 @@ class ClientWindow(StudioWindow):
         self.start_job("Stage MOCK submission…", operation,
                        lambda _: self.open_page(self.outbox_page), cancellable=False)
 
+    def preview_staged(self):
+        item = self.outbox_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        operation_id = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            control.progress("Проверка сохранённых байтов…")
+            return self.outbox.preview(operation_id)
+        def success(preview):
+            self.open_page(self.outbox_page)
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Frozen package — MOCK · " + preview["archiveSha256"])
+            layout = QVBoxLayout(dialog)
+            tabs = QTabWidget()
+            layout.addWidget(tabs)
+            pixmap = QPixmap()
+            if not pixmap.loadFromData(preview["image"]):
+                raise ValueError("Cannot display verified PNG")
+            image = QLabel()
+            image.setPixmap(pixmap.scaled(1100, 700, Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation))
+            scroll = QScrollArea()
+            scroll.setWidget(image)
+            tabs.addTab(scroll, "Canonical PNG")
+            for name, document in preview["documents"].items():
+                view = QPlainTextEdit()
+                view.setReadOnly(True)
+                view.setPlainText(json.dumps(document, indent=2, ensure_ascii=False))
+                tabs.addTab(view, name)
+            checks = QPlainTextEdit()
+            checks.setReadOnly(True)
+            checks.setPlainText(preview["checksums"])
+            tabs.addTab(checks, "checksums.sha256")
+            dialog.resize(1100, 750)
+            dialog.exec()
+        self.start_job("Frozen package preview…", operation, success)
+
+    def reopen_staged(self):
+        item = self.outbox_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        if QMessageBox.question(self, "MOCK", "Восстановить тот же пакет и тот же ключ?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.outbox.reopen(item.data(Qt.ItemDataRole.UserRole))
+            self.refresh_outbox()
+        except Exception as exc:
+            self.show_error(exc)
+
     def send_staged(self):
         item = self.outbox_items.currentItem()
         if item is None or self._job is not None:
@@ -686,9 +738,19 @@ class ClientWindow(StudioWindow):
         def operation(control):
             control.progress("Проверка пакета и MOCK commit…")
             control.publish()
-            return self.outbox.send(operation_id)
-        self.start_job("MOCK submission commit…", operation,
-                       lambda _: self.open_page(self.history), cancellable=False)
+            from backend.studio.mock_outbox import CommitBlocked
+            try:
+                return self.outbox.send(operation_id), None
+            except CommitBlocked as exc:
+                return None, str(exc)
+        def success(result):
+            receipt, error = result
+            if error:
+                self.open_page(self.outbox_page)
+                self.show_error(error)
+            else:
+                self.open_page(self.history)
+        self.start_job("MOCK submission commit…", operation, success, cancellable=False)
 
     def cancel_staged(self):
         item = self.outbox_items.currentItem()
