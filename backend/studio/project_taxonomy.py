@@ -207,3 +207,52 @@ class TaxonomyCache:
         if (row["sha"],row["size"]) != (descriptor.sha256,descriptor.size):
             raise ValueError("Cached taxonomy descriptor conflict")
         return parse_snapshot(descriptor, row["payload"])
+
+
+def preview_legacy_categories(session, raw):
+    """Convert donor categories.json to an inactive review candidate.
+
+    No cache write, activation, annotation migration or server authority.
+    IDs are stable in this project-specific legacy namespace; COCO IDs preserved.
+    """
+    authorize(session)
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+        raise ValueError("Legacy taxonomy size limit")
+    try:
+        source = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
+                            parse_constant=_invalid_constant)
+    except (UnicodeError, RecursionError) as exc:
+        raise ValueError("Invalid legacy taxonomy JSON") from exc
+    if not isinstance(source, dict) or set(source) != {"categories"}:
+        raise ValueError("Expected donor categories.json")
+    rows = source["categories"]
+    if not isinstance(rows, list) or not 0 < len(rows) <= MAX_CLASSES:
+        raise ValueError("Invalid legacy category count")
+    groups, categories, seen = {}, [], set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"id", "name", "supercategory"}:
+            raise ValueError("Unsupported legacy category fields")
+        number = row["id"]
+        if type(number) is not int or not 1 <= number <= 2147483647 or number in seen:
+            raise ValueError("Invalid/duplicate legacy category ID")
+        seen.add(number)
+        for field in ("name", "supercategory"):
+            if not isinstance(row[field], str) or not row[field].strip() or len(row[field]) > 200:
+                raise ValueError("Invalid legacy " + field)
+        group = row["supercategory"]
+        if group not in groups:
+            key = "legacy-group-" + hashlib.sha256(group.encode("utf-8")).hexdigest()
+            groups[group] = _category(key, group, "INSTANCE", assignable=False)
+        categories.append(_category("legacy-" + str(number), row["name"], "INSTANCE",
+                                    parent=groups[group]["categoryId"], coco=number))
+    snapshot = {"schemaVersion": 1, "projectId": session.project_id,
+                "taxonomyId": session.project_id + "-legacy-candidate",
+                "taxonomyVersion": "import-" + hashlib.sha256(raw).hexdigest(),
+                "displayName": "Legacy categories.json / review candidate",
+                "categories": list(groups.values()) + categories,
+                "attributeDefinitions": [], "materialRules": {}}
+    data = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+    descriptor = Descriptor(session.project_id, snapshot["taxonomyId"],
+                            snapshot["taxonomyVersion"], hashlib.sha256(data).hexdigest(), len(data))
+    return descriptor, parse_snapshot(descriptor, data)
