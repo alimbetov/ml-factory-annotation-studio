@@ -11,6 +11,7 @@ import json
 import re
 
 from backend.studio.db import transaction, utc_now
+from .typed_attributes import check_definitions
 from backend.studio.mock_catalog import MockSession, authorize, workspace_for
 
 MAX_BYTES = 1024 * 1024
@@ -59,7 +60,7 @@ def parse_snapshot(descriptor, data):
         raise ValueError("Invalid taxonomy JSON") from exc
     if not isinstance(snapshot, dict):
         raise ValueError("Expected taxonomy object")
-    if set(snapshot) != {"schemaVersion", "projectId", "taxonomyId", "taxonomyVersion",
+    if set(snapshot) - {"annotationGuidelines"} != {"schemaVersion", "projectId", "taxonomyId", "taxonomyVersion",
                          "displayName", "categories", "attributeDefinitions", "materialRules"}:
         raise ValueError("Unsupported or missing taxonomy fields")
     if type(snapshot.get("schemaVersion")) is not int or snapshot["schemaVersion"] != 1:
@@ -72,8 +73,6 @@ def parse_snapshot(descriptor, data):
     name = snapshot.get("displayName")
     if not isinstance(name, str) or not name.strip() or len(name) > 200:
         raise ValueError("Invalid taxonomy name")
-    if snapshot.get("attributeDefinitions") != []:
-        raise ValueError("Typed attributes not yet supported by the persisted annotation contract")
     rules = snapshot["materialRules"]
     if not isinstance(rules,dict) or set(rules) - {"minCategories","maxCategories","negativeAllowed"}:
         raise ValueError("Unsupported material rules")
@@ -131,6 +130,19 @@ def parse_snapshot(descriptor, data):
                 raise ValueError("Missing parent")
             seen.add(node)
             node = by_id[node].get("parentId")
+    check_definitions(snapshot)
+    guidelines = snapshot.get("annotationGuidelines",{})
+    if not isinstance(guidelines,dict) or set(guidelines)-set(by_id):
+        raise ValueError("Invalid guideline category references")
+    for key, guide in guidelines.items():
+        if not isinstance(guide,dict) or set(guide)!={"definition","boundary","ambiguity","positiveExamples","negativeExamples"}:
+            raise ValueError("Invalid annotation guideline fields")
+        for field in ("definition","boundary","ambiguity"):
+            if not isinstance(guide[field],str) or not guide[field].strip() or len(guide[field])>2000:
+                raise ValueError("Invalid guideline text")
+        for field in ("positiveExamples","negativeExamples"):
+            if not isinstance(guide[field],list) or not 1<=len(guide[field])<=20 or any(not isinstance(v,str) or not v.strip() or len(v)>500 for v in guide[field]):
+                raise ValueError("Invalid guideline examples")
     return snapshot
 
 
