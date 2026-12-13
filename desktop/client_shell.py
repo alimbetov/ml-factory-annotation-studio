@@ -23,7 +23,7 @@ from backend.studio.mock_qc import inspect_revision
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview, REVIEWERS
-from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority,
+from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, TAXONOMY_ADMINS, descriptor_from_bytes, category_diff,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
@@ -43,6 +43,7 @@ class DemoEntry(QDialog):
         super().__init__()
         self.setWindowTitle("ML Factory — вход")
         self.review_mode = False
+        self.taxonomy_admin_mode = False
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("ML Factory Annotation Studio"))
         layout.addWidget(QLabel("MOCK · автономная демонстрация · без сети"))
@@ -61,6 +62,9 @@ class DemoEntry(QDialog):
         review = QPushButton("MOCK · отдельный вход Reviewer")
         review.clicked.connect(self.enter_review)
         layout.addWidget(review)
+        admin = QPushButton("MOCK · отдельный вход администратора классификатора")
+        admin.clicked.connect(self.enter_taxonomy_admin)
+        layout.addWidget(admin)
         live = QPushButton("LIVE — подключение к серверу (не реализовано)")
         live.setEnabled(False)
         layout.addWidget(live)
@@ -73,6 +77,10 @@ class DemoEntry(QDialog):
 
     def enter_review(self):
         self.review_mode = True
+        self.accept()
+
+    def enter_taxonomy_admin(self):
+        self.taxonomy_admin_mode = True
         self.accept()
 
     def refresh_projects(self, *_):
@@ -519,7 +527,8 @@ class ClientWindow(StudioWindow):
         try:
             asset = self.studio.get_asset(identifier)
             bound = self.studio.material_binding(identifier)
-            existing = set(json.loads(bound["material_json"])) if bound else set()
+            migration = bool(bound and bound["sha"] != self.taxonomy_descriptor.sha256)
+            existing = set(json.loads(bound["material_json"])) if bound and not migration else set()
             dialog = QDialog(self)
             dialog.setWindowTitle("Классификация материала")
             layout = QVBoxLayout(dialog)
@@ -533,6 +542,18 @@ class ClientWindow(StudioWindow):
                     row.setCheckState(Qt.CheckState.Checked if category["categoryId"] in existing else Qt.CheckState.Unchecked)
                     choices.addItem(row)
             layout.addWidget(choices)
+            selectors = {}
+            if migration:
+                layout.addWidget(QLabel("Конфликт версии: явно сопоставьте каждый используемый класс. Будет создан новый черновик."))
+                for old_id in sorted({o["categoryId"] for o in asset["objects"]}):
+                    layout.addWidget(QLabel("Старый класс: " + old_id))
+                    selector = QComboBox()
+                    selector.addItem("Выберите новый класс", None)
+                    for category in self.project_taxonomy["categories"]:
+                        if category["active"] and category["assignable"] and category["scope"] in ("INSTANCE", "BOTH"):
+                            selector.addItem(category["name"] + " · " + category["categoryId"], category["categoryId"])
+                    layout.addWidget(selector)
+                    selectors[old_id] = selector
             apply = QPushButton("Подтвердить (пустой выбор = не классифицирован)")
             apply.clicked.connect(dialog.accept)
             layout.addWidget(apply)
@@ -543,7 +564,11 @@ class ClientWindow(StudioWindow):
                 return
             labels = [choices.item(i).data(Qt.ItemDataRole.UserRole) for i in range(choices.count())
                       if choices.item(i).checkState() == Qt.CheckState.Checked]
-            if bound:
+            if migration:
+                mapping = {key: selector.currentData() for key, selector in selectors.items()}
+                self.studio.rebind_project_taxonomy(self.taxonomy_cache, self.taxonomy_descriptor,
+                    identifier, asset["revision"], labels, mapping)
+            elif bound:
                 self.studio.set_material_categories(self.taxonomy_cache, identifier, asset["revision"], labels)
             else:
                 self.studio.bind_project_taxonomy(self.taxonomy_cache, self.taxonomy_descriptor, identifier, labels)
@@ -873,6 +898,93 @@ class ClientWindow(StudioWindow):
             self.navigation.setEnabled(True)
 
 
+class TaxonomyAdminDialog(QDialog):
+    """Explicit MOCK admin, distinct from an annotator. No live authentication."""
+    def __init__(self, authority):
+        super().__init__()
+        self.registry = TaxonomyAuthority(authority)
+        self.setWindowTitle("MOCK · администратор классификатора")
+        self.resize(900, 700)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Демонстрационная роль. Импорт native JSON schema v1, без автоматической миграции материалов."))
+        self.identity = QComboBox()
+        self.identity.addItems(list(TAXONOMY_ADMINS))
+        layout.addWidget(self.identity)
+        self.current = QPlainTextEdit()
+        self.current.setReadOnly(True)
+        layout.addWidget(self.current)
+        self.candidate = QPlainTextEdit()
+        self.candidate.setReadOnly(True)
+        layout.addWidget(self.candidate)
+        for title, callback in (("Обновить", self.refresh), ("Открыть JSON и проверить изменения", self.import_candidate),
+                                ("Сохранить текущий JSON как шаблон", self.export_current)):
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+        self.activate = QPushButton("Активировать новую версию")
+        self.activate.clicked.connect(self.commit)
+        layout.addWidget(self.activate)
+        self.identity.currentTextChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self, *_):
+        self.activate.setEnabled(False)
+        self.pending = None
+        self.candidate.clear()
+        try:
+            self.row, (descriptor, self.raw) = self.registry.admin_current(self.identity.currentText())
+            self.current.setPlainText(json.dumps({"generation": self.row["generation"],
+                "sha256": descriptor.sha256, "snapshot": json.loads(self.raw)}, ensure_ascii=False, indent=2))
+        except Exception as exc:
+            self.current.clear()
+            QMessageBox.warning(self, "MOCK taxonomy admin", str(exc))
+
+    def import_candidate(self):
+        self.pending = None
+        self.activate.setEnabled(False)
+        self.candidate.clear()
+        filename, _ = QFileDialog.getOpenFileName(self, "Native project taxonomy", "", "JSON (*.json)")
+        if not filename:
+            return
+        try:
+            with open(filename,"rb") as stream:
+                raw = stream.read(TAXONOMY_MAX_BYTES+1)
+            d, candidate = descriptor_from_bytes(raw)
+            if d.project_id != self.row["project"] or d.taxonomy_id != self.row["taxonomy_id"]:
+                raise ValueError("Несовместимый проект или семейство справочника")
+            if d.version == self.row["version"] or d.sha256 == self.row["sha"]:
+                raise ValueError("Требуется новая версия")
+            self.candidate.setPlainText(json.dumps({"diff": category_diff(json.loads(self.raw),candidate),
+                "sha256":d.sha256, "snapshot":candidate},ensure_ascii=False,indent=2))
+            self.pending = (self.identity.currentText(), self.row["generation"],raw)
+            self.activate.setEnabled(True)
+        except Exception as exc:
+            QMessageBox.warning(self, "MOCK taxonomy admin", str(exc))
+
+    def export_current(self):
+        if not hasattr(self, "raw"):
+            return
+        filename, _ = QFileDialog.getSaveFileName(self, "Сохранить шаблон", "", "JSON (*.json)")
+        if filename:
+            try:
+                # Never overwrite existing files, particularly authority/workspace databases.
+                with open(filename, "xb") as stream:
+                    stream.write(self.raw)
+            except Exception as exc:
+                QMessageBox.warning(self, "MOCK taxonomy admin", str(exc))
+
+    def commit(self):
+        if not self.pending or self.pending[0] != self.identity.currentText():
+            return
+        if QMessageBox.question(self,"MOCK","Активировать новую версию? Старые привязки останутся неизменными.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.registry.activate(*self.pending)
+            self.refresh()
+        except Exception as exc:
+            QMessageBox.warning(self, "MOCK taxonomy admin", str(exc))
+
+
 class ReviewDialog(QDialog):
     """Separate synthetic identity and read-only authority queue; no local editor access."""
     def __init__(self, authority):
@@ -979,6 +1091,9 @@ def main():
         authority = MockCatalog(root)
         if entry.review_mode:
             ReviewDialog(authority).exec()
+            return 0
+        if entry.taxonomy_admin_mode:
+            TaxonomyAdminDialog(authority).exec()
             return 0
         studio = Studio(workspace_for(root, session))
         window = ClientWindow(studio, session, authority)
