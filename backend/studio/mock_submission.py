@@ -1,6 +1,6 @@
 """Bounded embedded image/frame submission v2 subset, offline MOCK only.
 
-Supports server image/video and explicitly registered local images, direct and PREPARE descendants. No local video, augmentation, LIVE, or dataset split admission.
+Supports server image/video and explicitly registered local images, direct and PREPARE descendants. No augmentation, LIVE, or dataset split admission.
 The manifest/annotation schemas are unchanged; metadata is a proposed MOCK overlay.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ from .source_preparation import collect, replay
 from .source_video import resolve as resolve_video, replay_frame
 from .source_groups import group_for
 from .source_local import resolve as resolve_local, is_local, raw_bytes as registered_raw
+from .source_local_video import is_local_video, raw_bytes as registered_video
 
 MAX_PACKAGE = 128 * 1024 * 1024
 NAMES = {"annotation.json", "instances.coco.json", "metadata.json", "taxonomy.json",
@@ -156,6 +157,13 @@ def build(studio, session, authority, identifier, revision):
                         rawDisposition="UPLOADED", preparation=preparation,
                         groupId=group_for(authority, session, remote))
             require(registered_raw(authority, session, remote) == original, "Registered raw mismatch")
+        if is_local_video(remote.id):
+            require(video, "Local video frame required")
+            meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_6", sourceOrigin="LOCAL_VIDEO",
+                        rawDisposition="UPLOADED")
+        if not video and not is_local(remote.id):
+            meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_7", preparation=preparation,
+                        groupId=group_for(authority, session, remote))
         # Fail closed before creating a ZIP; authority repeats this independently.
         replay(original, preparation, image, asset["canonical_blob"])
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
@@ -248,13 +256,17 @@ def validate(raw, session, authority):
         expected_meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_3"
         expected_meta["preparation"] = preparation
     frame = None
-    video = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_4"
+    local_video = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_6"
+    require(local_video == is_local_video(remote.id), "Local video origin mismatch")
+    video = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_4" or local_video
     if video:
         frame = meta.get("videoFrame")
         preparation = meta.get("preparation")
         require(isinstance(frame, dict) and (preparation is None or isinstance(preparation, dict)),
                 "Video frame provenance required")
-        expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_4", sourceOrigin="SERVER_VIDEO",
+        expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_6" if local_video else "MLF_MOCK_SEMANTIC_SUBMISSION_4",
+                             sourceOrigin="LOCAL_VIDEO" if local_video else "SERVER_VIDEO",
+                             rawDisposition="UPLOADED" if local_video else "SERVER_EXISTING",
                              videoFrame=frame, preparation=preparation,
                              groupId=group_for(authority, session, remote))
     local = meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_5"
@@ -265,10 +277,16 @@ def validate(raw, session, authority):
         expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_5", sourceOrigin="LOCAL_IMAGE",
                              rawDisposition="UPLOADED", preparation=preparation,
                              groupId=group_for(authority, session, remote))
+    if meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_7":
+        preparation = meta.get("preparation")
+        require(preparation is None or isinstance(preparation, dict), "Invalid preparation provenance")
+        expected_meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_7", preparation=preparation,
+                             groupId=group_for(authority, session, remote))
     require(meta == expected_meta and remote.media_type.startswith("video/" if video else "image/")
             and ID.fullmatch(meta["groupId"]), "Metadata context mismatch")
     validate_material(snap,meta["materialCategoryIds"],complete=True)
-    original = (registered_raw(authority, session, remote) if local else
+    original = (registered_video(authority, session, remote) if local_video else
+                registered_raw(authority, session, remote) if local else
                 next(data for name, _, data in _fixtures(session.project_id) if name == remote.name))
     require(digest(original) == remote.sha256, "Authority source checksum mismatch")
     if video:
@@ -303,6 +321,7 @@ def validate(raw, session, authority):
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
             "imageSha256":image["sha256"], "groupId":meta["groupId"], "preparation":preparation,
-            "sourceOrigin":meta["sourceOrigin"], "videoFrame":frame,
+            "sourceOrigin":meta["sourceOrigin"], "videoFrame":frame, "metadataFormat":meta["format"],
+            "sourceSha256":remote.sha256,
             "materialCategoryIds":meta["materialCategoryIds"],
             "instances":a["instances"], "imageDisposition":a["imageDisposition"], "attributes":attributes}

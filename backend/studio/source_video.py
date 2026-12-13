@@ -17,6 +17,9 @@ def resolve(db, root, session):
         JOIN video_frames f ON f.video_id=m.video_id
         WHERE f.asset_id=? AND m.project=? AND m.user_id=?""",
         (root["id"], session.project_id, session.user_id)).fetchone()
+    if row is None:
+        from .source_local_video import resolve as resolve_local_video
+        row = resolve_local_video(db, root, session)
     require(row is not None and meta is not None and row["sha"] == root["source_sha"]
             and row["video_id"] == root["source_id"]
             and meta["intervalUs"] == str(row["interval"] * 1_000_000),
@@ -37,7 +40,7 @@ def replay_frame(original, remote, meta):
     require(len(original) == remote.size and digest(original) == remote.sha256,
             "Authority video bytes mismatch")
     with tempfile.TemporaryDirectory(prefix="mlf-video-replay-") as directory:
-        path = Path(directory) / "source.mp4"
+        path = Path(directory) / ("source.avi" if remote.media_type == "video/x-msvideo" else "source.mp4")
         path.write_bytes(original)
         plan = extract_frames(path, remote.sha256, remote.size, int(interval),
                               checkpoint=lambda: None, progress=lambda message: None)

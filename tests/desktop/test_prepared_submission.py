@@ -15,6 +15,7 @@ from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview
 from backend.studio.mock_submission import validate, checksums
 from backend.studio.preparation import Recipe
+from backend.studio.source_groups import group_for
 from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
 from backend.studio.service import Studio
 
@@ -75,10 +76,11 @@ def test_prepared_source_round_trip(tmp_path, depth):
         assert info["preparation"]["rootImageId"] == root["id"]
         assert len(info["preparation"]["chain"]) == depth
         assert info["preparation"]["chain"][-1]["imageId"] == asset["id"]
-        assert info["groupId"] == root["groupId"] == asset["groupId"]
+        assert root["groupId"] == asset["groupId"]
+        assert info["groupId"] == group_for(authority, session, source)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             meta = json.loads(z.read("metadata.json"))
-            assert meta["format"] == "MLF_MOCK_SEMANTIC_SUBMISSION_3"
+            assert meta["format"] == "MLF_MOCK_SEMANTIC_SUBMISSION_7"
             assert meta["split"] == "UNASSIGNED"
             assert meta["rawDisposition"] == "SERVER_EXISTING"
             schema = Path(__file__).resolve().parents[2] / "docs/contracts/annotation-package-manifest-2.0.0.schema.json"

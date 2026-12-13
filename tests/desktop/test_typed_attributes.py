@@ -58,7 +58,7 @@ def test_typed_revision_and_exchange(tmp_path):
         outbox=MockOutbox(studio,session,authority)
         job=outbox.stage(identifier,approved["revision"])
         preview=outbox.preview(job["id"])["documents"]
-        assert preview["metadata.json"]["format"]=="MLF_MOCK_SEMANTIC_SUBMISSION_2"
+        assert preview["metadata.json"]["format"]=="MLF_MOCK_SEMANTIC_SUBMISSION_7"
         assert preview["metadata.json"]["attributes"]==values
         assert len(preview["instances.coco.json"]["annotations"])==1
         receipt=outbox.send(job["id"])

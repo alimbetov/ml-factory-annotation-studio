@@ -79,6 +79,12 @@ class MockCatalog:
                 sha TEXT NOT NULL, size INTEGER NOT NULL, raw BLOB NOT NULL,
                 PRIMARY KEY(project,user_id,source_id),
                 UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS mock_local_videos (
+                project TEXT NOT NULL, user_id TEXT NOT NULL, source_id TEXT NOT NULL,
+                local_source_id TEXT NOT NULL, task_id TEXT NOT NULL, media_type TEXT NOT NULL,
+                sha TEXT NOT NULL, size INTEGER NOT NULL, raw BLOB NOT NULL,
+                PRIMARY KEY(project,user_id,source_id),
+                UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
 
     def list_sources(self, session, query="", media="ALL", *, offset=0, limit=20):
         authorize(session)
@@ -102,6 +108,9 @@ class MockCatalog:
         if type(version) is int and version == 1 and isinstance(identifier, str) and identifier.startswith("local-image-"):
             from .source_local import lookup
             return lookup(self, session, identifier)
+        if type(version) is int and version == 1 and isinstance(identifier, str) and identifier.startswith("local-video-"):
+            from .source_local_video import lookup
+            return lookup(self, session, identifier)
         raise PermissionError("MOCK: неизвестный или недоступный источник/версия")
 
     def _task(self, session, task):
@@ -111,6 +120,9 @@ class MockCatalog:
         with transaction(self.db) as db:
             row = db.execute("SELECT 1 FROM mock_local_images WHERE project=? AND user_id=? AND task_id=?",
                              (session.project_id, session.user_id, task)).fetchone()
+            if row is None:
+                row = db.execute("SELECT 1 FROM mock_local_videos WHERE project=? AND user_id=? AND task_id=?",
+                                 (session.project_id, session.user_id, task)).fetchone()
         if row is None:
             raise PermissionError("MOCK: неизвестное задание")
 

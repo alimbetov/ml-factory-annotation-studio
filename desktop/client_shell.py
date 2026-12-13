@@ -25,6 +25,7 @@ from backend.studio import typed_attributes
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.source_local import register as register_local_image
+from backend.studio.source_local_video import register as register_local_video
 from backend.studio.mock_review import MockReview, REVIEWERS
 from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, TAXONOMY_ADMINS, descriptor_from_bytes, category_diff,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
@@ -323,8 +324,11 @@ class ClientWindow(StudioWindow):
         self.semantic_export_action.clicked.connect(self.export_semantic_from_page)
         layout.addWidget(self.semantic_export_action)
         register = QPushButton("Зарегистрировать оригинал LOCAL_IMAGE и взять MOCK-задание")
-        register.clicked.connect(self.register_local_from_page)
+        register.clicked.connect(lambda: self.register_local_from_page())
         layout.addWidget(register)
+        register_video = QPushButton("Зарегистрировать оригинал LOCAL_VIDEO и взять MOCK-задание")
+        register_video.clicked.connect(lambda: self.register_local_from_page(video=True))
+        layout.addWidget(register_video)
         stage = QPushButton("Подготовить пакет v2 · MOCK Image / Video")
         stage.clicked.connect(self.stage_submission)
         layout.addWidget(stage)
@@ -992,7 +996,7 @@ class ClientWindow(StudioWindow):
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
         layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
-        note = QLabel("SERVER_IMAGE / SERVER_VIDEO / зарегистрированный LOCAL_IMAGE: оригинал, кадр или проверенная PREPARE-цепочка. Пакет фиксируется до отправки. "
+        note = QLabel("SERVER_IMAGE / SERVER_VIDEO / зарегистрированные LOCAL_IMAGE / LOCAL_VIDEO: оригинал, кадр или проверенная PREPARE-цепочка. Пакет фиксируется до отправки. "
                       "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -1014,19 +1018,21 @@ class ClientWindow(StudioWindow):
             row.setData(Qt.ItemDataRole.UserRole, job["id"])
             self.outbox_items.addItem(row)
 
-    def register_local_from_page(self):
+    def register_local_from_page(self, *, video=False):
         item = self.outgoing_items.currentItem()
         if item is None or self._job is not None or not self._ready_to_submit():
             return
         identifier, _ = item.data(Qt.ItemDataRole.UserRole)
         if QMessageBox.question(self, "MOCK · регистрация оригинала",
-                "Сохранить точные исходные байты локального фото в общей локальной MOCK authority и взять задание? "
+                ("Сохранить точные исходные байты локального видео в общей локальной MOCK authority и взять задание? " if video else
+                 "Сохранить точные исходные байты локального фото в общей локальной MOCK authority и взять задание? ") +
                 "Это не сетевой upload. Не используйте конфиденциальные материалы.") != QMessageBox.StandardButton.Yes:
             return
         def operation(control):
-            control.progress("Регистрация оригинала LOCAL_IMAGE…")
+            control.progress("Регистрация оригинала LOCAL_VIDEO…" if video else "Регистрация оригинала LOCAL_IMAGE…")
             control.publish()
-            source = register_local_image(self.studio, self.session, self.authority, identifier, confirmed=True)
+            register = register_local_video if video else register_local_image
+            source = register(self.studio, self.session, self.authority, identifier, confirmed=True)
             lease = self.authority.lease(self.session, source.task_id)
             self.authority.change_lease(self.session, source.task_id, lease["revision"], "claim")
             return source
