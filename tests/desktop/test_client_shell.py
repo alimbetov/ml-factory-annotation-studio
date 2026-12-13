@@ -29,7 +29,7 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
         window = ClientWindow(studio, session, authority)
         try:
             assert window.pages.currentWidget() is window.incoming
-            assert window.catalog.count() == 2
+            assert window.catalog.count() == 3
             window.query.setText("secondary")
             assert window.catalog.count() == 1
             window.query.clear()
@@ -48,9 +48,12 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
                 time.sleep(0.01)
             assert window._job is None
             assert len(studio.list_assets()) == before + 1
-            assert window.pages.currentWidget() is window.editor_page
+            assert window.pages.currentWidget() is window.transfers_page
             asset = window.asset
             assert asset["name"] == "demo-server.png"
+            assert window.transfer_items.count() == 1
+            window.open_page(window.workspace_page)
+            assert window.workspace_items.count() == before + 1
             saved = studio.save(asset["id"], asset["revision"], [
                 {"id": "obj-test", "categoryId": "class-1",
                  "points": [[10, 10], [40, 10], [40, 40], [10, 40]]}
