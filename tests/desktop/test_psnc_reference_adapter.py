@@ -76,3 +76,25 @@ def test_inventory_scoped_and_ambiguous():
     assert len(pairs)==1 and "beet" in pairs[0][0] and "beet" in pairs[0][1]
     assert diagnostic["matchedPairs"]==1 and len(diagnostic["ambiguousKeys"])==1
     assert len(diagnostic["inventory"])==6
+
+
+def test_failed_selection_preserves_diagnostics(tmp_path,monkeypatch):
+    import hashlib
+    import json
+    import sys
+    from scripts import prepare_psnc_reference as adapter
+    archive=tmp_path/"fixture.zip"
+    with zipfile.ZipFile(archive,"w") as z:
+        z.writestr("beet/disease_segmentation/images/sick_1.jpg",b"invalid jpeg")
+        z.writestr("beet/disease_segmentation/masks/sick_1.png",b"invalid png")
+    monkeypatch.setattr(adapter,"MD5",hashlib.md5(archive.read_bytes()).hexdigest())
+    output=tmp_path/"out"
+    monkeypatch.setattr(sys,"argv",["prepare",str(archive),str(output)])
+    with pytest.raises(ValueError,match="Fewer than 50"):
+        adapter.main()
+    report=json.loads((output/"selection.json").read_text())
+    assert report["status"]=="FAIL" and report["selected"]==0
+    assert report["matchedPairs"]==1 and report["eligible"]==0
+    assert len(report["inventory"])==2 and len(report["rejected"])==1
+    assert sum(report["rejectionCounts"].values())==1
+    assert not (output/"manifest.json").exists()

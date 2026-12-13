@@ -32,15 +32,26 @@ jobs:
           python -m pip check
       - name: Adapter regression
         run: python -m pip install pytest==8.3.5 && python -m pytest -q tests/desktop/test_psnc_reference_adapter.py
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: psnc-cache
         with:
           path: /tmp/psnc.zip
           key: psnc-14707857-ea5fa4b2b38cf9be498a20af37ceb183
-      - name: Download published CC BY archive and freeze 50 references
+      - name: Acquire and verify published archive
         run: |
           if test -f /tmp/psnc.zip && ! echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -; then rm /tmp/psnc.zip; fi
-          if ! test -f /tmp/psnc.zip; then curl --fail --location --retry 3 --max-time 900 -o /tmp/psnc.zip 'https://zenodo.org/records/14707857/files/dataset.zip?download=1'; fi
-          python -m scripts.prepare_psnc_reference /tmp/psnc.zip /tmp/mlf-public
+          if ! test -f /tmp/psnc.zip; then
+            curl --fail --location --retry 3 --max-time 900 -o /tmp/psnc.zip 'https://zenodo.org/records/14707857/files/dataset.zip?download=1'
+          fi
+          echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -
+      - uses: actions/cache/save@v4
+        if: steps.psnc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: /tmp/psnc.zip
+          key: psnc-14707857-ea5fa4b2b38cf9be498a20af37ceb183
+      - name: Freeze public 50 references
+        run: python -m scripts.prepare_psnc_reference /tmp/psnc.zip /tmp/mlf-public
       - name: Verify pinned model weights
         run: |
           python -m scripts.download_sam_weights tiny /tmp/mlf-weights
