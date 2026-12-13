@@ -121,7 +121,35 @@ def revision_binding(db, identifier, revision):
     if bound is None and row is None:
         return None
     if bound is None or row is None or any(row[k] != bound[k] for k in
-            ("project_id", "taxonomy_id", "version", "sha", "canonical_sha", "material_json")):
+            ("project_id", "taxonomy_id", "version", "sha", "canonical_sha")):
         raise ValueError("Semantic revision binding mismatch")
-    snapshot_for(db, bound)
+    snap = snapshot_for(db, bound)
+    validate_material(snap, json.loads(row["material_json"]))
+    latest = latest_revision(db, identifier)
+    if latest and latest["revision"] == revision and row["material_json"] != bound["material_json"]:
+        raise ValueError("Current material classification mismatch")
     return dict(row)
+
+
+def classify_material(studio, cache, identifier, expected, categories):
+    """Change material labels explicitly; saved geometry gets a new DRAFT revision."""
+    if cache.studio is not studio:
+        raise PermissionError("Foreign workspace cache")
+    authority, _ = fixture_snapshot(cache.session)
+    with transaction(studio.db_path, write=True) as db:
+        asset = studio._asset(db, identifier)
+        rev = studio._expect(db, asset, expected)
+        bound = binding(db, identifier)
+        if bound is None or (bound["project_id"],bound["taxonomy_id"],bound["version"],bound["sha"]) != (
+                authority.project_id,authority.taxonomy_id,authority.version,authority.sha256):
+            raise PermissionError("No current authorised material binding")
+        material = validate_material(snapshot_for(db, bound), categories)
+        encoded = json.dumps(material, ensure_ascii=False)
+        if encoded == bound["material_json"]:
+            return studio._current(db, asset)
+        db.execute("UPDATE material_taxonomy_bindings SET material_json=? WHERE asset_id=?",
+                   (encoded, identifier))
+        if rev is not None:
+            studio._insert_revision(db, identifier, expected+1, "DRAFT",
+                                    json.loads(rev["objects_json"]), cache.session.user_id)
+        return studio._current(db, asset)
