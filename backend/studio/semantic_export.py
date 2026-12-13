@@ -57,7 +57,7 @@ def export_semantic_revision(studio, identifier, expected_revision):
         taxonomy_raw = db.execute("""SELECT payload FROM project_taxonomy_snapshots
             WHERE project_id=? AND taxonomy_id=? AND version=?""",
             (pinned["project_id"], pinned["taxonomy_id"], pinned["version"])).fetchone()[0]
-        payload = {path: asset["canonical_blob"], "instances.json": json_bytes(coco),
+        payload = {path: asset["canonical_blob"], "instances.json": json_bytes(coco, ascii_only=True),
                    "metadata.json": json_bytes(metadata), "taxonomy.json": taxonomy_raw,
                    "qc-preflight.json": json_bytes(report)}
         payload["checksums.sha256"] = "".join(
