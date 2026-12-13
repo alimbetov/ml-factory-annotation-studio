@@ -507,10 +507,12 @@ class ClientWindow(StudioWindow):
         layout.addWidget(bind)
 
     def refresh_workspace(self):
+        active, _ = TaxonomyAuthority(self.authority).current(self.session)
         self.workspace_items.clear()
         for asset in self.studio.list_assets():
             bound = self.studio.material_binding(asset["id"])
-            state = f"BOUND {bound['taxonomy_id']} v{bound['version']}" if bound else "LEGACY / UNBOUND"
+            state = (f"{'BOUND' if bound['sha'] == active.sha256 else 'STALE / REBIND REQUIRED'} "
+                     f"{bound['taxonomy_id']} v{bound['version']}") if bound else "LEGACY / UNBOUND"
             item = QListWidgetItem(f"{asset['name']} | {asset['width']}×{asset['height']} | "
                                    f"{asset['status']} | rev {asset['revision']} | {state}")
             item.setData(Qt.ItemDataRole.UserRole, asset["id"])
@@ -525,6 +527,9 @@ class ClientWindow(StudioWindow):
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
+            current, _ = TaxonomyAuthority(self.authority).current(self.session)
+            if self.taxonomy_descriptor != current:
+                raise ValueError("TAXONOMY_VERSION_CONFLICT: обновите классификатор проекта")
             asset = self.studio.get_asset(identifier)
             bound = self.studio.material_binding(identifier)
             migration = bool(bound and bound["sha"] != self.taxonomy_descriptor.sha256)
