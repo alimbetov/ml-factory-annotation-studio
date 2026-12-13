@@ -51,6 +51,8 @@ def test_freeze_replay_ambiguous_commit_and_scope(tmp_path):
         raw = read_archive(studio, job["id"])
         assert outbox.stage(asset["id"], asset["revision"])["id"] == job["id"]
         assert read_archive(studio, job["id"]) == raw
+        preview = outbox.preview(job["id"])
+        assert preview["archiveSha256"] == digest(raw)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             manifest = json.loads(z.read("manifest.json"))
             assert manifest["packageType"] == "ANNOTATION_SUBMISSION"
@@ -62,6 +64,17 @@ def test_freeze_replay_ambiguous_commit_and_scope(tmp_path):
                                      format_checker=FormatChecker()).validate(json.loads(z.read(name)))
             assert [a["category_id"] for a in json.loads(z.read("instances.coco.json"))["annotations"]] == [1,2]
             assert digest(z.read("manifest.json")) == job["manifest_sha"]
+            assert preview["documents"]["manifest.json"] == manifest
+            assert preview["image"] == z.read("images/canonical.png")
+            assert preview["checksums"] == z.read("checksums.sha256").decode("utf-8")
+            from pycocotools.coco import COCO
+            path = tmp_path / "consumer.json"
+            path.write_bytes(z.read("instances.coco.json"))
+            consumer = COCO(str(path))
+            assert set(consumer.getCatIds()) == {1, 2}
+            for annotation in consumer.loadAnns(consumer.getAnnIds()):
+                mask = consumer.annToMask(annotation)
+                assert int(mask.sum()) == annotation["area"]
         def interrupt():
             raise RuntimeError("simulated process interruption after authority commit")
         with pytest.raises(RuntimeError, match="interruption"):
@@ -97,10 +110,14 @@ def test_expired_lease_and_stale_revision_do_not_publish(tmp_path):
         now[0] += 901
         with pytest.raises(ValueError, match="lease"):
             outbox.send(job["id"])
+        assert outbox.jobs()[0]["state"] == "STAGED"
+        assert outbox.jobs()[0]["error_code"] == "LEASE_REQUIRED"
         authority.change_lease(session,source.task_id,lease["revision"],"claim")
         studio.save(asset["id"],asset["revision"],asset["objects"])
         with pytest.raises(ValueError, match="Stale"):
             outbox.send(job["id"])
+        assert outbox.jobs()[0]["state"] == "STAGED"
+        assert outbox.jobs()[0]["error_code"] == "STALE_REVISION"
         with transaction(authority.db) as db:
             assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0] == 0
 
@@ -136,3 +153,8 @@ def test_rehashed_semantic_tamper_and_cancel(tmp_path):
         outbox.cancel(job["id"])
         with pytest.raises(ValueError,match="Cancelled"):
             outbox.send(job["id"])
+
+        outbox.reopen(job["id"])
+        assert outbox.jobs()[0]["state"] == "STAGED"
+        assert read_archive(studio,job["id"]) == raw
+        assert outbox.stage(asset["id"],asset["revision"])["id"] == job["id"]
