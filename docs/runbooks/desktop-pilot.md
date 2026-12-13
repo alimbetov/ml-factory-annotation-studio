@@ -37,3 +37,14 @@ For the following standalone editor steps use `python3.12 scripts/desktop_pilot.
 7. Backup via UI, restore to fresh workspace when needed. Do not delete BLOBs.
 
 Open: real Qt workflow acceptance, physical Mac/Windows pilot, installer/SBOM/signing, full PRE profiles, full Video Studio/LIVE, downstream CVAT, full CAS cutover. No claim of actual installation on user's computer.
+
+
+## Release pilot — mandatory user acceptance
+Use an isolated workspace: `python3.12 scripts/desktop_pilot.py --launch --client-workspace ~/MLF_AI_Pilot`.
+Install models explicitly using --setup --sam; for EfficientSAM install backend/requirements-onnx.txt in .venv-pilot and run scripts.download_efficient_weights for each model. No production files or secrets in Git.
+1. In MOCK select user/project, bind taxonomy, import five permitted own PNG/JPEG files and one short supported video.
+2. Prepare images, compare manual polygon and Smart Click, correct mask, accept DRAFT, reopen, verify revisions, and compare COCO RLE with displayed mask. Record model, cold/warm latency, corrective clicks and accepted/rejected count; scores are not accuracy.
+3. Register local original explicitly, obtain MOCK task/lease, run QC, send base submission, confirm MOCK receipt and reviewer preview. Do not create a dataset or choose TRAIN/VAL/TEST.
+4. Restart and verify history; test missing weights, wrong format, cancellation and failed submission. Save screenshots and local observations outside repository.
+5. Verify backup/restore in a separate directory. No destructive cleanup or migration of existing user workspaces.
+Release decision: source-based MOCK pilot only until physical UAT passes; LIVE blocked until actual server URL, OpenAPI, OIDC issuer/public client/callback, trusted storage origins and test account are supplied. No dataset/AI automation expansion.

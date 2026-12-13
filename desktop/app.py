@@ -1181,7 +1181,8 @@ class StudioWindow(QMainWindow):
         try:
             if self.asset["id"]!=proposal.image.asset_id or self.asset["revision"]!=proposal.image.revision:
                 raise ValueError("Stale AI proposal")
-            result=self.studio.accept_proposal(proposal)
+            result=self.studio.accept_proposal(proposal,
+                prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box))
             self.load_asset(result["id"])
             self.overlay.setCurrentIndex(self.overlay.findData("ALL_MASKS"))
             self.status.setText("AI-маска сохранена как DRAFT; проверьте и подтвердите вручную.")

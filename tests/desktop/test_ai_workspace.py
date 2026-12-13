@@ -31,6 +31,9 @@ def test_ai_ui_accept_and_reset(tmp_path,monkeypatch):
         QTest.mouseClick(window.ai_accept,Qt.MouseButton.LeftButton)
         assert window.asset["status"]=="DRAFT" and window.asset["revision"]==1
         assert window.asset["objects"][0]["geometryType"]=="MASK"
+        evidence=window.studio.ai_provenance("demo-image",1)[0]
+        assert evidence["engine"]=="tiny" and evidence["prompts"]["points"][0][2]==1
+        assert evidence["matchesAcceptedObject"]
         assert window.ai_proposal is None and not window.canvas.ai_points
     finally:
         if window._job:

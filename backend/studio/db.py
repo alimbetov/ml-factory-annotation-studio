@@ -153,6 +153,18 @@ def initialize(path: Path) -> None:
                 FOREIGN KEY(project_id,taxonomy_id,version)
                     REFERENCES project_taxonomy_snapshots(project_id,taxonomy_id,version)
             );
+            CREATE TABLE IF NOT EXISTS ai_acceptance_events (
+                asset_id TEXT NOT NULL, revision INTEGER NOT NULL, proposal_id TEXT NOT NULL,
+                evidence_json TEXT NOT NULL, evidence_sha TEXT NOT NULL,
+                PRIMARY KEY(asset_id,revision), UNIQUE(asset_id,proposal_id),
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision)
+            );
+            CREATE TRIGGER IF NOT EXISTS ai_acceptance_events_no_update
+                BEFORE UPDATE ON ai_acceptance_events
+                BEGIN SELECT RAISE(ABORT,'Immutable AI acceptance evidence'); END;
+            CREATE TRIGGER IF NOT EXISTS ai_acceptance_events_no_delete
+                BEFORE DELETE ON ai_acceptance_events
+                BEGIN SELECT RAISE(ABORT,'Immutable AI acceptance evidence'); END;
             PRAGMA user_version=7;
         """)
         now = utc_now()

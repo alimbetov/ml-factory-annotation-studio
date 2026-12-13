@@ -23,7 +23,7 @@ from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
     inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material, image_disposition, record_disposition, validate_disposition, snapshot_for)
 from .augmentation import apply
-from . import typed_attributes
+from . import typed_attributes, ai_provenance
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
 
@@ -366,7 +366,7 @@ class Studio:
             return ImageIdentity(identifier, asset["canonical_sha"], current["revision"],
                                  asset["width"],asset["height"]), png
 
-    def accept_proposal(self, proposal):
+    def accept_proposal(self, proposal, *, prompts=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
         image = proposal.image
         with transaction(self.db_path, write=True) as db:
@@ -380,7 +380,17 @@ class Studio:
             objects.append(proposal.object())
             checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
+            accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
+            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts)
             return self._current(db,asset)
+
+    def ai_provenance(self, identifier, revision):
+        """Local inspection of actual accepted proposals; no inferred legacy provenance."""
+        if type(revision) is not int or revision<0:
+            raise ValueError("Invalid annotation revision")
+        with transaction(self.db_path) as db:
+            self._asset(db,identifier)
+            return ai_provenance.read(db,identifier,revision)
 
     def mark_negative(self, identifier, expected):
         """Explicit human decision only; never deletes existing annotation geometry."""
