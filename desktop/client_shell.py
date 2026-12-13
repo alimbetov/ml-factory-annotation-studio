@@ -163,6 +163,9 @@ class ClientWindow(StudioWindow):
 
     def _build_ui(self):
         super()._build_ui()
+        # Canvas-first normal workspace: inspector opens explicitly from header.
+        # Materials and all common editing actions remain available.
+        self.inspector_btn.setChecked(False)
         editor = self.takeCentralWidget()
         root = QWidget()
         layout = QVBoxLayout(root)

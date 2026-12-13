@@ -98,3 +98,29 @@ open MOCK, install verified models, test actual AI without network, import
 supported photo/video (FFmpeg available), save, QC, submit MOCK, restore backup
 in separate path. Capture exact OS/architecture, SHA, duration, errors, model
 manifest hashes, screenshots and outcome; no secrets/private media in Git.
+
+### R4C local model pack and distribution checks
+
+The Client Shell opens the inspector collapsed in Normal Mode; use the
+Инспектор button to open it. F11 hides both sides. Full operation status is
+available in the status label tooltip. The exact visual thresholds remain 60/90.
+
+To test a provisioned registry-pinned local model pack without modifying the
+operator model directory, use a new disposable output path:
+    python -m scripts.qualify_model_pack sam21-tiny-onnx-fp32 /path/to/tiny-pack qualification-pack-tiny
+The test deliberately corrupts a disposable installed copy, verifies rejection,
+then restores that copy, removes and reinstalls. It never uploads model bytes.
+
+PyInstaller uses a dedicated writable cache inside the new build output. The
+native build smoke now also launches the extracted ZIP in a directory with
+spaces. This is same-runner startup, not a clean physical machine. For actual
+frozen AI provide the previously approved qualification-input tree.
+
+Supply chain workflow inventories installed Python build dependencies in
+CycloneDX JSON and runs pip-audit against that environment. It excludes
+unbundled models, FFmpeg, non-Python native libraries and optional OIDC
+dependencies. License metadata is not legal clearance, and a clean audit is not
+a complete security assessment. Meta SAM2 code/checkpoints are Apache-2.0
+(https://github.com/facebookresearch/sam2); separately review redistributed
+derived graphs, notices, fixtures, and Qt LGPL/commercial distribution duties.
+No public model redistribution enabled.

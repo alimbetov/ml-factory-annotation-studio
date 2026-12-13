@@ -40,7 +40,10 @@ def main():
             args[-1:-1]=["--exclude-module","torch","--exclude-module","torchvision",
                          "--hidden-import","onnxruntime","--collect-all","onnxruntime",
                          "--hidden-import","cv2"]
-        subprocess.run(args,cwd=ROOT,check=True)
+        cache=out/"pyinstaller-cache"
+        cache.mkdir(exist_ok=False)
+        subprocess.run(args,cwd=ROOT,check=True,
+                       env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(cache)))
         target=out/"dist"/(name+".app" if os_name=="Darwin" else name)
         exe=target/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
         smoke=out/"frozen-smoke.json"
@@ -64,7 +67,25 @@ def main():
             archive=Path(shutil.make_archive(str(out/(name+"-Windows")),"zip",target.parent,target.name))
         with archive.open("rb") as f: checksum=hashlib.file_digest(f,"sha256").hexdigest()
         (out/"SHA256SUMS").write_text(f"{checksum}  {archive.name}\n",encoding="utf-8")
-        report.update(status="PASS",artifact=archive.name,sha256=checksum,archiveBytes=archive.stat().st_size,frozenSmoke=evidence)
+        # Reopen the archive as an ordinary user would, on the same runner.
+        # This is not a fresh physical machine or actual AI if no pack input.
+        extracted=out/"extracted pilot"
+        extracted.mkdir()
+        if os_name=="Darwin":
+            subprocess.run(["ditto","-x","-k",str(archive),str(extracted)],check=True)
+        else:
+            shutil.unpack_archive(str(archive),str(extracted))
+        installed=extracted/target.name
+        installed_exe=installed/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
+        extracted_smoke=out/"extracted-smoke.json"
+        extracted_cmd=[str(installed_exe),"--self-test",str(extracted_smoke),*(["--onnx"] if a.onnx else [])]
+        subprocess.run(extracted_cmd,cwd=extracted,env=dict(os.environ,QT_QPA_PLATFORM="offscreen"),
+                       timeout=120,check=True)
+        extracted_evidence=json.loads(extracted_smoke.read_text(encoding="utf-8"))
+        assert extracted_evidence["status"]=="PASS" and extracted_evidence["frozen"]
+        if a.onnx:assert extracted_evidence["torchAbsent"] and extracted_evidence["onnxCpuProvider"]
+        report.update(status="PASS",artifact=archive.name,sha256=checksum,archiveBytes=archive.stat().st_size,
+                      frozenSmoke=evidence,extractedStartup=extracted_evidence)
     except Exception as exc:
         report["error"]=str(exc)
         raise

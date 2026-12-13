@@ -61,6 +61,7 @@ jobs:
           path: |
             bundle-evidence/report.json
             bundle-evidence/frozen-smoke.json
+            bundle-evidence/extracted-smoke.json
             bundle-evidence/SHA256SUMS
             bundle-evidence/*.zip
           if-no-files-found: warn

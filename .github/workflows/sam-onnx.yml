@@ -20,6 +20,7 @@ on:
       - 'scripts/export_sam21_onnx.py'
       - 'scripts/qualify_sam21_onnx.py'
       - 'scripts/benchmark_onnx_profiles.py'
+      - 'scripts/qualify_model_pack.py'
       - '.github/workflows/sam-onnx.yml'
 permissions:
   contents: read
@@ -74,6 +75,8 @@ jobs:
           mkdir -p /tmp/mlf-installed
           /tmp/mlf-onnx/bin/python -c "from backend.studio.model_manager import install_weights; install_weights('sam21-${{ matrix.variant }}-onnx-fp32','/tmp/mlf-installed',source='/tmp/mlf-bundle')"
           /tmp/mlf-onnx/bin/python -m scripts.qualify_ai_e2e sam21-${{ matrix.variant }}-onnx-fp32 /tmp/mlf-smoke /tmp/mlf-installed /tmp/mlf-qt
+      - name: Actual pinned pack lifecycle (no redistribution)
+        run: /tmp/mlf-onnx/bin/python -m scripts.qualify_model_pack sam21-${{ matrix.variant }}-onnx-fp32 /tmp/mlf-bundle /tmp/mlf-pack-test
       - name: Isolated memory profile screening (not release admission)
         run: /tmp/mlf-onnx/bin/python -m scripts.benchmark_onnx_profiles ${{ matrix.variant }} /tmp/mlf-smoke /tmp/mlf-bundle /tmp/mlf-torch /tmp/mlf-profiles
       - name: Record evidence
@@ -81,6 +84,7 @@ jobs:
         run: |
           mkdir -p /tmp/mlf-evidence
           git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          if test -f /tmp/mlf-pack-test/report.json; then cp /tmp/mlf-pack-test/report.json /tmp/mlf-evidence/model-pack.json; fi
           if test -f /tmp/mlf-profiles/summary.json; then cp /tmp/mlf-profiles/summary.json /tmp/mlf-evidence/memory-profiles.json; fi
           lscpu > /tmp/mlf-evidence/cpu.txt
           for item in torch ort; do

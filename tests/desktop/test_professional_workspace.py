@@ -172,7 +172,9 @@ def test_inspector_toggle_and_focus_restore(editor):
     assert window.editor_view_layout.indexOf(window.status)>=0
     assert window.tool_rail.width()==28
     window.focus_btn.setChecked(False)
-    assert window.editor_root_layout.indexOf(window.status)>=0
+    assert window.editor_view_layout.indexOf(window.status)>=0
+    window.status.setText("Full operation message")
+    assert window.status.toolTip()=="Full operation message"
     assert not window.right_panel.isVisible()
     window.inspector_btn.setChecked(True)
     assert window.right_panel.isVisible()

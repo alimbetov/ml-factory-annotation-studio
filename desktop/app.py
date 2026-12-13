@@ -546,6 +546,14 @@ class Canvas(QWidget):
         self.update()
 
 
+class StatusLabel(QLabel):
+    """Keep the full operation message available when chrome is compact."""
+    def setText(self,text):
+        super().setText(text)
+        self.setToolTip(text)
+        self.setAccessibleDescription(text)
+
+
 class StudioWindow(QMainWindow):
     def __init__(self, studio: Studio):
         super().__init__()
@@ -581,8 +589,8 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(root)
         self.editor_root_layout=layout
         self.editor_root_widget=root
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(5)
+        layout.setContentsMargins(4,4,4,4)
+        layout.setSpacing(3)
         self.editor_header=QWidget()
         header = QHBoxLayout(self.editor_header)
         header.setContentsMargins(0,0,0,0)
@@ -666,7 +674,7 @@ class StudioWindow(QMainWindow):
         center.setObjectName("panel")
         center_l = QVBoxLayout(center)
         self.editor_center_layout=center_l
-        center_l.setContentsMargins(4,4,4,4);center_l.setSpacing(3)
+        center_l.setContentsMargins(2,2,2,2);center_l.setSpacing(2)
         self.image_title = QLabel("Изображение")
         self.image_title.setObjectName("section_title")
         image_header=QHBoxLayout()
@@ -953,10 +961,11 @@ class StudioWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setStretchFactor(0,0);splitter.setStretchFactor(1,1);splitter.setStretchFactor(2,0)
         splitter.setSizes([160, 980, 240])
-        self.status = QLabel("Готово")
+        self.status = StatusLabel("Готово")
+        self.status.setText("Готово")
         self.status.setObjectName("status")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
-        layout.addWidget(self.status)
+        self.editor_view_layout.addWidget(self.status,2)
         job_bar = QHBoxLayout()
         self.job_progress = QProgressBar()
         self.job_progress.setRange(0, 0)
@@ -1019,15 +1028,13 @@ class StudioWindow(QMainWindow):
             self.editor_common_layout.addLayout(self.editor_actions_layout)
             # Use a single compact vertical rail rather than a second full-width row.
             self.tool_rail.setFixedWidth(28)
-            self.editor_canvas_row.setSpacing(1)
+            self.editor_canvas_row.setSpacing(0)
             self.editor_view_layout.setSpacing(2)
-            self.editor_root_layout.removeWidget(self.status)
-            self.editor_view_layout.addWidget(self.status,2)
             self.editor_root_widget.setProperty("compactFocus",True)
             self.apply_theme(persist=False)
             self.editor_root_layout.setContentsMargins(1,1,1,1)
-            self.editor_root_layout.setSpacing(2)
-            self.editor_center_layout.setContentsMargins(1,1,1,1)
+            self.editor_root_layout.setSpacing(1)
+            self.editor_center_layout.setContentsMargins(0,0,0,0)
             self.editor_center_layout.setSpacing(1)
             self.focus_btn.show()
             if hasattr(self,"nav_toggle"):
@@ -1041,14 +1048,12 @@ class StudioWindow(QMainWindow):
             self.tool_rail.setMaximumWidth(16777215)
             self.editor_canvas_row.setSpacing(4)
             self.editor_view_layout.setSpacing(-1)
-            self.editor_view_layout.removeWidget(self.status)
-            self.editor_root_layout.insertWidget(self.editor_root_layout.count()-1,self.status)
             self.editor_root_widget.setProperty("compactFocus",False)
             self.apply_theme(persist=False)
-            self.editor_root_layout.setContentsMargins(6,6,6,6)
-            self.editor_root_layout.setSpacing(5)
-            self.editor_center_layout.setContentsMargins(4,4,4,4)
-            self.editor_center_layout.setSpacing(3)
+            self.editor_root_layout.setContentsMargins(4,4,4,4)
+            self.editor_root_layout.setSpacing(3)
+            self.editor_center_layout.setContentsMargins(2,2,2,2)
+            self.editor_center_layout.setSpacing(2)
             self.editor_header_layout.addWidget(self.focus_btn)
             self.focus_btn.show()
             if hasattr(self,"nav_toggle") and hasattr(self,"_normal_nav_visible"):
