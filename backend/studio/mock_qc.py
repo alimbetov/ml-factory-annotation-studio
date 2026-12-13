@@ -1,0 +1,89 @@
+"""Read-only QC preflight for exact saved local revisions, not submission admission."""
+from __future__ import annotations
+
+import io
+import json
+from PIL import Image
+
+from backend.studio.db import PROJECT_ID, latest_revision, transaction
+from backend.studio.export import video_lineage
+from backend.studio.geometry import validate_objects, coco_stats
+from backend.studio.images import digest
+from backend.studio.taxonomy import catalog, revision_version
+
+
+def inspect_revision(studio, identifier, expected_revision):
+    checks = []
+    def check(name, fn):
+        try:
+            result = fn()
+            checks.append((name, "PASS", str(result or "")))
+        except Exception as exc:
+            checks.append((name, "FAIL", str(exc)))
+
+    with transaction(studio.db_path) as db:
+        asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?",
+                           (identifier, PROJECT_ID)).fetchone()
+        if asset is None:
+            raise ValueError("QC: asset unavailable")
+        revision = latest_revision(db, identifier)
+        if (revision["revision"] if revision else 0) != expected_revision:
+            raise ValueError("QC: revision changed")
+        width, height = asset["width"], asset["height"]
+
+        def image_check():
+            data = asset["canonical_blob"]
+            if digest(data) != asset["canonical_sha"]:
+                raise ValueError("Canonical SHA-256 mismatch")
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                if image.size != (width, height):
+                    raise ValueError("Canonical dimensions mismatch")
+            return f"{width}×{height}, SHA-256 {asset['canonical_sha']}"
+
+        check("Canonical image", image_check)
+
+        def geometry_check():
+            if revision is None:
+                raise ValueError("No saved revision")
+            version = revision_version(db, identifier, expected_revision)
+            labels = {c["id"]: c["name"] for c in catalog(db) if c["introduced_version"] <= version}
+            objects = validate_objects(json.loads(revision["objects_json"]), width, height, labels)
+            if not objects:
+                raise ValueError("No annotation objects")
+            for obj in objects:
+                stats = coco_stats(obj, width, height)
+                if stats["area"] <= 0 or stats["bbox"][2] <= 0 or stats["bbox"][3] <= 0:
+                    raise ValueError("Empty COCO geometry")
+            return f"{len(objects)} objects, taxonomy v{version}"
+
+        check("Saved geometry / COCO raster", geometry_check)
+
+        def lineage_check():
+            if not asset["group_id"]:
+                raise ValueError("Missing group")
+            frame = video_lineage(db, asset, PROJECT_ID, set())
+            if frame is not None:
+                return "Verified video PTS and source/frame hashes"
+            current = asset
+            seen = set()
+            while current["parent_id"]:
+                if current["id"] in seen or len(seen) >= 100:
+                    raise ValueError("Invalid parent chain")
+                seen.add(current["id"])
+                parent = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?",
+                                    (current["parent_id"], PROJECT_ID)).fetchone()
+                if parent is None or parent["group_id"] != asset["group_id"]:
+                    raise ValueError("Invalid parent/group")
+                if digest(parent["canonical_blob"]) != parent["canonical_sha"]:
+                    raise ValueError("Parent checksum mismatch")
+                current = parent
+            if not current["source_blob"] or digest(current["source_blob"]) != current["source_sha"]:
+                raise ValueError("Original source checksum mismatch")
+            return "Original image and parent hashes verified"
+
+        check("Source / group lineage", lineage_check)
+    return {"assetId": identifier, "revision": expected_revision,
+            "mode": "MOCK", "checks": checks,
+            "preflightPassed": all(status == "PASS" for _, status, _ in checks),
+            "fullQcQualified": False}
