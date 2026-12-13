@@ -327,6 +327,24 @@ class Studio:
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
             return self._current(db, asset)
 
+    def preview_coco_import(self, identifier, expected, raw, reference_png, image_id, category_map):
+        from .coco_import_transaction import prepare
+        with transaction(self.db_path) as db:
+            return prepare(self,db,identifier,expected,raw,reference_png,image_id,category_map)
+
+    def commit_coco_import(self, identifier, expected, raw, reference_png, image_id, category_map,
+                           preview_sha, *, confirmed=False, before_commit=lambda: None):
+        from .coco_import_transaction import commit
+        with transaction(self.db_path,write=True) as db:
+            return commit(self,db,identifier,expected,raw,reference_png,image_id,category_map,
+                          preview_sha,confirmed,before_commit)
+
+    def coco_import_evidence(self, identifier, revision):
+        from .coco_import_transaction import evidence
+        with transaction(self.db_path) as db:
+            self._asset(db,identifier)
+            return evidence(db,identifier,revision)
+
     def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
         with transaction(self.db_path) as db:
             self.require_project_binding(db, identifier)

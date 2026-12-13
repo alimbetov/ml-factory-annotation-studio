@@ -223,7 +223,7 @@ class ClientWindow(StudioWindow):
         self.submit_btn.setEnabled(False)
         if self.asset is not None and self.studio.material_binding(self.asset["id"]) is None:
             for widget in (self.save_btn, self.approve_btn, self.ai_run, self.ai_accept,
-                           self.finish, self.prepare_btn, self.augment_btn, self.batch_btn, self.extra_aug):
+                           self.finish, self.prepare_btn, self.coco_import_btn, self.augment_btn, self.batch_btn, self.extra_aug):
                 widget.setEnabled(False)
 
     def _build_incoming(self):
@@ -1202,7 +1202,7 @@ class ClientWindow(StudioWindow):
         try:
             super().finish_job()
         finally:
-            self.navigation.setEnabled(True)
+            self.navigation.setEnabled(self._job is None)
 
 
 class TaxonomyAdminDialog(QDialog):

@@ -97,11 +97,8 @@ def segmentation(value,w,h,identifier,category):
             "maskRle":mask_from_array(raster,w,h)}
 
 
-def preview(raw,*,image_id,canonical_size,canonical_sha256,category_map,allowed_categories):
-    """Caller must identify an existing canonical asset and explicitly map categories.
-    This preview binds the supplied digest but does not verify image bytes or persist it.
-    Only selected-image geometry is decoded. No external filenames are opened.
-    """
+def catalog(raw):
+    """Parse bounded document and verify global IDs, paths and references."""
     require(isinstance(raw,bytes) and 0<len(raw)<=MAX_JSON,"COCO JSON size limit")
     doc=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,parse_constant=_invalid_constant)
     require(isinstance(doc,dict),"Expected COCO document")
@@ -117,6 +114,12 @@ def preview(raw,*,image_id,canonical_size,canonical_sha256,category_map,allowed_
     for row in anns.values():
         require(positive_id(row.get("image_id")) in images and
                 positive_id(row.get("category_id")) in categories,"Dangling COCO reference")
+    return images,categories,anns
+
+
+def preview(raw,*,image_id,canonical_size,canonical_sha256,category_map,allowed_categories):
+    """Preview selected-image geometry only; never opens external file names."""
+    images,categories,anns=catalog(raw)
     selected=images.get(positive_id(image_id))
     require(selected is not None,"Unknown selected image")
     w,h=dimensions(selected)

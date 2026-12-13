@@ -633,6 +633,9 @@ class StudioWindow(QMainWindow):
         self.prepare_btn=QPushButton("Подготовить фото")
         self.prepare_btn.clicked.connect(self.prepare_dialog)
         left_l.addWidget(self.prepare_btn)
+        self.coco_import_btn=QPushButton("Импорт COCO…")
+        self.coco_import_btn.clicked.connect(self.coco_import_dialog)
+        left_l.addWidget(self.coco_import_btn)
         tip = QLabel("PNG/JPEG · MP4/MOV/AVI")
         tip.setToolTip("PNG/JPEG · MP4/MOV H.264 · AVI MJPEG. Можно перетащить файл в окно.")
         tip.setObjectName("muted")
@@ -1165,6 +1168,71 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def coco_import_dialog(self):
+        from backend.studio.coco_import_preview import catalog,MAX_JSON
+        from backend.studio.images import MAX_BYTES
+        if (self.asset is None or self.asset["revision"]!=0 or self._job is not None
+                or self.dirty or self.canvas.pending or self.canvas.stroke
+                or self.canvas.ai_points or self.canvas.ai_box or self.ai_proposal is not None):
+            return
+        identifier=self.asset["id"]
+        try:
+            filename,_=QFileDialog.getOpenFileName(self,"Внешний COCO JSON","","COCO (*.json)")
+            if not filename: return
+            with Path(filename).open("rb") as f: raw=f.read(MAX_JSON+1)
+            images,categories,anns=catalog(raw)
+            choices={f"{key} · {row['file_name']} · {row['width']} × {row['height']}":key
+                     for key,row in images.items() if (row["width"],row["height"])==
+                     (self.asset["width"],self.asset["height"])}
+            if not choices: raise ValueError("Нет изображения соответствующего размера")
+            value,ok=QInputDialog.getItem(self,"COCO image","Выберите запись изображения",list(choices),0,False)
+            if not ok: return
+            image_id=choices[value]
+            filename,_=QFileDialog.getOpenFileName(self,"Точный канонический PNG для выбранной записи","","PNG (*.png)")
+            if not filename: return
+            with Path(filename).open("rb") as f: reference=f.read(MAX_BYTES+1)
+            rows=self.studio.taxonomy_for(identifier)
+            targets={f"{row['name']} [{row['id']}]":row["id"] for row in rows}
+            mapping={}
+            used=sorted({row["category_id"] for row in anns.values() if row["image_id"]==image_id})
+            placeholder="— Выберите класс —"
+            for key in used:
+                value,ok=QInputDialog.getItem(self,"Сопоставление класса",
+                    f"{categories[key]['name']} (COCO {key})",[placeholder,*targets],0,False)
+                if not ok: return
+                if value not in targets: raise ValueError("Требуется явное сопоставление каждого класса")
+                mapping[key]=targets[value]
+            args=(identifier,0,raw,reference,image_id,mapping)
+            def inspect(control):
+                control.checkpoint()
+                return self.studio.preview_coco_import(*args)
+            def review(result):
+                if not result["canCommit"]:
+                    raise ValueError("Пустая разметка или detection-only: импорт не поддерживается")
+                details="\n".join(f"{key} → {value}" for key,value in mapping.items())
+                warnings="\n".join(f"{w['externalId']}: {w['code']} ({w['external']} → {w['canonical']})"
+                                   for w in result["warnings"])
+                dialog=QMessageBox(self)
+                dialog.setWindowTitle("Подтверждение COCO")
+                dialog.setTextFormat(Qt.TextFormat.PlainText)
+                dialog.setText(f"Изображение: {result['fileName']}\nОбъектов: {len(result['objects'])}\n"
+                               f"Предупреждений: {len(result['warnings'])}\n"
+                               "Подтвердите соответствие выбранного COCO каноническому PNG. "
+                               "Будет создан только локальный черновик, без утверждения.")
+                dialog.setDetailedText(details+"\n"+warnings)
+                dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
+                dialog.setDefaultButton(QMessageBox.StandardButton.No)
+                if dialog.exec()!=QMessageBox.StandardButton.Yes: return
+                if self.asset is None or self.asset["id"]!=identifier or self.dirty:
+                    raise ValueError("Материал изменился")
+                self.start_job("Сохранение COCO…",
+                    lambda control:self.studio.commit_coco_import(*args,result["previewSha256"],
+                        confirmed=True,before_commit=control.publish),
+                    lambda saved:self.load_asset(saved["id"]))
+            self.start_job("Проверка COCO…",inspect,review)
+        except Exception as exc:
+            self.show_error(exc)
+
     def import_dialog(self):
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт изображения", "", "Изображения (*.png *.jpg *.jpeg)")
         if filename:
@@ -1488,6 +1556,9 @@ class StudioWindow(QMainWindow):
             self.ai_remove.setEnabled(target is not None and target.is_file() and not target.is_symlink())
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
+        self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None
+            and not self.dirty and not pending and not self.canvas.ai_points
+            and not self.canvas.ai_box and self.ai_proposal is None)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
         self.tool.setEnabled(active and self._job is None and not pending)
         self.sync_tools()
