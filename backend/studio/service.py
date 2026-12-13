@@ -564,7 +564,10 @@ class Studio:
             self.require_legacy_workflow(db)
             approved,skipped,_=collect_snapshot(db,PROJECT_ID,metadata_only=True,checkpoint=checkpoint)
             require_ingest_capacity(path.parent,estimated_bytes=sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
-            with path.open("wb") as out:
+            from .retention import file_stat
+            if file_stat(path).st_size!=0:raise ValueError("Dataset writer requires empty owned temporary file")
+            with path.open("r+b") as out:
+                if os.fstat(out.fileno()).st_size!=0:raise ValueError("Dataset temporary file changed")
                 build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=out,db=db,checkpoint=checkpoint)
                 out.flush();os.fsync(out.fileno())
 

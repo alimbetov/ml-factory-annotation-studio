@@ -33,6 +33,11 @@ def test_physical_export(tmp_path):
     snapshot = registry.create(REVIEWER,"dataset",0,refs,dict(zip(groups,("TRAIN","VAL","TEST"))))
     raw = build(registry,REVIEWER,"dataset",1)
     assert raw == build(registry,REVIEWER,"dataset",1)
+    streamed=io.BytesIO()
+    assert build(registry,REVIEWER,"dataset",1,output=streamed) is None
+    assert streamed.getvalue()==raw
+    with pytest.raises(ValueError):
+        write(registry,REVIEWER,"dataset",1,authority.root/"forbidden.zip")
     destination = tmp_path/"dataset.zip"
     result = write(registry,REVIEWER,"dataset",1,destination)
     assert result["sha256"] == digest(raw) and destination.read_bytes() == raw

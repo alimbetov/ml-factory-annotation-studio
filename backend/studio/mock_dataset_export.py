@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import os
+import hashlib
 from pathlib import Path
 import tempfile
 import zipfile
@@ -11,28 +12,42 @@ from .db import transaction
 from .export import json_bytes
 from .images import digest
 from .mock_dataset import MockDatasetRegistry, SPLITS
-from .mock_submission import strict_json, checksums, require
+from .mock_submission import strict_json, require
 
 MAX_EXPORT = 512 * 1024 * 1024
 
 
-def build(registry: MockDatasetRegistry, reviewer, dataset_id, version):
+def build(registry: MockDatasetRegistry, reviewer, dataset_id, version, *, output=None):
+    out=io.BytesIO() if output is None else output
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as archive:
+        _write_archive(archive,registry,reviewer,dataset_id,version)
+    require(out.tell() <= MAX_EXPORT,"Dataset archive size limit")
+    if output is None:return out.getvalue()
+
+def _write_archive(archive,registry,reviewer,dataset_id,version):
     snapshot = registry.get(reviewer,dataset_id,version)
     frozen = snapshot["manifest"]
     project = frozen["projectId"]
-    payload = {}
-    kinds = {}
-    extra = {}
-    total = 0
+    inventory={}
+    total=0
+    metadata_total=0
+
+    def member(path,data):
+        entry=zipfile.ZipInfo(path,date_time=(1980,1,1,0,0,0))
+        entry.create_system=3
+        entry.external_attr=0o100644 << 16
+        archive.writestr(entry,data)
 
     def add(path, data, kind, **fields):
-        nonlocal total
-        require(path not in payload, "Duplicate export path")
-        total += len(data)
-        require(total <= MAX_EXPORT, "Dataset export size limit")
-        payload[path] = data
-        kinds[path] = kind
-        extra[path] = fields
+        nonlocal total,metadata_total
+        require(path not in inventory,"Duplicate export path")
+        total+=len(data)
+        require(total<=MAX_EXPORT,"Dataset export size limit")
+        if kind!="CANONICAL_IMAGE":
+            metadata_total+=len(data)
+            require(metadata_total<=64*1024**2,"Dataset metadata budget exceeded")
+        inventory[path]=dict(kind=kind,path=path,sizeBytes=len(data),sha256=digest(data),**fields)
+        member(path,data)
 
     coco = {"images":[],"annotations":[],"categories":[]}
     by_split = {s:{"images":[],"annotations":[],"categories":[]} for s in sorted(SPLITS)}
@@ -111,7 +126,7 @@ def build(registry: MockDatasetRegistry, reviewer, dataset_id, version):
     require(taxonomy is not None, "Empty dataset")
     add("taxonomy.json",taxonomy,"OTHER")
     add("dataset-version.json",json_bytes(frozen),"METADATA")
-    require(digest(payload["dataset-version.json"]) == snapshot["manifestSha256"], "Snapshot serialization mismatch")
+    require(inventory["dataset-version.json"]["sha256"] == snapshot["manifestSha256"], "Snapshot serialization mismatch")
     add("instances.json",json_bytes(coco,ascii_only=True),"COCO")
     for split,part in by_split.items():
         add(f"{split}/instances.json",json_bytes(part,ascii_only=True),"COCO")
@@ -119,38 +134,34 @@ def build(registry: MockDatasetRegistry, reviewer, dataset_id, version):
         "trainingEligible":False,"datasetManifestSha256":snapshot["manifestSha256"],
         "groupCounts":frozen["groupCounts"],"items":qc_items,
         "limitations":["D6_UNAPPROVED","NO_NEAR_DUPLICATE_QUALIFICATION","NO_TRAINING_ADMISSION"]}),"QC_REPORT")
-    files = [dict(assetId=f"payload-{i}",kind=kinds[path],path=path,sizeBytes=len(payload[path]),
-                  sha256=digest(payload[path]),**extra[path]) for i,path in enumerate(sorted(payload),1)]
+    files = [dict(assetId=f"payload-{i}",**inventory[path]) for i,path in enumerate(sorted(inventory),1)]
     manifest = {"schemaVersion":"2.0.0","packageId":"dataset-"+snapshot["manifestSha256"],
                 "projectId":project,"packageType":"DATASET_EXPORT","createdAt":frozen["createdAt"],
                 "taxonomyVersion":taxonomy_version,"files":files}
-    payload["manifest.json"] = json_bytes(manifest)
-    payload["checksums.sha256"] = checksums(payload)
-    out = io.BytesIO()
-    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as z:
-        for path in sorted(payload):
-            entry = zipfile.ZipInfo(path,date_time=(1980,1,1,0,0,0))
-            entry.create_system = 3
-            entry.external_attr = 0o100644 << 16
-            z.writestr(entry,payload[path])
-    require(out.tell() <= MAX_EXPORT,"Dataset archive size limit")
-    return out.getvalue()
+    raw=json_bytes(manifest)
+    member("manifest.json",raw)
+    hashes={path:row["sha256"] for path,row in inventory.items()}
+    hashes["manifest.json"]=digest(raw)
+    member("checksums.sha256","".join(f"{hashes[path]}  {path}\n" for path in sorted(hashes)).encode("utf-8"))
 
 
 def write(registry, reviewer, dataset_id, version, destination):
     """Atomic no-overwrite publication on a filesystem supporting hard links."""
+    from .protected_paths import external_destination,publish_new
+    from .storage_inventory import require_ingest_capacity
     destination = Path(destination)
-    require(destination.suffix.lower() == ".zip", "Choose ZIP destination")
     require(not destination.exists() and not destination.is_symlink(), "Destination already exists")
-    raw = build(registry,reviewer,dataset_id,version)
-    fd, name = tempfile.mkstemp(prefix=".mlf-dataset-",suffix=".tmp",dir=destination.parent)
-    temporary = Path(name)
+    roots=(registry.authority.root,)
+    destination=external_destination(destination,roots=roots,suffix=".zip")
+    require_ingest_capacity(destination.parent,estimated_bytes=MAX_EXPORT)
+    fd,name=tempfile.mkstemp(prefix=".mlf-dataset-",suffix=".tmp",dir=destination.parent)
+    temporary=Path(name)
     try:
-        with os.fdopen(fd,"wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary,destination)  # Atomic create; never replace another file.
-    finally:
-        temporary.unlink(missing_ok=True)
-    return {"path":str(destination),"sha256":digest(raw),"sizeBytes":len(raw)}
+        with os.fdopen(fd,"w+b") as stream:
+            build(registry,reviewer,dataset_id,version,output=stream)
+            stream.flush();os.fsync(stream.fileno())
+            size=stream.tell();stream.seek(0)
+            sha=hashlib.file_digest(stream,"sha256").hexdigest()
+        publish_new(temporary,external_destination(destination,roots=roots,suffix=".zip"))
+    finally:temporary.unlink(missing_ok=True)
+    return {"path":str(destination),"sha256":sha,"sizeBytes":size}
