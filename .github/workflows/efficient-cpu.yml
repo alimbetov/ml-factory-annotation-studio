@@ -1,0 +1,40 @@
+name: EfficientSAM FP32 INT8 actual CPU smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/python-desktop-mock-r1]
+permissions:
+  contents: read
+jobs:
+  paired-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m venv /tmp/mlf-r4
+          /tmp/mlf-r4/bin/python -m pip install -r backend/requirements-onnx.txt
+          /tmp/mlf-r4/bin/python -m pip check
+          python -m venv /tmp/mlf-fixtures
+          /tmp/mlf-fixtures/bin/python -m pip install scikit-image==0.26.0
+          /tmp/mlf-fixtures/bin/python scripts/prepare_sam_smoke.py /tmp/mlf-smoke
+      - run: |
+          /tmp/mlf-r4/bin/python -m scripts.download_efficient_weights efficientsam-fp32 /tmp/mlf-weights
+          /tmp/mlf-r4/bin/python -m scripts.download_efficient_weights efficientsam-int8 /tmp/mlf-weights
+          /tmp/mlf-r4/bin/python -m scripts.qualify_efficient_cpu /tmp/mlf-smoke /tmp/mlf-weights /tmp/mlf-report
+      - name: Evidence
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          /tmp/mlf-r4/bin/python -m pip freeze > /tmp/mlf-evidence/dependencies.txt
+          if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: efficient-paired-${{ github.sha }}
+          path: /tmp/mlf-evidence

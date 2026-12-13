@@ -24,6 +24,7 @@ from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
+from backend.studio.segmentation_registry import ENGINES, verify_weights
 from backend.studio.augmentation import EXTRA_OPERATIONS
 import json
 
@@ -669,11 +670,16 @@ class StudioWindow(QMainWindow):
         self.approve_btn.setObjectName("approve_button")
         self.approve_btn.clicked.connect(self.approve)
         right_l.addWidget(self.approve_btn)
-        right_l.addWidget(self._heading("SAM 2.1 CPU"))
+        right_l.addWidget(self._heading("Segmentation CPU"))
         self.ai_model=QComboBox()
         self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
+        self.ai_model.addItem("GrabCut (без весов)","grabcut")
+        self.ai_model.addItem("EfficientSAM FP32 (experimental)","efficientsam-fp32")
+        self.ai_model.addItem("EfficientSAM INT8 (experimental)","efficientsam-int8")
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
         right_l.addWidget(self.ai_model)
+        self.ai_weights=QPushButton("Проверить локальные веса")
+        self.ai_weights.clicked.connect(self.check_ai_weights);right_l.addWidget(self.ai_weights)
         self.ai_run=QPushButton("Предложить / уточнить маску")
         self.ai_run.clicked.connect(self.run_ai);right_l.addWidget(self.ai_run)
         self.ai_accept=QPushButton("Принять AI-маску в черновик")
@@ -957,15 +963,35 @@ class StudioWindow(QMainWindow):
         self.ai_proposal=None
         self.update_state()
 
+    def ai_checkpoint(self,model):
+        engine_id="sam21-"+model if model in {"tiny","small"} else model
+        spec=ENGINES[engine_id]
+        if spec.weight_name is None:
+            return None
+        return Path(os.environ.get("MLF_MODELS",str(Path.home()/"MLF_Models")))/spec.weight_name
+
+    def check_ai_weights(self):
+        # Hashing is a worker job, never a synchronous GUI action.
+        model=self.ai_model.currentData()
+        checkpoint=self.ai_checkpoint(model)
+        if checkpoint is None:
+            self.status.setText("GrabCut: веса не нужны; требуется OpenCV runtime.")
+            return
+        spec=ENGINES["sam21-"+model if model in {"tiny","small"} else model]
+        def operation(control):
+            control.checkpoint()
+            return verify_weights(spec,checkpoint)
+        self.start_job("Проверка весов…",operation,lambda path:self.status.setText(f"SHA-256 OK: {path.name}; не является проверкой inference"))
+
     def run_ai(self):
         if self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
             return
         model=self.ai_model.currentData()
-        checkpoint=Path(os.environ.get("MLF_MODELS",str(Path.home()/"MLF_Models")))/MODELS[model][1]
+        checkpoint=self.ai_checkpoint(model)
         identifier=self.asset["id"]
         category=self.category.currentData()
         prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
-        refine=self.ai_refine
+        refine=self.ai_refine if model in {"tiny","small"} else None
         self.ai_proposal=None
         self.canvas.ai_preview=QImage()
         def operation(control):
@@ -979,7 +1005,8 @@ class StudioWindow(QMainWindow):
             self.canvas.show_proposal(proposal)
             self.ai_proposal=proposal
             self.ai_refine=proposal.proposal_id
-            self.status.setText(f"SAM {model}: proposal score {proposal.score:.3f}; требуется ручное подтверждение")
+            score_text="без оценки уверенности" if model=="grabcut" else f"proposal score {proposal.score:.3f}"
+            self.status.setText(f"{model}: {score_text}; требуется ручное подтверждение")
         self.start_job("SAM CPU…",operation,success)
 
     def accept_ai(self):

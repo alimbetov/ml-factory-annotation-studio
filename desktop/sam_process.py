@@ -5,8 +5,9 @@ import time
 
 def _serve(conn,model,checkpoint):
     try:
-        from backend.studio.sam_cpu import SamCpu
-        engine=SamCpu(model,checkpoint)
+        from backend.studio.segmentation_registry import create_engine
+        engine_id = "sam21-" + model if model in {"tiny", "small"} else model
+        engine=create_engine(engine_id, None if engine_id == "grabcut" else checkpoint)
         conn.send(("ready",None))
         while True:
             request=conn.recv()

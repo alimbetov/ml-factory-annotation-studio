@@ -39,10 +39,10 @@ ENGINES = {
         for m,v in MODELS.items()},
     "efficientsam-fp32": EngineSpec("efficientsam-fp32", "onnxruntime", Capability(True, True, False, 6),
         EFFICIENT_SOURCE, "Apache-2.0", "4eb496e0a7259d435b49b66faf1754aa45a5c382a34558ddda9a8c6fe5915d77",
-        "image_segmentation_efficientsam_ti_2025april.onnx", "Apache-2.0", False),
+        "image_segmentation_efficientsam_ti_2025april.onnx", "Apache-2.0"),
     "efficientsam-int8": EngineSpec("efficientsam-int8", "onnxruntime", Capability(True, True, False, 6),
         EFFICIENT_SOURCE, "Apache-2.0", "5ecc8d59a2802c32246e68553e1cf8ce74cf74ba707b84f206eb9181ff774b4e",
-        "image_segmentation_efficientsam_ti_2025april_int8.onnx", "Apache-2.0", False),
+        "image_segmentation_efficientsam_ti_2025april_int8.onnx", "Apache-2.0"),
     "mobilesam": EngineSpec("mobilesam", "torch", Capability(True, True, True, 256),
         "https://github.com/ChaoningZhang/MobileSAM", "Apache-2.0", implemented=False),
 }
@@ -73,5 +73,8 @@ def create_engine(engine_id: str, checkpoint=None, *, threads=4) -> Segmentation
         from .opencv_cpu import GrabCutCpu
         return GrabCutCpu()
     path = verify_weights(spec, checkpoint)
+    if engine_id.startswith("efficientsam-"):
+        from .efficient_cpu import EfficientCpu
+        return EfficientCpu(spec, path, threads=threads)
     from .sam_cpu import SamCpu
     return SamCpu(engine_id.removeprefix("sam21-"), path, threads=threads)
