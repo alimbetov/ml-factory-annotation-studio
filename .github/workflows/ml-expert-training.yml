@@ -3,7 +3,7 @@ name: ML expert external training smoke
 on:
   workflow_dispatch:
   push:
-    branches: [audit/user-journey-r1-dc41218]
+    branches: [audit/user-journey-r1-dc41218, audit/ml-qa-r1-r7]
     paths:
       - 'scripts/qualify_external_training.py'
       - 'scripts/audit_dataset_leakage.py'

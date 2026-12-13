@@ -21,8 +21,15 @@ from backend.studio.service import Studio
 def sha(data): return hashlib.sha256(data).hexdigest()
 
 
+def validate_disposition(disposition,annotation_count,negative_allowed):
+    if disposition=="ANNOTATED" and annotation_count>0:return
+    if disposition=="NEGATIVE" and annotation_count==0 and negative_allowed is True:return
+    raise ValueError("Explicit reviewed disposition does not match COCO annotations")
+
+
 class ExportDataset(torch.utils.data.Dataset):
     def __init__(self,raw,*,reviewed_fixture=False):
+        self.reviewed_fixture=reviewed_fixture
         self.z=zipfile.ZipFile(io.BytesIO(raw))
         names=self.z.namelist()
         if len(names)!=len(set(names)): raise ValueError("Duplicate archive paths")
@@ -35,6 +42,7 @@ class ExportDataset(torch.utils.data.Dataset):
         self.api.createIndex()
         self.labels={v:i+1 for i,v in enumerate(sorted(self.api.getCatIds()))}
         self.files={r["path"]:r for r in self.manifest["files"]}
+        self.taxonomy=json.loads(self.z.read("taxonomy.json")) if reviewed_fixture else None
         all_ids=sorted(self.api.getImgIds())
         self.ids=[i for i in all_ids if self.files[self.api.imgs[i]["file_name"]]["split"]=="TRAIN"]
         self.excludedIds=[i for i in all_ids if i not in self.ids]
@@ -65,11 +73,23 @@ class ExportDataset(torch.utils.data.Dataset):
             x,y,w,h=ann["bbox"]
             assert box==[x,y,x+w,y+h]
             masks.append(mask);boxes.append(box);labels.append(self.labels[ann["category_id"]]);areas.append(ann["area"])
-        assert masks
+        if self.reviewed_fixture:
+            provenance_path=entry["provenancePath"]
+            payload=self.z.read(provenance_path)
+            if sha(payload)!=self.files[provenance_path]["sha256"]:
+                raise ValueError("Provenance checksum mismatch")
+            p=json.loads(payload);ann=p["annotation"];item=p["datasetItem"]
+            if (ann["image"]["sha256"]!=entry["sha256"] or item["imageId"]!=entry["imageId"]
+                    or ann["image"]["imageId"]!=entry["imageId"] or item["split"]!="TRAIN"
+                    or ann["revision"]!=entry["annotationRevision"] or len(ann["instances"])!=len(anns)):
+                raise ValueError("Provenance identity mismatch")
+            validate_disposition(ann["imageDisposition"],len(anns),self.taxonomy["materialRules"].get("negativeAllowed"))
+        elif not masks:
+            raise ValueError("Legacy empty annotation is not an explicit negative")
         return torch.from_numpy(rgb).permute(2,0,1).float()/255, {
-            "boxes":torch.tensor(boxes,dtype=torch.float32),
+            "boxes":torch.tensor(boxes,dtype=torch.float32).reshape(-1,4),
             "labels":torch.tensor(labels,dtype=torch.int64),
-            "masks":torch.from_numpy(np.stack(masks)).to(torch.uint8),
+            "masks":torch.from_numpy(np.stack(masks) if masks else np.zeros((0,row["height"],row["width"]),dtype=np.uint8)).to(torch.uint8),
             "area":torch.tensor(areas,dtype=torch.float32),
             "iscrowd":torch.zeros(len(anns),dtype=torch.int64),
             "image_id":torch.tensor(key,dtype=torch.int64)}
@@ -83,7 +103,7 @@ def build_reviewed_fixture(root):
     from backend.studio.mock_review import MockReview
     from backend.studio.mock_dataset import MockDatasetRegistry
     from backend.studio.mock_dataset_export import build
-    from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
+    from backend.studio.project_taxonomy import TaxonomyCache, TaxonomyAuthority, snapshot_bytes
     from backend.studio.source_local import register
     from backend.studio.source_groups import group_for
     authority=MockCatalog(root/"authority")
@@ -94,18 +114,25 @@ def build_reviewed_fixture(root):
     with Studio(workspace_for(authority.root,session)) as studio:
         MockIntake(studio,session,authority)
         cache=TaxonomyCache(studio,session,authority)
-        descriptor,tax=fixture_snapshot(session)
+        taxonomy=TaxonomyAuthority(authority)
+        admin="taxonomy-admin-plants"
+        row,(_,raw)=taxonomy.admin_current(admin)
+        candidate=json.loads(raw)
+        candidate["taxonomyVersion"]="2.0.0"
+        candidate["materialRules"]={"minCategories":1,"maxCategories":1,"negativeAllowed":True}
+        taxonomy.activate(admin,row["generation"],snapshot_bytes(candidate))
+        descriptor,tax=taxonomy.current(session)
         cache.store(descriptor,tax)
         for i,split in enumerate(("TRAIN","TRAIN","VAL","TEST")):
             source_path=root/f"reviewed-{i}.png"
             image=Image.new("RGB",(96,96),(30+i*20,60,90))
             draw=ImageDraw.Draw(image)
-            draw.rectangle((16,16,63,63),fill=(180,100+i*30,40))
+            if i!=1:draw.rectangle((16,16,63,63),fill=(180,100+i*30,40))
             draw.line((0,i*16,95,95-i*8),fill=(220,180,50),width=3)
             image.save(source_path)
             asset=studio.import_file(source_path); key=asset["id"]
             studio.bind_project_taxonomy(cache,descriptor,key,["PL-LEAF"])
-            draft=studio.save(key,0,[{"id":"spot","categoryId":"PL-DAMAGE",
+            draft=studio.mark_negative(key,0) if i==1 else studio.save(key,0,[{"id":"spot","categoryId":"PL-DAMAGE",
                               "points":[[16,16],[64,16],[64,64],[16,64]]}])
             approved=studio.approve_mock(key,draft["revision"])
             source=register(studio,session,authority,key,confirmed=True)
@@ -167,6 +194,20 @@ def main():
         report["excludedImageIds"]=dataset.excludedIds
         batch=[dataset[i] for i in range(len(dataset))]
         images,targets=map(list,zip(*batch))
+        if a.reviewed_fixture:
+            negative=[t for t in targets if len(t["labels"])==0]
+            assert len(negative)==1 and sum(len(t["labels"]) for t in targets)==1
+            n=negative[0]
+            assert n["boxes"].shape==(0,4) and n["masks"].shape==(0,96,96)
+            assert n["area"].shape==n["iscrowd"].shape==(0,)
+            for disposition,count,allowed in (("UNLABELED",0,True),("NEGATIVE",1,True),("NEGATIVE",0,False),("ANNOTATED",0,True)):
+                try:validate_disposition(disposition,count,allowed)
+                except ValueError:pass
+                else:raise AssertionError("Invalid disposition accepted")
+            report["negativeTrainingImages"]=len(negative)
+            report["positiveTrainingImages"]=len(targets)-len(negative)
+            report["negativeTargetShapes"]={k:list(n[k].shape) for k in ("boxes","labels","masks","area","iscrowd")}
+            report["invalidDispositionControls"]=4
         model=maskrcnn_resnet50_fpn(weights=None,weights_backbone=None,
             num_classes=len(dataset.labels)+1,min_size=96,max_size=96,
             rpn_pre_nms_top_n_train=128,rpn_post_nms_top_n_train=64,
