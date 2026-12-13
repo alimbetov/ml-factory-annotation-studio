@@ -134,3 +134,31 @@ def test_cas_size_corruption_preserves_checksum_diagnostic(tmp_path):
     with pytest.raises(ValueError,match="checksum.*size mismatch"):
         store.put(data)
     assert path.read_bytes()==b"x"
+
+
+def test_cas_rejects_hardlinked_content(tmp_path):
+    store=ContentStore(tmp_path/"objects")
+    data=b"verified";sha=store.put(data)
+    path=store.path_for(sha);alias=tmp_path/"alias"
+    os.link(path,alias)
+    try:
+        for operation in (store.read,store.verify):
+            with pytest.raises(ValueError,match="exclusive"):
+                operation(sha)
+    finally:
+        alias.unlink()
+    assert store.read(sha)==data
+
+
+def test_cas_native_handle_detects_same_size_mutation(tmp_path):
+    store=ContentStore(tmp_path/"objects")
+    data=b"a"*(2*1024*1024);sha=store.put(data);path=store.path_for(sha)
+    calls=[0]
+    def mutate():
+        calls[0]+=1
+        if calls[0]==2:
+            with path.open("r+b") as stream:
+                stream.seek(0);stream.write(b"x");stream.flush();os.fsync(stream.fileno())
+    with pytest.raises(ValueError,match="changed|checksum"):
+        store.verify(sha,checkpoint=mutate)
+    assert path.stat().st_size==len(data)

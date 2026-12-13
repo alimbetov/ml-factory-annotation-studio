@@ -15,6 +15,57 @@ CHUNK=1024*1024
 def _identity(info):
     return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
 
+def _handle_identity(fd):
+    if os.name != "nt":
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise ValueError("Not an exclusive regular content object")
+        return _identity(info),info.st_size
+
+    # Python 3.12 Windows fstat does not reliably expose the inode, device
+    # and link count. Use the actual OS handle, not weakened stat equality.
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class HandleInfo(ctypes.Structure):
+        _fields_=[("attributes",wintypes.DWORD),("created",wintypes.FILETIME),
+                  ("accessed",wintypes.FILETIME),("written",wintypes.FILETIME),
+                  ("volume",wintypes.DWORD),("size_high",wintypes.DWORD),
+                  ("size_low",wintypes.DWORD),("links",wintypes.DWORD),
+                  ("index_high",wintypes.DWORD),("index_low",wintypes.DWORD)]
+
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    get_info=kernel.GetFileInformationByHandle
+    get_info.argtypes=(wintypes.HANDLE,ctypes.POINTER(HandleInfo))
+    get_info.restype=wintypes.BOOL
+    get_type=kernel.GetFileType
+    get_type.argtypes=(wintypes.HANDLE,)
+    get_type.restype=wintypes.DWORD
+    handle=msvcrt.get_osfhandle(fd)
+    info=HandleInfo()
+    if get_type(handle)!=1 or not get_info(handle,ctypes.byref(info)):
+        raise ValueError("Cannot verify regular content handle")
+    # Directory, reparse point, device; retain exclusive-link requirement.
+    if info.attributes & (0x10|0x400|0x40) or info.links!=1:
+        raise ValueError("Not an exclusive regular content object")
+    size=(info.size_high<<32)|info.size_low
+    index=(info.index_high<<32)|info.index_low
+    if not index:
+        raise ValueError("Cannot verify content file identity")
+    def ticks(value):
+        return (value.dwHighDateTime<<32)|value.dwLowDateTime
+    return (info.volume,index,size,ticks(info.written),ticks(info.created)),size
+
+
+def _path_handle_identity(path,flags):
+    fd=os.open(path,flags)
+    try:
+        return _handle_identity(fd)
+    finally:
+        os.close(fd)
+
+
 class ContentStore:
     def __init__(self, root: Path):
         root=Path(root)
@@ -49,8 +100,11 @@ class ContentStore:
         flags=os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_NOFOLLOW",0)
         fd=os.open(path,flags)
         with os.fdopen(fd,"rb") as stream:
-            opened=os.fstat(stream.fileno())
-            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink!=1 or _identity(opened)!=_identity(before):
+            opened,opened_size=_handle_identity(stream.fileno())
+            if (opened_size!=before.st_size or
+                    _identity(self.path_for(sha).stat(follow_symlinks=False))!=_identity(before) or
+                    (os.name!="nt" and opened!=_identity(before)) or
+                    (os.name=="nt" and _path_handle_identity(self.path_for(sha),flags)!=(opened,opened_size))):
                 raise ValueError("Content object changed")
             checkpoint()
             checksum=hashlib.sha256()
@@ -67,9 +121,12 @@ class ContentStore:
                     if not chunk:break
                     checksum.update(chunk);size+=len(chunk)
                 if stream.read(1):raise ValueError("Content object grew")
-            final=os.fstat(stream.fileno())
+            final,final_size=_handle_identity(stream.fileno())
             after=self.path_for(sha).stat(follow_symlinks=False)
-            if size!=before.st_size or _identity(final)!=_identity(before) or _identity(after)!=_identity(before):
+            if (size!=before.st_size or final_size!=opened_size or final!=opened or
+                    after.st_nlink!=1 or not stat.S_ISREG(after.st_mode) or
+                    _identity(after)!=_identity(before) or
+                    (os.name=="nt" and _path_handle_identity(self.path_for(sha),flags)!=(opened,opened_size))):
                 raise ValueError("Content object changed")
             if checksum.hexdigest()!=sha:raise ValueError("Content checksum mismatch")
         return data if collect else size
