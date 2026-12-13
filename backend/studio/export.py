@@ -1,27 +1,92 @@
 """Create a local, immutable COCO dataset snapshot, not a LIVE submission."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sqlite3
 import uuid
 import zipfile
+from fractions import Fraction
 
 from .db import latest_revision, utc_now
 from .geometry import CATEGORIES, coco_stats, validate_objects
 from .images import digest
 from .taxonomy import catalog, labels, revision_version
 from .augmentation import EXTRA_OPERATIONS
+from .video import MAX_SOURCE_BYTES, int64
 
 
 def json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
+def video_lineage(db: sqlite3.Connection, asset, project_id: str, verified_sources: set[str]):
+    """Follow preparation/augmentation parents to the verified source video frame."""
+    current = asset
+    visited = set()
+    while current is not None:
+        if current["id"] in visited or len(visited) >= 100:
+            raise ValueError("Video lineage contains a cycle")
+        visited.add(current["id"])
+        row = db.execute("""SELECT f.*, v.source_sha, v.size_bytes, v.group_id,
+                                   v.metadata_json AS video_metadata_json, v.rowid AS video_rowid
+                            FROM video_frames f JOIN video_sources v ON v.id=f.video_id
+                            WHERE f.asset_id=? AND v.project_id=?""", (current["id"], project_id)).fetchone()
+        if row is not None:
+            metadata = json.loads(row["metadata_json"])
+            source_metadata = json.loads(row["video_metadata_json"])
+            shared = ("sourceVideoId", "sourceVideoSha256", "sourceSizeBytes", "streamIndex", "sourceWidth",
+                      "sourceHeight", "sourceStreamStartPts", "timeBaseNumerator", "timeBaseDenominator",
+                      "displayRotation", "sampleAspectRatio", "ffmpegVersion", "ffprobeVersion", "selectionMethod", "intervalUs")
+            if (any(metadata.get(key) != source_metadata.get(key) for key in shared)
+                    or row["video_id"] != asset["source_id"] or row["source_sha"] != asset["source_sha"]
+                    or row["group_id"] != asset["group_id"] or digest(row["frame_blob"]) != row["frame_sha"]
+                    or digest(current["canonical_blob"]) != current["canonical_sha"]
+                    or metadata.get("sourceVideoId") != row["video_id"]
+                    or metadata.get("sourceVideoSha256") != row["source_sha"]
+                    or metadata.get("decodedFrameIndex") != row["decoded_index"]
+                    or metadata.get("frameSha256") != row["frame_sha"]
+                    or metadata.get("canonicalSha256") != current["canonical_sha"]):
+                raise ValueError("Video frame lineage or checksum mismatch")
+            try:
+                pts = int64(metadata["sourcePts"], "sourcePts")
+                start = int64(metadata["sourceStreamStartPts"], "sourceStreamStartPts")
+                actual_us = int64(metadata["relativeTimestampUs"], "relativeTimestampUs")
+                numerator, denominator = metadata["timeBaseNumerator"], metadata["timeBaseDenominator"]
+                if (type(numerator) is not int or type(denominator) is not int or numerator < 1 or denominator < 1
+                        or metadata["timestampStatus"] != "VERIFIED"
+                        or round(Fraction((pts - start) * numerator * 1_000_000, denominator)) != actual_us
+                        or actual_us < 0):
+                    raise ValueError("Invalid video timestamp")
+            except (KeyError, ValueError, TypeError, ZeroDivisionError) as exc:
+                raise ValueError("Video timestamp mismatch") from exc
+            if row["video_id"] not in verified_sources:
+                hasher = hashlib.sha256()
+                total = 0
+                with db.blobopen("video_sources", "source_blob", row["video_rowid"], readonly=True) as blob:
+                    if not 0 < row["size_bytes"] <= MAX_SOURCE_BYTES or len(blob) != row["size_bytes"]:
+                        raise ValueError("Source video checksum mismatch")
+                    while chunk := blob.read(1024 * 1024):
+                        hasher.update(chunk)
+                        total += len(chunk)
+                if total != row["size_bytes"] or hasher.hexdigest() != row["source_sha"]:
+                    raise ValueError("Source video checksum mismatch")
+                verified_sources.add(row["video_id"])
+            return metadata
+        parent_id = current["parent_id"]
+        current = (db.execute("SELECT * FROM assets WHERE id=? AND project_id=?", (parent_id, project_id)).fetchone()
+                   if parent_id else None)
+    if asset["source_format"] == "VIDEO_FRAME":
+        raise ValueError("Missing video frame lineage")
+    return None
+
+
 def collect_snapshot(db: sqlite3.Connection, project_id: str):
     assets = db.execute("SELECT * FROM assets WHERE project_id=? ORDER BY created_at, id", (project_id,)).fetchall()
     approved = []
     skipped = 0
+    verified_sources: set[str] = set()
     for asset in assets:
         revision = latest_revision(db, asset["id"])
         if revision is None or revision["status"] != "APPROVED":
@@ -55,7 +120,9 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
             augmentation=json.loads(row[0])
             if augmentation["inputSha256"]!=parent["canonical_sha"] or augmentation["outputSha256"]!=asset["canonical_sha"] or parent["group_id"]!=asset["group_id"]:
                 raise ValueError("Invalid augmentation lineage")
-        approved.append((dict(asset, preparation=preparation, augmentation=augmentation, taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
+        video = video_lineage(db, asset, project_id, verified_sources)
+        approved.append((dict(asset, preparation=preparation, augmentation=augmentation, video_frame=video,
+                              taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
@@ -92,8 +159,12 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None) -> b
             provenance["augmentation"]=asset["augmentation"]
         if asset.get("preparation") is not None:
             provenance["preparation"]=asset["preparation"]
+        if asset.get("video_frame") is not None:
+            provenance["videoFrame"] = asset["video_frame"]
         add(prov_path, json_bytes(provenance), f"provenance-{identifier}", "OTHER")
-        add(image_path, asset["canonical_blob"], f"image-{identifier}", asset["kind"],
+        video_fields = ({"sourceVideoSha256": asset["video_frame"]["sourceVideoSha256"]}
+                        if asset.get("video_frame") is not None else {})
+        add(image_path, asset["canonical_blob"], f"image-{identifier}", asset["kind"], **video_fields,
             imageId=identifier, imageVersion=1, width=asset["width"], height=asset["height"],
             sourceAssetId=asset["parent_id"] or asset["source_id"], groupId=asset["group_id"],
             split="TRAIN", provenancePath=prov_path, annotationRevision=revision["revision"])

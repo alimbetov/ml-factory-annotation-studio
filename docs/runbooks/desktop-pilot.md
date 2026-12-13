@@ -1,6 +1,6 @@
 # Desktop Pilot — source-based local installation
 
-This is a pilot, not a signed native installer or production acceptance. Use the feature branch only; back up existing data before schema migration (SQLite v5). The default pilot workspace is ~/MLF_Annotation_Pilot, separate from the older workspace. The models are stored in ~/MLF_Models. No server is needed.
+This is a pilot, not a signed native installer or production acceptance. Use the feature branch only; back up existing data before schema migration (SQLite v6). The default pilot workspace is ~/MLF_Annotation_Pilot, separate from the older workspace. The models are stored in ~/MLF_Models. No server is needed. SQLite backups remain self-contained.
 
 ## macOS 14.4+ / Linux
 Install Python 3.12 and Git. On Ubuntu: sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1.
@@ -19,6 +19,10 @@ Install Python 3.12 and Git. Candidate setup, not Windows-qualified:
 
 Initial installation needs internet and substantial disk space for PyTorch and weights. Manual-only setup does not install torch or download weights. Offline launch never installs dependencies or downloads checkpoints. If setup fails, preserve the error and do not disable checksum validation. Inference is local.
 
+## Local video prerequisites
+
+Install matching `ffmpeg` and `ffprobe` binaries and put them on PATH (`brew install ffmpeg` on macOS; `sudo apt-get install ffmpeg` on Ubuntu). They are not bundled with the pilot; inspect the licenses of the build before distribution. Use «Импортировать видео», choose a file and a whole-second interval. The pilot handles MP4/MOV H.264 and AVI MJPEG, up to 256 MiB and 10 minutes, at most 12 MP, 18,000 scanned frames and 300 selected frames; the first stream and SAR 1:1 are required. Original video and PTS lineage are stored in the workspace backup. Missing/nonmonotonic/mismatched PTS fail closed. The full video player, stream selector, other codecs and crash recovery remain open.
+
 ## Pilot acceptance
 1. Use the demo or public Smoke Dataset, not private production images.
 2. Import PNG/JPEG, prepare with draggable crop and preview, commit child.
@@ -28,4 +32,4 @@ Initial installation needs internet and substantial disk space for PyTorch and w
 6. Review each derived image, export COCO and inspect archive. Local Mock is not LIVE.
 7. Backup via UI, restore to fresh workspace when needed. Do not delete BLOBs.
 
-Open: real Qt workflow acceptance, physical Mac/Windows pilot, installer/SBOM/signing, full PRE profiles, video/LIVE, downstream CVAT, full CAS cutover. No claim of actual installation on user's computer.
+Open: real Qt workflow acceptance, physical Mac/Windows pilot, installer/SBOM/signing, full PRE profiles, full Video Studio/LIVE, downstream CVAT, full CAS cutover. No claim of actual installation on user's computer.

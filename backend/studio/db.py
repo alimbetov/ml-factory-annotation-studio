@@ -60,7 +60,7 @@ def initialize(path: Path) -> None:
     db = connect(path)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5):
+        if version not in (0, 1, 2, 3, 4, 5, 6):
             raise ValueError("Версия workspace новее поддерживаемой")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
@@ -118,7 +118,20 @@ def initialize(path: Path) -> None:
             CREATE TABLE IF NOT EXISTS augmentation_recipes (
                 asset_id TEXT PRIMARY KEY REFERENCES assets(id), recipe_json TEXT NOT NULL
             );
-            PRAGMA user_version=5;
+            CREATE TABLE IF NOT EXISTS video_sources (
+                id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+                name TEXT NOT NULL, source_sha TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+                group_id TEXT NOT NULL, container TEXT NOT NULL, codec TEXT NOT NULL,
+                metadata_json TEXT NOT NULL, source_blob BLOB NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS video_frames (
+                asset_id TEXT PRIMARY KEY REFERENCES assets(id),
+                video_id TEXT NOT NULL REFERENCES video_sources(id),
+                decoded_index INTEGER NOT NULL, frame_sha TEXT NOT NULL,
+                frame_blob BLOB NOT NULL, metadata_json TEXT NOT NULL,
+                UNIQUE(video_id, decoded_index)
+            );
+            PRAGMA user_version=6;
         """)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))

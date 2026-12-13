@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import sqlite3
@@ -20,6 +21,7 @@ from .workspace_content import WorkspaceContent
 from .preparation import render
 from .taxonomy import catalog, labels, version
 from .augmentation import apply
+from .video import CHUNK, VideoError, extract_frames, stage_video
 
 
 class ConflictError(ValueError):
@@ -128,6 +130,73 @@ class Studio:
                  decoded["canonicalSha256"], decoded["width"], decoded["height"], group,
                  None, None, None, now))
             return self._current(db, self._asset(db, identifier))
+
+    def import_video(self, path: Path, interval_seconds: int, *, checkpoint=lambda: None,
+                     progress=lambda message: None, before_commit=lambda: None):
+        """Stage one video and publish all selected canonical frames atomically."""
+        if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 1 <= interval_seconds <= 600:
+            raise VideoError("Интервал должен быть от 1 до 600 секунд")
+        path = Path(path)
+        with tempfile.TemporaryDirectory(prefix="mlf-video-") as temporary:
+            snapshot, sha, size = stage_video(path, Path(temporary), checkpoint=checkpoint, progress=progress)
+            plan = extract_frames(snapshot, sha, size, interval_seconds * 1_000_000,
+                                  checkpoint=checkpoint, progress=progress)
+            checkpoint()
+            video_id = str(uuid.uuid4())
+            video_meta = {"sourceVideoId": video_id, "sourceVideoSha256": sha, "sourceSizeBytes": size,
+                          "streamIndex": plan.stream_index, "sourceWidth": plan.source_width,
+                          "sourceHeight": plan.source_height, "sourceStreamStartPts": str(plan.stream_start_pts),
+                          "timeBaseNumerator": plan.time_base_num, "timeBaseDenominator": plan.time_base_den,
+                          "displayRotation": plan.display_rotation, "sampleAspectRatio": plan.sample_aspect_ratio,
+                          "ffmpegVersion": plan.ffmpeg_version, "ffprobeVersion": plan.ffprobe_version,
+                          "selectionMethod": "FIXED_INTERVAL", "intervalUs": str(plan.interval_us)}
+            before_commit()
+            with transaction(self.db_path, write=True) as db:
+                previous = db.execute("SELECT group_id FROM video_sources WHERE project_id=? AND source_sha=? LIMIT 1",
+                                      (PROJECT_ID, sha)).fetchone()
+                group = previous["group_id"] if previous else f"group-video-{video_id}"
+                cursor = db.execute("""INSERT INTO video_sources
+                    (id,project_id,name,source_sha,size_bytes,group_id,container,codec,metadata_json,source_blob,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,zeroblob(?),?)""",
+                    (video_id, PROJECT_ID, path.name[:200], sha, size, group, plan.container, plan.codec,
+                     json.dumps(video_meta, ensure_ascii=False), size, utc_now()))
+                copied = hashlib.sha256()
+                with db.blobopen("video_sources", "source_blob", cursor.lastrowid, readonly=False) as blob, snapshot.open("rb") as source:
+                    while True:
+                        chunk = source.read(CHUNK)
+                        if not chunk:
+                            break
+                        copied.update(chunk)
+                        blob.write(chunk)
+                if copied.hexdigest() != sha:
+                    raise VideoError("Контрольная сумма исходного видео изменилась")
+                imported = []
+                for frame, frame_path in zip(plan.frames, plan.output_files, strict=True):
+                    with frame_path.open("rb") as frame_file:
+                        frame_bytes = frame_file.read(MAX_BYTES + 1)
+                    decoded = import_image(frame_bytes)
+                    expected_size = ((plan.source_height, plan.source_width) if plan.display_rotation % 180
+                                     else (plan.source_width, plan.source_height))
+                    if (decoded["width"], decoded["height"]) != expected_size:
+                        raise VideoError("Размер или ориентация кадра не совпадают с метаданными потока")
+                    frame_id = str(uuid.uuid4())
+                    metadata = {**video_meta, "decodedFrameIndex": frame.index, "sourcePts": str(frame.pts),
+                                "relativeTimestampUs": str(frame.relative_us), "timestampStatus": "VERIFIED",
+                                "frameSha256": decoded["sourceSha256"],
+                                "canonicalSha256": decoded["canonicalSha256"]}
+                    label = f"{path.name[:140]} · кадр {frame.index} · {frame.relative_us / 1_000_000:.3f} с"
+                    db.execute("""INSERT INTO assets
+                        (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                         canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (frame_id, PROJECT_ID, label, "CANONICAL_IMAGE", video_id, None, sha, "VIDEO_FRAME",
+                         decoded["canonical"], decoded["canonicalSha256"], decoded["width"], decoded["height"],
+                         group, None, None, None, utc_now()))
+                    db.execute("INSERT INTO video_frames VALUES (?,?,?,?,?,?)",
+                               (frame_id, video_id, frame.index, decoded["sourceSha256"], frame_bytes,
+                                json.dumps(metadata, ensure_ascii=False)))
+                    imported.append(self._current(db, self._asset(db, frame_id)))
+                return imported
 
     @staticmethod
     def _expect(db, asset, expected):

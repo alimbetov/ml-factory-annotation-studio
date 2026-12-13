@@ -537,7 +537,7 @@ class StudioWindow(QMainWindow):
         header.addStretch()
         header.addWidget(badge)
         layout.addLayout(header)
-        caption = QLabel("Импортируйте фото, обведите объекты и подготовьте датасет без подключения к серверу.")
+        caption = QLabel("Импортируйте фото или видео, разметьте объекты и подготовьте датасет локально.")
         caption.setObjectName("muted")
         layout.addWidget(caption)
         splitter = QSplitter()
@@ -552,10 +552,14 @@ class StudioWindow(QMainWindow):
         upload.setObjectName("import_button")
         upload.clicked.connect(self.import_dialog)
         left_l.addWidget(upload)
+        self.video_btn = QPushButton("＋  Импортировать видео")
+        self.video_btn.setObjectName("video_import_button")
+        self.video_btn.clicked.connect(self.video_dialog)
+        left_l.addWidget(self.video_btn)
         self.prepare_btn=QPushButton("Подготовить изображение")
         self.prepare_btn.clicked.connect(self.prepare_dialog)
         left_l.addWidget(self.prepare_btn)
-        tip = QLabel("PNG или JPEG · до 50 МиБ\nМожно перетащить файл в окно")
+        tip = QLabel("PNG/JPEG · MP4/MOV H.264 · AVI MJPEG\nМожно перетащить файл в окно")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         left_l.addWidget(tip)
@@ -897,6 +901,31 @@ class StudioWindow(QMainWindow):
             self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
         self.start_job("Импорт…", operation, success)
 
+    def video_dialog(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "Импорт видео", "", "Видео (*.mp4 *.mov *.avi)")
+        if filename:
+            self.video_options(Path(filename))
+
+    def video_options(self, path):
+        if self._job is not None:
+            return
+        interval, accepted = QInputDialog.getInt(
+            self, "Интервал кадров", "Извлекать первый кадр не раньше каждой границы, секунд:",
+            2, 1, 600, 1)
+        if accepted:
+            self.import_video_path(path, interval)
+
+    def import_video_path(self, path, interval):
+        if self._job is not None or not self.confirm_discard():
+            return
+        def operation(control):
+            return self.studio.import_video(path, interval, checkpoint=control.checkpoint,
+                                            progress=control.progress, before_commit=control.publish)
+        def success(assets):
+            self.load_asset(assets[0]["id"])
+            self.status.setText(f"Видео сохранено локально. Извлечено кадров: {len(assets)}; проверьте разметку.")
+        self.start_job("Импорт видео…", operation, success)
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() and len(event.mimeData().urls()) == 1 and event.mimeData().urls()[0].isLocalFile():
             event.acceptProposedAction()
@@ -904,7 +933,11 @@ class StudioWindow(QMainWindow):
     def dropEvent(self, event):
         urls = event.mimeData().urls()
         if len(urls) == 1 and urls[0].isLocalFile():
-            self.import_path(Path(urls[0].toLocalFile()))
+            path = Path(urls[0].toLocalFile())
+            if path.suffix.lower() in {".mp4", ".mov", ".avi"}:
+                self.video_options(path)
+            else:
+                self.import_path(path)
             event.acceptProposedAction()
 
     def refresh_categories(self):

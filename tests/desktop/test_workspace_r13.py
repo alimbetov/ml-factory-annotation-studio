@@ -37,7 +37,7 @@ def test_workspace_migration_and_interruption(tmp_path):
         assert studio.interrupted_job_count() == 1
         assert studio.get_image("demo-image") == original
         with sqlite3.connect(studio.db_path) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (5,)
+            assert db.execute("PRAGMA user_version").fetchone() == (6,)
             assert dict(db.execute("SELECT id,state FROM desktop_jobs")) == {
                 "job-a": "INTERRUPTED_UNVERIFIED", "job-b": "SUCCEEDED"}
             db.execute("PRAGMA user_version=99")
