@@ -127,11 +127,11 @@ Batch augmentation: all five existing orthogonal operations run in one transacti
 
 Это ещё не полный Video Studio из v1.6: выбор другого потока, проигрывание и ручной выбор кадра, интервалы меньше секунды, расширенные кодеки, фоновые очереди с восстановлением после аварии и проверка оборудования пользователя остаются открыты. Автотесты с настоящим FFmpeg не заменяют проверку пользовательских видео и лицензии конкретной сборки.
 
-## Client Shell R1A (opt-in MOCK, design v1.7 draft)
+## Client Shell R1A (opt-in MOCK, specification v1.7)
 
 ```bash
 python3.12 scripts/desktop_pilot.py --setup
 python3.12 scripts/desktop_pilot.py --launch --client-shell
 ```
 
-Windows: replace python3.12 with py -3.12. The legacy editor remains the default launch. Client shell uses ~/MLF_Client_Mock_R1 (override MLF_CLIENT_WORKSPACE); --workspace controls legacy launch, not this shell. Demo entry opens one synthetic project, incoming page imports one generated PNG fixture or local photo/video via the existing editor, outgoing page previews the approved legacy dataset and registers a real local MOCK receipt, history reads SQLite receipts. No real sign-in, server catalog, LIVE upload, independent reviewer, durable outbox or per-image submission v2 yet. See [Desktop Client Shell v1.7 draft](docs/specs/desktop-client-shell-v1.7-draft.md). CI/physical UAT required.
+Windows: replace python3.12 with py -3.12. The legacy editor remains the default launch. Client shell uses ~/MLF_Client_Mock_R1 (override MLF_CLIENT_WORKSPACE); --workspace controls legacy launch, not this shell. Demo entry opens one synthetic project, incoming page imports one generated PNG fixture or local photo/video via the existing editor, outgoing page previews the approved legacy dataset and registers a real local MOCK receipt, history reads SQLite receipts. No real sign-in, server catalog, LIVE upload, independent reviewer, durable outbox or per-image submission v2 yet. See [ML Factory Annotation Studio — ТЗ v1.7](docs/specs/annotation-studio-v1.7.md), the implementation specification supplementing v1.6. The [earlier draft](docs/specs/desktop-client-shell-v1.7-draft.md) is retained for history. CI/physical UAT required.
