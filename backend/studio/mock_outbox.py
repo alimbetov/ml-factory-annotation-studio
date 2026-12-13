@@ -6,6 +6,8 @@ The frozen ZIP is the authority's exact accepted byte sequence.
 from __future__ import annotations
 
 import json
+import io
+import zipfile
 import uuid
 from .db import transaction, utc_now, latest_revision
 from .images import digest
@@ -13,6 +15,12 @@ from .mock_catalog import authorize, workspace_for
 from .mock_submission import build, validate, require, geometry_wire
 from .semantic_binding import revision_binding, labels_for
 from .geometry import validate_objects
+
+
+class CommitBlocked(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 class MockOutbox:
@@ -29,6 +37,9 @@ class MockOutbox:
                 CHECK(state IN ('STAGED','COMMIT_UNKNOWN','ACCEPTED','CANCELLED')),
                 receipt TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 UNIQUE(asset_id,revision))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS semantic_outbox_diagnostics (
+                operation_id TEXT PRIMARY KEY REFERENCES semantic_outbox(id),
+                code TEXT NOT NULL, updated_at TEXT NOT NULL)""")
         with transaction(authority.db, write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS semantic_mock_receipts (
                 project TEXT NOT NULL, user_id TEXT NOT NULL, operation_id TEXT NOT NULL,
@@ -43,9 +54,10 @@ class MockOutbox:
 
     def jobs(self):
         with transaction(self.studio.db_path) as db:
-            return [dict(row) for row in db.execute("""SELECT id,asset_id,revision,manifest_sha,archive_sha,
-                length(archive) AS size_bytes,task_id,state,receipt,created_at,updated_at
-                FROM semantic_outbox ORDER BY created_at DESC""")]
+            return [dict(row) for row in db.execute("""SELECT o.id,o.asset_id,o.revision,o.manifest_sha,o.archive_sha,
+                length(o.archive) AS size_bytes,o.task_id,o.state,o.receipt,o.created_at,o.updated_at,
+                d.code AS error_code FROM semantic_outbox o LEFT JOIN semantic_outbox_diagnostics d
+                ON d.operation_id=o.id ORDER BY o.created_at DESC""")]
 
     def _summary(self, operation_id):
         return next(r for r in self.jobs() if r["id"] == operation_id)
@@ -74,6 +86,42 @@ class MockOutbox:
                             raw,info["taskId"],"STAGED",None,now,now))
         return self._summary(operation)
 
+    def preview(self, operation_id):
+        with transaction(self.studio.db_path) as db:
+            row = dict(self._row(db, operation_id))
+        raw = row["archive"]
+        require(digest(raw) == row["archive_sha"], "Frozen archive corrupted")
+        info = validate(raw, self.session, self.authority)
+        require(info["manifestDigest"] == row["manifest_sha"], "Frozen manifest corrupted")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            documents = {name: json.loads(archive.read(name)) for name in (
+                "manifest.json", "annotation.json", "instances.coco.json", "metadata.json",
+                "taxonomy.json", "qc-report.json")}
+            return {"documents": documents, "checksums": archive.read("checksums.sha256").decode("utf-8"),
+                    "image": archive.read("images/canonical.png"), "archiveSha256": row["archive_sha"]}
+
+    @staticmethod
+    def _diagnostic(db, operation_id, code):
+        if code is None:
+            db.execute("DELETE FROM semantic_outbox_diagnostics WHERE operation_id=?", (operation_id,))
+        else:
+            db.execute("""INSERT INTO semantic_outbox_diagnostics VALUES (?,?,?)
+                ON CONFLICT(operation_id) DO UPDATE SET code=excluded.code,updated_at=excluded.updated_at""",
+                (operation_id,code,utc_now()))
+
+    def reopen(self, operation_id):
+        """Explicitly restore cancelled frozen operation; never mint another key."""
+        with transaction(self.studio.db_path, write=True) as db:
+            row = self._row(db, operation_id)
+            require(row["state"] == "CANCELLED", "Only cancelled operations can reopen")
+            latest = latest_revision(db, row["asset_id"])
+            require(latest is not None and latest["revision"] == row["revision"]
+                    and latest["status"] == "APPROVED", "Stale revision; do not reopen")
+            require(digest(row["archive"]) == row["archive_sha"], "Frozen archive corrupted")
+            db.execute("UPDATE semantic_outbox SET state='STAGED',updated_at=? WHERE id=?",
+                       (utc_now(),operation_id))
+            self._diagnostic(db, operation_id, None)
+
     def cancel(self, operation_id):
         with transaction(self.studio.db_path, write=True) as db:
             row = self._row(db, operation_id)
@@ -93,6 +141,28 @@ class MockOutbox:
         return json.loads(stored["receipt"])
 
     def send(self, operation_id, *, after_authority_commit=lambda: None):
+        try:
+            return self._send(operation_id, after_authority_commit=after_authority_commit)
+        except CommitBlocked as exc:
+            # Only known pre-commit rejections may leave COMMIT_UNKNOWN. Recheck
+            # the receipt ledger under the same lock ordering before changing state.
+            with transaction(self.studio.db_path, write=True) as db:
+                row = self._row(db, operation_id)
+                if row["state"] == "COMMIT_UNKNOWN":
+                    with transaction(self.authority.db, write=True) as remote:
+                        receipt = self._existing(remote, row)
+                        if receipt is None:
+                            db.execute("UPDATE semantic_outbox SET state='STAGED',updated_at=? WHERE id=?",
+                                       (utc_now(),operation_id))
+                            self._diagnostic(db, operation_id, exc.code)
+                        else:
+                            db.execute("UPDATE semantic_outbox SET state='ACCEPTED',receipt=?,updated_at=? WHERE id=?",
+                                       (json.dumps(receipt),utc_now(),operation_id))
+                            self._diagnostic(db, operation_id, None)
+                            return receipt
+            raise
+
+    def _send(self, operation_id, *, after_authority_commit):
         authorize(self.session)
         with transaction(self.studio.db_path, write=True) as db:
             row = dict(self._row(db, operation_id))
@@ -104,6 +174,7 @@ class MockOutbox:
             # the same key before checking whether the editable revision changed.
             db.execute("UPDATE semantic_outbox SET state='COMMIT_UNKNOWN',updated_at=? WHERE id=?",
                        (utc_now(),operation_id))
+            self._diagnostic(db, operation_id, None)
         with transaction(self.authority.db) as db:
             receipt = self._existing(db, row)
         if receipt is None:
@@ -115,8 +186,8 @@ class MockOutbox:
             # revision cannot change before acceptance. No reverse lock ordering.
             with transaction(self.studio.db_path, write=True) as db:
                 latest = latest_revision(db, row["asset_id"])
-                require(latest is not None and latest["revision"] == row["revision"]
-                        and latest["status"] == "APPROVED", "Stale revision; do not publish")
+                if latest is None or latest["revision"] != row["revision"] or latest["status"] != "APPROVED":
+                    raise CommitBlocked("STALE_REVISION", "Stale revision; do not publish")
                 asset = self.studio._asset(db, row["asset_id"])
                 bound = revision_binding(db, row["asset_id"], row["revision"])
                 require(bound is not None and bound["sha"] == info["taxonomySha256"]
@@ -134,8 +205,8 @@ class MockOutbox:
                     if receipt is None:
                         lease = remote.execute("SELECT owner,expires FROM leases WHERE project=? AND task=?",
                                                (self.session.project_id,info["taskId"])).fetchone()
-                        require(lease is not None and lease["owner"] == self.session.user_id
-                                and lease["expires"] > self.authority.clock(), "Active MOCK lease required")
+                        if lease is None or lease["owner"] != self.session.user_id or lease["expires"] <= self.authority.clock():
+                            raise CommitBlocked("LEASE_REQUIRED", "Active MOCK lease required")
                         receipt = {"receiptId":str(uuid.uuid4()),"operationId":operation_id,
                                    "mode":"MOCK","status":"MOCK_ACCEPTED","reviewStatus":"PENDING_REVIEW",
                                    "reviewImplemented":False,"projectId":self.session.project_id,
@@ -149,4 +220,5 @@ class MockOutbox:
         with transaction(self.studio.db_path, write=True) as db:
             db.execute("UPDATE semantic_outbox SET state='ACCEPTED',receipt=?,updated_at=? WHERE id=?",
                        (json.dumps(receipt),utc_now(),operation_id))
+            self._diagnostic(db, operation_id, None)
         return receipt
