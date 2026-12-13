@@ -36,9 +36,9 @@ def main():
     expected={}
     def wait_job():
         deadline=time.monotonic()+400
-        while window._job is not None and time.monotonic()<deadline:
+        while (window._ai_timer.isActive() or window._job is not None) and time.monotonic()<deadline:
             QTest.qWait(25)
-        assert window._job is None,"Qt worker timeout"
+        assert window._job is None and not window._ai_timer.isActive(),"Qt worker timeout"
         assert not errors,errors
     def click(tool,xy):
         window.tool.setCurrentIndex(window.tool.findData(tool))
@@ -65,6 +65,7 @@ def main():
             app.processEvents()
             w,h=size
             pos=(rec["positive_points_normalized"] or [[.5,.5]])[0]
+            window.ai_smart_click.setChecked(False)
             click("AI_POS",(pos[0]*(w-1),pos[1]*(h-1)))
             window.ai_run.click()
             wait_job()
@@ -72,19 +73,27 @@ def main():
             assert window.studio.get_asset(child["id"])["revision"]==0
             # Candidate prompts are exploratory, not independently authored ground truth.
             neg=(rec["negative_points_normalized"] or [[.05,.05]])[0]
+            previous=window.ai_proposal.proposal_id
+            window.ai_smart_click.setChecked(True)
             click("AI_NEG",(neg[0]*(w-1),neg[1]*(h-1)))
-            window.ai_run.click()
+            assert window._ai_timer.isActive(),"Smart Click did not schedule refinement"
             wait_job()
-            assert window.ai_proposal is not None
+            assert window.ai_proposal is not None and window.ai_proposal.proposal_id!=previous
+            assert window.asset["revision"]==0
+            case["smart_click_refinement"]="PASS"
             window.ai_accept.click()
             assert not errors,errors
             assert window.asset["revision"]==1 and window.asset["status"]=="DRAFT"
             assert not window.canvas.ai_points and window.ai_proposal is None
             # Exercise separate box proposal and reject; cannot change stored revision.
-            click("AI_BOX",(.1*w,.1*h));click("AI_BOX",(.9*w,.9*h))
-            window.ai_run.click()
+            click("AI_BOX",(.1*w,.1*h))
+            assert not window._ai_timer.isActive() and window._job is None
+            click("AI_BOX",(.9*w,.9*h))
+            assert window._ai_timer.isActive(),"Smart Click did not schedule box"
             wait_job()
             assert window.ai_proposal is not None
+            case["smart_click_box"]="PASS"
+            window.ai_smart_click.setChecked(False)
             window.ai_reject.click()
             assert window.asset["revision"]==1 and window.ai_proposal is None
             obj=window.asset["objects"][0]

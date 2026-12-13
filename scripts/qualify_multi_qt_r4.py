@@ -27,12 +27,15 @@ def main():
         window.tool.setCurrentIndex(window.tool.findData(tool));app.processEvents()
         QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point((x,y)).toPoint())
         assert not errors,errors
-    def run():
+    def run(*,smart=False):
         assert window.ai_run.isEnabled()
-        window.ai_run.click()
-        deadline=time.monotonic()+240
-        while window._job and time.monotonic()<deadline:QTest.qWait(25)
-        assert window._job is None and not errors,errors
+        if smart:
+            assert window._ai_timer.isActive(),"Smart Click did not schedule prediction"
+        else:
+            window.ai_run.click()
+        deadline=time.monotonic()+400
+        while (window._job or window._ai_timer.isActive()) and time.monotonic()<deadline:QTest.qWait(25)
+        assert window._job is None and not window._ai_timer.isActive() and not errors,errors
         assert window.ai_proposal is not None and not window.canvas.ai_preview.isNull()
     try:
         asset=window.studio.import_file(a.dataset/"images"/"coffee.png")
@@ -42,8 +45,14 @@ def main():
         click("AI_BOX",.20*i.width,.10*i.height);click("AI_BOX",.75*i.width,.75*i.height)
         run();window.ai_reject.click()
         assert window.asset["revision"]==0 and window.ai_proposal is None
-        click("AI_BOX",.20*i.width,.10*i.height);click("AI_BOX",.75*i.width,.75*i.height)
-        run();window.ai_accept.click()
+        window.ai_smart_click.setChecked(True)
+        click("AI_BOX",.20*i.width,.10*i.height)
+        assert not window._ai_timer.isActive() and window._job is None
+        click("AI_BOX",.75*i.width,.75*i.height)
+        run(smart=True)
+        assert window.asset["revision"]==0
+        report["smart_click_box"]="PASS"
+        window.ai_accept.click()
         assert not errors and window.asset["revision"]==1 and window.asset["status"]=="DRAFT"
         window.approve_btn.click()
         assert window.asset["status"]=="APPROVED"
