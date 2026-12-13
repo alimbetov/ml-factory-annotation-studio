@@ -33,6 +33,7 @@ from backend.studio.service import Studio
 from desktop.app import StudioWindow, Canvas
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
+from desktop.dataset_manager import DatasetManagerDialog
 from backend.studio.mock_submission import geometry_local
 
 
@@ -1338,9 +1339,15 @@ class ReviewDialog(QDialog):
         refresh = QPushButton("Обновить очередь")
         refresh.clicked.connect(self.reload)
         layout.addWidget(refresh)
+        dataset = QPushButton("Dataset Manager · MOCK")
+        dataset.clicked.connect(self.open_dataset_manager)
+        layout.addWidget(dataset)
         self.identity.currentTextChanged.connect(self.reload)
         self.queue.currentItemChanged.connect(self.inspect)
         self.reload()
+
+    def open_dataset_manager(self):
+        DatasetManagerDialog(self.service.authority, self.identity.currentText(), self).exec()
 
     def reset_preview(self):
         self.verified = None

@@ -1,0 +1,2 @@
+# DATA-R3D — native MOCK reviewer dataset manager
+Reviewer-only dialog launched from ReviewDialog. Worker-backed load, create version, read snapshot and ZIP export; explicit receipt selection and group split, default UNASSIGNED, confirmation before create, no overwrite and no training claim. Pilot maximum 100 approved receipts. Historical packages and failed verification displayed as BLOCKED. Offscreen selector regression authored; no physical desktop UAT or full UI E2E claimed. Actual source/receipt validation and CAS remain in domain services.

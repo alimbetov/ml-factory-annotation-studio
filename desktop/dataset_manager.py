@@ -1,0 +1,183 @@
+"""Reviewer-only MOCK dataset management; no training or LIVE claims."""
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog,QLabel,QLineEdit,QSpinBox,QPushButton,QVBoxLayout,
+    QHBoxLayout,QListWidget,QListWidgetItem,QComboBox,QPlainTextEdit,QFileDialog,QMessageBox,
+    QAbstractItemView)
+from backend.studio.mock_dataset import MockDatasetRegistry, MAX_ITEMS, FORMATS
+from backend.studio.mock_dataset_export import write
+from backend.studio.mock_submission import strict_json
+from desktop.jobs import StudioJob
+
+
+class DatasetManagerDialog(QDialog):
+    def __init__(self, authority, reviewer, parent=None):
+        super().__init__(parent)
+        self.registry = MockDatasetRegistry(authority)
+        self.reviewer = reviewer
+        self.job = None
+        self.setWindowTitle("Dataset Manager · MOCK")
+        self.resize(920,680)
+        layout = QVBoxLayout(self)
+        note = QLabel("Только независимо утверждённые ревизии. Split назначается целой группе. "
+                      "PREPARATION_ONLY — обучение не разрешено. Исторические форматы исключены.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        row = QHBoxLayout()
+        self.dataset_id = QLineEdit("dataset")
+        self.version = QSpinBox()
+        self.version.setRange(0,1_000_000)
+        row.addWidget(QLabel("Dataset ID"))
+        row.addWidget(self.dataset_id)
+        row.addWidget(QLabel("Текущая / ожидаемая версия (0 — новая)"))
+        row.addWidget(self.version)
+        layout.addLayout(row)
+        self.receipts = QListWidget()
+        self.receipts.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        layout.addWidget(QLabel("Выберите утверждённые пакеты"))
+        layout.addWidget(self.receipts)
+        self.groups = QListWidget()
+        layout.addWidget(QLabel("Назначьте TRAIN / VAL / TEST каждой выбранной группе"))
+        layout.addWidget(self.groups)
+        self.group_controls = {}
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        layout.addWidget(self.detail)
+        self.status = QLabel("")
+        layout.addWidget(self.status)
+        self.controls = [self.dataset_id,self.version,self.receipts,self.groups]
+        for title,action in (("Загрузить утверждённые пакеты",self.load_receipts),
+                ("Создать следующую версию",self.create_version),
+                ("Показать выбранную версию",self.load_version),
+                ("Экспортировать версию в ZIP",self.export_version)):
+            button = QPushButton(title)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+            self.controls.append(button)
+        self.receipts.itemSelectionChanged.connect(self.refresh_groups)
+        self.load_receipts()
+
+    def run_task(self, operation, success):
+        if self.job is not None:
+            return
+        for control in self.controls:
+            control.setEnabled(False)
+        self.status.setText("Выполняется…")
+        job = StudioJob(operation,self)
+        self.job = job
+        job.progress.connect(self.status.setText)
+        def finished():
+            self.job = None
+            for control in self.controls:
+                control.setEnabled(True)
+            if job.error:
+                self.status.setText("Ошибка")
+                QMessageBox.warning(self,"Dataset Manager",job.error)
+            else:
+                self.status.setText("Готово")
+                success(job.result)
+            job.deleteLater()
+        job.finished.connect(finished)
+        job.start()
+
+    def load_receipts(self):
+        def operation(control):
+            result = []
+            rows = [r for r in self.registry.review.queue(self.reviewer) if r["decision"] == "APPROVED"]
+            # A bounded pilot, not silent truncation.
+            if len(rows) > MAX_ITEMS:
+                raise ValueError("Pilot list exceeds 100 approved receipts")
+            for row in rows:
+                control.progress("Проверка утверждённых пакетов…")
+                try:
+                    receipt,raw = self.registry.review.preview(self.reviewer,row["userId"],row["operationId"])
+                    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                        meta = strict_json(z.read("metadata.json"))
+                    if meta["format"] not in FORMATS:
+                        result.append((row,None,"Историческая группировка"))
+                    else:
+                        result.append((row,meta,None))
+                except Exception as exc:
+                    result.append((row,None,str(exc)))
+            return result
+        def success(result):
+            self.receipts.clear()
+            for row,meta,error in result:
+                receipt = row["receipt"]
+                if error:
+                    item = QListWidgetItem(f"BLOCKED | {receipt['receiptId']} | {error}")
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable & ~Qt.ItemFlag.ItemIsEnabled)
+                else:
+                    item = QListWidgetItem(f"{meta['sourceOrigin']} | {row['userId']} | rev {receipt['revision']} | {meta['groupId']}")
+                    item.setData(Qt.ItemDataRole.UserRole,(row["userId"],row["operationId"],meta["groupId"]))
+                self.receipts.addItem(item)
+            self.refresh_groups()
+        self.run_task(operation,success)
+
+    def refresh_groups(self):
+        previous = {g:c.currentText() for g,c in self.group_controls.items()}
+        selected = [i.data(Qt.ItemDataRole.UserRole) for i in self.receipts.selectedItems()]
+        self.groups.clear()
+        self.group_controls = {}
+        for group in sorted({x[2] for x in selected if x}):
+            item = QListWidgetItem()
+            self.groups.addItem(item)
+            from PySide6.QtWidgets import QWidget
+            widget = QWidget()
+            row = QHBoxLayout(widget)
+            row.addWidget(QLabel(group))
+            combo = QComboBox()
+            combo.addItems(["UNASSIGNED","TRAIN","VAL","TEST"])
+            combo.setCurrentText(previous.get(group,"UNASSIGNED"))
+            row.addWidget(combo)
+            item.setSizeHint(widget.sizeHint())
+            self.groups.setItemWidget(item,widget)
+            self.group_controls[group] = combo
+
+    def show_snapshot(self,result):
+        self.version.setValue(result["manifest"]["version"])
+        self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2))
+
+    def create_version(self):
+        dataset,version = self.dataset_id.text().strip(),self.version.value()
+        selected = [i.data(Qt.ItemDataRole.UserRole) for i in self.receipts.selectedItems()]
+        refs = [(x[0],x[1]) for x in selected if x]
+        splits = {g:c.currentText() for g,c in self.group_controls.items()}
+        if not refs or "UNASSIGNED" in splits.values():
+            QMessageBox.warning(self,"Dataset Manager","Выберите пакеты и назначьте все группы.")
+            return
+        if QMessageBox.question(self,"Dataset Manager","Зафиксировать новую версию и неизменяемые split?") != QMessageBox.StandardButton.Yes:
+            return
+        def operation(control):
+            control.publish()
+            return self.registry.create(self.reviewer,dataset,version,refs,splits)
+        self.run_task(operation,self.show_snapshot)
+
+    def load_version(self):
+        dataset,version = self.dataset_id.text().strip(),self.version.value()
+        self.run_task(lambda control:self.registry.get(self.reviewer,dataset,version),self.show_snapshot)
+
+    def export_version(self):
+        dataset,version = self.dataset_id.text().strip(),self.version.value()
+        destination,_ = QFileDialog.getSaveFileName(self,"Физический COCO dataset","","ZIP (*.zip)")
+        if not destination:
+            return
+        def operation(control):
+            control.publish()
+            return write(self.registry,self.reviewer,dataset,version,destination)
+        self.run_task(operation,lambda result:self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2)))
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    def closeEvent(self,event):
+        if self.job is not None:
+            event.ignore()
+        else:
+            super().closeEvent(event)
