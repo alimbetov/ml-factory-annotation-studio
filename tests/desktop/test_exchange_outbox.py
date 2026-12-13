@@ -72,7 +72,7 @@ def test_frozen_tamper_and_mock_rejected(tmp_path):
         outbox.stage_submission(tmp_path)
 
 def test_submission_file_exchange(tmp_path):
-    """Transport fixture only: synthetic package is not independent semantic admission."""
+    """Draft transport and bounded semantic preflight; not deployed LIVE evidence."""
     import json
     from PIL import Image
     class SubmissionAPI(UploadAPI):
@@ -98,10 +98,21 @@ def test_submission_file_exchange(tmp_path):
     png=folder/"images/canonical.png"; png.write_bytes(api.raw)
     image={"imageId":"image1","imageVersion":1,"sha256":hashlib.sha256(api.raw).hexdigest(),"width":16,"height":16}
     def put(name,value): (folder/name).write_bytes(json.dumps(value,sort_keys=True).encode())
-    put("annotation.json",{"environment":"LIVE","projectId":"plants","taxonomyVersion":ctx.taxonomy_descriptor.version,"image":image})
+    annotation={"schemaVersion":"1.0.0","annotationId":"image1","revision":1,"environment":"LIVE",
+                "projectId":"plants","taxonomyVersion":ctx.taxonomy_descriptor.version,"image":image,
+                "reviewStatus":"SUBMITTED","imageDisposition":"ANNOTATED",
+                "instances":[{"instanceId":"obj1","categoryId":"PL-DAMAGE","iscrowd":0,
+                              "geometry":{"type":"POLYGON","components":[[[2,2],[8,2],[8,8],[2,8]]]}}]}
+    coco={"images":[{"id":1,"file_name":"images/canonical.png","width":16,"height":16}],
+          "categories":[{"id":1,"name":"Здоровая ткань","supercategory":"Объекты"},
+                        {"id":2,"name":"Повреждение","supercategory":"Объекты"}],
+          "annotations":[{"id":1,"image_id":1,"category_id":2,"iscrowd":0,
+                          "segmentation":[[2,2,8,2,8,8,2,8]],"area":36,"bbox":[2,2,6,6]}]}
+    qc={"assetId":"image1","revision":1,"mode":"LIVE","preflightPassed":True}
+    put("annotation.json",annotation)
     put("metadata.json",dict(ctx.scope_fields(),mode="LIVE",split="UNASSIGNED"))
-    put("instances.coco.json",{"images":[],"annotations":[],"categories":[]})
-    put("qc-report.json",{"fixture":True})
+    put("instances.coco.json",coco)
+    put("qc-report.json",qc)
     (folder/"taxonomy.json").write_bytes(ctx.taxonomy_bytes)
     entries=[]
     for path in sorted(x for x in folder.rglob("*") if x.is_file()):
@@ -117,6 +128,31 @@ def test_submission_file_exchange(tmp_path):
                                key=lambda p:p.relative_to(folder).as_posix())).encode())
     checksum()
     outbox=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
+    # Rehash the changed payload and manifest: transport integrity alone must not pass.
+    def reseal():
+        manifest=json.loads((folder/"manifest.json").read_bytes())
+        for entry in manifest["files"]:
+            raw=(folder/entry["path"]).read_bytes()
+            entry.update(sha256=hashlib.sha256(raw).hexdigest(),sizeBytes=len(raw))
+        put("manifest.json",manifest)
+        checksum()
+    import copy
+    for key,value in (("images",[]),("annotations",[]),("categories",[])):
+        changed=copy.deepcopy(coco); changed[key]=value
+        put("instances.coco.json",changed); reseal()
+        with pytest.raises(ValueError,match="COCO semantic mismatch"): outbox.stage_submission(folder)
+    for key,value in (("category_id",1),("area",35),("bbox",[2,2,5,6]),("image_id",True)):
+        changed=copy.deepcopy(coco); changed["annotations"][0][key]=value
+        put("instances.coco.json",changed); reseal()
+        with pytest.raises(ValueError,match="COCO semantic mismatch"): outbox.stage_submission(folder)
+    put("instances.coco.json",coco)
+    put("qc-report.json",dict(qc,revision=2)); reseal()
+    with pytest.raises(ValueError,match="QC evidence mismatch"): outbox.stage_submission(folder)
+    put("qc-report.json",qc)
+    put("annotation.json",dict(annotation,imageDisposition="UNLABELED",instances=[])); reseal()
+    with pytest.raises(ValueError,match="IMAGE_DISPOSITION_BLOCKED"): outbox.stage_submission(folder)
+    put("annotation.json",annotation); reseal()
+    assert outbox.jobs()==[] and storage.count==api.reserves==0
     op=outbox.stage_submission(folder)
     with pytest.raises(RuntimeError,match="lost response"): outbox.run(op)
     receipt=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage).run(op)

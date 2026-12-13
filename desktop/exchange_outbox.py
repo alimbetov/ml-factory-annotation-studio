@@ -21,6 +21,7 @@ from .exchange_context import data, key_for, require, verify_active
 from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video, bounded_image_bytes, unsafe_link
 from .rest_transport import identifier, strict_object
 from .signed_storage import expected_integrity, signed_target, MAX_BYTES
+from .exchange_semantics import validate_semantics
 
 MAX_FILES=32
 PATH=re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\Z")
@@ -132,6 +133,8 @@ class ExchangeOutbox:
             require(f.get("sizeBytes")==entry["sizeBytes"] and f.get("sha256")==entry["sha256"],"Manifest checksum mismatch")
         expected="".join(by_name[n]["sha256"]+"  "+n+"\n" for n in sorted(REQUIRED-{"checksums.sha256"})).encode()
         require(files["checksums.sha256"].read_bytes()==expected,"Checksum inventory mismatch")
+        validate_semantics(self.context,ann,checked_json(files["instances.coco.json"]),
+                           checked_json(files["qc-report.json"]))
         digest=by_name["manifest.json"]["sha256"]
         operation=key_for("submission",self.context.scope_key,digest)
         return self._stage(operation,"SUBMISSION",{"manifestDigest":digest},entries)
@@ -267,6 +270,10 @@ class ExchangeOutbox:
             asset=request["kind"]=="ASSET"
             require(asset or request["kind"]=="SUBMISSION","Invalid operation kind")
             self.context.require_capability("RAW_REGISTER" if asset else "SUBMISSION_UPLOAD")
+            if not asset:
+                # Previously staged transport-only packages are not grandfathered.
+                validate_semantics(self.context,checked_json(folder/"annotation.json"),
+                                   checked_json(folder/"instances.coco.json"),checked_json(folder/"qc-report.json"))
             reserve=self.api.register_asset if asset else self.api.reserve_submission
             urls=self.api.asset_upload_urls if asset else self.api.submission_upload_urls
             status=self.api.asset_upload_status if asset else self.api.submission_upload_status
