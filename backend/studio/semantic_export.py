@@ -10,7 +10,7 @@ from .export import json_bytes
 from .geometry import validate_objects, coco_stats
 from .images import digest
 from .mock_qc import inspect_revision
-from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows
+from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, image_disposition
 
 
 def export_semantic_revision(studio, identifier, expected_revision):
@@ -52,6 +52,7 @@ def export_semantic_revision(studio, identifier, expected_revision):
             "sourceSha256": asset["source_sha"], "groupId": asset["group_id"],
             "parentImageId": asset["parent_id"], "parentAnnotationRevision": asset["parent_revision"],
             "annotationRevision": expected_revision,
+            "imageDisposition": image_disposition(db,identifier,expected_revision,objects),
             "materialClassification": {"categoryIds": json.loads(pinned["material_json"])},
             "instances": instances}
         taxonomy_raw = db.execute("""SELECT payload FROM project_taxonomy_snapshots
