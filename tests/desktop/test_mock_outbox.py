@@ -158,3 +158,60 @@ def test_rehashed_semantic_tamper_and_cancel(tmp_path):
         assert outbox.jobs()[0]["state"] == "STAGED"
         assert read_archive(studio,job["id"]) == raw
         assert outbox.stage(asset["id"],asset["revision"])["id"] == job["id"]
+
+
+def test_independent_reviewer_rework_and_resubmit(tmp_path):
+    from backend.studio.mock_review import MockReview
+
+    session = MockSession("annotator-a","plants")
+    authority = MockCatalog(tmp_path)
+    workspace = workspace_for(tmp_path,session)
+    with Studio(workspace) as studio:
+        asset, _, _ = prepare(studio,authority,session)
+        outbox = MockOutbox(studio,session,authority)
+        job = outbox.stage(asset["id"],asset["revision"])
+        receipt = outbox.send(job["id"])
+        review = MockReview(authority)
+        assert review.queue("reviewer-industrial") == []
+        with pytest.raises(PermissionError):
+            review.queue(session.user_id)
+        assert review.queue("reviewer-plants")[0]["decision"] == "PENDING_REVIEW"
+        with pytest.raises(ValueError,match="Unknown"):
+            review.preview("reviewer-industrial",session.user_id,job["id"])
+        reviewed, frozen = review.preview("reviewer-plants",session.user_id,job["id"])
+        assert reviewed == receipt
+        assert frozen == read_archive(studio,job["id"])
+        with pytest.raises(ValueError,match="comment required"):
+            review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
+                          "CHANGES_REQUESTED","")
+        with pytest.raises(ValueError,match="conflict"):
+            review.decide("reviewer-plants",session.user_id,job["id"],"wrong","APPROVED","")
+        decision = review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
+                                 "CHANGES_REQUESTED","Check second polygon")
+        assert review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
+                             "CHANGES_REQUESTED","Check second polygon") == decision
+        with pytest.raises(ValueError,match="already decided"):
+            review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],"APPROVED","")
+    with Studio(workspace) as studio:
+        review = MockReview(authority)
+        outbox = MockOutbox(studio,session,authority)
+        draft = review.rework(studio,session,job["id"])
+        assert draft["status"] == "DRAFT" and draft["revision"] == asset["revision"]+1
+        assert review.rework(studio,session,job["id"])["revision"] == draft["revision"]
+        objects = draft["objects"]
+        objects[1]["categoryId"] = "PL-HEALTHY"
+        revised = studio.save(asset["id"],draft["revision"],objects)
+        approved = studio.approve_mock(asset["id"],revised["revision"])
+        second = outbox.stage(asset["id"],approved["revision"])
+        new_receipt = outbox.send(second["id"])
+        assert second["id"] != job["id"]
+        assert new_receipt["receiptId"] != receipt["receiptId"]
+        final = review.decide("reviewer-plants",session.user_id,second["id"],new_receipt["receiptId"],
+                              "APPROVED","")
+        assert final["decision"] == "APPROVED"
+        assert outbox.send(job["id"]) == receipt
+        assert read_archive(studio,job["id"]) == frozen
+        assert len(review.own_decisions(session)) == 2
+        assert review.own_decisions(MockSession("annotator-b","plants")) == []
+        with pytest.raises(ValueError,match="No matching rework"):
+            review.rework(studio,session,second["id"])
