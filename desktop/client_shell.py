@@ -71,6 +71,8 @@ class ClientWindow(StudioWindow):
     """Reuse the actual editor and its single-worker job lifecycle."""
 
     def __init__(self, studio, session, authority):
+        if studio.workspace != workspace_for(authority.root, session):
+            raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
         self.authority = authority
         ensure_mapping(studio)
