@@ -1,0 +1,129 @@
+"""Qt offscreen ergonomic and persistence regression; not physical visual UAT."""
+import copy
+import pytest
+from PIL import Image
+from PySide6.QtCore import QPointF, QSettings, Qt, QCoreApplication, QEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+
+from backend.studio.service import Studio
+from desktop.app import StudioWindow
+from desktop import app as editor_module
+
+
+@pytest.fixture
+def editor(tmp_path,monkeypatch):
+    app=QApplication.instance() or QApplication([])
+    settings_path=tmp_path/"preferences.ini"
+    monkeypatch.setattr(editor_module,"QSettings",lambda *_:QSettings(str(settings_path),QSettings.Format.IniFormat))
+    studio=Studio(tmp_path/"workspace")
+    path=tmp_path/"photo.png"
+    Image.new("RGB",(120,80),(100,120,140)).save(path)
+    asset=studio.import_file(path)
+    studio.save(asset["id"],0,[{"id":"first","categoryId":"class-1","points":[[10,10],[40,10],[40,40],[10,40]]},
+                               {"id":"second","categoryId":"class-2","points":[[60,10],[90,10],[90,40],[60,40]]}])
+    window=StudioWindow(studio)
+    window.resize(1280,800)
+    window.show()
+    window.load_asset(asset["id"])
+    app.processEvents()
+    try:
+        yield window
+    finally:
+        window.dirty=False
+        window.canvas.cancel_pending()
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        app.processEvents()
+
+
+def test_theme_focus_and_overlay_are_display_only(editor):
+    window=editor
+    original=copy.deepcopy(window.canvas.objects)
+    image=window.studio.get_image(window.asset["id"])
+    assert window.theme_choice.currentData()=="dark"
+    dark=window.styleSheet()
+    window.theme_choice.setCurrentIndex(window.theme_choice.findData("light"))
+    assert window.styleSheet()!=dark
+    assert window._ui_settings.value("editor/theme")=="light"
+    before=window.canvas.width()
+    window.focus_btn.click()
+    QTest.qWait(50)
+    assert not window.left_panel.isVisible() and not window.right_panel.isVisible()
+    assert window.canvas.width()>before and window.save_btn.isVisible() and window.ai_accept.isVisible()
+    window.show_overlays.setChecked(False)
+    window.mask_strength.setValue(20)
+    assert not window.canvas.overlays_visible and window.canvas.overlay_strength==20
+    window.focus_btn.click()
+    assert window.left_panel.isVisible() and window.right_panel.isVisible()
+    assert window.canvas.objects==original and window.studio.get_image(window.asset["id"])==image
+    assert window.asset["revision"]==1 and not window.dirty
+
+
+def test_tool_rail_keyboard_and_save_preserve_context(editor):
+    window=editor
+    QTest.mouseClick(window.tool_buttons["AI_POS"],Qt.MouseButton.LeftButton)
+    assert window.tool.currentData()=="AI_POS" and window.tool_buttons["AI_POS"].isChecked()
+    window.canvas.setFocus()
+    QTest.keyClick(window.canvas,Qt.Key.Key_P)
+    assert window.tool.currentData()=="DRAW" and window.tool_buttons["DRAW"].isChecked()
+    window.canvas.zoom=2.5
+    window.canvas.pan=QPointF(12,-15)
+    window.object_list.setCurrentRow(1)
+    window.canvas.setFocus()
+    # Create through the existing editor, not a parallel shortcut implementation.
+    for p in ([15,45],[30,45],[30,55],[15,55]):
+        QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point(p).toPoint())
+    assert len(window.canvas.pending)==4 and window.finish.isEnabled()
+    QTest.keyClick(window.canvas,Qt.Key.Key_Return)
+    assert len(window.canvas.objects)==3 and window.dirty
+    assert window.save_btn.isEnabled()
+    window.save_btn.click()
+    assert window.asset["revision"]==2 and not window.dirty
+    assert window.canvas.zoom==2.5 and window.canvas.pan==QPointF(12,-15)
+    assert window.canvas.objects[window.object_list.currentRow()]["id"]=="second"
+    window.load_asset("demo-image")
+    assert window.canvas.zoom==1 and window.canvas.pan==QPointF()
+
+
+def test_space_pan_does_not_create_geometry(editor):
+    window=editor
+    window.select_tool("DRAW")
+    window.canvas.setFocus()
+    before=copy.deepcopy(window.canvas.objects)
+    center=window.canvas.map_point([50,40]).toPoint()
+    QTest.keyPress(window.canvas,Qt.Key.Key_Space)
+    QTest.mousePress(window.canvas,Qt.MouseButton.LeftButton,pos=center)
+    QTest.mouseMove(window.canvas,center+QPointF(18,10).toPoint())
+    QTest.mouseRelease(window.canvas,Qt.MouseButton.LeftButton,pos=center+QPointF(18,10).toPoint())
+    QTest.keyRelease(window.canvas,Qt.Key.Key_Space)
+    assert window.canvas.pan!=QPointF()
+    assert not window.canvas.pending and window.canvas.objects==before and not window.dirty
+
+
+def test_asset_switch_refusal_preserves_work(editor,monkeypatch):
+    window=editor
+    window.select_tool("DRAW")
+    QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point([20,20]).toPoint())
+    original=window.asset["id"]
+    monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.StandardButton.No)
+    delta=-1 if window.asset_list.currentRow()>0 else 1
+    window.step_asset(delta)
+    assert window.asset["id"]==original and len(window.canvas.pending)==1
+    window.cancel_editor_action()
+
+
+def test_repeated_view_changes_do_not_change_data(editor):
+    window=editor
+    initial=copy.deepcopy(window.asset)
+    # Bounded widget churn only; not the 8-hour/24-hour soak.
+    for i in range(50):
+        window.theme_choice.setCurrentIndex(i%2)
+        window.focus_btn.setChecked(i%2==0)
+        window.mask_strength.setValue(i*2)
+        window.show_overlays.setChecked(i%2==0)
+        window.load_asset(initial["id"])
+    window.focus_btn.setChecked(False)
+    assert window.studio.get_asset(initial["id"])==initial
+    assert not window.dirty
