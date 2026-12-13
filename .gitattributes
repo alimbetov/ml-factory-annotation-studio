@@ -1,0 +1,2 @@
+# Contract fixtures are byte-addressed; preserve committed bytes on every OS.
+/docs/contracts/examples/minimal-submission/** -text
