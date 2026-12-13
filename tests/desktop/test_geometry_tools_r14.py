@@ -1,0 +1,52 @@
+"""Regression coverage for native geometry actions and selected mask disagreement."""
+import copy
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+from pycocotools import mask as coco_mask
+from backend.studio.db import demo_png
+from backend.studio.geometry import GeometryError, coco_stats, transform_objects
+from desktop.app import Canvas
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def test_edit_vertices_is_atomic_and_undoable(app):
+    canvas = Canvas()
+    base = {"id": "a", "categoryId": "class-1", "points": [[10,10],[40,10],[40,40],[10,40]]}
+    canvas.set_asset(demo_png(), [base])
+    canvas.set_overlay("POLYGON", 0)
+    canvas.move_vertex(0, [8, 8])
+    canvas.insert_vertex(1, [42, 25])
+    canvas.delete_vertex(2)
+    before = copy.deepcopy(canvas.objects)
+    with pytest.raises(GeometryError):
+        canvas.move_vertex(0, [40, 40])
+    assert canvas.objects == before
+    canvas.undo()
+    assert len(canvas.objects[0]["points"]) == 5
+    canvas.redo()
+    assert canvas.objects == before
+
+
+def test_rle_diff_and_protected_vertices(app):
+    canvas = Canvas()
+    base = {"id":"oblique","categoryId":"class-1","points":[[5,4],[40,10],[38,30],[10,40]]}
+    objects, w, h = transform_objects([base], 960, 600, "HFLIP")
+    assert "maskRle" in objects[0]
+    canvas.set_asset(demo_png(), objects)
+    canvas.set_overlay("DIFF", 0)
+    rle = coco_mask.decode(coco_stats(objects[0], w, h)["rle"])
+    contour = {k:v for k,v in objects[0].items() if k != "maskRle"}
+    polygon = coco_mask.decode(coco_stats(contour, w, h)["rle"])
+    expected = 2*(rle & (1-polygon)) + (polygon & (1-rle))
+    assert np.any(expected)
+    preview = canvas.mask_preview
+    pixels = np.frombuffer(preview.constBits(), dtype=np.uint8).reshape(h, preview.bytesPerLine())[:, :w]
+    assert np.array_equal(expected, pixels)
+    with pytest.raises(ValueError, match="RLE"):
+        canvas.move_vertex(0, [10, 10])
+    assert canvas.objects == objects

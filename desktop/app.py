@@ -40,6 +40,9 @@ class Canvas(QWidget):
         self.pan = QPointF()
         self._pan_start = None
         self.overlay_mode = "POLYGON"
+        self.tool_mode = "DRAW"
+        self.vertex_index = -1
+        self.editFailed = None
         self.selected_index = -1
         self.mask_preview = QImage()
         self._undo = []
@@ -57,6 +60,7 @@ class Canvas(QWidget):
         self._undo.clear()
         self._redo.clear()
         self.selected_index = -1
+        self.vertex_index = -1
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
@@ -67,9 +71,11 @@ class Canvas(QWidget):
         self.update()
 
     def set_overlay(self, mode, selected_index):
-        if mode not in {"POLYGON", "MASK", "COMBINED"}:
+        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF"}:
             raise ValueError("Неизвестный режим отображения")
         self.overlay_mode = mode
+        if self.selected_index != selected_index:
+            self.vertex_index = -1
         self.selected_index = selected_index
         self.mask_preview = QImage()
         if mode != "POLYGON" and 0 <= selected_index < len(self.objects):
@@ -78,12 +84,81 @@ class Canvas(QWidget):
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
             pixels = np.ascontiguousarray(mask, dtype=np.uint8)
             h, w = pixels.shape
-            preview = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format.Format_Indexed8).copy()
             color = QColor(COLORS[obj["categoryId"]])
             color.setAlpha(120)
-            preview.setColorTable([QColor(0, 0, 0, 0).rgba(), color.rgba()])
+            palette = [QColor(0, 0, 0, 0).rgba(), color.rgba()]
+            if mode == "DIFF":
+                contour = {k: v for k, v in obj.items() if k != "maskRle"}
+                polygon = coco_mask.decode(coco_stats(contour, w, h)["rle"])
+                pixels = np.ascontiguousarray(2 * (pixels & (1 - polygon)) + (polygon & (1 - pixels)), dtype=np.uint8)
+                palette = [QColor(0, 0, 0, 0).rgba(), QColor(255, 90, 60, 230).rgba(), QColor(40, 210, 255, 230).rgba()]
+            preview = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format.Format_Indexed8).copy()
+            preview.setColorTable(palette)
             self.mask_preview = preview
         self.update()
+
+    def set_tool(self, mode):
+        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX"}:
+            raise ValueError("Неизвестный инструмент")
+        if self.pending:
+            raise ValueError("Завершите или отмените текущую разметку")
+        self.tool_mode = mode
+        self.vertex_index = -1
+        self.update()
+
+    def editable_object(self):
+        if not 0 <= self.selected_index < len(self.objects):
+            raise ValueError("Выберите объект")
+        obj = self.objects[self.selected_index]
+        if "maskRle" in obj:
+            raise ValueError("Точная RLE-маска защищена от редактирования вершин")
+        return obj
+
+    def edit_vertices(self, points):
+        obj = self.editable_object()
+        updated = dict(obj, points=points)
+        checked = validate_objects([updated], self.image.width(), self.image.height())[0]
+        self._remember()
+        self.objects[self.selected_index] = checked
+        self.vertex_index = -1
+        self.changed.emit()
+        self.update()
+
+    def move_vertex(self, index, point):
+        points = copy.deepcopy(self.editable_object()["points"])
+        points[index] = point
+        self.edit_vertices(points)
+
+    def insert_vertex(self, after, point):
+        points = copy.deepcopy(self.editable_object()["points"])
+        points.insert(after + 1, point)
+        self.edit_vertices(points)
+
+    def delete_vertex(self, index):
+        points = copy.deepcopy(self.editable_object()["points"])
+        points.pop(index)
+        self.edit_vertices(points)
+
+    def nearest_vertex(self, point):
+        vertices = [self.map_point(p) for p in self.editable_object()["points"]]
+        distances = [(v.x() - point.x()) ** 2 + (v.y() - point.y()) ** 2 for v in vertices]
+        index = min(range(len(distances)), key=distances.__getitem__)
+        if distances[index] > 12 ** 2:
+            raise ValueError("Выберите вершину на контуре")
+        return index
+
+    def nearest_edge(self, point):
+        vertices = [self.map_point(p) for p in self.editable_object()["points"]]
+        distances = []
+        for index, a in enumerate(vertices):
+            b = vertices[(index + 1) % len(vertices)]
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            t = max(0.0, min(1.0, ((point.x() - a.x()) * dx + (point.y() - a.y()) * dy) / (dx*dx + dy*dy)))
+            distances.append((point.x()-a.x()-t*dx)**2 + (point.y()-a.y()-t*dy)**2)
+        index = min(range(len(distances)), key=distances.__getitem__)
+        if distances[index] > 12 ** 2:
+            raise ValueError("Выберите точку рядом с ребром")
+        return index
 
     def _remember(self):
         self._undo.append(copy.deepcopy(self.objects))
@@ -148,7 +223,7 @@ class Canvas(QWidget):
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(rect, self.mask_preview)
         for index, obj in enumerate(self.objects):
-            if self.overlay_mode == "MASK":
+            if self.overlay_mode in {"MASK", "DIFF"}:
                 continue
             color = COLORS[obj["categoryId"]]
             fill = QColor(color)
@@ -156,6 +231,10 @@ class Canvas(QWidget):
             painter.setPen(QPen(color, 2.5))
             painter.setBrush(fill)
             painter.drawPolygon(QPolygonF([self.map_point(point) for point in obj["points"]]))
+            if index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"} and "maskRle" not in obj:
+                for i, point in enumerate(obj["points"]):
+                    painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
+                    painter.drawEllipse(self.map_point(point), 4.5, 4.5)
         if self.pending:
             color = COLORS[self.category]
             painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
@@ -202,10 +281,37 @@ class Canvas(QWidget):
         point = event.position()
         if not rect.contains(point):
             return
-        # Preserve fractional canonical pixel-boundary coordinates, independent of display scale.
-        self.pending.append(self.canonical_point(point))
-        self.pendingChanged.emit()
-        self.update()
+        canonical = self.canonical_point(point)
+        try:
+            if self.tool_mode == "MOVE":
+                if self.vertex_index < 0:
+                    self.vertex_index = self.nearest_vertex(point)
+                else:
+                    self.move_vertex(self.vertex_index, canonical)
+            elif self.tool_mode == "INSERT":
+                self.insert_vertex(self.nearest_edge(point), canonical)
+            elif self.tool_mode == "DELETE":
+                self.delete_vertex(self.nearest_vertex(point))
+            elif self.tool_mode == "BOX":
+                if not self.pending:
+                    self.pending = [canonical]
+                else:
+                    x0, y0 = self.pending[0]
+                    x1, y1 = canonical
+                    self.pending = [[min(x0,x1), min(y0,y1)], [max(x0,x1), min(y0,y1)],
+                                    [max(x0,x1), max(y0,y1)], [min(x0,x1), max(y0,y1)]]
+                    try:
+                        self.finish_polygon()
+                    except Exception:
+                        self.pending = [[x0, y0]]
+                        raise
+            else:
+                self.pending.append(canonical)
+            self.pendingChanged.emit()
+            self.update()
+        except Exception as exc:
+            if self.editFailed is not None:
+                self.editFailed(exc)
 
     def finish_polygon(self):
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
@@ -220,6 +326,7 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self.vertex_index = -1
         self.pending = []
         self.pendingChanged.emit()
         self.update()
@@ -298,6 +405,7 @@ class StudioWindow(QMainWindow):
         center_l.addWidget(self.image_meta)
         self.canvas = Canvas()
         self.canvas.changed.connect(self.on_canvas_changed)
+        self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
         center_l.addWidget(self.canvas, 1)
         view_tools = QHBoxLayout()
@@ -306,6 +414,7 @@ class StudioWindow(QMainWindow):
         self.overlay.addItem("Контуры", "POLYGON")
         self.overlay.addItem("Маска выбранного объекта", "MASK")
         self.overlay.addItem("Контуры + выбранная маска", "COMBINED")
+        self.overlay.addItem("Различия: красный — контур, голубой — маска", "DIFF")
         self.overlay.currentIndexChanged.connect(self.refresh_overlay)
         view_tools.addWidget(self.overlay)
         reset = QPushButton("По размеру окна")
@@ -333,6 +442,14 @@ class StudioWindow(QMainWindow):
             self.category.addItem(label, code)
         self.category.currentIndexChanged.connect(self.category_changed)
         right_l.addWidget(self.category)
+        self.tool = QComboBox()
+        self.tool.setObjectName("geometry_tool")
+        for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
+                            ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
+                            ("Прямоугольник (2 угла)", "BOX")]:
+            self.tool.addItem(label, mode)
+        self.tool.currentIndexChanged.connect(self.change_tool)
+        right_l.addWidget(self.tool)
         self.finish = QPushButton("Завершить полигон")
         self.finish.setObjectName("finish_button")
         self.finish.clicked.connect(self.finish_polygon)
@@ -577,6 +694,17 @@ class StudioWindow(QMainWindow):
             self.object_list.blockSignals(False)
         self.refresh_overlay()
 
+    def change_tool(self, *_):
+        try:
+            self.canvas.set_tool(self.tool.currentData())
+            if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF"}:
+                self.overlay.setCurrentIndex(0)
+        except Exception as exc:
+            self.tool.blockSignals(True)
+            self.tool.setCurrentIndex(self.tool.findData(self.canvas.tool_mode))
+            self.tool.blockSignals(False)
+            self.show_error(exc)
+
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
             try:
@@ -592,7 +720,8 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending)
-        self.finish.setEnabled(active and len(self.canvas.pending) >= 3)
+        self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
+        self.tool.setEnabled(active and not pending)
         self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))
         self.redo_btn.setEnabled(active and not pending and bool(self.canvas._redo))
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
