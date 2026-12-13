@@ -299,6 +299,9 @@ class ClientWindow(StudioWindow):
         layout = QVBoxLayout(self.transfers_page)
         layout.addWidget(self._heading("Загрузки MOCK"))
         layout.addWidget(QLabel("Восстановление: повтор точного источника, не HTTP Range."))
+        self.batch_summary = QLabel("Нет результата текущего сеанса")
+        self.batch_summary.setWordWrap(True)
+        layout.addWidget(self.batch_summary)
         self.transfer_items = QListWidget()
         layout.addWidget(self.transfer_items)
         retry = QPushButton("Повторить выбранную неудачную / прерванную загрузку")
@@ -327,7 +330,9 @@ class ClientWindow(StudioWindow):
     def _show_batch(self, assets, errors):
         if assets:
             self.load_asset(assets[-1]["id"])
-        self.status.setText(f"Импортировано/открыто: {len(assets)} | Ошибок: {len(errors)}")
+        summary = f"Импортировано/открыто: {len(assets)} | Ошибок: {len(errors)}"
+        self.status.setText(summary)
+        self.batch_summary.setText(summary)
         if errors:
             QMessageBox.warning(self, "Результат импорта", "\n".join(errors))
         self.open_page(self.transfers_page)
@@ -341,6 +346,7 @@ class ClientWindow(StudioWindow):
 
         def operation(control):
             assets, errors = [], []
+            self.intake.enqueue(sources, interval)
             for source in sources:
                 try:
                     assets.extend(self.intake.receive(source, interval, progress=control.progress))
