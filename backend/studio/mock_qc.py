@@ -83,7 +83,7 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
             snapshot = snapshot_for(db,bound)
             labels = validate_material(snapshot, json.loads(bound["material_json"]), complete=True)
             typed_attributes.check_payload(snapshot,labels,json.loads(revision["objects_json"]),
-                typed_attributes.read(db,identifier,expected_revision),complete=True)
+                typed_attributes.read(db,identifier,expected_revision,required_record=bool(typed_attributes.definitions(snapshot))),complete=True)
             return f"{bound['taxonomy_id']} v{bound['version']} SHA-256 {bound['sha']}"
 
         check("Project taxonomy binding", semantic_check)
