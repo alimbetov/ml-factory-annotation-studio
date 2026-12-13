@@ -1,0 +1,85 @@
+name: ML assisted annotation paired point box ROI
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/user-journey-r1-dc41218]
+    paths:
+      - 'scripts/qualify_assisted_annotation.py'
+      - 'tests/desktop/test_assisted_annotation.py'
+      - '.github/workflows/ml-assisted-annotation.yml'
+permissions:
+  contents: read
+jobs:
+  paired-four-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - name: Install actual CPU runtimes
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt psutil==7.0.0
+          python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          python -m pip check
+      - name: Adapter regression
+        run: python -m pip install pytest==8.3.5 && python -m pytest -q tests/desktop/test_psnc_reference_adapter.py tests/desktop/test_assisted_annotation.py tests/desktop/test_ai_workspace.py
+      - uses: actions/cache/restore@v4
+        id: psnc-cache
+        with:
+          path: /tmp/psnc.zip
+          key: psnc-14707857-ea5fa4b2b38cf9be498a20af37ceb183
+      - name: Acquire and verify published archive
+        run: |
+          if test -f /tmp/psnc.zip && ! echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -; then rm /tmp/psnc.zip; fi
+          if ! test -f /tmp/psnc.zip; then
+            curl --fail --location --retry 3 --max-time 900 -o /tmp/psnc.zip 'https://zenodo.org/records/14707857/files/dataset.zip?download=1'
+          fi
+          echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -
+      - uses: actions/cache/save@v4
+        if: steps.psnc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: /tmp/psnc.zip
+          key: psnc-14707857-ea5fa4b2b38cf9be498a20af37ceb183
+      - name: Freeze public 50 references
+        run: python -m scripts.prepare_psnc_reference /tmp/psnc.zip /tmp/mlf-public
+      - name: Verify pinned model weights
+        run: |
+          python -m scripts.download_sam_weights tiny /tmp/mlf-weights
+          python -m scripts.download_sam_weights small /tmp/mlf-weights
+          python -m scripts.download_efficient_weights efficientsam-fp32 /tmp/mlf-weights
+          python -m scripts.download_efficient_weights efficientsam-int8 /tmp/mlf-weights
+      - name: Actual paired 600 request benchmark
+        run: python -m scripts.qualify_assisted_annotation /tmp/mlf-public /tmp/mlf-weights /tmp/mlf-suite --threads 4
+      - name: Record reports only (no model or image redistribution)
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          python -m pip freeze > /tmp/mlf-evidence/dependencies.txt
+          for f in manifest.json selection.json; do
+            if test -f /tmp/mlf-public/$f; then cp /tmp/mlf-public/$f /tmp/mlf-evidence/; fi
+          done
+          for f in preflight.json suite.json; do
+            if test -f /tmp/mlf-suite/$f; then cp /tmp/mlf-suite/$f /tmp/mlf-evidence/; cat /tmp/mlf-suite/$f; fi
+          done
+          for model in sam21-tiny sam21-small efficientsam-fp32 efficientsam-int8; do
+            if test -f /tmp/mlf-suite/$model.json; then cp /tmp/mlf-suite/$model.json /tmp/mlf-evidence/$model.json; fi
+            if test -f /tmp/mlf-suite/$model.log; then cp /tmp/mlf-suite/$model.log /tmp/mlf-evidence/; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assisted-annotation-${{ github.sha }}
+          path: /tmp/mlf-evidence/
