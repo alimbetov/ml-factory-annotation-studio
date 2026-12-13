@@ -15,6 +15,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("output",type=Path)
     p.add_argument("--onnx",action="store_true",help="Torch-free ONNX candidate bundle")
+    p.add_argument("--qualification-input",type=Path,help="Approved local model packs and same-SHA Linux baseline")
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     os_name=platform.system()
     if os_name not in ("Darwin","Windows"): p.error("Build on native macOS or Windows")
@@ -23,6 +24,10 @@ def main():
     report={"scope":"UNSIGNED_BASE_RUNTIME_BUNDLE_NOT_INSTALLER","os":os_name,
             "machine":platform.machine(),"sha":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
             "status":"FAIL","optionalAIAndFFmpegBundled":False}
+    if a.qualification_input and not a.onnx: p.error("Native AI qualification requires --onnx")
+    report["onnxRuntimeBundled"]=a.onnx
+    report["modelWeightsBundled"]=False
+    report["ffmpegBundled"]=False
     try:
         args=[sys.executable,"-m","PyInstaller","--noconfirm","--clean","--onedir","--windowed",
               "--name",name,"--paths",str(ROOT),"--distpath",str(out/"dist"),
@@ -39,11 +44,18 @@ def main():
         target=out/"dist"/(name+".app" if os_name=="Darwin" else name)
         exe=target/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
         smoke=out/"frozen-smoke.json"
-        subprocess.run([str(exe),"--self-test",str(smoke),*(["--onnx"] if a.onnx else [])],cwd=out,
-                       env=dict(os.environ,QT_QPA_PLATFORM="offscreen"),timeout=120,check=True)
+        cmd=[str(exe),"--self-test",str(smoke),*(["--onnx"] if a.onnx else [])]
+        if a.qualification_input:
+            cmd.extend(["--qualification-input",str(a.qualification_input.resolve()),"--qualification-sha",report["sha"]])
+        subprocess.run(cmd,cwd=out,env=dict(os.environ,QT_QPA_PLATFORM="offscreen"),
+                       timeout=900 if a.qualification_input else 120,check=True)
         evidence=json.loads(smoke.read_text())
         assert evidence["status"]=="PASS" and evidence["frozen"] is True
         if a.onnx: assert evidence["torchAbsent"] and evidence["onnxCpuProvider"]
+        if a.qualification_input:
+            assert evidence["nativeInference"]["status"]=="PASS" and evidence["nativeInference"]["predictions"]==16
+        report["nativeInferenceQualified"]=bool(a.qualification_input)
+        report["uncompressedBundleBytes"]=sum(p.stat().st_size for p in target.rglob("*") if p.is_file() and not p.is_symlink())
         # Preserve macOS symlinks and executable mode with ditto; zip Windows directory.
         if os_name=="Darwin":
             archive=out/(name+"-macOS.zip")
@@ -52,7 +64,7 @@ def main():
             archive=Path(shutil.make_archive(str(out/(name+"-Windows")),"zip",target.parent,target.name))
         with archive.open("rb") as f: checksum=hashlib.file_digest(f,"sha256").hexdigest()
         (out/"SHA256SUMS").write_text(f"{checksum}  {archive.name}\n",encoding="utf-8")
-        report.update(status="PASS",artifact=archive.name,sha256=checksum,frozenSmoke=evidence)
+        report.update(status="PASS",artifact=archive.name,sha256=checksum,archiveBytes=archive.stat().st_size,frozenSmoke=evidence)
     except Exception as exc:
         report["error"]=str(exc)
         raise

@@ -1,6 +1,11 @@
 name: SAM 2.1 ONNX split export and paired smoke
 on:
   workflow_dispatch:
+    inputs:
+      native_model_artifacts_approved:
+        description: 'Explicit approval of model/fixture artifact distribution and license review for native qualification'
+        type: boolean
+        default: false
   push:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
@@ -9,6 +14,9 @@ on:
       - 'backend/studio/model_manager.py'
       - 'desktop/**'
       - 'scripts/qualify_ai_e2e.py'
+      - 'scripts/qualify_native_onnx.py'
+      - 'scripts/build_desktop_bundle.py'
+      - 'scripts/frozen_desktop_entry.py'
       - 'scripts/export_sam21_onnx.py'
       - 'scripts/qualify_sam21_onnx.py'
       - '.github/workflows/sam-onnx.yml'
@@ -83,3 +91,59 @@ jobs:
         with:
           name: sam21-onnx-evidence-${{ matrix.variant }}-${{ github.sha }}
           path: /tmp/mlf-evidence/
+      - name: Stage approved native qualification inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.native_model_artifacts_approved
+        run: |
+          mkdir -p /tmp/native-input/models /tmp/native-input/baseline
+          cp -r /tmp/mlf-bundle /tmp/native-input/models/sam21-${{ matrix.variant }}-onnx-fp32
+          cp -r /tmp/mlf-ort /tmp/native-input/baseline/${{ matrix.variant }}
+          if [ "${{ matrix.variant }}" = tiny ]; then cp -r /tmp/mlf-smoke /tmp/native-input/dataset; fi
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.native_model_artifacts_approved
+        with:
+          name: approved-native-input-${{ matrix.variant }}-${{ github.sha }}
+          path: /tmp/native-input/
+          if-no-files-found: error
+          retention-days: 1
+  native-frozen:
+    if: github.event_name == 'workflow_dispatch' && inputs.native_model_artifacts_approved
+    needs: export-and-parity
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: approved-native-input-*-${{ github.sha }}
+          path: qualification/native-input
+          merge-multiple: true
+      - name: Actual native source and frozen worker inference
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m venv .venv-native-onnx
+          if [ "${{ runner.os }}" = Windows ]; then py=.venv-native-onnx/Scripts/python.exe; else py=.venv-native-onnx/bin/python; fi
+          "$py" -m pip install -r backend/requirements-onnx.txt opencv-python-headless==4.11.0.86 pyinstaller==6.12.0
+          "$py" -m pip check
+          "$py" -m scripts.qualify_native_onnx qualification/native-input "${{ github.sha }}" qualification/native-source.json
+          "$py" -m scripts.build_desktop_bundle qualification/native-bundle --onnx --qualification-input qualification/native-input
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-frozen-ai-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            qualification/native-source.json
+            qualification/native-bundle/report.json
+            qualification/native-bundle/frozen-smoke.json
+            qualification/native-bundle/SHA256SUMS
+            qualification/native-bundle/*.zip
+          if-no-files-found: warn
+          retention-days: 7

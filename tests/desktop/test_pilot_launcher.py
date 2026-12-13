@@ -58,3 +58,22 @@ def test_efficient_setup_only(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         pilot.main()
     assert exc.value.code==2
+
+def test_onnx_launch_is_separate(monkeypatch,tmp_path):
+    monkeypatch.setattr(pilot,"VENV_ONNX",tmp_path)
+    executable=tmp_path/("Scripts/python.exe" if pilot.os.name=="nt" else "bin/python")
+    executable.parent.mkdir();executable.touch()
+    calls=[]
+    monkeypatch.setattr(pilot.subprocess,"run",lambda cmd,**kw:calls.append((cmd,kw)))
+    monkeypatch.setattr(sys,"argv",["desktop_pilot.py","--launch","--onnx"])
+    pilot.main()
+    assert calls[0][0][1]=="-c"
+    assert calls[-1][0]==[str(executable),"-m","desktop.client_shell"]
+    assert all(kw["env"]["MLF_ONNX_ONLY"]=="1" for _,kw in calls)
+
+
+def test_onnx_rejects_torch_setup(monkeypatch):
+    monkeypatch.setattr(sys,"argv",["desktop_pilot.py","--setup","--onnx","--sam"])
+    with pytest.raises(SystemExit) as exc:
+        pilot.main()
+    assert exc.value.code==2

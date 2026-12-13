@@ -48,3 +48,14 @@ Install all four main models explicitly with `python3.12 scripts/desktop_pilot.p
 4. Restart and verify history; test missing weights, wrong format, cancellation and failed submission. Save screenshots and local observations outside repository.
 5. Verify backup/restore in a separate directory. No destructive cleanup or migration of existing user workspaces.
 Release decision: source-based MOCK pilot only until physical UAT passes; LIVE blocked until actual server URL, OpenAPI, OIDC issuer/public client/callback, trusted storage origins and test account are supplied. No dataset/AI automation expansion.
+
+## ONNX-only source pilot candidate
+Separate environment .venv-pilot-onnx; no migration of the existing torch environment. Python 3.12 required. Setup installs ONNX Runtime and OpenCV; optional --efficient explicitly downloads the verified EfficientSAM weights. No torch or torchvision, no implicit SAM ONNX downloads. Provision pinned SAM packs through local directory import (UI) or --onnx-pack-root containing sam21-tiny-onnx-fp32 and sam21-small-onnx-fp32, each with the three pinned files. The exact manifest SHA must match the registry, not a user-supplied trust value.
+macOS: python3.12 scripts/desktop_pilot.py --setup --onnx --efficient
+then: python3.12 scripts/desktop_pilot.py --launch --onnx --client-workspace ~/MLF_ONNX_Pilot
+Windows: use py -3.12 in place of python3.12. For local pack import during setup add --onnx-pack-root /path/to/packs (quoted path on Windows). Existing setup/launch without --onnx remains unchanged. Do not bypass hash checks or use arbitrary graphs. FFmpeg external prerequisite unchanged. No production release.
+
+Native engineering validation using approved input directory (models/, dataset/, baseline/{tiny,small}/, same-run Linux report and masks):
+    python -m scripts.qualify_native_onnx /path/to/input EXACT_SHA native-source.json
+    python -m scripts.build_desktop_bundle bundle-evidence --onnx --qualification-input /path/to/input
+Run from clean checkout at EXACT_SHA, native Python venv with requirements-onnx, OpenCV and PyInstaller. Both models and 16 predictions per native process; frozen executable invokes the real multiprocessing worker. Requires exact canonical identity and IoU min .98 / median .99 against Linux smoke, not independent references or physical UAT. The ONNX workflow manual input native_model_artifacts_approved is FALSE by default; enable only after documented owner/license/security approval for public repository CI artifacts (including models and public fixture redistribution); no graph upload on ordinary pushes. Native binary archives remain unsigned engineering artifacts; do not call them production installers.

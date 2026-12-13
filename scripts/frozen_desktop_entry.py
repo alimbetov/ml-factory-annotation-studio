@@ -11,13 +11,18 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--self-test",type=Path,help="Local isolated frozen executable smoke report")
     p.add_argument("--onnx",action="store_true")
+    p.add_argument("--qualification-input",type=Path)
+    p.add_argument("--qualification-sha")
     a=p.parse_args()
+    if bool(a.qualification_input)!=bool(a.qualification_sha) or (a.qualification_input and not a.self_test):
+        p.error("Native qualification requires input, SHA and self-test report")
     # Name is part of the packaging profile, not a silent fallback.
     onnx=a.onnx or Path(sys.executable).stem=="MLFactoryStudioONNX"
     if onnx: os.environ["MLF_ONNX_ONLY"]="1"
     if a.self_test is None:
         from desktop.client_shell import main as launch
         return launch()
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
     from backend.studio.service import Studio
     from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
@@ -25,6 +30,8 @@ def main():
     app=QApplication([])
     with tempfile.TemporaryDirectory(prefix="mlf-frozen-") as d:
         root=Path(d)
+        QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+        QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(root/"settings"))
         authority=MockCatalog(root)
         session=MockSession("annotator-a","plants")
         with Studio(workspace_for(root,session)) as studio:
@@ -41,6 +48,15 @@ def main():
         report["torchAbsent"]=all(importlib.util.find_spec(n) is None for n in ("torch","torchvision"))
         report["onnxCpuProvider"]="CPUExecutionProvider" in ort.get_available_providers()
         assert report["torchAbsent"] and report["onnxCpuProvider"]
+    if a.qualification_input:
+        if not onnx: p.error("Native inference requires ONNX-only profile")
+        from scripts.qualify_native_onnx import qualify
+        try:
+            report["nativeInference"]=qualify(a.qualification_input,a.qualification_sha)
+        except Exception as exc:
+            report.update(status="FAIL",error=str(exc))
+            a.self_test.write_text(json.dumps(report)+"\n",encoding="utf-8")
+            return 1
     a.self_test.write_text(json.dumps(report)+"\n",encoding="utf-8")
     return 0
 

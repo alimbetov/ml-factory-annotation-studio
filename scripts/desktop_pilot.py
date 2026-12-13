@@ -10,6 +10,7 @@ import venv
 
 ROOT=Path(__file__).resolve().parents[1]
 VENV=ROOT/".venv-pilot"
+VENV_ONNX=ROOT/".venv-pilot-onnx"
 SAM_REF="2b90b9f5ceec907a1c18123530e92e794ad901a4"
 
 def main():
@@ -21,6 +22,8 @@ def main():
     entry.add_argument("--client-shell",action="store_true",help="Launch the client shell (default; compatibility flag)")
     entry.add_argument("--legacy-editor",action="store_true",help="Launch the legacy standalone diagnostic editor")
     parser.add_argument("--client-workspace",type=Path,help="Separate client shell workspace root")
+    parser.add_argument("--onnx",action="store_true",help="Separate torch-free ONNX pilot environment")
+    parser.add_argument("--onnx-pack-root",type=Path,help="Explicit local directory with both pinned SAM ONNX packs; setup only")
     parser.add_argument("--sam",action="store_true",help="Explicit optional install/download of both SAM models")
     parser.add_argument("--efficient",action="store_true",help="Explicit optional install/download of both EfficientSAM models")
     parser.add_argument("--workspace",type=Path,help="Legacy editor workspace (requires --legacy-editor)")
@@ -36,9 +39,16 @@ def main():
         parser.error("--client-workspace is for the client shell only")
     if (args.sam or args.efficient) and not args.setup:
         parser.error("--sam and --efficient require --setup")
-    py=VENV/("Scripts/python.exe" if os.name=="nt" else "bin/python")
+    if args.onnx and args.sam:
+        parser.error("ONNX pilot cannot install PyTorch SAM")
+    if args.onnx_pack_root and not (args.onnx and args.setup):
+        parser.error("--onnx-pack-root requires --setup --onnx")
+    runtime=VENV_ONNX if args.onnx else VENV
+    py=runtime/("Scripts/python.exe" if os.name=="nt" else "bin/python")
     env=dict(os.environ,MLF_WORKSPACE=str((args.workspace or Path.home()/"MLF_Annotation_Pilot").expanduser().resolve()),
              MLF_MODELS=str(args.models.expanduser().resolve()),SAM2_BUILD_CUDA="0")
+    if args.onnx:
+        env["MLF_ONNX_ONLY"]="1"
     if args.client_workspace:
         env["MLF_CLIENT_WORKSPACE"]=str(args.client_workspace.expanduser().resolve())
     # Never inherit a CI-only offscreen platform when explicitly launching desktop.
@@ -48,9 +58,17 @@ def main():
     if args.setup:
         if platform.system()=="Darwin" and tuple(map(int,platform.mac_ver()[0].split(".")[:2]))<(14,4):
             raise SystemExit("Qt 6.12 requires macOS 14.4 or newer")
-        if not py.exists(): venv.EnvBuilder(with_pip=True).create(VENV)
+        if not py.exists(): venv.EnvBuilder(with_pip=True).create(runtime)
         run("-m","pip","install","--upgrade","pip","setuptools","wheel")
-        run("-m","pip","install","-r","backend/requirements-onnx.txt" if args.efficient else "backend/requirements.txt")
+        run("-m","pip","install","-r","backend/requirements-onnx.txt" if args.efficient or args.onnx else "backend/requirements.txt")
+        if args.onnx:
+            run("-m","pip","install","opencv-python-headless==4.11.0.86")
+            run("-c","import importlib.util; assert all(importlib.util.find_spec(x) is None for x in ('torch','torchvision'))")
+            if args.onnx_pack_root:
+                root=args.onnx_pack_root.expanduser().resolve()
+                for model in ("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32"):
+                    run("-c","import sys; from backend.studio.model_manager import install_weights; install_weights(sys.argv[1],sys.argv[2],source=sys.argv[3])",
+                        model,env["MLF_MODELS"],str(root/model))
         if args.sam:
             if platform.system()=="Darwin":
                 run("-m","pip","install","torch==2.6.0","torchvision==0.21.0")
@@ -66,6 +84,8 @@ def main():
         print("Setup complete. Launch separately with --launch (same paths).")
     else:
         if not py.is_file(): raise SystemExit("Run --setup first")
+        if args.onnx:
+            run("-c","import importlib.util; assert all(importlib.util.find_spec(x) is None for x in ('torch','torchvision'))")
         run("-m", "desktop.app" if args.legacy_editor else "desktop.client_shell")
 
 if __name__=="__main__":
