@@ -13,6 +13,7 @@ from .db import transaction, utc_now, latest_revision
 from .images import digest
 from .mock_catalog import authorize, workspace_for
 from .mock_submission import build, validate, require, geometry_wire
+from .project_taxonomy import TaxonomyAuthority
 from .semantic_binding import revision_binding, labels_for
 from .geometry import validate_objects
 
@@ -205,6 +206,9 @@ class MockOutbox:
                 with transaction(self.authority.db, write=True) as remote:
                     receipt = self._existing(remote, row)
                     if receipt is None:
+                        active = TaxonomyAuthority.current_row(remote, self.session.project_id)
+                        if active["sha"] != info["taxonomySha256"]:
+                            raise CommitBlocked("TAXONOMY_VERSION_CONFLICT", "Current project taxonomy changed; explicit rebind required")
                         lease = remote.execute("SELECT owner,expires FROM leases WHERE project=? AND task=?",
                                                (self.session.project_id,info["taskId"])).fetchone()
                         if lease is None or lease["owner"] != self.session.user_id or lease["expires"] <= self.authority.clock():
