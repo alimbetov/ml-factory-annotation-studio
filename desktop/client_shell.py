@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QPixmap, QIcon, QImage
+from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
 from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
@@ -26,7 +26,9 @@ from backend.studio.mock_review import MockReview, REVIEWERS
 from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, TAXONOMY_ADMINS, descriptor_from_bytes, category_diff,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
-from desktop.app import StudioWindow
+from desktop.app import StudioWindow, Canvas
+from backend.studio.mock_submission import geometry_local
+from backend.studio.project_taxonomy import descriptor_from_bytes
 
 
 def mock_receipts(studio):
@@ -1048,6 +1050,18 @@ class TaxonomyAdminDialog(QDialog):
             QMessageBox.warning(self, "MOCK taxonomy admin", str(exc))
 
 
+class ReviewCanvas(Canvas):
+    """Read-only reuse of native geometry renderer: zoom/pan, never edit."""
+    def mousePressEvent(self,event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            super().mousePressEvent(event)
+        else:
+            event.accept()
+
+    def mouseDoubleClickEvent(self,event):
+        event.accept()
+
+
 class ReviewDialog(QDialog):
     """Separate synthetic identity and read-only authority queue; no local editor access."""
     def __init__(self, authority):
@@ -1065,8 +1079,19 @@ class ReviewDialog(QDialog):
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         layout.addWidget(self.detail)
-        self.image = QLabel()
-        layout.addWidget(self.image)
+        self.image = ReviewCanvas()
+        self.image.setToolTip("Только просмотр: колесо — масштаб, средняя кнопка — перемещение")
+        layout.addWidget(self.image, 2)
+        self.review_objects = QListWidget()
+        self.review_objects.setMaximumHeight(100)
+        layout.addWidget(self.review_objects)
+        self.review_overlay = QComboBox()
+        for label, mode in (("Все маски","ALL_MASKS"),("Контуры + выбранная маска","COMBINED"),
+                            ("Маска выбранного объекта","MASK")):
+            self.review_overlay.addItem(label,mode)
+        self.review_overlay.currentIndexChanged.connect(self.update_overlay)
+        self.review_objects.currentRowChanged.connect(self.update_overlay)
+        layout.addWidget(self.review_overlay)
         self.comment = QLineEdit()
         self.comment.setMaxLength(2000)
         self.comment.setPlaceholderText("Комментарий (обязателен при возврате)")
@@ -1088,7 +1113,13 @@ class ReviewDialog(QDialog):
     def reset_preview(self):
         self.verified = None
         self.detail.clear()
-        self.image.clear()
+        self.review_objects.blockSignals(True)
+        self.review_objects.clear()
+        self.review_objects.blockSignals(False)
+        self.image.image = QImage()
+        self.image.objects = []
+        self.image.mask_preview = QImage()
+        self.image.update()
         self.comment.clear()
         for b in self.buttons:
             b.setEnabled(False)
@@ -1114,10 +1145,21 @@ class ReviewDialog(QDialog):
             identity = self.identity.currentText()
             receipt, raw = self.service.preview(identity, row["userId"], row["operationId"])
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                p = QPixmap()
-                if not p.loadFromData(z.read("images/canonical.png")):
-                    raise ValueError("Cannot display canonical PNG")
-                self.image.setPixmap(p.scaled(420, 240, Qt.AspectRatioMode.KeepAspectRatio))
+                annotation = json.loads(z.read("annotation.json"))
+                _, taxonomy = descriptor_from_bytes(z.read("taxonomy.json"))
+                classes = {c["categoryId"]:c for c in taxonomy["categories"] if c["cocoId"] is not None}
+                objects = [geometry_local(o) for o in annotation["instances"]]
+                self.image.categories = {key:c["name"] for key,c in classes.items()}
+                self.image.colors = {key:QColor.fromHsv((c["cocoId"]*137)%360,180,225) for key,c in classes.items()}
+                self.image.set_asset(z.read("images/canonical.png"),objects)
+                self.review_objects.blockSignals(True)
+                for obj in objects:
+                    row_item = QListWidgetItem(f"{self.image.categories[obj['categoryId']]} | {obj['id']}")
+                    row_item.setForeground(self.image.colors[obj["categoryId"]])
+                    self.review_objects.addItem(row_item)
+                self.review_objects.setCurrentRow(0)
+                self.review_objects.blockSignals(False)
+                self.update_overlay(raise_error=True)
                 self.detail.setPlainText(json.dumps({"receipt":receipt,"review":row,
                     "annotation":json.loads(z.read("annotation.json")),
                     "metadata":json.loads(z.read("metadata.json"))}, ensure_ascii=False, indent=2))
@@ -1126,6 +1168,16 @@ class ReviewDialog(QDialog):
                 b.setEnabled(row["decision"] == "PENDING_REVIEW")
         except Exception as exc:
             QMessageBox.warning(self, "MOCK Reviewer", str(exc))
+
+    def update_overlay(self, *_ , raise_error=False):
+        if self.image.image.isNull():
+            return
+        try:
+            self.image.set_overlay(self.review_overlay.currentData(),self.review_objects.currentRow())
+        except Exception as exc:
+            if raise_error:
+                raise
+            QMessageBox.warning(self,"MOCK Reviewer",str(exc))
 
     def decide(self, decision):
         if self.verified is None or self.verified[0] != self.identity.currentText():
