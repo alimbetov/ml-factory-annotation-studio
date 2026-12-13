@@ -1,0 +1,164 @@
+"""Actual CPU benchmark for independently reviewed, fixed real-photo references.
+No bundled golden references and no result inferred from smoke. Run each model separately.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import platform
+import statistics
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from pycocotools import mask as cm
+from backend.studio.geometry import coco_stats
+from backend.studio.segmentation import Prompts
+from backend.studio.segmentation_registry import ENGINES, create_engine
+from backend.studio.service import Studio
+from scripts.ai_mask_metrics import evaluate, first_at_threshold
+
+
+MODELS=("sam21-tiny","sam21-small","efficientsam-fp32","efficientsam-int8")
+GROUPS=("simple","overlap","small","complex","low-contrast")
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def require(ok,msg):
+    if not ok: raise ValueError(msg)
+
+
+def checked_path(root,record,field,hash_field):
+    name=record[field]
+    require(isinstance(name,str) and Path(name).name==name and name not in (".",".."),"Expected basename")
+    p=root/name
+    require(p.is_file() and not p.is_symlink(),"Missing or linked fixture")
+    raw=p.read_bytes()
+    require(sha(raw)==record[hash_field],"Checksum mismatch: "+name)
+    return p,raw
+
+
+def load_manifest(root):
+    raw=(root/"manifest.json").read_bytes()
+    m=json.loads(raw)
+    require(m["version"]=="GOLDEN_REAL_PHOTO_1","Unsupported golden contract")
+    require(m["purpose"]=="INDEPENDENT_REFERENCE_EVALUATION","Incorrect purpose")
+    rows=m["images"]
+    require(len(rows)==50 and len({r["id"] for r in rows})==50,"Exactly 50 unique case IDs")
+    require(len({r["imageSha256"] for r in rows})==50,"Duplicate image bytes")
+    require(len({r["observationId"] for r in rows})==50,"Independent observations required")
+    require(all(sum(r["group"]==g for r in rows)==10 for g in GROUPS),"Five balanced groups of ten")
+    for r in rows:
+        require(isinstance(r["id"],str) and r["id"].isalnum() and len(r["id"])<=32,"Invalid case ID")
+        for field in ("target","referenceAuthor","referenceReviewer","source","rights","observationId"):
+            require(isinstance(r[field],str) and bool(r[field].strip()),"Missing "+field)
+        require(r["referenceAuthor"]!=r["referenceReviewer"] and r["referenceMethod"]=="INDEPENDENT_HUMAN","Independent review declaration required")
+    return rows,sha(raw)
+
+
+def reference(root,r,identity):
+    path,_=checked_path(root/"masks",r,"mask","maskSha256")
+    with Image.open(path) as image:
+        require(image.format=="PNG" and image.mode in ("1","L"),"Binary grayscale PNG required")
+        a=np.asarray(image.convert("L"))
+    require(a.shape==(identity.height,identity.width) and np.isin(a,[0,255]).all(),"Reference shape or pixels")
+    gt=(a==255).astype(np.uint8)
+    require(gt.any() and not gt.all(),"Positive target and background required")
+    points=r["points"]
+    require(len(points)==6 and points[0][2]==1,"Six fixed prompts beginning positive")
+    require({p[2] for p in points}=={0,1},"Positive and negative prompts required")
+    require(len({tuple(p[:2]) for p in points})==6,"Repeated prompt")
+    for x,y,label in points:
+        require(type(x) is int and type(y) is int and type(label) is int and label in (0,1),"Integer point required")
+        require(0<=x<identity.width and 0<=y<identity.height and gt[y,x]==label,"Prompt inconsistent with reference")
+    return gt,tuple((float(x)+.5,float(y)+.5,label) for x,y,label in points)
+
+
+def raster(proposal,identity):
+    return cm.decode(coco_stats(proposal.object(),identity.width,identity.height)["rle"])
+
+
+def summarize(rows):
+    good=[c for c in rows if c["status"]=="PASS"]
+    # A technical failure never disappears from the threshold denominator.
+    return {"cases":len(rows),"completed":len(good),
+            "failures":len(rows)-len(good),
+            "medianIoUAtClicks":{str(n):statistics.median([c["stages"][n-1]["iou"] for c in good]) if good else None for n in (1,3,5,6)},
+            "medianDiceAt6":statistics.median([c["stages"][5]["dice"] for c in good]) if good else None,
+            "medianBoundaryF1At6":statistics.median([c["stages"][5]["boundaryF1"] for c in good]) if good else None,
+            "reached085By5":sum(c["firstClick085"] is not None and c["firstClick085"]<=5 for c in good)/max(1,len(rows)),
+            "reached090By6":sum(c["firstClick090"] is not None for c in good)/max(1,len(rows)),
+            "firstPromptP95Ms":float(np.percentile([c["stages"][0]["latencyMs"] for c in good],95)) if good else None,
+            "refinementP95Ms":float(np.percentile([s["latencyMs"] for c in good for s in c["stages"][1:]],95)) if good else None}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("model",choices=MODELS)
+    p.add_argument("dataset",type=Path)
+    p.add_argument("weights",type=Path)
+    p.add_argument("output",type=Path)
+    p.add_argument("--threads",type=int,default=4)
+    a=p.parse_args()
+    a.output.mkdir(parents=True,exist_ok=False)
+    report={"status":"FAIL","scope":"FIXED_PROMPT_REFERENCE_BENCHMARK_NOT_HUMAN_PRODUCTIVITY",
+            "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+            "model":a.model,"weightsSha256":ENGINES[a.model].weight_sha256,"threads":a.threads,
+            "platform":platform.platform(),"processor":platform.processor(),"cases":[]}
+    try:
+        rows,report["manifestSha256"]=load_manifest(a.dataset)
+        runtime=ENGINES[a.model].runtime
+        report["runtimeVersion"]=importlib.metadata.version(runtime)
+        started=time.perf_counter()
+        engine=create_engine(a.model,a.weights/ENGINES[a.model].weight_name,threads=a.threads)
+        report["modelLoadMs"]=(time.perf_counter()-started)*1000
+        for r in rows:
+            case={"id":r["id"],"group":r["group"],"status":"FAIL","stages":[]}
+            report["cases"].append(case)
+            try:
+                path,_=checked_path(a.dataset/"images",r,"image","imageSha256")
+                with Studio(a.output/r["id"]) as studio:
+                    asset=studio.import_file(path)
+                    identity,png=studio.segmentation_input(asset["id"])
+                    require(identity.sha256==r["canonicalSha256"] and sha(png)==r["canonicalSha256"],"Reference not bound to canonical image")
+                    gt,points=reference(a.dataset,r,identity)
+                    case["prepareMs"]=engine.set_image(identity,png)
+                    prev=None
+                    for n in range(1,7):
+                        prompts=Prompts(points[:n])
+                        start=time.perf_counter()
+                        proposal=engine.predict(identity,"class-1",prompts,refine=prev if ENGINES[a.model].capability.refinement else None)
+                        elapsed=(time.perf_counter()-start)*1000
+                        require(proposal.image==identity and proposal.model_sha256==ENGINES[a.model].weight_sha256,"Proposal identity mismatch")
+                        mask=raster(proposal,identity)
+                        scores=evaluate(gt,mask)
+                        scores.update(clicks=n,latencyMs=elapsed)
+                        case["stages"].append(scores)
+                        prev=proposal.proposal_id
+                    seq=[s["iou"] for s in case["stages"]]
+                    case["firstClick085"]=first_at_threshold(seq,.85)
+                    case["firstClick090"]=first_at_threshold(seq,.90)
+                    Image.fromarray(mask.astype(np.uint8)*255).save(a.output/r["id"]/"prediction.png")
+                    case["status"]="PASS"
+            except Exception as exc:
+                case["error"]=str(exc)
+            print(r["id"],case["status"],flush=True)
+        report["summary"]=summarize(report["cases"])
+        report["byGroup"]={g:summarize([c for c in report["cases"] if c["group"]==g]) for g in GROUPS}
+        s=report["summary"]
+        report["proposedQualityCriteriaMet"]=s["failures"]==0 and s["medianIoUAtClicks"]["1"]>=.80 and s["medianIoUAtClicks"]["6"]>=.90 and s["reached085By5"]>=.80
+        report["status"]="PASS" if s["failures"]==0 else "FAIL"
+    finally:
+        (a.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+    if report["status"]!="PASS":raise SystemExit(1)
+
+
+if __name__=="__main__":
+    main()
