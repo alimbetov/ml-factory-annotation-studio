@@ -19,7 +19,7 @@ from .images import MAX_BYTES, digest, import_image, transpose_png
 from .segmentation import ImageIdentity
 from .workspace_content import WorkspaceContent
 from .preparation import render
-from .taxonomy import catalog, labels, version
+from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
     inherit_binding, record_revision_binding, revision_binding)
 from .augmentation import apply
@@ -309,7 +309,7 @@ class Studio:
             rev = self._expect(db, asset, expected)
             if not rev or rev["status"] != "DRAFT":
                 raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
-            objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels(db))
+            objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels_for(db, identifier))
             if not objects:
                 raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
