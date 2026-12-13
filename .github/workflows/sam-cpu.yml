@@ -12,6 +12,8 @@ on:
       - 'scripts/qualify_sam_cpu.py'
       - 'scripts/qualify_sam_qt.py'
       - 'backend/studio/preparation.py'
+      - 'backend/studio/augmentation.py'
+      - 'backend/studio/taxonomy.py'
       - 'backend/studio/db.py'
       - 'backend/studio/export.py'
       - 'desktop/**'
@@ -39,6 +41,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Qt system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
       - name: Install pinned CPU runtime
         run: |
           python -m pip install --upgrade pip setuptools wheel

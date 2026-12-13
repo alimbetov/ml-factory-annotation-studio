@@ -19,6 +19,7 @@ from .segmentation import ImageIdentity
 from .workspace_content import WorkspaceContent
 from .preparation import render
 from .taxonomy import catalog, labels, version
+from .augmentation import apply
 
 
 class ConflictError(ValueError):
@@ -221,6 +222,25 @@ class Studio:
                 raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
             return self._current(db, asset)
+
+    def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None):
+        with transaction(self.db_path,write=True) as db:
+            asset=self._asset(db,identifier)
+            rev=self._expect(db,asset,expected)
+            if not rev or rev["status"]!="APPROVED": raise ValueError("Approval required")
+            if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
+            png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels(db))
+            child=str(uuid.uuid4())
+            before_commit()
+            db.execute("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (child,PROJECT_ID,asset["name"][:160]+" · "+operation,"AUGMENTED_IMAGE",asset["source_id"],None,
+                 asset["source_sha"],asset["source_format"],png,digest(png),w,h,asset["group_id"],identifier,expected,operation,utc_now()))
+            db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,json.dumps(recipe,sort_keys=True,allow_nan=False)))
+            self._insert_revision(db,child,1,"DRAFT",objects,"augmentation")
+            return self._current(db,self._asset(db,child))
 
     def augment(self, identifier, expected, operation):
         return self.augment_batch(identifier,expected,[operation])[0]

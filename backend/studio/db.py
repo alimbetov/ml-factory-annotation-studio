@@ -60,7 +60,7 @@ def initialize(path: Path) -> None:
     db = connect(path)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4):
+        if version not in (0, 1, 2, 3, 4, 5):
             raise ValueError("Версия workspace новее поддерживаемой")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
@@ -115,7 +115,10 @@ def initialize(path: Path) -> None:
                 FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision)
             );
             INSERT OR IGNORE INTO revision_taxonomy SELECT asset_id,revision,1 FROM annotation_revisions;
-            PRAGMA user_version=4;
+            CREATE TABLE IF NOT EXISTS augmentation_recipes (
+                asset_id TEXT PRIMARY KEY REFERENCES assets(id), recipe_json TEXT NOT NULL
+            );
+            PRAGMA user_version=5;
         """)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))

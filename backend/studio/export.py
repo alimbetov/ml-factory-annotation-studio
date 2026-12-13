@@ -11,6 +11,7 @@ from .db import latest_revision, utc_now
 from .geometry import CATEGORIES, coco_stats, validate_objects
 from .images import digest
 from .taxonomy import catalog, labels, revision_version
+from .augmentation import EXTRA_OPERATIONS
 
 
 def json_bytes(value: object) -> bytes:
@@ -46,7 +47,15 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
                                 (asset["parent_id"], asset["parent_revision"])).fetchone()
             if parent is None or parent["status"] != "APPROVED":
                 raise ValueError("Исходная ревизия аугментации не подтверждена")
-        approved.append((dict(asset, preparation=preparation, taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
+        augmentation=None
+        if asset["operation"] in EXTRA_OPERATIONS:
+            row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
+            parent=db.execute("SELECT canonical_sha,group_id FROM assets WHERE id=?",(asset["parent_id"],)).fetchone()
+            if row is None or parent is None: raise ValueError("Missing augmentation recipe")
+            augmentation=json.loads(row[0])
+            if augmentation["inputSha256"]!=parent["canonical_sha"] or augmentation["outputSha256"]!=asset["canonical_sha"] or parent["group_id"]!=asset["group_id"]:
+                raise ValueError("Invalid augmentation lineage")
+        approved.append((dict(asset, preparation=preparation, augmentation=augmentation, taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
@@ -79,6 +88,8 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None) -> b
                       "parentImageId": asset["parent_id"], "parentAnnotationRevision": asset["parent_revision"],
                       "operation": asset["operation"], "annotationRevision": revision["revision"], "taxonomyVersion": asset.get("taxonomy_version",1),
                       "review": "MOCK_LOCAL", "split": "TRAIN", "groupId": asset["group_id"]}
+        if asset.get("augmentation") is not None:
+            provenance["augmentation"]=asset["augmentation"]
         if asset.get("preparation") is not None:
             provenance["preparation"]=asset["preparation"]
         add(prov_path, json_bytes(provenance), f"provenance-{identifier}", "OTHER")

@@ -24,6 +24,8 @@ from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
+from backend.studio.augmentation import EXTRA_OPERATIONS
+import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 
@@ -696,6 +698,9 @@ class StudioWindow(QMainWindow):
         self.batch_btn=QPushButton("Создать все 5 вариантов")
         self.batch_btn.clicked.connect(self.augment_batch)
         right_l.addWidget(self.batch_btn)
+        self.extra_aug=QPushButton("Дополнительная аугментация…")
+        self.extra_aug.clicked.connect(self.augment_extra)
+        right_l.addWidget(self.extra_aug)
         aug_note = QLabel("Создаётся отдельное изображение с черновиком преобразованных полигонов.")
         aug_note.setWordWrap(True)
         aug_note.setObjectName("muted")
@@ -1034,6 +1039,7 @@ class StudioWindow(QMainWindow):
                                     and self.asset["status"] == "DRAFT" and bool(self.canvas.objects))
         self.augment_btn.setEnabled(active and not self.dirty and not pending and self.asset["status"] == "APPROVED")
         self.batch_btn.setEnabled(self.augment_btn.isEnabled())
+        self.extra_aug.setEnabled(self.augment_btn.isEnabled())
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -1070,6 +1076,21 @@ class StudioWindow(QMainWindow):
             self.load_asset(result["id"])
             self.status.setText("Вариант создан. Проверьте и подтвердите его разметку.")
         self.start_job("Аугментация…", operation, success, cancellable=False)
+
+    def augment_extra(self):
+        name,ok=QInputDialog.getItem(self,"Аугментация","Операция",list(EXTRA_OPERATIONS),0,False)
+        if not ok: return
+        w,h=self.asset["width"],self.asset["height"]
+        defaults={"RESIZE":{"width":w,"height":h},"CROP":{"x":0,"y":0,"width":w,"height":h,"minVisibleFraction":0.5},
+                  "GAUSSIAN_NOISE":{"sigma":3,"seed":42},"GAUSSIAN_BLUR":{"factor":1}}
+        raw,ok=QInputDialog.getText(self,"Параметры","JSON",text=json.dumps(defaults.get(name,{"factor":1.1})))
+        if not ok: return
+        try: params=json.loads(raw)
+        except ValueError as exc:
+            self.show_error(exc);return
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        self.start_job("Аугментация…",lambda control:self.studio.augment_parameterized(identifier,revision,name,params,before_commit=control.publish),
+                       lambda result:self.load_asset(result["id"]))
 
     def augment_batch(self):
         identifier,revision=self.asset["id"],self.asset["revision"]
