@@ -59,7 +59,9 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests/contracts tests/simulations 
 
 На Windows переменную окружения можно задать командой `$env:QT_QPA_PLATFORM="offscreen"` перед `python -m pytest ...`.
 
-- [ТЗ v1.5](docs/specs/annotation-studio-v1.5.md)
+- [ТЗ v1.6 — актуальная проектная редакция](docs/specs/annotation-studio-v1.6.md)
+- [LIVE exchange contract v1.6](docs/contracts/live-exchange-contract-v1.6.md)
+- [ТЗ v1.5 — историческая редакция](docs/specs/annotation-studio-v1.5.md)
 - [Контракт геометрии аугментаций](docs/contracts/augmentation-geometry-contract-v1.5.md)
 - [Контракт пакета и контроль целостности](docs/contracts/package-semantic-contract-v2.md)
 - [Сквозная симуляция процесса](docs/simulations/process-simulation-v1.4.md)
