@@ -10,6 +10,7 @@ from backend.studio.db import PROJECT_ID, latest_revision, transaction
 from backend.studio.export import video_lineage
 from backend.studio.geometry import validate_objects, coco_stats
 from backend.studio.images import digest
+from backend.studio import typed_attributes
 from backend.studio.taxonomy import catalog, revision_version
 from backend.studio.semantic_binding import binding, revision_binding, labels_for, snapshot_for, validate_material, image_disposition, validate_disposition
 
@@ -79,7 +80,10 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
                 raise ValueError("No saved semantic revision")
             revision_binding(db, identifier, expected_revision)
             studio.require_project_binding(db, identifier)
-            validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]), complete=True)
+            snapshot = snapshot_for(db,bound)
+            labels = validate_material(snapshot, json.loads(bound["material_json"]), complete=True)
+            typed_attributes.check_payload(snapshot,labels,json.loads(revision["objects_json"]),
+                typed_attributes.read(db,identifier,expected_revision),complete=True)
             return f"{bound['taxonomy_id']} v{bound['version']} SHA-256 {bound['sha']}"
 
         check("Project taxonomy binding", semantic_check)
