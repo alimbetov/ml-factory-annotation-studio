@@ -1,4 +1,5 @@
 """Neutral professional editor chrome; no color transformation of image data."""
+import sys
 def studio_style(theme):
     if theme=="dark":
         bg,panel,field,fg,muted,border,hover,selected,accent,disabled=("#20242a","#262b32","#191e24","#e3e7ec","#aeb9c4","#414a55","#353e48","#344b48","#216d55","#8c96a2")
@@ -6,8 +7,9 @@ def studio_style(theme):
         bg,panel,field,fg,muted,border,hover,selected,accent,disabled=("#e8ecef","#f8fafb","#ffffff","#20303b","#52616e","#c6cfd6","#e0e9ed","#cce6dc","#176c58","#687781")
     else:
         raise ValueError("Unknown editor theme")
+    family="Segoe UI" if sys.platform=="win32" else "Arial" if sys.platform=="darwin" else "DejaVu Sans"
     return f"""
-QMainWindow, QWidget {{ background: {bg}; color: {fg}; font-size: 13px; }}
+QMainWindow, QWidget {{ background: {bg}; color: {fg}; font-family: "{family}"; font-size: 13px; }}
 #panel {{ background: {panel}; border: 1px solid {border}; border-radius: 4px; }}
 #panel QLabel {{ background: transparent; }}
 #title {{ font-size: 15px; font-weight: 600; }}
@@ -15,7 +17,7 @@ QMainWindow, QWidget {{ background: {bg}; color: {fg}; font-size: 13px; }}
 #badge {{ background: {selected}; color: {fg}; border-radius: 3px; padding: 3px 6px; }}
 #muted {{ color: {muted}; font-size: 12px; }}
 #status {{ color: {fg}; padding: 3px; }}
-QPushButton, QToolButton {{ background: {panel}; color: {fg}; border: 1px solid {border}; border-radius: 4px; padding: 5px; }}
+QPushButton, QToolButton {{ background: {panel}; color: {fg}; border: 1px solid {border}; border-radius: 4px; padding: 4px; }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
 QPushButton:checked, QToolButton:checked {{ background: {selected}; border: 1px solid #489d83; font-weight: 600; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {disabled}; background: {bg}; }}

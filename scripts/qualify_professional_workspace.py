@@ -19,6 +19,7 @@ import psutil
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtGui import QFontDatabase, QFontMetrics
 from PySide6.QtWidgets import QApplication
 
 from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
@@ -155,6 +156,12 @@ def main():
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(output/"settings"))
     app=QApplication.instance() or QApplication([])
+    # Windows offscreen may not discover installed system fonts automatically.
+    # Load existing OS font locally; no font binaries distributed by the project.
+    if platform.system()=="Windows" and app.platformName()=="offscreen":
+        for name in ("segoeui.ttf","segoeuib.ttf","arial.ttf"):
+            path=Path(os.environ.get("WINDIR",r"C:\Windows"))/"Fonts"/name
+            if path.is_file(): QFontDatabase.addApplicationFont(str(path))
     report={"status":"FAILED","scope":"ENGINEERING_QT_MOCK_NOT_PHYSICAL_UAT",
             "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
             "trackedChanges":subprocess.check_output(["git","status","--porcelain","--untracked-files=no"],text=True).splitlines(),
@@ -200,6 +207,9 @@ def main():
         expected[identifiers[0]]=fingerprint(window.asset,studio.get_image(identifiers[0]))
         report["visual"]=capture(window,output/"screenshots",app)
         report["visualCriteriaMet"]=all(row["criteriaMet"] for row in report["visual"])
+        metrics=QFontMetrics(window.save_btn.font())
+        report["fontEvidence"]={"family":window.save_btn.font().family(),"cyrillicGlyphs":all(metrics.inFontUcs4(ord(ch)) for ch in "Сохранить")}
+        print(json.dumps({"visualRows":report["visual"],"fontEvidence":report["fontEvidence"]},ensure_ascii=True),flush=True)
         # Layout measurements are distinct from functional correctness. Do not
         # declare visual acceptance when a target fails; retain screenshots.
         if not args.visual_only:
