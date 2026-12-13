@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLabel,QSpinBox,Q
 from PySide6.QtGui import QPixmap,QPainter,QColor,QPen
 from PySide6.QtCore import Qt,QRectF,Signal
 from backend.studio.preparation import Recipe, render
+from backend.studio.dimensionality import PROFILES, projected_size
 
 class CropCanvas(QWidget):
     """Selection in rotated canonical pixels, independent of widget scale."""
@@ -103,12 +104,14 @@ class PreparationDialog(QDialog):
         self.crop.toggled.connect(self.invalidate)
         self.x=integer("Crop X",0,60000,0);self.y=integer("Crop Y",0,60000,0)
         self.w=integer("Crop ширина",1,60000,256);self.h=integer("Crop высота",1,60000,256)
-        self.preset=QComboBox();self.preset.addItems(["Custom","256","512","1024"]);form.addRow("Crop preset",self.preset)
+        self.preset=QComboBox();self.preset.addItems(["Custom","256","512","640","1024"]);form.addRow("Crop preset",self.preset)
         self.preset.currentTextChanged.connect(self.apply_preset)
         self.brightness=factor("Яркость");self.contrast=factor("Контраст");self.gamma=factor("Gamma")
         self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
+        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*PROFILES]);form.addRow("Output profile v1 (Letterbox)",self.output_profile)
+        self.output_profile.currentTextChanged.connect(self.apply_output_profile)
         self.crop_canvas=CropCanvas();layout.addWidget(self.crop_canvas)
         self.crop_canvas.selected.connect(self.select_crop)
         refresh_crop=QPushButton("Обновить исходник / поворот для Crop");refresh_crop.clicked.connect(self.refresh_crop);layout.addWidget(refresh_crop)
@@ -155,6 +158,11 @@ class PreparationDialog(QDialog):
             self.w.setValue(int(value));self.h.setValue(int(value));self.crop.setChecked(True)
         self.invalidate()
 
+    def apply_output_profile(self,value):
+        if value in PROFILES:
+            w,h=PROFILES[value];self.resize.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
+        self.invalidate()
+
     def render_preview(self):
         self.invalidate()
         try:
@@ -165,7 +173,13 @@ class PreparationDialog(QDialog):
             pix=QPixmap();pix.loadFromData(data)
             if pix.isNull(): raise ValueError("Preview decode failed")
             self.preview.setPixmap(pix.scaled(420,280,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
-            self.info.setText(f"{size[0]} × {size[1]} px · новый независимый вариант")
+            message=f"{size[0]} × {size[1]} px · новый независимый вариант"
+            resize_step=next((s for s in meta["steps"] if s["operation"]=="RESIZE_CONTAIN"),None)
+            if resize_step:
+                risk=projected_size(*resize_step["inputSize"],*resize_step["outputSize"])
+                if min(risk["scaleX"],risk["scaleY"])<1:
+                    message+=f"\nДля ≥8 px после resize объект до resize должен быть ≥{risk['sourceMinWidthForTarget']} × {risk['sourceMinHeightForTarget']} px. Мелкие детали могут исчезнуть; рассмотрите Crop/ROI."
+            self.info.setWordWrap(True);self.info.setText(message)
             self.recipe=recipe;self.preview_sha=meta["outputSha256"]
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
         except Exception as exc:

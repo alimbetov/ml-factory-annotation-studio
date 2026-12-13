@@ -848,6 +848,10 @@ class StudioWindow(QMainWindow):
         remove = QPushButton("Удалить выбранный объект")
         remove.clicked.connect(self.remove_object)
         right_l.addWidget(remove)
+        self.postprocess_btn=QPushButton("Постобработка маски…")
+        self.postprocess_btn.setObjectName("mask_postprocess")
+        self.postprocess_btn.clicked.connect(self.postprocess_mask)
+        right_l.addWidget(self.postprocess_btn)
         self.reclassify_btn = QPushButton("Изменить класс объекта")
         self.reclassify_btn.clicked.connect(self.reclassify_object)
         right_l.addWidget(self.reclassify_btn)
@@ -1599,6 +1603,30 @@ class StudioWindow(QMainWindow):
         self.canvas.update()
         self.on_canvas_changed()
 
+    def postprocess_mask(self):
+        if self.asset is None or self._job is not None or self.canvas.pending or self.canvas.stroke:
+            return
+        index=self.object_list.currentRow()
+        if not 0<=index<len(self.canvas.objects):
+            self.show_error("Выберите объект");return
+        try:
+            from desktop.mask_postprocess_dialog import MaskPostprocessDialog
+            w,h=self.canvas.image.width(),self.canvas.image.height()
+            if w*h>12_000_000:raise ValueError("Постобработка: максимум 12 Мп; используйте локальный Crop")
+            obj=self.canvas.objects[index]
+            original=coco_mask.decode(coco_stats(obj,w,h)["rle"])
+            dialog=MaskPostprocessDialog(original,self)
+            if not dialog.exec() or dialog.result is None or not dialog.confirm.isChecked():return
+            changed=dialog.result
+            if np.array_equal(original,changed):return
+            updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,w,h)}
+            checked=validate_objects([updated],w,h,self.canvas.categories)[0]
+            self.canvas._remember();self.canvas.objects[index]=checked
+            self.canvas.changed.emit();self.canvas.update()
+            self.status.setText("Маска изменена локально; Undo доступен. Сохраните черновик и проверьте QC.")
+        except Exception as exc:
+            self.show_error(exc)
+
     def remove_object(self):
         self.canvas.remove_object(self.object_list.currentRow())
 
@@ -1618,6 +1646,7 @@ class StudioWindow(QMainWindow):
             self.ai_import.setEnabled(target is not None)
             self.ai_remove.setEnabled(weights_present(spec,target))
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
+        self.postprocess_btn.setEnabled(active and self._job is None and not pending and bool(self.canvas.objects))
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None
             and not self.dirty and not pending and not self.canvas.ai_points
