@@ -41,6 +41,12 @@ def test_physical_export(tmp_path):
     destination = tmp_path/"dataset.zip"
     result = write(registry,REVIEWER,"dataset",1,destination)
     assert result["sha256"] == digest(raw) and destination.read_bytes() == raw
+    from scripts.audit_dataset_leakage import audit_archive
+    audit=audit_archive(destination)
+    assert audit["status"]=="REVIEW_REQUIRED"  # flat images share a dHash
+    assert audit["counts"]=={"TRAIN":1,"VAL":1,"TEST":1}
+    assert not audit["exactLeakage"] and len(audit["perceptualCandidates"])==3
+    assert audit["trainingAuthorized"] is False
     with pytest.raises(ValueError,match="exists"):
         write(registry,REVIEWER,"dataset",1,destination)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
