@@ -82,7 +82,7 @@ Separate source, processing, transfer and review axes; one status string cannot 
 - Session: SIGNED_OUT → AUTHORIZING → AUTHENTICATED; AUTH_REQUIRED / OFFLINE_PERMITTED / FORBIDDEN. Refresh single-flight, no repeated authentication storm. No automatic workspace switch after login to different user.
 Task status and lease follow server contract, claim/renew/release CAS, expiry/conflict blocks publish until resolved.
 
-## 9. API integration — existing 25-operation inventory
+## 9. API integration — existing 26-operation inventory
 Use existing LIVE exchange §7, not a parallel API. Formal OpenAPI + DTO/metadata schema + version negotiation required before LIVE coding/admission.
 | Area | Existing operations |
 |---|---|
