@@ -18,8 +18,8 @@ from .augmentation import EXTRA_OPERATIONS
 from .video import MAX_SOURCE_BYTES, int64
 
 
-def json_bytes(value: object) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+def json_bytes(value: object, *, ascii_only: bool = False) -> bytes:
+    return (json.dumps(value, ensure_ascii=ascii_only, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
 def video_lineage(db: sqlite3.Connection, asset, project_id: str, verified_sources: set[str]):
@@ -180,7 +180,7 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None) -> b
                                         "category_id": category_ids[obj["categoryId"]], "iscrowd": 0,
                                         "segmentation": stats["segmentation"], "area": stats["area"],
                                         "bbox": stats["bbox"]})
-    add("instances.json", json_bytes(coco), "coco", "COCO")
+    add("instances.json", json_bytes(coco, ascii_only=True), "coco", "COCO")
     add("qc-report.json", json_bytes({"mode": "MOCK", "review": "LOCAL_ONLY", "split": "TRAIN_ONLY",
                                        "includedImages": len(approved), "excludedDrafts": skipped,
                                        "limitations": ["No independent review", "No validation or test split"]}),
