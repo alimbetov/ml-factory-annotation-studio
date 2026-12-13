@@ -41,8 +41,11 @@ class ContentStore:
         before=path.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1:
             raise ValueError("Not an exclusive regular content object")
-        if before.st_size>max_bytes or (expected_size is not None and before.st_size!=expected_size):
-            raise ValueError("Content size mismatch or budget exceeded")
+        if before.st_size>max_bytes:
+            raise ValueError("Content size budget exceeded")
+        if expected_size is not None and before.st_size!=expected_size:
+            # Reject before allocation; preserve corruption diagnostic contract.
+            raise ValueError("Content checksum verification failed: size mismatch")
         flags=os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_NOFOLLOW",0)
         fd=os.open(path,flags)
         with os.fdopen(fd,"rb") as stream:

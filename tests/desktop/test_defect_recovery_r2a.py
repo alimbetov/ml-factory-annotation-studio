@@ -95,3 +95,42 @@ def test_cas_same_length_corruption_and_cancellation(tmp_path):
     with pytest.raises(JobCancelled):store.verify(sha,checkpoint=control.checkpoint)
     path.write_bytes(b"invalid")
     with pytest.raises(ValueError,match="checksum"):store.verify(sha)
+
+
+def test_process_workspace_lock_visible_to_worker_without_releasing(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.studio.service import ConflictError
+    work=tmp_path/"work"
+    with Studio(work) as studio:
+        def worker():
+            assert studio.lock.is_locked
+            with pytest.raises(ConflictError):
+                Studio(work)
+            studio.start_job_record("worker",MAINTENANCE_JOB_LABEL)
+            try:
+                WorkspaceRetention(studio,job_id="worker").set_policy(
+                    WorkspaceRetention(studio).policy())
+            finally:
+                studio.finish_job_record("worker","SUCCEEDED")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(worker).result(timeout=15)
+        assert studio.lock.is_locked
+        with pytest.raises(ConflictError):
+            Studio(work)
+    assert not studio.lock.is_locked
+    with Studio(work) as reopened:
+        assert reopened.lock.is_locked
+
+
+def test_cas_size_corruption_preserves_checksum_diagnostic(tmp_path):
+    store=ContentStore(tmp_path/"objects")
+    data=b"correct"
+    sha=store.put(data)
+    path=store.path_for(sha)
+    path.write_bytes(b"x")
+    for operation in (store.read,store.verify):
+        with pytest.raises(ValueError,match="checksum.*size mismatch"):
+            operation(sha,expected_size=len(data))
+    with pytest.raises(ValueError,match="checksum.*size mismatch"):
+        store.put(data)
+    assert path.read_bytes()==b"x"

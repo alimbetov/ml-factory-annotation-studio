@@ -72,7 +72,9 @@ class Studio:
     def __init__(self, workspace: Path):
         self.workspace = Path(workspace).expanduser().resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
-        self.lock = FileLock(str(self.workspace / ".studio.lock"))
+        # The UI owner acquires/releases the process-held lock; workers only inspect
+        # its state. A thread-local FileLock context hides ownership from Qt workers.
+        self.lock = FileLock(str(self.workspace / ".studio.lock"), thread_local=False)
         try:
             self.lock.acquire(timeout=0)
         except Timeout as exc:
