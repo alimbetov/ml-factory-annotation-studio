@@ -23,7 +23,7 @@ from backend.studio.mock_qc import inspect_revision
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview, REVIEWERS
-from backend.studio.project_taxonomy import (TaxonomyCache, fixture_snapshot,
+from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
@@ -424,7 +424,7 @@ class ClientWindow(StudioWindow):
             return
         def operation(control):
             control.progress("Получение и проверка классификатора MOCK…")
-            descriptor, data = fixture_snapshot(self.session)
+            descriptor, data = TaxonomyAuthority(self.authority).current(self.session)
             control.publish()
             return descriptor, self.taxonomy_cache.store(descriptor, data)
         def success(result):
@@ -436,7 +436,7 @@ class ClientWindow(StudioWindow):
         if self._job is not None:
             return
         try:
-            descriptor, _ = fixture_snapshot(self.session)
+            descriptor, _ = TaxonomyAuthority(self.authority).current(self.session)
             self._accept_taxonomy(descriptor, self.taxonomy_cache.load(descriptor))
         except Exception as exc:
             self.project_taxonomy = None
