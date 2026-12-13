@@ -7,13 +7,16 @@ import sys
 import uuid
 from pathlib import Path
 
+import numpy as np
+from pycocotools import mask as coco_mask
+
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget)
 
-from backend.studio.geometry import CATEGORIES, OPERATIONS, validate_objects
+from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects
 from backend.studio.service import Studio
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
@@ -32,6 +35,14 @@ class Canvas(QWidget):
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self.category = "class-1"
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self._pan_start = None
+        self.overlay_mode = "POLYGON"
+        self.selected_index = -1
+        self.mask_preview = QImage()
+        self._undo = []
+        self._redo = []
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -42,16 +53,73 @@ class Canvas(QWidget):
         self.image = image
         self.objects = copy.deepcopy(objects)
         self.pending = []
-        self.update()
+        self._undo.clear()
+        self._redo.clear()
+        self.selected_index = -1
+        self.mask_preview = QImage()
+        self.reset_view()
         self.pendingChanged.emit()
+
+    def reset_view(self):
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self.update()
+
+    def set_overlay(self, mode, selected_index):
+        if mode not in {"POLYGON", "MASK", "COMBINED"}:
+            raise ValueError("Неизвестный режим отображения")
+        self.overlay_mode = mode
+        self.selected_index = selected_index
+        self.mask_preview = QImage()
+        if mode != "POLYGON" and 0 <= selected_index < len(self.objects):
+            obj = self.objects[selected_index]
+            mask = coco_mask.decode(coco_stats(obj, self.image.width(), self.image.height())["rle"])
+            # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
+            pixels = np.ascontiguousarray(mask, dtype=np.uint8)
+            h, w = pixels.shape
+            preview = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format.Format_Indexed8).copy()
+            color = QColor(COLORS[obj["categoryId"]])
+            color.setAlpha(120)
+            preview.setColorTable([QColor(0, 0, 0, 0).rgba(), color.rgba()])
+            self.mask_preview = preview
+        self.update()
+
+    def _remember(self):
+        self._undo.append(copy.deepcopy(self.objects))
+        if len(self._undo) > 50:
+            self._undo.pop(0)
+        self._redo.clear()
+
+    def undo(self):
+        if self.pending or not self._undo:
+            return
+        self._redo.append(copy.deepcopy(self.objects))
+        self.objects = self._undo.pop()
+        self.changed.emit()
+        self.update()
+
+    def redo(self):
+        if self.pending or not self._redo:
+            return
+        self._undo.append(copy.deepcopy(self.objects))
+        self.objects = self._redo.pop()
+        self.changed.emit()
+        self.update()
+
+    def remove_object(self, index):
+        if 0 <= index < len(self.objects):
+            self._remember()
+            self.objects.pop(index)
+            self.changed.emit()
+            self.update()
 
     def image_rect(self) -> QRectF:
         if self.image.isNull():
             return QRectF()
         available_w, available_h = max(self.width() - 30, 1), max(self.height() - 30, 1)
-        scale = min(available_w / self.image.width(), available_h / self.image.height())
+        scale = min(available_w / self.image.width(), available_h / self.image.height()) * self.zoom
         w, h = self.image.width() * scale, self.image.height() * scale
-        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+        return QRectF((self.width() - w) / 2 + self.pan.x(), (self.height() - h) / 2 + self.pan.y(), w, h)
 
     def map_point(self, point) -> QPointF:
         rect = self.image_rect()
@@ -75,10 +143,15 @@ class Canvas(QWidget):
             return
         rect = self.image_rect()
         painter.drawImage(rect, self.image)
-        for obj in self.objects:
+        if not self.mask_preview.isNull() and self.overlay_mode != "POLYGON":
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            painter.drawImage(rect, self.mask_preview)
+        for index, obj in enumerate(self.objects):
+            if self.overlay_mode == "MASK":
+                continue
             color = COLORS[obj["categoryId"]]
             fill = QColor(color)
-            fill.setAlpha(70)
+            fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else 70)
             painter.setPen(QPen(color, 2.5))
             painter.setBrush(fill)
             painter.drawPolygon(QPolygonF([self.map_point(point) for point in obj["points"]]))
@@ -92,7 +165,36 @@ class Canvas(QWidget):
             for point in points:
                 painter.drawEllipse(point, 4.0, 4.0)
 
+    def wheelEvent(self, event):
+        if self.image.isNull() or not event.angleDelta().y():
+            return
+        anchor = event.position()
+        rect = self.image_rect()
+        u = (anchor.x() - rect.left()) / rect.width()
+        v = (anchor.y() - rect.top()) / rect.height()
+        self.zoom = max(1.0, min(16.0, self.zoom * (1.2 ** (event.angleDelta().y() / 120))))
+        new_rect = self.image_rect()
+        self.pan += anchor - QPointF(new_rect.left() + u * new_rect.width(), new_rect.top() + v * new_rect.height())
+        if self.zoom == 1.0:
+            self.pan = QPointF()
+        self.update()
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._pan_start is not None:
+            self.pan += event.position() - self._pan_start
+            self._pan_start = event.position()
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_start = None
+
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton and not self.image.isNull():
+            self._pan_start = event.position()
+            event.accept()
+            return
         if event.button() != Qt.MouseButton.LeftButton or self.image.isNull():
             return
         rect = self.image_rect()
@@ -107,6 +209,9 @@ class Canvas(QWidget):
     def finish_polygon(self):
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
         checked = validate_objects([candidate], self.image.width(), self.image.height())
+        if len(self.objects) >= 200:
+            raise ValueError("Максимум 200 объектов на изображении")
+        self._remember()
         self.objects.extend(checked)
         self.pending = []
         self.changed.emit()
@@ -191,7 +296,19 @@ class StudioWindow(QMainWindow):
         self.canvas.changed.connect(self.on_canvas_changed)
         self.canvas.pendingChanged.connect(self.update_state)
         center_l.addWidget(self.canvas, 1)
-        hint = QLabel("Щелчки — вершины полигона  ·  Esc — отменить текущий полигон")
+        view_tools = QHBoxLayout()
+        self.overlay = QComboBox()
+        self.overlay.setObjectName("overlay_mode")
+        self.overlay.addItem("Контуры", "POLYGON")
+        self.overlay.addItem("Маска выбранного объекта", "MASK")
+        self.overlay.addItem("Контуры + выбранная маска", "COMBINED")
+        self.overlay.currentIndexChanged.connect(self.refresh_overlay)
+        view_tools.addWidget(self.overlay)
+        reset = QPushButton("По размеру окна")
+        reset.clicked.connect(self.canvas.reset_view)
+        view_tools.addWidget(reset)
+        center_l.addLayout(view_tools)
+        hint = QLabel("Щелчки — вершины · Esc — отмена · Колесо — масштаб · Средняя кнопка — перемещение")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         center_l.addWidget(hint)
@@ -222,7 +339,16 @@ class StudioWindow(QMainWindow):
         self.object_list = QListWidget()
         self.object_list.setObjectName("object_list")
         self.object_list.setMaximumHeight(120)
+        self.object_list.currentRowChanged.connect(self.refresh_overlay)
         right_l.addWidget(self.object_list)
+        history = QHBoxLayout()
+        self.undo_btn = QPushButton("Отменить")
+        self.redo_btn = QPushButton("Повторить")
+        self.undo_btn.clicked.connect(self.canvas.undo)
+        self.redo_btn.clicked.connect(self.canvas.redo)
+        history.addWidget(self.undo_btn)
+        history.addWidget(self.redo_btn)
+        right_l.addLayout(history)
         remove = QPushButton("Удалить выбранный объект")
         remove.clicked.connect(self.remove_object)
         right_l.addWidget(remove)
@@ -376,21 +502,32 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def on_canvas_changed(self):
-        self.dirty = True
+        self.dirty = self.asset is not None and self.canvas.objects != self.asset["objects"]
         self.refresh_object_list()
         self.update_state()
 
     def refresh_object_list(self):
-        self.object_list.clear()
-        for index, obj in enumerate(self.canvas.objects, 1):
-            self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {len(obj['points'])} точек")
+        previous = self.object_list.currentRow()
+        self.object_list.blockSignals(True)
+        try:
+            self.object_list.clear()
+            for index, obj in enumerate(self.canvas.objects, 1):
+                self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {len(obj['points'])} точек")
+            if self.canvas.objects:
+                self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
+        finally:
+            self.object_list.blockSignals(False)
+        self.refresh_overlay()
+
+    def refresh_overlay(self, *_):
+        if hasattr(self, "object_list"):
+            try:
+                self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
+            except Exception as exc:
+                self.show_error(exc)
 
     def remove_object(self):
-        row = self.object_list.currentRow()
-        if 0 <= row < len(self.canvas.objects):
-            self.canvas.objects.pop(row)
-            self.on_canvas_changed()
-            self.canvas.update()
+        self.canvas.remove_object(self.object_list.currentRow())
 
     def update_state(self):
         if not hasattr(self, "finish"):
@@ -398,6 +535,8 @@ class StudioWindow(QMainWindow):
         active = self.asset is not None
         pending = bool(self.canvas.pending)
         self.finish.setEnabled(active and len(self.canvas.pending) >= 3)
+        self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))
+        self.redo_btn.setEnabled(active and not pending and bool(self.canvas._redo))
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
         self.save_btn.setEnabled(active and self.dirty and not pending)
         self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0

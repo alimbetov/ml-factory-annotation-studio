@@ -10,3 +10,5 @@ Baseline ff1d120fa07ea77f57aceafd1cf5c192eb52c070; draft PR #2. This is implemen
 - AUD-12: outdated WebView wording corrected.
 
 R1.2 background workers, R1.3 file storage/journal/recovery, R1.4 polygon editing, R1.5 exact mask overlay and full editor remain open. No scope expansion to SAM/FFmpeg/LIVE. All new acceptance results require CI for this commit.
+
+Follow-up editor increment: cursor-anchored zoom/pan/reset, bounded undo/redo for add/delete and exact selected-instance COCO raster visualization (polygon/mask/combined). R1.4/R1.5 remain partial; no vertex/brush editor or actual desktop qualification. Mask preview runs synchronously pending R1.2.
