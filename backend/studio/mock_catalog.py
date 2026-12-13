@@ -9,6 +9,7 @@ import time
 
 from PIL import Image, ImageOps
 from backend.studio.db import demo_png, transaction
+from backend.studio.mock_video import demo_video
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,8 @@ def _fixtures(project):
         out = io.BytesIO()
         derived.convert("RGB").save(out, format="JPEG", quality=90)
     return (("demo-server.png", "image/png", base),
-            ("demo-secondary.jpg", "image/jpeg", out.getvalue()))
+            ("demo-secondary.jpg", "image/jpeg", out.getvalue()),
+            ("demo-video.mp4", "video/mp4", demo_video()))
 
 
 class MockCatalog:
@@ -78,10 +80,11 @@ class MockCatalog:
             raise ValueError("Invalid catalog filter")
         entries = []
         for i, (name, mime, data) in enumerate(_fixtures(session.project_id), 1):
-            identifier = f"{session.project_id}-image-{i}"
+            kind = "video" if mime.startswith("video/") else "image"
+            identifier = f"{session.project_id}-{kind}-{i}"
             source = Source(identifier, 1, name, mime, hashlib.sha256(data).hexdigest(),
                             len(data), f"{session.project_id}-task-{i}")
-            if query.casefold() in (name + " " + identifier + " " + source.task_id).casefold() and media != "VIDEO":
+            if query.casefold() in (name + " " + identifier + " " + source.task_id).casefold() and (media == "ALL" or kind.upper() == media):
                 entries.append(source)
         return tuple(entries[offset:offset+limit])
 
