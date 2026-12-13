@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from contextlib import nullcontext
 import json
 from PIL import Image
 
@@ -13,7 +14,7 @@ from backend.studio.taxonomy import catalog, revision_version
 from backend.studio.semantic_binding import binding, revision_binding, labels_for, snapshot_for, validate_material
 
 
-def inspect_revision(studio, identifier, expected_revision):
+def inspect_revision(studio, identifier, expected_revision, *, connection=None):
     checks = []
     def check(name, fn):
         try:
@@ -22,7 +23,7 @@ def inspect_revision(studio, identifier, expected_revision):
         except Exception as exc:
             checks.append((name, "FAIL", str(exc)))
 
-    with transaction(studio.db_path) as db:
+    with (transaction(studio.db_path) if connection is None else nullcontext(connection)) as db:
         asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?",
                            (identifier, PROJECT_ID)).fetchone()
         if asset is None:
