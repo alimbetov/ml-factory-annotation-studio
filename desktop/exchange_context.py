@@ -52,28 +52,43 @@ class ExchangeContext:
                 "userId":self.identity.user_id,"projectId":self.project_id,"contextVersion":self.version}
 
 
+def project_entries(api):
+    """Bounded cursor iteration; first request retains existing fixture API shape."""
+    from .api_contract import WireDto
+    seen=set();cursors=set();result=[];cursor=None
+    for _ in range(100):
+        response=api.projects() if cursor is None else api.projects({"cursor":cursor,"limit":100})
+        page=WireDto.parse("ProjectPage",data(response)).as_dict()
+        for item in page["items"]:
+            key=identifier(item["projectId"])
+            require(key not in seen,"Duplicate project")
+            seen.add(key);result.append(item)
+            require(len(result)<=10000,"Project list limit")
+        cursor=page.get("nextCursor")
+        if cursor is None:return tuple(result)
+        require(cursor not in cursors,"Repeated project cursor")
+        cursors.add(cursor)
+    raise ValueError("Project pagination limit")
+
+
 def load_context(api, origin, project_id, *, approved_storage_origins):
     """Requires externally authenticated API. Strict draft response shape; no secrets persisted.
 
     Project list and context must both authorize selection. Storage allowlist is
     intersection with a separately configured trusted deployment allowlist.
     Embedded taxonomy UTF-8 string preserves exact bytes for hash verification.
-    Pagination and actual OpenAPI mapping are not yet implemented.
+    Project pagination is bounded; server agreement remains pending.
     """
     origin = normalize_origin(origin)
     project_id = identifier(project_id)
     identity = ServerIdentity.from_session(data(api.session()))
-    projects = data(api.projects())
-    items = projects.get("items")
-    require(isinstance(items,list) and len(items)<=1000 and projects.get("nextCursor") is None,
-            "Unsupported project list or pagination")
-    require(all(isinstance(item,dict) for item in items),"Invalid project descriptor")
-    ids = [identifier(item.get("projectId")) for item in items]
-    require(len(ids)==len(set(ids)),"Duplicate project")
+    ids = [item["projectId"] for item in project_entries(api)]
     if project_id not in ids:
         raise PermissionError("Project not authorised")
     context = data(api.context(project_id))
     version = verify_context(context,identity,project_id)
+    if ServerIdentity.from_session(data(api.session()))!=identity:
+        raise PermissionError("Authenticated identity changed during context load")
     capabilities = context.get("capabilities")
     require(isinstance(capabilities,list) and len(capabilities)<=256,"Missing capabilities")
     capabilities = frozenset(identifier(x) for x in capabilities)

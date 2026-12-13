@@ -34,6 +34,7 @@ from desktop.app import StudioWindow, Canvas
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
 from desktop.task_repository import MockTaskRepository
+from desktop.exchange_repositories import MockTaxonomyRepository, MockProjectRepository
 from desktop.dataset_manager import DatasetManagerDialog
 from backend.studio.mock_submission import geometry_local
 
@@ -129,7 +130,8 @@ class DemoEntry(QDialog):
 
     def refresh_projects(self, *_):
         self.project.clear()
-        for identifier, label in projects_for(self.user.currentText()):
+        for project in MockProjectRepository(self.user.currentText()).projects():
+            identifier, label = project.project_id, project.name
             self.project.addItem(label, identifier)
 
     def session(self):
@@ -150,6 +152,7 @@ class ClientWindow(StudioWindow):
         self.session = session
         self.authority = authority
         self.task_repository = MockTaskRepository(authority,session)
+        self.taxonomy_repository = MockTaxonomyRepository(authority,session)
         self.intake = MockIntake(studio, session, authority)
         self.taxonomy_cache = TaxonomyCache(studio, session, authority)
         self.outbox = MockOutbox(studio, session, authority)
@@ -501,7 +504,7 @@ class ClientWindow(StudioWindow):
             return
         def operation(control):
             control.progress("Получение и проверка классификатора MOCK…")
-            descriptor, data = TaxonomyAuthority(self.authority).current(self.session)
+            descriptor, data = self.taxonomy_repository.current()
             control.publish()
             return descriptor, self.taxonomy_cache.store(descriptor, data)
         def success(result):
@@ -513,7 +516,7 @@ class ClientWindow(StudioWindow):
         if self._job is not None:
             return
         try:
-            descriptor, _ = TaxonomyAuthority(self.authority).current(self.session)
+            descriptor, _ = self.taxonomy_repository.current()
             self._accept_taxonomy(descriptor, self.taxonomy_cache.load(descriptor))
         except Exception as exc:
             self.project_taxonomy = None
@@ -625,7 +628,7 @@ class ClientWindow(StudioWindow):
         try:
             data = self.studio.semantic_attributes(identifier)
             snapshot = data["snapshot"]
-            active,_ = TaxonomyAuthority(self.authority).current(self.session)
+            active,_ = self.taxonomy_repository.current()
             bound = self.studio.material_binding(identifier)
             if bound["sha"] != active.sha256:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: сначала выполните миграцию")
@@ -763,7 +766,7 @@ class ClientWindow(StudioWindow):
         self.refresh_workspace()
 
     def refresh_workspace(self):
-        active, _ = TaxonomyAuthority(self.authority).current(self.session)
+        active, _ = self.taxonomy_repository.current()
         selected = self.workspace_items.currentItem()
         selected_id = selected.data(Qt.ItemDataRole.UserRole) if selected else None
         query = self.workspace_query.text().strip().casefold()
@@ -810,7 +813,7 @@ class ClientWindow(StudioWindow):
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
-            current, _ = TaxonomyAuthority(self.authority).current(self.session)
+            current, _ = self.taxonomy_repository.current()
             if self.taxonomy_descriptor != current:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: обновите классификатор проекта")
             asset = self.studio.get_asset(identifier)
