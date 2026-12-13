@@ -10,7 +10,9 @@ import uuid
 from .db import transaction, utc_now, latest_revision
 from .images import digest
 from .mock_catalog import authorize, workspace_for
-from .mock_submission import build, validate, require
+from .mock_submission import build, validate, require, geometry_wire
+from .semantic_binding import revision_binding, labels_for
+from .geometry import validate_objects
 
 
 class MockOutbox:
@@ -115,6 +117,18 @@ class MockOutbox:
                 latest = latest_revision(db, row["asset_id"])
                 require(latest is not None and latest["revision"] == row["revision"]
                         and latest["status"] == "APPROVED", "Stale revision; do not publish")
+                asset = self.studio._asset(db, row["asset_id"])
+                bound = revision_binding(db, row["asset_id"], row["revision"])
+                require(bound is not None and bound["sha"] == info["taxonomySha256"]
+                        and json.loads(bound["material_json"]) == info["materialCategoryIds"]
+                        and asset["canonical_sha"] == info["imageSha256"]
+                        and digest(asset["canonical_blob"]) == info["imageSha256"],
+                        "Frozen material changed")
+                objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
+                                           labels_for(db, row["asset_id"]))
+                require(info["instances"] == [{"instanceId":o["id"],"categoryId":o["categoryId"],
+                                                "iscrowd":0,"geometry":geometry_wire(o)} for o in objects],
+                        "Frozen annotation changed")
                 with transaction(self.authority.db, write=True) as remote:
                     receipt = self._existing(remote, row)
                     if receipt is None:
