@@ -90,3 +90,25 @@ def test_mock_live_lease_parity(tmp_path):
     with pytest.raises(ValueError):live.change_lease(t,0,"claim")
     api.scope["tenantId"]="wrong"
     with pytest.raises(PermissionError):live.lease(t)
+
+def test_all_component_schemas_well_formed():
+    from jsonschema import Draft202012Validator
+    for schema in _DOCUMENT["components"]["schemas"].values():
+        Draft202012Validator.check_schema(schema)
+    from scripts.generate_api_contract import render
+    assert render()==(ROOT/"desktop/api_contract.py").read_text()
+
+
+def test_large_image_rejected_before_download_and_read(tmp_path,monkeypatch):
+    from test_exchange_download import API,context,Storage
+    from desktop.exchange_download import download_source,bounded_image_bytes
+    import desktop.exchange_download as mod
+    api=API();ctx=context(api)
+    api.source["sizeBytes"]=51*1024*1024
+    with pytest.raises(ValueError,match="Image exceeds"):
+        download_source(api,Storage(api.raw),ctx,tmp_path,"source1",1)
+    assert api.grants==0
+    monkeypatch.setattr(mod,"MAX_IMAGE_BYTES",8)
+    f=tmp_path/"large";f.write_bytes(b"123456789")
+    with pytest.raises(ValueError,match="Image exceeds"):
+        bounded_image_bytes(f)

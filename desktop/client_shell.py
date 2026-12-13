@@ -33,6 +33,7 @@ from backend.studio.service import Studio
 from desktop.app import StudioWindow, Canvas
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
+from desktop.task_repository import MockTaskRepository
 from desktop.dataset_manager import DatasetManagerDialog
 from backend.studio.mock_submission import geometry_local
 
@@ -148,6 +149,7 @@ class ClientWindow(StudioWindow):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
         self.authority = authority
+        self.task_repository = MockTaskRepository(authority,session)
         self.intake = MockIntake(studio, session, authority)
         self.taxonomy_cache = TaxonomyCache(studio, session, authority)
         self.outbox = MockOutbox(studio, session, authority)
@@ -294,7 +296,8 @@ class ClientWindow(StudioWindow):
             self.lease_label.setText("Нет выбранного задания")
             self.selected_lease = None
             return
-        self.selected_lease = self.authority.lease(self.session, source.task_id)
+        current = self.task_repository.lease(source.task_id)
+        self.selected_lease = {"owner":current.owner,"revision":current.revision,"expires":current.expires}
         lease = self.selected_lease
         active = lease["owner"] and lease["expires"] > self.authority.clock()
         owner = lease["owner"] if active else "свободно / истекло"
@@ -305,7 +308,7 @@ class ClientWindow(StudioWindow):
         if source is None or self.selected_lease is None or self._job is not None:
             return
         try:
-            self.authority.change_lease(self.session, source.task_id, self.selected_lease["revision"], action)
+            self.task_repository.change_lease(source.task_id,self.selected_lease["revision"],action)
         except (ValueError, PermissionError) as exc:
             QMessageBox.warning(self, "MOCK lease", str(exc))
         finally:

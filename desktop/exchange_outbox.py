@@ -18,7 +18,7 @@ from filelock import FileLock, Timeout
 from backend.studio.db import transaction
 from backend.studio.images import import_image
 from .exchange_context import data, key_for, require, verify_active
-from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video
+from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video, bounded_image_bytes
 from .rest_transport import identifier, strict_object
 from .signed_storage import expected_integrity, signed_target, MAX_BYTES
 
@@ -69,7 +69,7 @@ class ExchangeOutbox:
         require(media_type in IMAGE_TYPES.keys()|VIDEO_TYPES.keys(),"Unsupported source media")
         entry=file_entry("original"+(IMAGE_TYPES|VIDEO_TYPES)[media_type],source,media_type)
         if media_type in IMAGE_TYPES:
-            image=import_image(source.read_bytes())
+            image=import_image(bounded_image_bytes(source))
             require(image["sourceSha256"]==entry["sha256"] and
                     image["sourceFormat"]==("PNG" if media_type=="image/png" else "JPEG"),"Source media mismatch")
         else:

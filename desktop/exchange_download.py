@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from .exchange_context import data, key_for, require, verify_active
 from .rest_transport import identifier
 from .signed_storage import expected_integrity, signed_target
-from backend.studio.images import import_image
+from backend.studio.images import import_image, MAX_BYTES as MAX_IMAGE_BYTES
+
+def bounded_image_bytes(path):
+    # Do not read a storage-sized object into memory before checking image limits.
+    with Path(path).open("rb") as stream:
+        raw=stream.read(MAX_IMAGE_BYTES+1)
+    require(0<len(raw)<=MAX_IMAGE_BYTES,"Image exceeds import size limit")
+    return raw
 
 IMAGE_TYPES = {"image/png":".png","image/jpeg":".jpg"}
 VIDEO_TYPES = {"video/mp4":".mp4","video/quicktime":".mov","video/x-msvideo":".avi"}
@@ -56,6 +63,8 @@ class SourceRef:
         require(raw.get("mediaType") in IMAGE_TYPES.keys()|VIDEO_TYPES.keys(),"Unsupported media type")
         require(raw.get("canDownload") is True,"Source download not authorised")
         expected_integrity(raw.get("sizeBytes"),raw.get("sha256"))
+        if raw["mediaType"] in IMAGE_TYPES:
+            require(raw["sizeBytes"]<=MAX_IMAGE_BYTES,"Image exceeds import size limit")
         return cls(source_id,version,raw["mediaType"],raw["sizeBytes"],raw["sha256"],identifier(raw.get("groupId")))
 
     def fields(self):
@@ -85,7 +94,7 @@ def download_source(api,storage,context,cache_root,source_id,version,*,checkpoin
     expected = dict(context.scope_fields(),**source.fields())
     def check_media(path):
         if source.media_type in IMAGE_TYPES:
-            decoded = import_image(path.read_bytes())
+            decoded = import_image(bounded_image_bytes(path))
             require(decoded["sourceSha256"]==source.sha and
                     decoded["sourceFormat"]==("PNG" if source.media_type=="image/png" else "JPEG"),"Image media mismatch")
         else:
