@@ -109,3 +109,5 @@ Before the first annotation revision, choose «Подготовить изобр
 ### Native SAM panel
 
 Install optional CPU runtime and verified checkpoints as documented in docs/audits/sam-cpu-r3.md; set MLF_MODELS to their folder (default ~/MLF_Models). Choose Tiny or Small, select SAM +/− points or two box corners in Canvas, then request/refine a proposal. Blue overlay is not persisted. Accept creates DRAFT only; reset discards it. Save manual changes before prediction. A spawned local subprocess holds the model/embedding and is terminated on cancel/error/close; no network requests in inference. The UI test uses a synthetic proposal; real subprocess and physical desktop qualification still required.
+
+Batch augmentation: all five existing orthogonal operations run in one transaction, with cancellation checkpoints before final commit. Every child remains DRAFT and inherits the source group. XY toggles vertex coordinates in vertex editing modes. Dynamic taxonomy and legacy JSON import remain open.

@@ -53,6 +53,7 @@ class Canvas(QWidget):
         self.ai_box=None
         self.ai_corner=None
         self.ai_preview=QImage()
+        self.show_coordinates=False
         self.vertex_index = -1
         self.editFailed = None
         self.selected_index = -1
@@ -333,6 +334,8 @@ class Canvas(QWidget):
                 for i, point in enumerate(obj["points"]):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
+                    if self.show_coordinates:
+                        painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
         if not self.ai_preview.isNull():
             painter.drawImage(rect,self.ai_preview)
         for x,y,label in self.ai_points:
@@ -588,6 +591,10 @@ class StudioWindow(QMainWindow):
         reset = QPushButton("По размеру окна")
         reset.clicked.connect(self.canvas.reset_view)
         view_tools.addWidget(reset)
+        coordinates=QPushButton("XY")
+        coordinates.setCheckable(True)
+        coordinates.toggled.connect(lambda checked:(setattr(self.canvas,"show_coordinates",checked),self.canvas.update()))
+        view_tools.addWidget(coordinates)
         center_l.addLayout(view_tools)
         hint = QLabel("Щелчки — вершины · Esc — отмена · Колесо — масштаб · Средняя кнопка — перемещение")
         hint.setObjectName("muted")
@@ -682,6 +689,9 @@ class StudioWindow(QMainWindow):
         self.augment_btn.setObjectName("augment_button")
         self.augment_btn.clicked.connect(self.augment)
         right_l.addWidget(self.augment_btn)
+        self.batch_btn=QPushButton("Создать все 5 вариантов")
+        self.batch_btn.clicked.connect(self.augment_batch)
+        right_l.addWidget(self.batch_btn)
         aug_note = QLabel("Создаётся отдельное изображение с черновиком преобразованных полигонов.")
         aug_note.setWordWrap(True)
         aug_note.setObjectName("muted")
@@ -978,7 +988,7 @@ class StudioWindow(QMainWindow):
         self.canvas.remove_object(self.object_list.currentRow())
 
     def update_state(self):
-        if not hasattr(self, "finish"):
+        if not hasattr(self, "batch_btn") or not hasattr(self,"export_btn"):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
@@ -995,6 +1005,7 @@ class StudioWindow(QMainWindow):
         self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0
                                     and self.asset["status"] == "DRAFT" and bool(self.canvas.objects))
         self.augment_btn.setEnabled(active and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+        self.batch_btn.setEnabled(self.augment_btn.isEnabled())
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -1031,6 +1042,16 @@ class StudioWindow(QMainWindow):
             self.load_asset(result["id"])
             self.status.setText("Вариант создан. Проверьте и подтвердите его разметку.")
         self.start_job("Аугментация…", operation, success, cancellable=False)
+
+    def augment_batch(self):
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        def operation(control):
+            return self.studio.augment_batch(identifier,revision,list(OPERATIONS),
+                checkpoint=control.checkpoint,before_commit=control.publish)
+        def success(results):
+            self.load_asset(results[0]["id"])
+            self.status.setText(f"Создано {len(results)} черновиков; требуется проверка каждого.")
+        self.start_job("Пакетная аугментация…",operation,success)
 
     def confirm_export(self):
         approved, drafts = self.studio.export_counts()

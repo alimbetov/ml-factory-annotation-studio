@@ -204,28 +204,37 @@ class Studio:
             return self._current(db, asset)
 
     def augment(self, identifier, expected, operation):
-        if operation not in OPERATIONS:
-            raise ValueError("Неизвестная аугментация")
-        with transaction(self.db_path, write=True) as db:
-            asset = self._asset(db, identifier)
-            rev = self._expect(db, asset, expected)
-            if not rev or rev["status"] != "APPROVED":
+        return self.augment_batch(identifier,expected,[operation])[0]
+
+    def augment_batch(self,identifier,expected,operations,*,checkpoint=lambda:None,before_commit=lambda:None):
+        operations=list(operations)
+        if not operations or len(operations)>len(OPERATIONS) or len(set(operations))!=len(operations) or any(o not in OPERATIONS for o in operations):
+            raise ValueError("Invalid or duplicate augmentation operations")
+        with transaction(self.db_path,write=True) as db:
+            asset=self._asset(db,identifier)
+            rev=self._expect(db,asset,expected)
+            if not rev or rev["status"]!="APPROVED":
                 raise ValueError("Аугментация возможна после локального подтверждения разметки")
-            if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
+            if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
                 raise ValueError("Исходное изображение повреждено")
-            changed, width, height = transform_objects(json.loads(rev["objects_json"]),
-                                                       asset["width"], asset["height"], operation)
-            png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
-            child = str(uuid.uuid4())
-            db.execute("""INSERT INTO assets
-                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
-                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (child, PROJECT_ID, f"{asset['name']} · {OPERATIONS[operation][0]}", "AUGMENTED_IMAGE",
-                 asset["source_id"], None, asset["source_sha"], asset["source_format"], png, digest(png),
-                 width, height, asset["group_id"], identifier, rev["revision"], operation, utc_now()))
-            self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
-            return self._current(db, self._asset(db, child))
+            results=[]
+            for operation in operations:
+                checkpoint()
+                changed, width, height = transform_objects(json.loads(rev["objects_json"]),
+                                                           asset["width"], asset["height"], operation)
+                png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
+                child = str(uuid.uuid4())
+                db.execute("""INSERT INTO assets
+                    (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                     canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (child, PROJECT_ID, f"{asset['name']} · {OPERATIONS[operation][0]}", "AUGMENTED_IMAGE",
+                     asset["source_id"], None, asset["source_sha"], asset["source_format"], png, digest(png),
+                     width, height, asset["group_id"], identifier, rev["revision"], operation, utc_now()))
+                self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
+                results.append(self._current(db, self._asset(db, child)))
+            before_commit()
+            return results
 
     def export_counts(self):
         with transaction(self.db_path) as db:
