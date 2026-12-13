@@ -23,7 +23,7 @@ def checksum(path):
         raise PermissionError("Managed file changed")
     return sha,after.st_size
 
-def registry_report(db_path,*,now=None):
+def registry_report(db_path,*,now=None,verify=False):
     now=time.time() if now is None else now
     with transaction(db_path) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_files'").fetchone():
@@ -32,8 +32,23 @@ def registry_report(db_path,*,now=None):
     # Retention age is advisory. Never label latest three backups as age candidates.
     backups=0;aged=0
     for row in rows:
-        protected=row["state"]!="READY"
-        if row["kind"]=="BACKUP" and row["state"]=="READY":
+        from pathlib import Path
+        import re
+        expected=f"managed-v1/{row['id']}/{KINDS[row['kind']][0]}"
+        try:
+            if row["relative_path"]!=expected or not re.fullmatch(r"[0-9a-f]{32}",row["id"]):
+                raise PermissionError("Invalid managed path")
+            root=ordinary(Path(db_path).parent/"managed-v1")
+            folder=ordinary(root/row["id"])
+            path=ordinary(folder/KINDS[row["kind"]][0])
+            if not path.exists():row["fileStatus"]="MISSING"
+            elif row["state"]!="READY":row["fileStatus"]="INTENT_UNVERIFIED"
+            elif file_stat(path).st_size!=row["size"]:row["fileStatus"]="SIZE_MISMATCH"
+            elif verify:row["fileStatus"]="VERIFIED" if checksum(path)==(row["sha"],row["size"]) else "CORRUPTED"
+            else:row["fileStatus"]="PRESENT_UNVERIFIED"
+        except (OSError,ValueError):row["fileStatus"]="UNSAFE_OR_UNREADABLE"
+        protected=row["state"]!="READY" or row["fileStatus"] not in ("VERIFIED","PRESENT_UNVERIFIED")
+        if row["kind"]=="BACKUP" and not protected:
             backups+=1;protected=backups<=3
         review=not protected and now-row["created_at"]>=KINDS[row["kind"]][1]*DAY
         row["ageReviewCandidate"]=review
@@ -41,7 +56,8 @@ def registry_report(db_path,*,now=None):
         aged+=int(review)
     return {"records":len(rows),"recordedBytes":sum(row["size"] or 0 for row in rows),
             "pending":sum(row["state"]!="READY" for row in rows),"agedReviewCandidates":aged,
-            "purge":"BLOCKED","items":rows}
+            "purge":"BLOCKED","verifiedFiles":sum(x["fileStatus"]=="VERIFIED" for x in rows),
+            "missingFiles":sum(x["fileStatus"]=="MISSING" for x in rows),"items":rows}
 
 class ManagedFileRegistry:
     def __init__(self,studio,*,clock=time.time):
@@ -86,7 +102,9 @@ class ManagedFileRegistry:
 
     def create_backup(self):
         from .storage_inventory import require_ingest_capacity
-        require_ingest_capacity(self.studio.workspace,estimated_bytes=2*self.studio.db_path.stat().st_size)
+        with transaction(self.studio.db_path) as db:
+            logical=db.execute("PRAGMA page_count").fetchone()[0]*db.execute("PRAGMA page_size").fetchone()[0]
+        require_ingest_capacity(self.studio.workspace,estimated_bytes=2*logical)
         def write(path):
             with transaction(self.studio.db_path) as source:
                 dest=sqlite3.connect(path)
