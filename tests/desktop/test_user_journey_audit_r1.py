@@ -156,22 +156,22 @@ def test_hybrid_user_journey_four_origins(tmp_path,monkeypatch,origin):
         assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==1
 
 
-def test_reproduce_live_partial_cache_blocks_retry(tmp_path):
-    """Characterization of a known defect, not a successful recovery gate."""
+def test_live_partial_cache_recovers_verified_bytes(tmp_path):
+    """Recreate persistent partial cache; revalidate before recovery."""
     api=API()
     ctx=context(api)
     storage=Storage(api.raw)
     path,_=download_source(api,storage,ctx,tmp_path,"source1",1)
     # Recreate the persistent state after the data link but before mapping link.
     path.with_suffix(".json").unlink()
-    with pytest.raises(ValueError,match="Incomplete or unsafe cache entry"):
-        download_source(api,storage,ctx,tmp_path,"source1",1)
+    assert download_source(api,storage,ctx,tmp_path,"source1",1)[0]==path
+    assert path.with_suffix(".json").is_file()
     assert path.read_bytes()==api.raw
     assert api.grants==1
 
 
-def test_reproduce_live_orphan_stage_blocks_retry(tmp_path):
-    """Characterization of state after directory rename and before SQL commit."""
+def test_live_orphan_stage_recovers_exact_request(tmp_path):
+    """Recreate state after directory rename and before SQL commit."""
     api=UploadAPI()
     ctx=context(api)
     storage=Uploader(api)
@@ -182,6 +182,43 @@ def test_reproduce_live_orphan_stage_blocks_retry(tmp_path):
     with transaction(outbox.db,write=True) as db:
         db.execute("DELETE FROM exchange_jobs WHERE operation_id=?",(operation,))
     reopened=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
-    with pytest.raises(ValueError,match="Unresolved local staging directory"):
-        reopened.stage_raw(source,"local-1","image/png",confirmed=True)
-    assert reopened.jobs()==[] and storage.count==0 and api.reserves==0
+    assert reopened.stage_raw(source,"local-1","image/png",confirmed=True)==operation
+    assert reopened.jobs()[0]["state"]=="STAGED" and storage.count==0 and api.reserves==0
+    api.lose_once=False
+    assert reopened.run(operation)["status"]=="REGISTERED"
+    assert reopened.run(operation)["status"]=="REGISTERED"
+    assert storage.count==api.reserves==api.completes==1
+
+
+def test_live_partial_cache_tamper_and_mapping_only(tmp_path):
+    api=API();ctx=context(api);storage=Storage(api.raw)
+    path,_=download_source(api,storage,ctx,tmp_path,"source1",1)
+    mapping=path.with_suffix(".json")
+    saved=mapping.read_bytes()
+    mapping.unlink()
+    path.write_bytes(b"wrong")
+    with pytest.raises(ValueError,match="corrupted"):
+        download_source(api,storage,ctx,tmp_path,"source1",1)
+    assert not mapping.exists()
+    path.unlink()
+    mapping.write_bytes(saved)
+    assert download_source(api,storage,ctx,tmp_path,"source1",1)[0]==path
+    assert path.read_bytes()==api.raw and api.grants==2
+
+
+def test_live_orphan_stage_tamper_is_not_adopted(tmp_path):
+    api=UploadAPI();ctx=context(api);storage=Uploader(api)
+    source=tmp_path/"input.png";source.write_bytes(api.raw)
+    outbox=ExchangeOutbox(tmp_path/"outbox",ctx,api,storage)
+    operation=outbox.stage_raw(source,"local-1","image/png",confirmed=True)
+    with transaction(outbox.db,write=True) as db:
+        db.execute("DELETE FROM exchange_jobs WHERE operation_id=?",(operation,))
+    target=outbox.root/operation
+    (target/"extra.txt").write_text("unexpected")
+    with pytest.raises(ValueError,match="inventory"):
+        outbox.stage_raw(source,"local-1","image/png",confirmed=True)
+    (target/"extra.txt").unlink()
+    (target/"original.png").write_bytes(b"wrong")
+    with pytest.raises(ValueError,match="changed"):
+        outbox.stage_raw(source,"local-1","image/png",confirmed=True)
+    assert outbox.jobs()==[] and storage.count==api.reserves==0

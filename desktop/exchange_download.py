@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
+from filelock import FileLock, Timeout
 
 from .exchange_context import data, key_for, require, verify_active
 from .rest_transport import identifier
@@ -86,12 +87,33 @@ def download_source(api,storage,context,cache_root,source_id,version,*,checkpoin
     source = SourceRef.parse(data(api.asset(source_id,{"version":version})),context,source_id,version)
     scope = Path(cache_root).resolve()/context.scope_key
     scope.mkdir(parents=True,exist_ok=True)
-    require(not scope.is_symlink(),"Invalid cache scope")
+    require(not unsafe_link(scope),"Invalid cache scope")
     identity = key_for(context.scope_key,source_id,version)
     suffix = (IMAGE_TYPES|VIDEO_TYPES)[source.media_type]
     final = scope/(identity+suffix)
     mapping = scope/(identity+".json")
     expected = dict(context.scope_fields(),**source.fields())
+    lock=scope/("."+identity+".lock")
+    require(not unsafe_link(lock),"Unsafe cache lock")
+    try:
+        with FileLock(str(lock),timeout=0):
+            return _download_locked(api,storage,context,source,final,mapping,expected,
+                                    checkpoint,video_probe)
+    except Timeout as exc:
+        raise RuntimeError("Source acquisition already running") from exc
+
+
+def unsafe_link(path):
+    return path.is_symlink() or getattr(path,"is_junction",lambda:False)()
+
+
+def _download_locked(api,storage,context,source,final,mapping,expected,checkpoint,video_probe):
+    verify_active(api,context)
+    checkpoint()
+    scope=final.parent
+    suffix=final.suffix
+    source_id,version=source.source_id,source.version
+    record_bytes=json.dumps(expected,sort_keys=True,separators=(",",":")).encode()
     def check_media(path):
         if source.media_type in IMAGE_TYPES:
             decoded = import_image(bounded_image_bytes(path))
@@ -102,14 +124,26 @@ def download_source(api,storage,context,cache_root,source_id,version,*,checkpoin
                 probe_video(path,source.media_type,checkpoint=checkpoint)
             else:
                 video_probe(path,source.media_type)
-    if final.exists() or mapping.exists():
-        require(final.is_file() and mapping.is_file() and not final.is_symlink() and not mapping.is_symlink(),
-                "Incomplete or unsafe cache entry")
-        require(mapping.read_bytes()==json.dumps(expected,sort_keys=True,separators=(",",":")).encode(),
-                "Cached source mapping mismatch")
+    require(not unsafe_link(final) and not unsafe_link(mapping),"Unsafe cache entry")
+    if mapping.exists():
+        require(mapping.is_file(),"Invalid cache mapping")
+        with mapping.open("rb") as stream:
+            require(stream.read(len(record_bytes)+1)==record_bytes,"Cached source mapping mismatch")
+    if final.exists():
+        require(final.is_file(),"Invalid cached source")
         require(file_digest(final)==(source.size,source.sha),"Cached source corrupted")
         check_media(final)
+        verify_active(api,context)
+        checkpoint()
+        if not mapping.exists():
+            # Reconstruct metadata only from current authoritative descriptor.
+            with tempfile.TemporaryDirectory(prefix=".intake-",dir=scope) as directory:
+                record=Path(directory)/"mapping.json"
+                with record.open("xb") as out:
+                    out.write(record_bytes);out.flush();os.fsync(out.fileno())
+                os.link(record,mapping)
         return final,source
+    # A validated mapping without bytes requires a fresh verified download.
     ticket = data(api.download_url(source_id,{"version":version,"sha256":source.sha},
                                    key_for("download",context.scope_key,source_id,version,source.sha)))
     require(all(ticket.get(k)==v for k,v in source.fields().items()),"Download grant mismatch")
@@ -125,12 +159,13 @@ def download_source(api,storage,context,cache_root,source_id,version,*,checkpoin
         checkpoint()
         record = Path(directory)/"mapping.json"
         with record.open("wb") as out:
-            out.write(json.dumps(expected,sort_keys=True,separators=(",",":")).encode())
+            out.write(record_bytes)
             out.flush()
             os.fsync(out.fileno())
         os.link(candidate,final)
         try:
-            os.link(record,mapping)
+            if not mapping.exists():
+                os.link(record,mapping)
         except Exception:
             final.unlink(missing_ok=True)
             raise

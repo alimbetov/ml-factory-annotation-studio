@@ -18,7 +18,7 @@ from filelock import FileLock, Timeout
 from backend.studio.db import transaction
 from backend.studio.images import import_image
 from .exchange_context import data, key_for, require, verify_active
-from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video, bounded_image_bytes
+from .exchange_download import file_digest, IMAGE_TYPES, VIDEO_TYPES, probe_video, bounded_image_bytes, unsafe_link
 from .rest_transport import identifier, strict_object
 from .signed_storage import expected_integrity, signed_target, MAX_BYTES
 
@@ -149,8 +149,13 @@ class ExchangeOutbox:
                 require(existing[0]==value,"Operation identity conflict")
                 self._verify_files(request)
                 return operation
-            # Orphaned directory after interrupted stage is not adopted silently.
-            require(not destination.exists() and not destination.is_symlink(),"Unresolved local staging directory")
+            # Explicit repeat of stage supplies the same scoped request and
+            # freshly validated input hashes. Recover only an exact frozen tree.
+            require(not unsafe_link(destination),"Unsafe local staging directory")
+            if destination.exists():
+                self._verify_files(request)
+                db.execute("INSERT INTO exchange_jobs VALUES (?,?,?,'STAGED',NULL,NULL)",(operation,kind,value))
+                return operation
             temporary=Path(tempfile.mkdtemp(prefix=".stage-",dir=self.root))
             try:
                 for entry,source in entries:
@@ -172,10 +177,23 @@ class ExchangeOutbox:
 
     def _verify_files(self,request):
         folder=self.root/identifier(request["operationId"])
-        require(folder.is_dir() and not folder.is_symlink(),"Frozen operation unavailable")
+        require(folder.is_dir() and not unsafe_link(folder),"Frozen operation unavailable")
+        expected={safe_path(f["path"]) for f in request["files"]}
+        directories={p.as_posix() for name in expected for p in PurePosixPath(name).parents if p.as_posix()!="."}
+        actual=set()
+        for current,dirs,files in os.walk(folder,followlinks=False):
+            for name in dirs:
+                path=Path(current)/name
+                require(not unsafe_link(path) and path.relative_to(folder).as_posix() in directories,
+                        "Unexpected frozen directory")
+            for name in files:
+                path=Path(current)/name
+                require(not unsafe_link(path) and path.is_file(),"Unsafe frozen payload")
+                actual.add(path.relative_to(folder).as_posix())
+        require(actual==expected,"Frozen payload inventory changed")
         for f in request["files"]:
             path=folder/safe_path(f["path"])
-            require(not path.is_symlink() and path.resolve().is_relative_to(folder.resolve())
+            require(not unsafe_link(path) and path.resolve().is_relative_to(folder.resolve())
                     and file_digest(path)==(f["sizeBytes"],f["sha256"]),"Frozen payload changed")
         return folder
 
