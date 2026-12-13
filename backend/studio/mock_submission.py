@@ -1,6 +1,6 @@
 """Bounded embedded SERVER_IMAGE submission v2 subset, offline MOCK only.
 
-No raw registration, derivatives, video, LIVE, or dataset split admission.
+Supports direct and bounded PREPARE descendants. No raw registration, augmentation, video, LIVE, or dataset split admission.
 The manifest/annotation schemas are unchanged; metadata is a proposed MOCK overlay.
 """
 from __future__ import annotations
@@ -21,7 +21,8 @@ from .images import digest, MAX_PIXELS
 from .mock_qc import inspect_revision
 from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, validate_material, image_disposition, validate_disposition
 from .project_taxonomy import TaxonomyAuthority, parse_snapshot, _unique, _invalid_constant
-from .mock_catalog import workspace_for
+from .mock_catalog import workspace_for, _fixtures
+from .source_preparation import collect, replay
 
 MAX_PACKAGE = 128 * 1024 * 1024
 NAMES = {"annotation.json", "instances.coco.json", "metadata.json", "taxonomy.json",
@@ -88,13 +89,12 @@ def build(studio, session, authority, identifier, revision):
         rev = latest_revision(db, identifier)
         require(rev is not None and rev["revision"] == revision and rev["status"] == "APPROVED",
                 "Select exact locally approved revision")
-        require(asset["kind"] == "CANONICAL_IMAGE" and asset["parent_id"] is None,
-                "Only direct SERVER_IMAGE supported by submission pilot")
+        root, preparation = collect(db, asset)
         source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
-                            (identifier, session.project_id, session.user_id)).fetchone()
+                            (root["id"], session.project_id, session.user_id)).fetchone()
         require(source is not None, "Only acquired SERVER_IMAGE supported; raw registration is open")
         remote = authority._source(session, source["source_id"], source["version"])
-        require(remote.media_type.startswith("image/") and source["sha"] == remote.sha256 == asset["source_sha"],
+        require(remote.media_type.startswith("image/") and source["sha"] == remote.sha256 == root["source_sha"] == asset["source_sha"],
                 "Source identity mismatch")
         bound = binding(db, identifier)
         pinned = revision_binding(db, identifier, revision)
@@ -129,6 +129,11 @@ def build(studio, session, authority, identifier, revision):
             meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_2"
             meta["attributes"] = typed_attributes.read(db,identifier,revision,required_record=True)
             typed_attributes.check_payload(snap,material,objects,meta["attributes"],complete=True)
+        if preparation is not None:
+            meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_3"
+            meta["preparation"] = preparation
+        # Fail closed before creating a ZIP; authority repeats this independently.
+        replay(root["source_blob"], preparation, image, asset["canonical_blob"])
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
@@ -212,15 +217,18 @@ def validate(raw, session, authority):
     if typed_attributes.definitions(snap):
         expected_meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_2"
         expected_meta["attributes"] = meta.get("attributes")
+    preparation = None
+    if meta.get("format") == "MLF_MOCK_SEMANTIC_SUBMISSION_3":
+        preparation = meta.get("preparation")
+        require(isinstance(preparation, dict), "Preparation provenance required")
+        expected_meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_3"
+        expected_meta["preparation"] = preparation
     require(meta == expected_meta and remote.media_type.startswith("image/") and ID.fullmatch(meta["groupId"]),
             "Metadata context mismatch")
     validate_material(snap,meta["materialCategoryIds"],complete=True)
-    # This bounded pilot accepts only canonical bytes produced from the exact original fixture.
-    from .images import import_image
-    from .mock_catalog import _fixtures
     original = next(data for name, _, data in _fixtures(session.project_id) if name == remote.name)
-    require(digest(original) == remote.sha256 and import_image(original)["canonicalSha256"] == image["sha256"],
-            "Canonical/source derivation mismatch")
+    require(digest(original) == remote.sha256, "Authority source checksum mismatch")
+    replay(original, preparation, image, payload["images/canonical.png"])
     objects = validate_objects([geometry_local(o) for o in a["instances"]], image["width"], image["height"],
                                {c["id"]:c["name"] for c in rows})
     attributes = meta.get("attributes",{"material":{},"instances":{}})
@@ -249,5 +257,6 @@ def validate(raw, session, authority):
     return {"manifestDigest":digest(manifest_raw),"archiveSha256":digest(raw),"packageId":m["packageId"],
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
-            "imageSha256":image["sha256"], "materialCategoryIds":meta["materialCategoryIds"],
+            "imageSha256":image["sha256"], "groupId":meta["groupId"], "preparation":preparation,
+            "materialCategoryIds":meta["materialCategoryIds"],
             "instances":a["instances"], "imageDisposition":a["imageDisposition"], "attributes":attributes}

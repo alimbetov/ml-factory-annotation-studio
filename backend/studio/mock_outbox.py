@@ -17,6 +17,7 @@ from .mock_submission import build, validate, require, geometry_wire
 from .project_taxonomy import TaxonomyAuthority
 from .semantic_binding import revision_binding, labels_for, image_disposition
 from .geometry import validate_objects
+from .source_preparation import collect, same_json
 
 
 class CommitBlocked(ValueError):
@@ -199,6 +200,15 @@ class MockOutbox:
                         and asset["canonical_sha"] == info["imageSha256"]
                         and digest(asset["canonical_blob"]) == info["imageSha256"],
                         "Frozen material changed")
+                root, preparation = collect(db, asset)
+                source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
+                                    (root["id"], self.session.project_id, self.session.user_id)).fetchone()
+                require(source is not None and source["source_id"] == info["sourceId"]
+                        and source["version"] == info["sourceVersion"]
+                        and source["sha"] == root["source_sha"]
+                        and asset["group_id"] == info["groupId"]
+                        and same_json(preparation, info["preparation"]),
+                        "Frozen source lineage changed")
                 objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
                                            labels_for(db, row["asset_id"]))
                 require(info["attributes"] == typed_attributes.read(db,row["asset_id"],row["revision"]),

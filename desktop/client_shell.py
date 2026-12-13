@@ -988,7 +988,7 @@ class ClientWindow(StudioWindow):
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
         layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
-        note = QLabel("Только исходное SERVER_IMAGE. Пакет фиксируется до отправки. "
+        note = QLabel("SERVER_IMAGE: оригинал или подтверждённая PREPARE-цепочка. Пакет фиксируется до отправки. "
                       "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
         note.setWordWrap(True)
         layout.addWidget(note)
