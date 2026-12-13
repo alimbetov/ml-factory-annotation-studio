@@ -30,6 +30,9 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
         window = ClientWindow(studio, session, authority)
         try:
             assert window.pages.currentWidget() is window.incoming
+            assert [window.inspector_tabs.tabText(i) for i in range(window.inspector_tabs.count())] == ["Объекты","AI","AUG","Сервис"]
+            assert not window.inspector_tabs.isAncestorOf(window.save_btn)
+            assert not window.inspector_tabs.isAncestorOf(window.approve_btn)
             assert window.catalog.count() == 3
             window.query.setText("secondary")
             assert window.catalog.count() == 1
@@ -55,6 +58,11 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             assert window.transfer_items.count() == 1
             window.open_page(window.workspace_page)
             assert window.workspace_items.count() == before + 1
+            window.workspace_query.setText("demo-server.png")
+            assert window.workspace_items.count() == 1
+            assert not window.workspace_items.item(0).icon().isNull()
+            assert window.workspace_items.item(0).data(__import__("PySide6.QtCore",fromlist=["Qt"]).Qt.ItemDataRole.UserRole) == asset["id"]
+            window.workspace_query.clear()
             with pytest.raises(ValueError, match="PROJECT_TAXONOMY_REQUIRED"):
                 studio.save(asset["id"], asset["revision"], [
                     {"id": "obj-test", "categoryId": "class-1",
@@ -83,6 +91,23 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             window.open_page(window.history)
             assert window.receipt_list.count() == 1
             assert receipt["receiptId"] in window.receipt_list.item(0).text()
+            from desktop.client_shell import ReviewDialog
+            from PySide6.QtCore import Qt, QPoint
+            from PySide6.QtTest import QTest
+            reviewer = ReviewDialog(authority)
+            try:
+                reviewer.queue.setCurrentRow(0)
+                assert reviewer.verified is not None
+                assert reviewer.review_objects.count() == 1
+                assert reviewer.image.objects[0]["categoryId"] == "PL-HEALTHY"
+                assert not reviewer.image.mask_preview.isNull()
+                before_objects = list(reviewer.image.objects)
+                QTest.mouseClick(reviewer.image, Qt.MouseButton.LeftButton, pos=QPoint(100,100))
+                assert reviewer.image.objects == before_objects
+                assert not reviewer.image.pending
+                assert reviewer.buttons[0].isEnabled()
+            finally:
+                reviewer.close()
         finally:
             if window._job is not None:
                 window._job.wait()
