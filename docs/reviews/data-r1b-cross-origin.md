@@ -1,0 +1,2 @@
+# DATA-R1B — cross-user/cross-origin exact-byte group regression
+Authored end-to-end regression using actual prepared SERVER_IMAGE and registered LOCAL_IMAGE submissions from two distinct annotators, independent reviewer approval, group equality, rejection of a cross-version split change, and physical export from a common TRAIN group. Prior server/local video test covers exact same source bytes across video origins; near-duplicate and observation-based grouping remain outside this exact-byte slice. New CI pending.
