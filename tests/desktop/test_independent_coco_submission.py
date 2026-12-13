@@ -73,3 +73,9 @@ def test_actual_package_independent_consumer(tmp_path,kind):
             z.writestr(k,v)
     with pytest.raises(ValueError,match="Area/bbox mismatch|COCO image inventory"):
         inspect_submission(output.getvalue())
+
+@pytest.mark.parametrize("counts",["1","~","P","0","!"])
+def test_reject_invalid_rle_before_native_decoder(counts):
+    from scripts.inspect_coco_submission import bounded_rle
+    with pytest.raises(ValueError,match="RLE"):
+        bounded_rle(counts,16,16)

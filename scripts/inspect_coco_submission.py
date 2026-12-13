@@ -36,6 +36,42 @@ def strict(raw):
     return json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=invalid)
 
 
+def bounded_rle(counts,w,h):
+    # Validate compressed runs before passing bytes into the native COCO decoder.
+    require(isinstance(counts,str) and 0<len(counts)<=min(8*1024*1024,2*w*h+16),"RLE length")
+    pos=total=number=0
+    prev=[0,0]
+    while pos<len(counts):
+        value=shift=0
+        while True:
+            require(pos<len(counts) and shift<=35,"RLE encoding")
+            code=ord(counts[pos])-48
+            pos+=1
+            require(0<=code<=63,"RLE encoding")
+            value|=(code&31)<<shift
+            shift+=5
+            if not code&32:
+                if code&16:
+                    value-=1<<shift
+                break
+        if number>2:
+            value+=prev[number%2]
+        require(value>=0 and (value>0 or number==0) and total+value<=w*h,"RLE runs")
+        prev[number%2]=value
+        total+=value
+        number+=1
+    require(total==w*h,"RLE pixel count")
+    return {"size":[h,w],"counts":counts.encode("ascii")}
+
+
+def polygon_rle(poly,w,h):
+    require(isinstance(poly,list) and 1<=len(poly)<=200 and all(
+        isinstance(p,list) and 6<=len(p)<=10000 and len(p)%2==0 and all(
+            type(v) in (float,int) and math.isfinite(v) and 0<=v<=(w if j%2==0 else h)
+            for j,v in enumerate(p)) for p in poly),"Polygon bounds")
+    return cm.merge(cm.frPyObjects(poly,h,w))
+
+
 def inspect_submission(raw):
     require(isinstance(raw,bytes) and len(raw)<=128*1024*1024,"ZIP size limit")
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -84,16 +120,19 @@ def inspect_submission(raw):
         g=instance["geometry"]
         if g["type"]=="POLYGON":
             poly=[[v for point in comp for v in point] for comp in g["components"]]
-            require(bool(poly) and all(len(p)>=6 and len(p)%2==0 and all(
-                type(v) in (float,int) and math.isfinite(v) and 0<=v<=(w if j%2==0 else h)
-                for j,v in enumerate(p)) for p in poly),"Polygon bounds")
-            rle=cm.merge(cm.frPyObjects(poly,h,w))
+            rle=polygon_rle(poly,w,h)
         elif g["type"]=="MASK_RLE":
             require(g["encoding"]=="COCO_COMPRESSED_RLE" and g["size"]==[h,w],"RLE shape")
-            rle={"size":[h,w],"counts":g["counts"].encode("ascii")}
+            rle=bounded_rle(g["counts"],w,h)
         else:
             raise ValueError("Unsupported geometry")
         expected_mask=cm.decode(rle)
+        seg=ann["segmentation"]
+        if isinstance(seg,dict):
+            require(seg.get("size")==[h,w],"COCO RLE shape")
+            bounded_rle(seg.get("counts"),w,h)
+        else:
+            polygon_rle(seg,w,h)
         got=api.annToMask(ann)
         require(got.shape==(h,w) and np.array_equal(expected_mask,got) and got.any(),"Mask mismatch")
         yy,xx=np.where(got)
