@@ -127,7 +127,7 @@ def build(studio, session, authority, identifier, revision):
                 "split":"UNASSIGNED", "materialCategoryIds":material, "localReview":"LOCAL_ONLY"}
         if typed_attributes.definitions(snap):
             meta["format"] = "MLF_MOCK_SEMANTIC_SUBMISSION_2"
-            meta["attributes"] = typed_attributes.read(db,identifier,revision)
+            meta["attributes"] = typed_attributes.read(db,identifier,revision,required_record=True)
             typed_attributes.check_payload(snap,material,objects,meta["attributes"],complete=True)
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
