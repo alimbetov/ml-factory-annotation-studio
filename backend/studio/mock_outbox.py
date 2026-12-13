@@ -14,7 +14,7 @@ from .images import digest
 from .mock_catalog import authorize, workspace_for
 from .mock_submission import build, validate, require, geometry_wire
 from .project_taxonomy import TaxonomyAuthority
-from .semantic_binding import revision_binding, labels_for
+from .semantic_binding import revision_binding, labels_for, image_disposition
 from .geometry import validate_objects
 
 
@@ -200,6 +200,8 @@ class MockOutbox:
                         "Frozen material changed")
                 objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
                                            labels_for(db, row["asset_id"]))
+                require(info["imageDisposition"] == image_disposition(db,row["asset_id"],row["revision"],objects),
+                        "Frozen disposition changed")
                 require(info["instances"] == [{"instanceId":o["id"],"categoryId":o["categoryId"],
                                                 "iscrowd":0,"geometry":geometry_wire(o)} for o in objects],
                         "Frozen annotation changed")
