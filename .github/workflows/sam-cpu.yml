@@ -1,0 +1,64 @@
+name: SAM 2.1 actual CPU smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/python-desktop-mock-r1]
+    paths:
+      - '.github/workflows/sam-cpu.yml'
+      - 'backend/studio/sam_cpu.py'
+      - 'backend/studio/segmentation.py'
+      - 'backend/studio/geometry.py'
+      - 'backend/studio/service.py'
+      - 'scripts/qualify_sam_cpu.py'
+      - 'scripts/download_sam_weights.py'
+      - 'scripts/prepare_sam_smoke.py'
+      - 'tests/fixtures/sam-smoke-v1/**'
+permissions:
+  contents: read
+jobs:
+  actual-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [tiny, small]
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned CPU runtime
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==1.26.4 Pillow==13.0.0 pycocotools==2.0.10 shapely==2.1.2 filelock==3.20.3
+          python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          python -m pip check
+      - name: Prepare exact 10 public photos in separate venv
+        run: |
+          python -m venv /tmp/mlf-fixtures
+          /tmp/mlf-fixtures/bin/python -m pip install scikit-image==0.26.0
+          /tmp/mlf-fixtures/bin/python scripts/prepare_sam_smoke.py /tmp/mlf-smoke
+      - name: Download and verify official checkpoint
+        run: python -m scripts.download_sam_weights ${{ matrix.model }} /tmp/mlf-weights
+      - name: Actual inference, refinement, draft, transform and COCO round-trip
+        run: |
+          python -m scripts.qualify_sam_cpu ${{ matrix.model }} /tmp/mlf-smoke "/tmp/mlf-weights/sam2.1_hiera_${{ matrix.model }}.pt" /tmp/mlf-report --threads 4
+      - name: Record environment and evidence
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          python -m pip freeze > /tmp/mlf-evidence/pip-freeze.txt
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/; cat /tmp/mlf-report/report.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sam-cpu-${{ matrix.model }}-${{ github.sha }}
+          path: /tmp/mlf-evidence/
