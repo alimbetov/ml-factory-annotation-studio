@@ -20,6 +20,7 @@ from .images import digest, MAX_PIXELS
 from .mock_qc import inspect_revision
 from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, validate_material
 from .project_taxonomy import fixture_snapshot, parse_snapshot, _unique, _invalid_constant
+from .mock_catalog import workspace_for
 
 MAX_PACKAGE = 128 * 1024 * 1024
 NAMES = {"annotation.json", "instances.coco.json", "metadata.json", "taxonomy.json",
@@ -79,6 +80,7 @@ def checksums(payload):
 
 
 def build(studio, session, authority, identifier, revision):
+    require(studio.workspace == workspace_for(authority.root, session), "Foreign submission workspace")
     descriptor, taxonomy = fixture_snapshot(session)
     with transaction(studio.db_path) as db:
         asset = studio._asset(db, identifier)
@@ -234,4 +236,6 @@ def validate(raw, session, authority):
         require(entry == expected, "Manifest entry mismatch")
     return {"manifestDigest":digest(manifest_raw),"archiveSha256":digest(raw),"packageId":m["packageId"],
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
-            "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256}
+            "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
+            "imageSha256":image["sha256"], "materialCategoryIds":meta["materialCategoryIds"],
+            "instances":a["instances"]}
