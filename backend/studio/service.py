@@ -336,7 +336,7 @@ class Studio:
             self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values)
             return self._current(db,asset)
 
-    def save(self, identifier, expected, objects):
+    def save(self, identifier, expected, objects, *, mask_operation=None):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
             self.require_project_binding(db, identifier)
@@ -354,7 +354,17 @@ class Studio:
                         raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
             checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
+            if mask_operation is not None:
+                from .mask_operation_evidence import record
+                record(db,asset,expected+1,old,checked,mask_operation)
             return self._current(db, asset)
+
+    def mask_operation_evidence(self,identifier,revision):
+        from .mask_operation_evidence import read
+        if type(revision)is not int or revision<0:raise ValueError("Invalid revision")
+        with transaction(self.db_path) as db:
+            self._asset(db,identifier)
+            return read(db,identifier,revision)
 
     def preview_coco_import(self, identifier, expected, raw, reference_png, image_id, category_map):
         from .coco_import_transaction import prepare

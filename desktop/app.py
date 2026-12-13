@@ -72,6 +72,7 @@ class Canvas(QWidget):
         self.mask_preview = QImage()
         self._undo = []
         self._redo = []
+        self.mask_operation=None
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -86,6 +87,7 @@ class Canvas(QWidget):
         self.clear_ai()
         self._undo.clear()
         self._redo.clear()
+        self.mask_operation=None
         self.selected_index = -1
         self.vertex_index = -1
         self.mask_preview = QImage()
@@ -272,7 +274,7 @@ class Canvas(QWidget):
         self.update()
 
     def _remember(self):
-        self._undo.append(copy.deepcopy(self.objects))
+        self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
         if len(self._undo) > 50:
             self._undo.pop(0)
         self._redo.clear()
@@ -280,16 +282,16 @@ class Canvas(QWidget):
     def undo(self):
         if self.pending or self.stroke or not self._undo:
             return
-        self._redo.append(copy.deepcopy(self.objects))
-        self.objects = self._undo.pop()
+        self._redo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+        self.objects,self.mask_operation = self._undo.pop()
         self.changed.emit()
         self.update()
 
     def redo(self):
         if self.pending or self.stroke or not self._redo:
             return
-        self._undo.append(copy.deepcopy(self.objects))
-        self.objects = self._redo.pop()
+        self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+        self.objects,self.mask_operation = self._redo.pop()
         self.changed.emit()
         self.update()
 
@@ -856,6 +858,10 @@ class StudioWindow(QMainWindow):
         self.postprocess_btn.setObjectName("mask_postprocess")
         self.postprocess_btn.clicked.connect(self.postprocess_mask)
         right_l.addWidget(self.postprocess_btn)
+        self.separate_btn=QPushButton("Разделить экземпляры…")
+        self.separate_btn.clicked.connect(self.separate_instances);right_l.addWidget(self.separate_btn)
+        self.mask_history_btn=QPushButton("История операций маски…")
+        self.mask_history_btn.clicked.connect(self.mask_history);right_l.addWidget(self.mask_history_btn)
         self.reclassify_btn = QPushButton("Изменить класс объекта")
         self.reclassify_btn.clicked.connect(self.reclassify_object)
         right_l.addWidget(self.reclassify_btn)
@@ -1681,7 +1687,7 @@ class StudioWindow(QMainWindow):
         self.start_job("Статистика…",operation,success)
 
     def postprocess_mask(self):
-        if self.asset is None or self._job is not None or self.canvas.pending or self.canvas.stroke:
+        if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:
             return
         index=self.object_list.currentRow()
         if not 0<=index<len(self.canvas.objects):
@@ -1699,10 +1705,44 @@ class StudioWindow(QMainWindow):
             updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,w,h)}
             checked=validate_objects([updated],w,h,self.canvas.categories)[0]
             self.canvas._remember();self.canvas.objects[index]=checked
+            self.canvas.mask_operation={"operation":dialog.operation.currentData(),"parameters":{"value":dialog.value.value()},"sourceId":obj["id"],"outputs":[copy.deepcopy(checked)]}
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Маска изменена локально; Undo доступен. Сохраните черновик и проверьте QC.")
         except Exception as exc:
             self.show_error(exc)
+
+    def separate_instances(self):
+        if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:return
+        index=self.object_list.currentRow()
+        if not 0<=index<len(self.canvas.objects):return
+        try:
+            import io
+            from PIL import Image
+            from backend.studio.instance_separation import MAX_PIXELS
+            from desktop.instance_separation_dialog import InstanceSeparationDialog
+            w,h=self.canvas.image.width(),self.canvas.image.height()
+            if w*h>MAX_PIXELS:raise ValueError("Разделение: максимум 2 Мп, используйте Crop")
+            obj=self.canvas.objects[index]
+            original=coco_mask.decode(coco_stats(obj,w,h)["rle"])
+            with Image.open(io.BytesIO(self.studio.get_image(self.asset["id"]))) as im:rgb=np.array(im.convert("RGB"))
+            dialog=InstanceSeparationDialog(rgb,original,self)
+            if not dialog.exec() or dialog.result is None or not dialog.confirm.isChecked():return
+            children=[{"id":str(uuid.uuid4()),"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(p,w,h)} for p in dialog.result]
+            checked=validate_objects(self.canvas.objects[:index]+children+self.canvas.objects[index+1:],w,h,self.canvas.categories)
+            self.canvas._remember();self.canvas.objects=checked
+            self.canvas.mask_operation={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},"sourceId":obj["id"],"outputs":copy.deepcopy(children)}
+            self.canvas.changed.emit();self.canvas.update()
+            self.status.setText("Разделение в черновике: сохраните, проверьте атрибуты и QC. Undo доступен.")
+        except Exception as exc:self.show_error(exc)
+
+    def mask_history(self):
+        if self.asset is None or self._job is not None:return
+        try:
+            records=self.studio.mask_operation_evidence(self.asset["id"],self.asset["revision"])
+            dialog=QMessageBox(self);dialog.setWindowTitle("История сохранённых операций")
+            dialog.setText(f"Операций: {len(records)} · локальная история ревизий")
+            dialog.setDetailedText(json.dumps(records,ensure_ascii=False,indent=2));dialog.exec()
+        except Exception as exc:self.show_error(exc)
 
     def remove_object(self):
         self.canvas.remove_object(self.object_list.currentRow())
@@ -1723,7 +1763,9 @@ class StudioWindow(QMainWindow):
             self.ai_import.setEnabled(target is not None)
             self.ai_remove.setEnabled(weights_present(spec,target))
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
-        self.postprocess_btn.setEnabled(active and self._job is None and not pending and bool(self.canvas.objects))
+        self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects))
+        self.separate_btn.setEnabled(self.postprocess_btn.isEnabled())
+        self.mask_history_btn.setEnabled(active and self._job is None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.tiles_btn.setEnabled(self.prepare_btn.isEnabled() and self._job is None)
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None
@@ -1760,7 +1802,7 @@ class StudioWindow(QMainWindow):
 
     def save(self):
         try:
-            result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects)
+            result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
             self.load_asset(result["id"])
             self.status.setText("Черновик сохранён в рабочей папке.")
         except Exception as exc:

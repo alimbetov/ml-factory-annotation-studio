@@ -167,6 +167,18 @@ def initialize(path: Path) -> None:
             CREATE TRIGGER IF NOT EXISTS ai_acceptance_events_no_delete
                 BEFORE DELETE ON ai_acceptance_events
                 BEGIN SELECT RAISE(ABORT,'Immutable AI acceptance evidence'); END;
+            CREATE TABLE IF NOT EXISTS mask_operation_events (
+                asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                evidence_json TEXT NOT NULL, evidence_sha TEXT NOT NULL,
+                PRIMARY KEY(asset_id,revision),
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision)
+            );
+            CREATE TRIGGER IF NOT EXISTS mask_operation_events_no_update
+                BEFORE UPDATE ON mask_operation_events
+                BEGIN SELECT RAISE(ABORT,'Immutable mask operation evidence'); END;
+            CREATE TRIGGER IF NOT EXISTS mask_operation_events_no_delete
+                BEFORE DELETE ON mask_operation_events
+                BEGIN SELECT RAISE(ABORT,'Immutable mask operation evidence'); END;
             PRAGMA user_version=7;
         """)
         now = utc_now()
