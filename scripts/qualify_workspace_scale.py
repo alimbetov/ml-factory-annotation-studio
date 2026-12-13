@@ -79,6 +79,12 @@ def qualify(output,counts,side):
                     "lookup":metrics(lookups),"workspaceBytes":tree_bytes(workspace),
                     "walBytes":(workspace/"studio.sqlite3-wal").stat().st_size if (workspace/"studio.sqlite3-wal").exists() else 0,
                     "sampledRssBytes":proc.memory_info().rss})
+            from backend.studio.retention import WorkspaceRetention
+            retention,retention_ms=timed(lambda:WorkspaceRetention(studio).report())
+            check(retention["materials"]==counts[-1]+1 and retention["materialEligible"]==0,
+                  "Retention must protect all MOCK materials")
+            report["retentionDryRun"]={"materials":retention["materials"],"materialEligible":0,
+                                      "scratchCandidates":len(retention["scratchCandidates"]),"elapsedMs":retention_ms}
             identifier=ids[0]
             before=studio.get_asset(identifier);before_sha=sha(studio.get_image(identifier))
             _,backup_ms=timed(lambda:studio.backup_workspace(output/"backup.sqlite3"))

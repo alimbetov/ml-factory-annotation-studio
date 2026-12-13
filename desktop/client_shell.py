@@ -202,6 +202,9 @@ class ClientWindow(StudioWindow):
         settings = QPushButton("Настройки подключения")
         settings.clicked.connect(lambda: ConnectionDialog(self.connection_profile,None,self,editable=False).exec())
         nav.addWidget(settings)
+        storage = QPushButton("Хранилище · Retention")
+        storage.clicked.connect(self.storage_report)
+        nav.addWidget(storage)
         logout = QPushButton("Выйти")
         logout.clicked.connect(self.close)
         nav.addWidget(logout)
@@ -222,6 +225,27 @@ class ClientWindow(StudioWindow):
         self.nav_toggle.toggled.connect(self.navigation.setVisible)
         self.pages.currentChanged.connect(lambda _:self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))
         self.pages.setCurrentWidget(self.incoming)
+
+    def storage_report(self):
+        if self._job is not None:return
+        from backend.studio.retention import WorkspaceRetention
+        def operation(control):
+            return WorkspaceRetention(self.studio).report(checkpoint=control.checkpoint)
+        def success(result):
+            dialog=QDialog(self)
+            dialog.setWindowTitle("Хранилище · анализ без удаления")
+            dialog.resize(760,580)
+            layout=QVBoxLayout(dialog)
+            label=QLabel("MOCK: удаление материалов заблокировано. Данные отчёта относятся только к открытому workspace.")
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            body=QPlainTextEdit()
+            body.setReadOnly(True)
+            body.setPlainText(json.dumps(result,ensure_ascii=False,indent=2))
+            layout.addWidget(body)
+            close=QPushButton("Закрыть");close.clicked.connect(dialog.accept);layout.addWidget(close)
+            dialog.exec()
+        self.start_job("Анализ хранилища",operation,success)
 
     def update_state(self):
         super().update_state()
