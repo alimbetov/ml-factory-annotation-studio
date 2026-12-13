@@ -22,7 +22,13 @@ def verify_database(db,*,checkpoint=lambda:None):
         raise ValueError("Not a Studio workspace backup")
     if not db.execute("SELECT 1 FROM assets LIMIT 1").fetchone():raise ValueError("Empty workspace backup")
     count=total=0
-    for table,column,hash_column in BLOBS:
+    # Project-scoped snapshots and frozen submission packages are also
+    # authoritative local bytes, not disposable cache. Validate their stored
+    # digests before permitting a restored workspace to open.
+    additional=(("project_taxonomy_snapshots","payload","sha"),
+                ("semantic_outbox","archive","archive_sha"))
+    descriptors=BLOBS+tuple(item for item in additional if item[0] in tables)
+    for table,column,hash_column in descriptors:
         for rowid,expected,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM {table} WHERE {column} IS NOT NULL"):
             checkpoint()
             if not isinstance(expected,str) or not SHA.fullmatch(expected) or size<=0:raise ValueError("Invalid backup BLOB descriptor")
@@ -33,6 +39,10 @@ def verify_database(db,*,checkpoint=lambda:None):
             if sha.hexdigest()!=expected:raise ValueError("Backup BLOB checksum mismatch")
             count+=1;total+=size
     if db.execute("SELECT 1 FROM assets WHERE canonical_blob IS NULL LIMIT 1").fetchone():raise ValueError("Missing authoritative image")
+    for table,column,size_column in (("project_taxonomy_snapshots","payload","size"),
+                                      ("video_sources","source_blob","size_bytes")):
+        if table in tables and db.execute(f"SELECT 1 FROM {table} WHERE length({column})!={size_column} LIMIT 1").fetchone():
+            raise ValueError("Backup BLOB size descriptor mismatch: "+table)
     return tables,count,total
 
 def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
@@ -79,6 +89,11 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
                 db.execute("UPDATE retention_schedule SET enabled=0,purge_enabled=0,last_attempt=NULL")
             publications=db.execute("UPDATE content_publications SET state='INTENT'").rowcount
             managed=db.execute("SELECT COUNT(*) FROM managed_files").fetchone()[0] if "managed_files" in tables else 0
+            # Historical receipt/queue state survives as evidence, not proof of
+            # current remote authority. Do not replay or downgrade accepted jobs.
+            semantic_packages=db.execute("SELECT COUNT(*) FROM semantic_outbox").fetchone()[0] if "semantic_outbox" in tables else 0
+            taxonomy_snapshots=db.execute("SELECT COUNT(*) FROM project_taxonomy_snapshots").fetchone()[0] if "project_taxonomy_snapshots" in tables else 0
+            legacy_archives=db.execute("SELECT COUNT(*) FROM mock_submissions").fetchone()[0] if "mock_submissions" in tables else 0
             scope=db.execute("SELECT project_id,user_id FROM project_workflow_scope WHERE singleton=1").fetchone() if "project_workflow_scope" in tables else None
             db.execute("""CREATE TABLE IF NOT EXISTS restore_evidence (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT, backup_sha TEXT NOT NULL,
@@ -99,7 +114,11 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
                 "backupSha256":expected_sha,"verifiedBlobCount":count,"verifiedBlobBytes":total,
                 "unverifiedRetentionRecords":missing,"unrestoredManagedRecords":managed,
                 "mirrorRecordsRequireRebuild":publications,"automaticCleanup":False,
-                "projectScoped":scope is not None}
+                "projectScoped":scope is not None,
+                "verifiedSemanticArchiveCount":semantic_packages,
+                "verifiedTaxonomySnapshotCount":taxonomy_snapshots,
+                "legacyArchiveCountWithoutIndependentStoredDigest":legacy_archives,
+                "sharedAuthorityRestored":False,"remoteReceiptRevalidationRequired":True}
     finally:
         partial.unlink(missing_ok=True)
         if not published:

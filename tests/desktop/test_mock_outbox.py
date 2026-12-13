@@ -215,3 +215,38 @@ def test_independent_reviewer_rework_and_resubmit(tmp_path):
         assert review.own_decisions(MockSession("annotator-b","plants")) == []
         with pytest.raises(ValueError,match="No matching rework"):
             review.rework(studio,session,second["id"])
+
+
+@pytest.mark.parametrize("corrupt",["none","taxonomy","archive"])
+def test_project_backup_restore_frozen_payload_integrity(tmp_path,corrupt):
+    from backend.studio.workspace_restore import restore_workspace
+    session=MockSession("annotator-a","plants")
+    authority=MockCatalog(tmp_path/"authority")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        asset,_,_=prepare(studio,authority,session)
+        outbox=MockOutbox(studio,session,authority)
+        job=outbox.stage(asset["id"],asset["revision"])
+        original=read_archive(studio,job["id"])
+        backup=tmp_path/"backup.sqlite3"
+        studio.backup_workspace(backup)
+    if corrupt!="none":
+        import sqlite3
+        with sqlite3.connect(backup) as db:
+            if corrupt=="taxonomy":
+                db.execute("UPDATE project_taxonomy_snapshots SET payload=?", (b"changed",))
+            else:db.execute("UPDATE semantic_outbox SET archive=?", (b"changed",))
+        with pytest.raises(ValueError,match="BLOB checksum"):
+            restore_workspace(backup,tmp_path/"restore",digest(backup.read_bytes()))
+        assert not (tmp_path/"restore").exists()
+    else:
+        result=restore_workspace(backup,tmp_path/"restore",digest(backup.read_bytes()))
+        assert result["projectScoped"] and result["verifiedSemanticArchiveCount"]==1
+        assert result["verifiedTaxonomySnapshotCount"]>=1
+        assert not result["sharedAuthorityRestored"]
+        assert result["remoteReceiptRevalidationRequired"]
+        with Studio(tmp_path/"restore") as restored:
+            assert read_archive(restored,job["id"])==original
+            with transaction(restored.db_path) as db:
+                assert db.execute("SELECT state FROM semantic_outbox WHERE id=?",(job["id"],)).fetchone()[0]=="STAGED"
+                scope=restored.project_scope(db)
+                assert scope["project_id"]==session.project_id and scope["user_id"]==session.user_id
