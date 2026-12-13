@@ -2,6 +2,9 @@
 import io
 import json
 import zipfile
+from pathlib import Path
+
+from jsonschema import Draft202012Validator, FormatChecker
 
 import pytest
 
@@ -52,6 +55,11 @@ def test_freeze_replay_ambiguous_commit_and_scope(tmp_path):
             manifest = json.loads(z.read("manifest.json"))
             assert manifest["packageType"] == "ANNOTATION_SUBMISSION"
             assert len(manifest["imageRefs"]) == 1
+            contracts = Path(__file__).resolve().parents[2] / "docs" / "contracts"
+            for name, schema in (("manifest.json", "annotation-package-manifest-2.0.0.schema.json"),
+                                 ("annotation.json", "annotation-revision-1.0.0.schema.json")):
+                Draft202012Validator(json.loads((contracts / schema).read_text(encoding="utf-8")),
+                                     format_checker=FormatChecker()).validate(json.loads(z.read(name)))
             assert [a["category_id"] for a in json.loads(z.read("instances.coco.json"))["annotations"]] == [1,2]
             assert digest(z.read("manifest.json")) == job["manifest_sha"]
         def interrupt():
