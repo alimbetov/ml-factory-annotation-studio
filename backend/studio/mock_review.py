@@ -1,0 +1,134 @@
+"""Independent synthetic reviewer authority. No LIVE authentication claim."""
+from __future__ import annotations
+
+import json
+from .db import transaction, utc_now
+from .mock_catalog import MockSession, authorize, workspace_for
+from .mock_submission import validate, require
+from .images import digest
+
+REVIEWERS = {"reviewer-plants": "plants", "reviewer-industrial": "industrial"}
+
+
+class MockReview:
+    def __init__(self, authority):
+        self.authority = authority
+        with transaction(authority.db, write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS semantic_review_decisions (
+                project TEXT NOT NULL, user_id TEXT NOT NULL, operation_id TEXT NOT NULL,
+                receipt_id TEXT NOT NULL, manifest_sha TEXT NOT NULL, archive_sha TEXT NOT NULL,
+                reviewer TEXT NOT NULL, decision TEXT NOT NULL
+                CHECK(decision IN ('APPROVED','CHANGES_REQUESTED')),
+                comment TEXT NOT NULL, decided_at TEXT NOT NULL,
+                PRIMARY KEY(project,user_id,operation_id),
+                FOREIGN KEY(project,user_id,operation_id)
+                    REFERENCES semantic_mock_receipts(project,user_id,operation_id))""")
+
+    @staticmethod
+    def _project(reviewer):
+        if reviewer not in REVIEWERS:
+            raise PermissionError("Independent MOCK reviewer identity required")
+        return REVIEWERS[reviewer]
+
+    @staticmethod
+    def _available(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_mock_receipts'").fetchone() is not None
+
+    def queue(self, reviewer):
+        project = self._project(reviewer)
+        with transaction(self.authority.db) as db:
+            if not self._available(db):
+                return []
+            rows = db.execute("""SELECT r.project,r.user_id,r.operation_id,r.receipt,d.decision,d.comment,d.reviewer
+                FROM semantic_mock_receipts r LEFT JOIN semantic_review_decisions d
+                ON d.project=r.project AND d.user_id=r.user_id AND d.operation_id=r.operation_id
+                WHERE r.project=? ORDER BY r.operation_id""", (project,))
+            return [dict(project=r["project"],userId=r["user_id"],operationId=r["operation_id"],
+                         receipt=json.loads(r["receipt"]),decision=r["decision"] or "PENDING_REVIEW",
+                         comment=r["comment"],reviewer=r["reviewer"]) for r in rows]
+
+    def _verified(self, db, project, user, operation):
+        if not self._available(db):
+            raise ValueError("Unknown accepted submission")
+        row = db.execute("""SELECT * FROM semantic_mock_receipts
+            WHERE project=? AND user_id=? AND operation_id=?""", (project,user,operation)).fetchone()
+        require(row is not None, "Unknown accepted submission")
+        receipt = json.loads(row["receipt"])
+        require(receipt["status"] == "MOCK_ACCEPTED" and receipt["projectId"] == project
+                and receipt["userId"] == user and receipt["operationId"] == operation
+                and receipt["manifestDigest"] == row["manifest_sha"]
+                and receipt["archiveSha256"] == row["archive_sha"]
+                and digest(row["archive"]) == row["archive_sha"], "Receipt identity mismatch")
+        return row, receipt
+
+    def preview(self, reviewer, user, operation):
+        project = self._project(reviewer)
+        with transaction(self.authority.db) as db:
+            row, receipt = self._verified(db, project, user, operation)
+            raw = row["archive"]
+        info = validate(raw, MockSession(user,project), self.authority)
+        require(info["manifestDigest"] == receipt["manifestDigest"] and info["revision"] == receipt["revision"]
+                and info["assetId"] == receipt["assetId"], "Accepted revision mismatch")
+        return receipt, raw
+
+    def decide(self, reviewer, user, operation, expected_receipt, decision, comment):
+        project = self._project(reviewer)
+        require(reviewer != user, "Self review forbidden")
+        require(decision in ("APPROVED","CHANGES_REQUESTED"), "Invalid review decision")
+        require(isinstance(comment,str) and len(comment) <= 2000, "Invalid review comment")
+        comment = comment.strip()
+        require(decision != "CHANGES_REQUESTED" or bool(comment), "Rework comment required")
+        receipt, _ = self.preview(reviewer, user, operation)
+        require(receipt["receiptId"] == expected_receipt, "Review receipt conflict")
+        with transaction(self.authority.db, write=True) as db:
+            row, latest = self._verified(db, project, user, operation)
+            require(latest == receipt, "Review receipt changed")
+            existing = db.execute("""SELECT * FROM semantic_review_decisions WHERE
+                project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone()
+            if existing is not None:
+                require((existing["reviewer"],existing["decision"],existing["comment"]) ==
+                        (reviewer,decision,comment), "Review already decided")
+                return dict(existing)
+            db.execute("INSERT INTO semantic_review_decisions VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (project,user,operation,receipt["receiptId"],row["manifest_sha"],row["archive_sha"],
+                        reviewer,decision,comment,utc_now()))
+            return dict(db.execute("""SELECT * FROM semantic_review_decisions WHERE
+                project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone())
+
+    def own_decisions(self, session):
+        authorize(session)
+        with transaction(self.authority.db) as db:
+            return [dict(row) for row in db.execute("""SELECT * FROM semantic_review_decisions
+                WHERE project=? AND user_id=? ORDER BY decided_at DESC""",(session.project_id,session.user_id))]
+
+    def rework(self, studio, session, operation):
+        authorize(session)
+        require(studio.workspace == workspace_for(self.authority.root,session), "Foreign workspace")
+        with transaction(self.authority.db) as db:
+            row, receipt = self._verified(db,session.project_id,session.user_id,operation)
+            decision = db.execute("""SELECT * FROM semantic_review_decisions
+                WHERE project=? AND user_id=? AND operation_id=?""",
+                (session.project_id,session.user_id,operation)).fetchone()
+            require(decision is not None and decision["decision"] == "CHANGES_REQUESTED"
+                    and decision["receipt_id"] == receipt["receiptId"]
+                    and decision["archive_sha"] == receipt["archiveSha256"], "No matching rework decision")
+        # Idempotent rework record and new revision in a single workspace transaction.
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS semantic_rework (
+                operation_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                receipt_id TEXT NOT NULL, FOREIGN KEY(asset_id,revision)
+                REFERENCES annotation_revisions(asset_id,revision))""")
+            existing = db.execute("SELECT * FROM semantic_rework WHERE operation_id=?",(operation,)).fetchone()
+            asset = studio._asset(db, receipt["assetId"])
+            if existing is not None:
+                require(existing["receipt_id"] == receipt["receiptId"] and existing["asset_id"] == asset["id"],
+                        "Rework identity conflict")
+                return studio._current(db,asset)
+            previous = studio._expect(db,asset,receipt["revision"])
+            require(previous is not None and previous["status"] == "APPROVED", "Returned revision is no longer current")
+            new_revision = receipt["revision"] + 1
+            studio._insert_revision(db,asset["id"],new_revision,"DRAFT",
+                                    json.loads(previous["objects_json"]),session.user_id)
+            db.execute("INSERT INTO semantic_rework VALUES (?,?,?,?)",
+                       (operation,asset["id"],new_revision,receipt["receiptId"]))
+            return studio._current(db,asset)
