@@ -17,20 +17,29 @@ def main():
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--setup",action="store_true")
     mode.add_argument("--launch",action="store_true")
-    parser.add_argument("--client-shell",action="store_true",help="Launch the separate MOCK client shell R1A")
+    entry=parser.add_mutually_exclusive_group()
+    entry.add_argument("--client-shell",action="store_true",help="Launch the client shell (default; compatibility flag)")
+    entry.add_argument("--legacy-editor",action="store_true",help="Launch the legacy standalone diagnostic editor")
+    parser.add_argument("--client-workspace",type=Path,help="Separate client shell workspace root")
     parser.add_argument("--sam",action="store_true",help="Explicit optional install/download of both SAM models")
-    parser.add_argument("--workspace",type=Path,default=Path.home()/"MLF_Annotation_Pilot")
+    parser.add_argument("--workspace",type=Path,help="Legacy editor workspace (requires --legacy-editor)")
     parser.add_argument("--models",type=Path,default=Path.home()/"MLF_Models")
     args=parser.parse_args()
     if sys.version_info[:2]!=(3,12):
         raise SystemExit("Use Python 3.12 for the pilot")
-    if args.client_shell and not args.launch:
-        parser.error("--client-shell requires --launch")
+    if (args.client_shell or args.legacy_editor or args.client_workspace or args.workspace) and not args.launch:
+        parser.error("Entry point and workspace options require --launch")
+    if args.workspace and not args.legacy_editor:
+        parser.error("--workspace requires --legacy-editor; use --client-workspace for the client shell")
+    if args.client_workspace and args.legacy_editor:
+        parser.error("--client-workspace is for the client shell only")
     if args.sam and not args.setup:
         parser.error("--sam requires --setup")
     py=VENV/("Scripts/python.exe" if os.name=="nt" else "bin/python")
-    env=dict(os.environ,MLF_WORKSPACE=str(args.workspace.expanduser().resolve()),
+    env=dict(os.environ,MLF_WORKSPACE=str((args.workspace or Path.home()/"MLF_Annotation_Pilot").expanduser().resolve()),
              MLF_MODELS=str(args.models.expanduser().resolve()),SAM2_BUILD_CUDA="0")
+    if args.client_workspace:
+        env["MLF_CLIENT_WORKSPACE"]=str(args.client_workspace.expanduser().resolve())
     # Never inherit a CI-only offscreen platform when explicitly launching desktop.
     env.pop("QT_QPA_PLATFORM",None)
     def run(*command):
@@ -53,10 +62,7 @@ def main():
         print("Setup complete. Launch separately with --launch (same paths).")
     else:
         if not py.is_file(): raise SystemExit("Run --setup first")
-        if args.client_shell:
-            run("-m","desktop.client_shell")
-        else:
-            run("-m","desktop.app")
+        run("-m", "desktop.app" if args.legacy_editor else "desktop.client_shell")
 
 if __name__=="__main__":
     main()

@@ -14,7 +14,7 @@
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
-python -m desktop.app
+python -m desktop.client_shell
 ```
 
 В минимальной системе Ubuntu до запуска могут понадобиться системные библиотеки Qt: `sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1`.
@@ -25,19 +25,21 @@ python -m desktop.app
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.txt
-python -m desktop.app
+python -m desktop.client_shell
 ```
 
 Если политика PowerShell не разрешает активацию виртуальной среды, команды можно выполнить без неё:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
-.\.venv\Scripts\python.exe -m desktop.app
+.\.venv\Scripts\python.exe -m desktop.client_shell
 ```
 
-При первом запуске данные создаются в `~/MLF_Annotation_Studio` (`%USERPROFILE%\MLF_Annotation_Studio` на Windows). Другую рабочую папку можно задать переменной `MLF_WORKSPACE` до запуска. В ней содержатся изображения, локальная база и история ревизий; она не удаляется при удалении исходного кода. Второе окно не открывает ту же рабочую папку одновременно.
+По умолчанию запускается Client Shell: вход MOCK и настройки подключения. Данные клиента хранятся в `~/MLF_Client_Mock_R1` (переопределение: `MLF_CLIENT_WORKSPACE`). Для диагностики старого редактора используйте `python -m desktop.app` или `scripts/desktop_pilot.py --launch --legacy-editor`; его отдельная папка задаётся `MLF_WORKSPACE`. В ней содержатся изображения, локальная база и история ревизий; она не удаляется при удалении исходного кода. Второе окно не открывает ту же рабочую папку одновременно.
 
-## Пробный сценарий
+## Пробный сценарий legacy editor (отдельный диагностический режим)
+
+Для следующих шагов запустите `python -m desktop.app`. Для основного Client Shell используйте сценарий ниже в разделе Client Shell.
 
 1. Откройте демо или импортируйте изображение. Левыми щелчками поставьте не менее трёх вершин и нажмите «Завершить полигон»; повторите для другого объекта.
 2. Сохраните черновик и нажмите «Подтвердить локально». Это **Mock**, а не решение независимого reviewer или сервера.
@@ -127,23 +129,23 @@ Batch augmentation: all five existing orthogonal operations run in one transacti
 
 Это ещё не полный Video Studio из v1.6: выбор другого потока, проигрывание и ручной выбор кадра, интервалы меньше секунды, расширенные кодеки, фоновые очереди с восстановлением после аварии и проверка оборудования пользователя остаются открыты. Автотесты с настоящим FFmpeg не заменяют проверку пользовательских видео и лицензии конкретной сборки.
 
-## Client Shell R1A (opt-in MOCK, specification v1.7)
+## Client Shell R1A (default MOCK, specification v1.7)
 
 ```bash
 python3.12 scripts/desktop_pilot.py --setup
 python3.12 scripts/desktop_pilot.py --launch --client-shell
 ```
 
-Windows: replace python3.12 with py -3.12. The legacy editor remains the default launch. Client shell uses ~/MLF_Client_Mock_R1 (override MLF_CLIENT_WORKSPACE); --workspace controls legacy launch, not this shell. Demo entry opens one synthetic project, incoming page imports one generated PNG fixture or local photo/video via the existing editor, outgoing page previews the approved legacy dataset and registers a real local MOCK receipt, history reads SQLite receipts. No real sign-in, server catalog, LIVE upload, independent reviewer, durable outbox or per-image submission v2 yet. See [ML Factory Annotation Studio — ТЗ v1.7](docs/specs/annotation-studio-v1.7.md), the implementation specification supplementing v1.6. The [earlier draft](docs/specs/desktop-client-shell-v1.7-draft.md) is retained for history. CI/physical UAT required.
+Windows: replace python3.12 with py -3.12. The client shell is the default launch; the legacy editor requires --legacy-editor. Client shell uses ~/MLF_Client_Mock_R1 (override MLF_CLIENT_WORKSPACE); --client-workspace controls this shell; --workspace requires --legacy-editor. Demo entry opens one synthetic project, incoming page imports one generated PNG fixture or local photo/video via the existing editor, outgoing page previews the approved legacy dataset and registers a real local MOCK receipt, history reads SQLite receipts. No real sign-in, server catalog, LIVE upload, independent reviewer, durable outbox or per-image submission v2 yet. See [ML Factory Annotation Studio — ТЗ v1.7](docs/specs/annotation-studio-v1.7.md), the implementation specification supplementing v1.6. The [earlier draft](docs/specs/desktop-client-shell-v1.7-draft.md) is retained for history. CI/physical UAT required.
 
 ### Client Foundation R1B.1 / R1B.2 / partial R1B.3
 
-The opt-in client entry now chooses a synthetic annotator and one permitted project. Each user/project has a separate SQLite workspace under `MLF_CLIENT_WORKSPACE/scopes/<sha256>`; the prior unscoped R1A workspace is not migrated or deleted. The legacy editor's internal demo-project ID and legacy batch receipt are not real server IDs. Two synthetic image entries per project can be filtered by name/ID/task or media kind. Claim a task before downloading; lease claim/renew/release uses persisted revision CAS in the shared local mock authority DB. The image's source version, declared SHA/size and lease are checked before import. Source mapping and image import commit together; re-download of the same source version reopens the mapped image. Logout closes the scoped window; restart to choose another user/project. No passwords or network calls are involved.
+The client entry now chooses a synthetic annotator and one permitted project. Each user/project has a separate SQLite workspace under `MLF_CLIENT_WORKSPACE/scopes/<sha256>`; the prior unscoped R1A workspace is not migrated or deleted. The legacy editor's internal demo-project ID and legacy batch receipt are not real server IDs. Two synthetic image entries per project can be filtered by name/ID/task or media kind. Claim a task before downloading; lease claim/renew/release uses persisted revision CAS in the shared local mock authority DB. The image's source version, declared SHA/size and lease are checked before import. Source mapping and image import commit together; re-download of the same source version reopens the mapped image. Logout closes the scoped window; restart to choose another user/project. No passwords or network calls are involved.
 
 Limitations: synthetic identity only, no real OIDC, no reviewer identity/context policy yet, no server video fixture, multi-selection, streaming resume, full UI pagination, raw registration, lease-gated submission or per-image v2 outbox. Local photo/video use the existing editor. Legacy batch export is TRAIN/MOCK, not an authoritative project dataset. Scope-specific storage does not imply local encryption. Existing R1A data remains in its original location. CI and physical Desktop UAT required.
 
 ### Project classification — semantic pilot (TAX-R2/R3 partial)
 
-In the opt-in client shell, open **Классификатор**, download the current MOCK snapshot (or reopen the exact verified cache), then open **Рабочая область**, select an unannotated original/frame and choose **Привязать классификатор / изменить метки материала**. Select whole-material labels and confirm. The editor palette now comes from the pinned snapshot, not the legacy default classes. Select a class before drawing; to change an existing object select that object, choose the class and press **Применить выбранный класс к объекту**. Save and locally approve. QC checks the pinned taxonomy and the saved revision. In **Исходящие**, select the approved BOUND revision and choose the separate local semantic COCO export (ZIP with image, instances.json, metadata.json, exact taxonomy.json, QC preflight and checksums). This ZIP is a local preview, not ANNOTATION_SUBMISSION v2, not a server receipt and not an approved training dataset. It carries UNASSIGNED split. Legacy batch export refuses project-bound approved annotations instead of guessing class mappings.
+In the client shell, open **Классификатор**, download the current MOCK snapshot (or reopen the exact verified cache), then open **Рабочая область**, select an unannotated original/frame and choose **Привязать классификатор / изменить метки материала**. Select whole-material labels and confirm. The editor palette now comes from the pinned snapshot, not the legacy default classes. Select a class before drawing; to change an existing object select that object, choose the class and press **Применить выбранный класс к объекту**. Save and locally approve. QC checks the pinned taxonomy and the saved revision. In **Исходящие**, select the approved BOUND revision and choose the separate local semantic COCO export (ZIP with image, instances.json, metadata.json, exact taxonomy.json, QC preflight and checksums). This ZIP is a local preview, not ANNOTATION_SUBMISSION v2, not a server receipt and not an approved training dataset. It carries UNASSIGNED split. Legacy batch export refuses project-bound approved annotations instead of guessing class mappings.
 
 SQLite migration v7 is additive. Existing legacy revisions are unchanged; no automatic class adoption. Bind before preparing or annotating; derivatives inherit taxonomy, instance classes survive augmentation, whole-material labels on derived assets are cleared pending explicit classification. Changing material labels after a saved annotation creates a new DRAFT revision; the historical revision retains its previous labels. Legacy donor JSON import remains preview-only. Current binding supports the authorised fixed MOCK snapshot and manual labels; typed attributes, material cardinality policies, taxonomy upgrade/rebinding, source-level automatic binding, final package v2/outbox, reviewer and LIVE remain open. Existing legacy editor remains usable; no claim of complete v1.7.1 acceptance. Exact-SHA CI and physical desktop qualification required.

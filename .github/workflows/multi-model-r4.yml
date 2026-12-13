@@ -2,7 +2,7 @@ name: Multi-model R4 actual CPU and Qt
 on:
   workflow_dispatch:
   push:
-    branches: [feat/python-desktop-mock-r1]
+    branches: [feat/desktop-client-shell-r1, main]
 permissions:
   contents: read
 jobs:
