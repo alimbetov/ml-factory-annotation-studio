@@ -89,3 +89,7 @@ SQLite user_version=1 вводит таблицу desktop_jobs без удале
 ### R1.5 — canonical raster masks
 
 A MASK instance uses geometryType=MASK plus binary COCO RLE, no required polygon. Existing polygon/RLE fallback objects remain supported. Select an object and use brush/eraser (one click = one undoable disk, radius in canonical pixels). Painting explicitly converts the selected geometry to raster authority; an empty instance is rejected. Pure raster masks may contain holes and disconnected components. Only the selected raster instance is previewed; this is not yet a full continuous brush or multi-mask overlay. Diff is meaningful only for polygon-backed objects. SAM is not integrated yet; mask_from_array is the common ingestion contract. New schema and CVAT consumer qualification remain open.
+
+### SAM 2.1 CPU adapter (R3.0)
+
+Optional official Meta runtime, not imported by the manual editor. Models Tiny/Small use the same adapter and pinned checkpoint hashes; explicit setup downloads only via scripts.download_sam_weights. CPU-only inference, no CUDA, no automatic network calls during inference. A Proposal binds the binary mask to canonical image SHA, dimensions and revision; accept_proposal creates a draft only after transactional validation. No SAM buttons in GUI yet. Install and qualification instructions in docs/audits/sam-cpu-r3.md (next increment). Actual inference evidence is separate from synthetic contract tests.

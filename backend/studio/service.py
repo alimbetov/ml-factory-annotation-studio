@@ -15,6 +15,7 @@ from .db import PROJECT_ID, initialize, latest_revision, transaction, utc_now
 from .export import build_dataset, collect_snapshot
 from .geometry import OPERATIONS, transform_objects, validate_objects
 from .images import MAX_BYTES, digest, import_image, transpose_png
+from .segmentation import ImageIdentity
 
 
 class ConflictError(ValueError):
@@ -130,6 +131,31 @@ class Studio:
             checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"])
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
             return self._current(db, asset)
+
+    def segmentation_input(self, identifier):
+        with transaction(self.db_path) as db:
+            asset = self._asset(db, identifier)
+            current = self._current(db, asset)
+            png = asset["canonical_blob"]
+            if digest(png) != asset["canonical_sha"]:
+                raise ValueError("Canonical image checksum mismatch")
+            return ImageIdentity(identifier, asset["canonical_sha"], current["revision"],
+                                 asset["width"],asset["height"]), png
+
+    def accept_proposal(self, proposal):
+        """Explicit acceptance creates a draft only, atomically bound to source and revision."""
+        image = proposal.image
+        with transaction(self.db_path, write=True) as db:
+            asset = self._asset(db, image.asset_id)
+            if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
+                    or (asset["width"],asset["height"]) != (image.width,image.height)):
+                raise ConflictError("Canonical image changed")
+            prior = self._expect(db, asset, image.revision)
+            objects = json.loads(prior["objects_json"]) if prior else []
+            objects.append(proposal.object())
+            checked = validate_objects(objects,image.width,image.height)
+            self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
+            return self._current(db,asset)
 
     def approve_mock(self, identifier, expected):
         with transaction(self.db_path, write=True) as db:
