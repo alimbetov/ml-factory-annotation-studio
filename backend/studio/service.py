@@ -20,6 +20,8 @@ from .segmentation import ImageIdentity
 from .workspace_content import WorkspaceContent
 from .preparation import render
 from .taxonomy import catalog, labels, version
+from .semantic_binding import (binding, bind_material, rows_for, labels_for,
+    inherit_binding, record_revision_binding, revision_binding)
 from .augmentation import apply
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -68,6 +70,19 @@ class Studio:
                 "height": asset["height"], "revision": rev["revision"] if rev else 0,
                 "status": rev["status"] if rev else "DRAFT", "objects": json.loads(rev["objects_json"]) if rev else [],
                 "parentId": asset["parent_id"], "operation": asset["operation"], "groupId": asset["group_id"]}
+
+    def bind_project_taxonomy(self, cache, descriptor, identifier, material_categories):
+        return bind_material(self, cache, descriptor, identifier, material_categories)
+
+    def material_binding(self, identifier):
+        with transaction(self.db_path) as db:
+            self._asset(db, identifier)
+            return binding(db, identifier)
+
+    def taxonomy_for(self, identifier):
+        with transaction(self.db_path) as db:
+            self._asset(db, identifier)
+            return rows_for(db, identifier)
 
     def taxonomy(self):
         with transaction(self.db_path) as db:
@@ -207,6 +222,8 @@ class Studio:
         rev = latest_revision(db, asset["id"])
         if (rev["revision"] if rev else 0) != expected:
             raise ConflictError("Ревизия изменилась. Изменения не перезаписаны; откройте изображение заново.")
+        if rev is not None:
+            revision_binding(db, asset["id"], rev["revision"])
         return rev
 
     @staticmethod
@@ -214,6 +231,7 @@ class Studio:
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
+        record_revision_binding(db, asset_id, number)
 
     def save(self, identifier, expected, objects):
         with transaction(self.db_path, write=True) as db:
@@ -230,7 +248,7 @@ class Studio:
                 if "maskRle" in item or (prior and "maskRle" in prior):
                     if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
                         raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
-            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels(db))
+            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
             return self._current(db, asset)
 
@@ -257,6 +275,7 @@ class Studio:
                  identifier,None,"PREPARE",utc_now()))
             db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
                        (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
+            inherit_binding(db, identifier, child)
             return self._current(db,self._asset(db,child))
 
     def segmentation_input(self, identifier):
@@ -280,7 +299,7 @@ class Studio:
             prior = self._expect(db, asset, image.revision)
             objects = json.loads(prior["objects_json"]) if prior else []
             objects.append(proposal.object())
-            checked = validate_objects(objects,image.width,image.height,labels(db))
+            checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
             return self._current(db,asset)
 
@@ -302,7 +321,7 @@ class Studio:
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED": raise ValueError("Approval required")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
-            png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels(db))
+            png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
             child=str(uuid.uuid4())
             before_commit()
             db.execute("""INSERT INTO assets
@@ -312,6 +331,7 @@ class Studio:
                 (child,PROJECT_ID,asset["name"][:160]+" · "+operation,"AUGMENTED_IMAGE",asset["source_id"],None,
                  asset["source_sha"],asset["source_format"],png,digest(png),w,h,asset["group_id"],identifier,expected,operation,utc_now()))
             db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,json.dumps(recipe,sort_keys=True,allow_nan=False)))
+            inherit_binding(db, identifier, child)
             self._insert_revision(db,child,1,"DRAFT",objects,"augmentation")
             return self._current(db,self._asset(db,child))
 
@@ -333,7 +353,7 @@ class Studio:
             for operation in operations:
                 checkpoint()
                 changed, width, height = transform_objects(json.loads(rev["objects_json"]),
-                                                           asset["width"], asset["height"], operation, labels(db))
+                                                           asset["width"], asset["height"], operation, labels_for(db, identifier))
                 png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
                 child = str(uuid.uuid4())
                 db.execute("""INSERT INTO assets
@@ -343,6 +363,7 @@ class Studio:
                     (child, PROJECT_ID, f"{asset['name']} · {OPERATIONS[operation][0]}", "AUGMENTED_IMAGE",
                      asset["source_id"], None, asset["source_sha"], asset["source_format"], png, digest(png),
                      width, height, asset["group_id"], identifier, rev["revision"], operation, utc_now()))
+                inherit_binding(db, identifier, child)
                 self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
                 results.append(self._current(db, self._asset(db, child)))
             before_commit()
