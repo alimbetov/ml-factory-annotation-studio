@@ -139,8 +139,12 @@ class SignedStorage:
                     raise RuntimeError("Storage PUT not confirmed; reconcile before retry (HTTP "+str(response.status)+")")
                 return {"sizeBytes":size,"sha256":sha,"storageHttpStatus":response.status,
                         "serverCommitted":False}
-        except (OSError,http.client.HTTPException):
-            raise RuntimeError("Storage PUT outcome unknown; reconcile before retry" if sent else
-                               "Storage PUT not started: I/O or TLS failure") from None
+        except Exception as exc:
+            if sent:
+                # Even cancellation after request start cannot prove remote rollback.
+                raise RuntimeError("Storage PUT outcome unknown; reconcile before retry") from None
+            if isinstance(exc,(OSError,http.client.HTTPException)):
+                raise RuntimeError("Storage PUT not started: I/O or TLS failure") from None
+            raise
         finally:
             if connection is not None: connection.close()
