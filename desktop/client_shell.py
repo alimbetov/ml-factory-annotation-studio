@@ -289,7 +289,7 @@ class ClientWindow(StudioWindow):
     def _build_taxonomy(self):
         layout = QVBoxLayout(self.taxonomy_page)
         layout.addWidget(self._heading("Классификатор проекта"))
-        self.taxonomy_notice = QLabel("MOCK · справочник только для просмотра. Старый редактор ещё не привязан к нему.")
+        self.taxonomy_notice = QLabel("MOCK · загрузите справочник, затем привяжите его к материалу в рабочей области. Legacy preview не активирует справочник.")
         self.taxonomy_notice.setWordWrap(True)
         layout.addWidget(self.taxonomy_notice)
         self.taxonomy_state = QLabel("Снимок не загружен")
@@ -416,14 +416,63 @@ class ClientWindow(StudioWindow):
         button = QPushButton("Открыть выбранную ревизию в редакторе")
         button.clicked.connect(lambda: self.open_workspace_item(self.workspace_items.currentItem()))
         layout.addWidget(button)
+        bind = QPushButton("Привязать классификатор / изменить метки материала")
+        bind.clicked.connect(self.bind_workspace_material)
+        layout.addWidget(bind)
 
     def refresh_workspace(self):
         self.workspace_items.clear()
         for asset in self.studio.list_assets():
+            bound = self.studio.material_binding(asset["id"])
+            state = f"BOUND {bound['taxonomy_id']} v{bound['version']}" if bound else "LEGACY / UNBOUND"
             item = QListWidgetItem(f"{asset['name']} | {asset['width']}×{asset['height']} | "
-                                   f"{asset['status']} | rev {asset['revision']} | group {asset['groupId']}")
+                                   f"{asset['status']} | rev {asset['revision']} | {state}")
             item.setData(Qt.ItemDataRole.UserRole, asset["id"])
             self.workspace_items.addItem(item)
+
+    def bind_workspace_material(self):
+        item = self.workspace_items.currentItem()
+        if item is None or self._job is not None or not self.confirm_discard():
+            return
+        if self.project_taxonomy is None or self.taxonomy_descriptor is None:
+            QMessageBox.warning(self, "Классификатор", "Сначала загрузите проверенный классификатор проекта.")
+            return
+        identifier = item.data(Qt.ItemDataRole.UserRole)
+        try:
+            asset = self.studio.get_asset(identifier)
+            bound = self.studio.material_binding(identifier)
+            existing = set(json.loads(bound["material_json"])) if bound else set()
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Классификация материала")
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(QLabel("Выберите метки всего материала; классы отдельных объектов независимы."))
+            choices = QListWidget()
+            for category in self.project_taxonomy["categories"]:
+                if category["active"] and category["assignable"] and category["scope"] in ("MATERIAL", "BOTH"):
+                    row = QListWidgetItem(category["name"])
+                    row.setData(Qt.ItemDataRole.UserRole, category["categoryId"])
+                    row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    row.setCheckState(Qt.CheckState.Checked if category["categoryId"] in existing else Qt.CheckState.Unchecked)
+                    choices.addItem(row)
+            layout.addWidget(choices)
+            apply = QPushButton("Подтвердить (пустой выбор = не классифицирован)")
+            apply.clicked.connect(dialog.accept)
+            layout.addWidget(apply)
+            cancel = QPushButton("Отмена")
+            cancel.clicked.connect(dialog.reject)
+            layout.addWidget(cancel)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            labels = [choices.item(i).data(Qt.ItemDataRole.UserRole) for i in range(choices.count())
+                      if choices.item(i).checkState() == Qt.CheckState.Checked]
+            if bound:
+                self.studio.set_material_categories(self.taxonomy_cache, identifier, asset["revision"], labels)
+            else:
+                self.studio.bind_project_taxonomy(self.taxonomy_cache, self.taxonomy_descriptor, identifier, labels)
+            self.open_page(self.editor_page)
+            self.load_asset(identifier)
+        except Exception as exc:
+            self.show_error(exc)
 
     def open_workspace_item(self, item):
         if item is None or self._job is not None or not self.confirm_discard():
