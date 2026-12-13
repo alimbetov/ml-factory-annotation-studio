@@ -10,6 +10,7 @@ from backend.studio.export import video_lineage
 from backend.studio.geometry import validate_objects, coco_stats
 from backend.studio.images import digest
 from backend.studio.taxonomy import catalog, revision_version
+from backend.studio.semantic_binding import binding, revision_binding, labels_for, snapshot_for, validate_material
 
 
 def inspect_revision(studio, identifier, expected_revision):
@@ -47,7 +48,9 @@ def inspect_revision(studio, identifier, expected_revision):
             if revision is None:
                 raise ValueError("No saved revision")
             version = revision_version(db, identifier, expected_revision)
-            labels = {c["id"]: c["name"] for c in catalog(db) if c["introduced_version"] <= version}
+            bound = revision_binding(db, identifier, expected_revision)
+            labels = (labels_for(db, identifier) if bound else
+                      {c["id"]: c["name"] for c in catalog(db) if c["introduced_version"] <= version})
             objects = validate_objects(json.loads(revision["objects_json"]), width, height, labels)
             if not objects:
                 raise ValueError("No annotation objects")
@@ -58,6 +61,18 @@ def inspect_revision(studio, identifier, expected_revision):
             return f"{len(objects)} objects, taxonomy v{version}"
 
         check("Saved geometry / COCO raster", geometry_check)
+
+        def semantic_check():
+            bound = binding(db, identifier)
+            if bound is None:
+                return "Legacy unbound — not project semantic QC"
+            if revision is None:
+                raise ValueError("No saved semantic revision")
+            revision_binding(db, identifier, expected_revision)
+            validate_material(snapshot_for(db, bound), json.loads(bound["material_json"]))
+            return f"{bound['taxonomy_id']} v{bound['version']} SHA-256 {bound['sha']}"
+
+        check("Project taxonomy binding", semantic_check)
 
         def lineage_check():
             if not asset["group_id"]:
