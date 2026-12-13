@@ -22,6 +22,7 @@ def main():
     entry.add_argument("--legacy-editor",action="store_true",help="Launch the legacy standalone diagnostic editor")
     parser.add_argument("--client-workspace",type=Path,help="Separate client shell workspace root")
     parser.add_argument("--sam",action="store_true",help="Explicit optional install/download of both SAM models")
+    parser.add_argument("--efficient",action="store_true",help="Explicit optional install/download of both EfficientSAM models")
     parser.add_argument("--workspace",type=Path,help="Legacy editor workspace (requires --legacy-editor)")
     parser.add_argument("--models",type=Path,default=Path.home()/"MLF_Models")
     args=parser.parse_args()
@@ -33,8 +34,8 @@ def main():
         parser.error("--workspace requires --legacy-editor; use --client-workspace for the client shell")
     if args.client_workspace and args.legacy_editor:
         parser.error("--client-workspace is for the client shell only")
-    if args.sam and not args.setup:
-        parser.error("--sam requires --setup")
+    if (args.sam or args.efficient) and not args.setup:
+        parser.error("--sam and --efficient require --setup")
     py=VENV/("Scripts/python.exe" if os.name=="nt" else "bin/python")
     env=dict(os.environ,MLF_WORKSPACE=str((args.workspace or Path.home()/"MLF_Annotation_Pilot").expanduser().resolve()),
              MLF_MODELS=str(args.models.expanduser().resolve()),SAM2_BUILD_CUDA="0")
@@ -49,7 +50,7 @@ def main():
             raise SystemExit("Qt 6.12 requires macOS 14.4 or newer")
         if not py.exists(): venv.EnvBuilder(with_pip=True).create(VENV)
         run("-m","pip","install","--upgrade","pip","setuptools","wheel")
-        run("-m","pip","install","-r","backend/requirements.txt")
+        run("-m","pip","install","-r","backend/requirements-onnx.txt" if args.efficient else "backend/requirements.txt")
         if args.sam:
             if platform.system()=="Darwin":
                 run("-m","pip","install","torch==2.6.0","torchvision==0.21.0")
@@ -58,6 +59,9 @@ def main():
             run("-m","pip","install","--no-build-isolation",f"git+https://github.com/facebookresearch/sam2.git@{SAM_REF}")
             for model in ("tiny","small"):
                 run("-m","scripts.download_sam_weights",model,env["MLF_MODELS"])
+        if args.efficient:
+            for model in ("efficientsam-fp32","efficientsam-int8"):
+                run("-m","scripts.download_efficient_weights",model,env["MLF_MODELS"])
         run("-m","pip","check")
         print("Setup complete. Launch separately with --launch (same paths).")
     else:

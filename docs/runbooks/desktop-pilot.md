@@ -1,6 +1,6 @@
 # Desktop Pilot — source-based local installation
 
-This is a pilot, not a signed native installer or production acceptance. Use the feature branch only; back up existing data before schema migration (SQLite v6). The default launcher opens the Client Shell in ~/MLF_Client_Mock_R1 (override with --client-workspace or MLF_CLIENT_WORKSPACE). The legacy diagnostic editor is separate (launch with --legacy-editor; default ~/MLF_Annotation_Pilot). The models are stored in ~/MLF_Models. No server is needed. SQLite backups remain self-contained.
+This is a pilot, not a signed native installer or production acceptance. Use the feature branch only; back up existing data before workspace updates (current SQLite schema v7). The default launcher opens the Client Shell in ~/MLF_Client_Mock_R1 (override with --client-workspace or MLF_CLIENT_WORKSPACE). The legacy diagnostic editor is separate (launch with --legacy-editor; default ~/MLF_Annotation_Pilot). The models are stored in ~/MLF_Models. No server is needed. SQLite backups remain self-contained.
 
 ## macOS 14.4+ / Linux
 Install Python 3.12 and Git. On Ubuntu: sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1.
@@ -41,7 +41,7 @@ Open: real Qt workflow acceptance, physical Mac/Windows pilot, installer/SBOM/si
 
 ## Release pilot — mandatory user acceptance
 Use an isolated workspace: `python3.12 scripts/desktop_pilot.py --launch --client-workspace ~/MLF_AI_Pilot`.
-Install models explicitly using --setup --sam; for EfficientSAM install backend/requirements-onnx.txt in .venv-pilot and run scripts.download_efficient_weights for each model. No production files or secrets in Git.
+Install all four main models explicitly with `python3.12 scripts/desktop_pilot.py --setup --sam --efficient` (Windows: `py -3.12`). Optional profiles: `--sam` only, `--efficient` only, or neither for manual-only setup. The downloader verifies existing or new weights; launch does not install or fetch anything. No production files or secrets in Git.
 1. In MOCK select user/project, bind taxonomy, import five permitted own PNG/JPEG files and one short supported video.
 2. Prepare images, compare manual polygon and Smart Click, correct mask, accept DRAFT, reopen, verify revisions, and compare COCO RLE with displayed mask. Record model, cold/warm latency, corrective clicks and accepted/rejected count; scores are not accuracy.
 3. Register local original explicitly, obtain MOCK task/lease, run QC, send base submission, confirm MOCK receipt and reviewer preview. Do not create a dataset or choose TRAIN/VAL/TEST.

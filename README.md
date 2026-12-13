@@ -153,3 +153,7 @@ SQLite migration v7 is additive. Existing legacy revisions are unchanged; no aut
 
 ## Current release scope — Desktop Exchange MVP v1.8
 [Scope and release gates](docs/specs/annotation-studio-v1.8.md). Base per-image annotation submission does not require TRAIN/VAL/TEST assignment. Dataset Manager/export remain optional MOCK tools (P2). Four-origin MOCK is previously CI-qualified; LIVE is not enabled. Current work: authenticated transfer, raw registration, canonical/COCO upload, durable receipt reconciliation. Actual server OpenAPI/OIDC/storage contract required.
+
+
+### Four-model local pilot setup
+From the repository root: `python3.12 scripts/desktop_pilot.py --setup --sam --efficient` (Windows: `py -3.12`). Then `python3.12 scripts/desktop_pilot.py --launch --client-workspace ~/MLF_AI_Pilot`. Explicit setup requires internet; launch remains offline. Physical installation and user acceptance are not implied by launcher routing tests. See [pilot acceptance](docs/runbooks/desktop-pilot.md).
