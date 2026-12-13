@@ -1,5 +1,6 @@
 """R1A native shell tests; run with QT_QPA_PLATFORM=offscreen."""
 import time
+import pytest
 
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -54,18 +55,31 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             assert window.transfer_items.count() == 1
             window.open_page(window.workspace_page)
             assert window.workspace_items.count() == before + 1
+            with pytest.raises(ValueError, match="PROJECT_TAXONOMY_REQUIRED"):
+                studio.save(asset["id"], asset["revision"], [
+                    {"id": "obj-test", "categoryId": "class-1",
+                     "points": [[10, 10], [40, 10], [40, 40], [10, 40]]}
+                ])
+            from backend.studio.project_taxonomy import fixture_snapshot
+            descriptor, raw = fixture_snapshot(session)
+            window._accept_taxonomy(descriptor, window.taxonomy_cache.store(descriptor, raw))
+            studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, asset["id"], ["PL-LEAF"])
             saved = studio.save(asset["id"], asset["revision"], [
-                {"id": "obj-test", "categoryId": "class-1",
+                {"id": "obj-test", "categoryId": "PL-HEALTHY",
                  "points": [[10, 10], [40, 10], [40, 40], [10, 40]]}
             ])
-            studio.approve_mock(asset["id"], saved["revision"])
+            approved = studio.approve_mock(asset["id"], saved["revision"])
             window.load_asset(asset["id"])
             window.open_page(window.outgoing)
             assert window.outgoing_items.count() == 1
-            assert window.send_action.isEnabled()
-            receipt = studio.mock_submit()
+            assert not window.send_action.isEnabled()
+            assert not window.export_action.isEnabled()
+            with pytest.raises(ValueError, match="PROJECT_WORKFLOW"):
+                studio.mock_submit()
+            job = window.outbox.stage(asset["id"], approved["revision"])
+            receipt = window.outbox.send(job["id"])
             assert receipt["status"] == "MOCK_ACCEPTED"
-            assert studio.mock_submit()["receiptId"] == receipt["receiptId"]
+            assert window.outbox.send(job["id"])["receiptId"] == receipt["receiptId"]
             window.open_page(window.history)
             assert window.receipt_list.count() == 1
             assert receipt["receiptId"] in window.receipt_list.item(0).text()
@@ -75,7 +89,11 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
                 app.processEvents()
             window.close()
     with Studio(workspace) as studio:
-        assert mock_receipts(studio)[0]["receiptId"] == receipt["receiptId"]
+        from backend.studio.mock_outbox import MockOutbox
+        assert MockOutbox(studio, session, authority).send(job["id"])["receiptId"] == receipt["receiptId"]
+        assert studio.is_project_workflow()
+        with pytest.raises(ValueError, match="PROJECT_WORKFLOW"):
+            studio.export_bytes()
 
 
 def test_project_palette_reclassifies_only_selected_object(tmp_path):
