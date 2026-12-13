@@ -13,17 +13,18 @@ from pathlib import Path
 MODELS=("sam21-tiny","sam21-small","efficientsam-fp32","efficientsam-int8")
 
 
-def run_suite(dataset,weights,output,threads):
+def run_suite(dataset,weights,output,threads,*,public_reference=False):
     import psutil
     output.mkdir(parents=True,exist_ok=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    report={"scope":"FOUR_ACTUAL_MODELS_NOT_HUMAN_PRODUCTIVITY","sha":sha,
+    flags=["--public-reference"] if public_reference else []
+    report={"scope":"PUBLIC_EXTERNAL_MASK_BENCHMARK_NOT_DOMAIN_ACCEPTANCE" if public_reference else "FOUR_ACTUAL_MODELS_NOT_HUMAN_PRODUCTIVITY","sha":sha,
             "status":"FAIL","threads":threads,"platform":platform.platform(),"models":[]}
     try:
         manifest=hashlib.sha256((dataset/"manifest.json").read_bytes()).hexdigest()
         report["manifestSha256"]=manifest
         preflight=output/"preflight.json"
-        result=subprocess.run([sys.executable,"-m","scripts.preflight_golden_reference",str(dataset),str(preflight)])
+        result=subprocess.run([sys.executable,"-m","scripts.preflight_golden_reference",str(dataset),str(preflight),*flags])
         if result.returncode or not preflight.is_file():
             raise ValueError("Golden preflight failed")
         pre=json.loads(preflight.read_text(encoding="utf-8"))
@@ -35,7 +36,7 @@ def run_suite(dataset,weights,output,threads):
             report["models"].append(record)
             with (output/(model+".log")).open("wb") as log:
                 with subprocess.Popen([sys.executable,"-m","scripts.qualify_ai_reference",model,str(dataset),
-                                       str(weights),str(child_dir),"--threads",str(threads)],stdout=log,stderr=subprocess.STDOUT) as child:
+                                       str(weights),str(child_dir),"--threads",str(threads),*flags],stdout=log,stderr=subprocess.STDOUT) as child:
                     proc=psutil.Process(child.pid)
                     peak=0
                     while child.poll() is None:
@@ -72,11 +73,12 @@ def main():
     p.add_argument("weights",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("--threads",type=int,default=4)
+    p.add_argument("--public-reference",action="store_true")
     a=p.parse_args()
     dataset,weights,output=a.dataset.resolve(),a.weights.resolve(),a.output.resolve()
     if not 1<=a.threads<=32 or output==dataset or dataset in output.parents or output==weights or weights in output.parents:
         p.error("Invalid threads or output overlaps input")
-    if run_suite(dataset,weights,output,a.threads)["status"]!="PASS":
+    if run_suite(dataset,weights,output,a.threads,public_reference=a.public_reference)["status"]!="PASS":
         raise SystemExit(1)
 
 

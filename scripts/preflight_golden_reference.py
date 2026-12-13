@@ -8,13 +8,14 @@ import tempfile
 from pathlib import Path
 
 from backend.studio.service import Studio
-from scripts.qualify_ai_reference import load_manifest,checked_path,reference,require,sha,GROUPS
+from scripts.qualify_ai_reference import load_manifest,checked_path,reference,require,sha,GROUPS,PUBLIC_GROUPS
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("dataset",type=Path)
     p.add_argument("output",type=Path)
+    p.add_argument("--public-reference",action="store_true")
     a=p.parse_args()
     a.dataset=a.dataset.resolve()
     a.output=a.output.resolve()
@@ -22,11 +23,11 @@ def main():
         p.error("Report must be outside immutable input directory")
     if a.output.exists():
         p.error("Report already exists")
-    report={"scope":"STRUCTURAL_PREFLIGHT_NOT_INDEPENDENT_REVIEW",
+    report={"scope":"PUBLIC_REFERENCE_STRUCTURAL_PREFLIGHT" if a.public_reference else "STRUCTURAL_PREFLIGHT_NOT_INDEPENDENT_REVIEW",
             "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
             "expected":50,"validated":0,"status":"FAIL","cases":[]}
     try:
-        rows,report["manifestSha256"]=load_manifest(a.dataset)
+        rows,report["manifestSha256"]=load_manifest(a.dataset,public_reference=a.public_reference)
         with tempfile.TemporaryDirectory(prefix="mlf-golden-preflight-") as temp:
             for row in rows:
                 case={"id":row["id"],"group":row["group"],"status":"FAIL"}
@@ -45,7 +46,7 @@ def main():
                 except Exception as exc:
                     case["error"]=str(exc)
         report["byGroup"]={group:sum(c["status"]=="PASS" and c["group"]==group
-                                     for c in report["cases"]) for group in GROUPS}
+                                     for c in report["cases"]) for group in (PUBLIC_GROUPS if a.public_reference else GROUPS)}
         report["status"]="PASS" if report["validated"]==50 else "FAIL"
     except Exception as exc:
         report["error"]=str(exc)

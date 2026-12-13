@@ -27,6 +27,7 @@ from backend.studio.images import MAX_BYTES, MAX_PIXELS
 
 MODELS=("sam21-tiny","sam21-small","efficientsam-fp32","efficientsam-int8")
 GROUPS=("simple","overlap","small","complex","low-contrast")
+PUBLIC_GROUPS=("area-q1","area-q2","area-q3","area-q4","area-q5")
 
 
 def sha(raw):
@@ -53,7 +54,7 @@ def checked_path(root,record,field,hash_field):
     return p,raw
 
 
-def load_manifest(root):
+def load_manifest(root,*,public_reference=False):
     path=root/"manifest.json"
     require(root.is_dir() and not root.is_symlink() and path.is_file() and not path.is_symlink(),"Missing or linked manifest")
     with path.open("rb") as stream:
@@ -68,14 +69,15 @@ def load_manifest(root):
     def invalid(value):
         raise ValueError("Invalid manifest constant: "+value)
     m=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=invalid)
-    require(m["version"]=="GOLDEN_REAL_PHOTO_1","Unsupported golden contract")
-    require(m["purpose"]=="INDEPENDENT_REFERENCE_EVALUATION","Incorrect purpose")
+    require(m["version"]==("PUBLIC_PSNC_REFERENCE_1" if public_reference else "GOLDEN_REAL_PHOTO_1"),"Unsupported golden contract")
+    require(m["purpose"]==("PUBLIC_EXTERNAL_MASK_BENCHMARK" if public_reference else "INDEPENDENT_REFERENCE_EVALUATION"),"Incorrect purpose")
+    groups=PUBLIC_GROUPS if public_reference else GROUPS
     rows=m["images"]
     require(isinstance(rows,list) and len(rows)==50 and all(isinstance(r,dict) for r in rows),"Exactly 50 records")
     require(len({r["id"].casefold() for r in rows})==50,"Exactly 50 unique case IDs")
     require(len({r["imageSha256"] for r in rows})==50,"Duplicate image bytes")
     require(len({r["observationId"] for r in rows})==50,"Independent observations required")
-    require(all(sum(r["group"]==g for r in rows)==10 for g in GROUPS),"Five balanced groups of ten")
+    require(all(sum(r["group"]==g for r in rows)==10 for g in groups),"Five balanced groups of ten")
     for field in ("image","mask"):
         require(all(isinstance(r[field],str) for r in rows) and
                 len({r[field].casefold() for r in rows})==50,"Duplicate "+field+" path")
@@ -86,9 +88,16 @@ def load_manifest(root):
                 "Invalid case ID")
         for field in ("imageSha256","canonicalSha256","maskSha256"):
             require(isinstance(r[field],str) and re.fullmatch(r"[0-9a-f]{64}",r[field]),"Invalid "+field)
-        for field in ("target","referenceAuthor","referenceReviewer","source","rights","observationId"):
+        fields=("target","referenceAuthor","source","rights","observationId","originalImagePath","originalMaskPath","originalImageSha256","originalMaskSha256") if public_reference else ("target","referenceAuthor","referenceReviewer","source","rights","observationId")
+        for field in fields:
             require(isinstance(r[field],str) and bool(r[field].strip()),"Missing "+field)
-        require(r["referenceAuthor"].strip().casefold()!=r["referenceReviewer"].strip().casefold() and r["referenceMethod"]=="INDEPENDENT_HUMAN","Independent review declaration required")
+        if public_reference:
+            require(r["referenceMethod"]=="PUBLISHED_MASK_DERIVED_COMPONENT" and r["rights"]=="CC BY 4.0"
+                    and r["source"]=="https://doi.org/10.5281/zenodo.14707857"
+                    and all(re.fullmatch(r"[0-9a-f]{64}",r[f]) for f in ("originalImageSha256","originalMaskSha256")),
+                    "Public reference provenance")
+        else:
+            require(r["referenceAuthor"].strip().casefold()!=r["referenceReviewer"].strip().casefold() and r["referenceMethod"]=="INDEPENDENT_HUMAN","Independent review declaration required")
     return rows,sha(raw)
 
 
@@ -143,14 +152,15 @@ def main():
     p.add_argument("weights",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("--threads",type=int,default=4)
+    p.add_argument("--public-reference",action="store_true")
     a=p.parse_args()
     a.output.mkdir(parents=True,exist_ok=False)
-    report={"status":"FAIL","scope":"FIXED_PROMPT_REFERENCE_BENCHMARK_NOT_HUMAN_PRODUCTIVITY",
+    report={"status":"FAIL","scope":"PUBLIC_EXTERNAL_MASK_BENCHMARK_NOT_DOMAIN_ACCEPTANCE" if a.public_reference else "FIXED_PROMPT_REFERENCE_BENCHMARK_NOT_HUMAN_PRODUCTIVITY",
             "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
             "model":a.model,"weightsSha256":ENGINES[a.model].weight_sha256,"threads":a.threads,
             "platform":platform.platform(),"processor":platform.processor(),"cases":[]}
     try:
-        rows,report["manifestSha256"]=load_manifest(a.dataset)
+        rows,report["manifestSha256"]=load_manifest(a.dataset,public_reference=a.public_reference)
         runtime=ENGINES[a.model].runtime
         report["runtimeVersion"]=importlib.metadata.version(runtime)
         started=time.perf_counter()
@@ -188,7 +198,7 @@ def main():
                 case["error"]=str(exc)
             print(r["id"],case["status"],flush=True)
         report["summary"]=summarize(report["cases"])
-        report["byGroup"]={g:summarize([c for c in report["cases"] if c["group"]==g]) for g in GROUPS}
+        report["byGroup"]={g:summarize([c for c in report["cases"] if c["group"]==g]) for g in (PUBLIC_GROUPS if a.public_reference else GROUPS)}
         s=report["summary"]
         report["proposedQualityCriteriaMet"]=s["failures"]==0 and s["medianIoUAtClicks"]["1"]>=.80 and s["medianIoUAtClicks"]["6"]>=.90 and s["reached085By5"]>=.80
         report["status"]="PASS" if s["failures"]==0 else "FAIL"
