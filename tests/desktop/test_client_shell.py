@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from backend.studio.service import Studio
 from desktop.client_shell import ClientWindow, DemoEntry, mock_receipts
+from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
 
 
 def test_mock_entry_has_no_live_login():
@@ -13,22 +14,33 @@ def test_mock_entry_has_no_live_login():
     buttons = dialog.findChildren(QPushButton)
     assert not next(b for b in buttons if b.text().startswith("LIVE")).isEnabled()
     assert dialog.enter.isEnabled()
+    assert dialog.project.count() == 2
+    dialog.user.setCurrentText("annotator-b")
+    assert dialog.project.count() == 1
     dialog.close()
 
 
 def test_shell_catalog_receipt_and_editor(tmp_path):
     app = QApplication.instance() or QApplication([])
-    with Studio(tmp_path / "shell") as studio:
-        window = ClientWindow(studio)
+    authority = MockCatalog(tmp_path)
+    session = MockSession("annotator-a", "plants")
+    workspace = workspace_for(tmp_path, session)
+    with Studio(workspace) as studio:
+        window = ClientWindow(studio, session, authority)
         try:
             assert window.pages.currentWidget() is window.incoming
+            assert window.catalog.count() == 2
+            window.query.setText("secondary")
             assert window.catalog.count() == 1
-            assert len(window.fixture_sha) == 64
+            window.query.clear()
+            assert len(window.selected_source().sha256) == 64
             window.open_page(window.outgoing)
             assert not window.send_action.isEnabled()
             assert window.outgoing_items.count() == 0
             before = len(studio.list_assets())
             window.open_page(window.incoming)
+            window.catalog.setCurrentRow(0)
+            window.change_lease("claim")
             window.import_fixture()
             deadline = time.monotonic() + 20
             while window._job is not None and time.monotonic() < deadline:
@@ -59,5 +71,5 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
                 window._job.wait()
                 app.processEvents()
             window.close()
-    with Studio(tmp_path / "shell") as studio:
+    with Studio(workspace) as studio:
         assert mock_receipts(studio)[0]["receiptId"] == receipt["receiptId"]
