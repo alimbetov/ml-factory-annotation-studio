@@ -10,6 +10,11 @@ on:
       - 'backend/studio/geometry.py'
       - 'backend/studio/service.py'
       - 'scripts/qualify_sam_cpu.py'
+      - 'scripts/qualify_sam_qt.py'
+      - 'backend/studio/preparation.py'
+      - 'backend/studio/db.py'
+      - 'backend/studio/export.py'
+      - 'desktop/**'
       - 'scripts/download_sam_weights.py'
       - 'scripts/prepare_sam_smoke.py'
       - 'tests/fixtures/sam-smoke-v1/**'
@@ -27,6 +32,8 @@ jobs:
       SAM2_BUILD_CUDA: '0'
       OMP_NUM_THREADS: '4'
       MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+      MLF_MODELS: /tmp/mlf-weights
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,6 +45,7 @@ jobs:
           python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install numpy==1.26.4 Pillow==13.0.0 pycocotools==2.0.10 shapely==2.1.2 filelock==3.20.3
           python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          python -m pip install PySide6-Essentials==6.12.1
           python -m pip check
       - name: Prepare exact 10 public photos in separate venv
         run: |
@@ -49,6 +57,8 @@ jobs:
       - name: Actual inference, refinement, draft, transform and COCO round-trip
         run: |
           python -m scripts.qualify_sam_cpu ${{ matrix.model }} /tmp/mlf-smoke "/tmp/mlf-weights/sam2.1_hiera_${{ matrix.model }}.pt" /tmp/mlf-report --threads 4
+      - name: Actual prepared image to Qt SAM worker and COCO
+        run: python -m scripts.qualify_sam_qt ${{ matrix.model }} /tmp/mlf-smoke /tmp/mlf-qt-report
       - name: Record environment and evidence
         if: always()
         run: |
@@ -57,6 +67,7 @@ jobs:
           git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
           lscpu > /tmp/mlf-evidence/cpu.txt
           if test -f /tmp/mlf-report/report.json; then cp /tmp/mlf-report/report.json /tmp/mlf-evidence/; cat /tmp/mlf-report/report.json; fi
+          if test -f /tmp/mlf-qt-report/report.json; then cp /tmp/mlf-qt-report/report.json /tmp/mlf-evidence/qt-report.json; cat /tmp/mlf-qt-report/report.json; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
