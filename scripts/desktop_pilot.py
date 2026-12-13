@@ -59,7 +59,7 @@ def main():
         if platform.system()=="Darwin" and tuple(map(int,platform.mac_ver()[0].split(".")[:2]))<(14,4):
             raise SystemExit("Qt 6.12 requires macOS 14.4 or newer")
         if not py.exists(): venv.EnvBuilder(with_pip=True).create(runtime)
-        run("-m","pip","install","--upgrade","pip","setuptools","wheel")
+        run("-m","pip","install","--upgrade","pip==26.2","setuptools","wheel")
         run("-m","pip","install","-r","backend/requirements-onnx.txt" if args.efficient or args.onnx else "backend/requirements.txt")
         if args.onnx:
             run("-m","pip","install","opencv-python-headless==4.11.0.86")

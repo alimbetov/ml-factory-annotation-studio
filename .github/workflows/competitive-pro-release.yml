@@ -50,6 +50,7 @@ jobs:
         run: |
           python -m venv .bundle-venv
           if [ "${{ runner.os }}" = Windows ]; then py=.bundle-venv/Scripts/python.exe; else py=.bundle-venv/bin/python; fi
+          "$py" -m pip install --upgrade pip==26.2
           "$py" -m pip install -r backend/requirements-onnx.txt opencv-python-headless==4.11.0.86 pyinstaller==6.12.0
           "$py" -m pip check
           "$py" -m pip freeze
