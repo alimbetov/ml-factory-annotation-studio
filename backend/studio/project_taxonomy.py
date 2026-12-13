@@ -10,8 +10,8 @@ import hashlib
 import json
 import re
 
-from backend.studio.db import transaction
-from backend.studio.mock_catalog import authorize, workspace_for
+from backend.studio.db import transaction, utc_now
+from backend.studio.mock_catalog import MockSession, authorize, workspace_for
 
 MAX_BYTES = 1024 * 1024
 MAX_CLASSES = 2000
@@ -170,6 +170,7 @@ class TaxonomyCache:
         if studio.workspace != workspace_for(authority.root, session):
             raise PermissionError("Taxonomy workspace scope mismatch")
         self.studio, self.session = studio, session
+        self.authority = authority
         with transaction(studio.db_path, write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS project_taxonomy_snapshots (
                 project_id TEXT NOT NULL, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
@@ -256,3 +257,144 @@ def preview_legacy_categories(session, raw):
     descriptor = Descriptor(session.project_id, snapshot["taxonomyId"],
                             snapshot["taxonomyVersion"], hashlib.sha256(data).hexdigest(), len(data))
     return descriptor, parse_snapshot(descriptor, data)
+
+
+# Explicit synthetic administrator identities; never a LIVE authentication claim.
+TAXONOMY_ADMINS = {"taxonomy-admin-plants": "plants",
+                   "taxonomy-admin-industrial": "industrial"}
+
+
+def descriptor_from_bytes(raw):
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+        raise ValueError("Taxonomy size limit")
+    snapshot = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
+                          parse_constant=_invalid_constant)
+    if not isinstance(snapshot, dict):
+        raise ValueError("Expected taxonomy object")
+    descriptor = Descriptor(_id(snapshot.get("projectId")), _id(snapshot.get("taxonomyId")),
+                            _id(snapshot.get("taxonomyVersion")), hashlib.sha256(raw).hexdigest(), len(raw))
+    return descriptor, parse_snapshot(descriptor, raw)
+
+
+def snapshot_bytes(snapshot):
+    return json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def category_diff(before, after):
+    left = {c["categoryId"]: c for c in before["categories"]}
+    right = {c["categoryId"]: c for c in after["categories"]}
+    return {"added": sorted(right.keys() - left.keys()), "removed": sorted(left.keys() - right.keys()),
+            "changed": sorted(k for k in left.keys() & right.keys() if left[k] != right[k])}
+
+
+class TaxonomyAuthority:
+    """Durable MOCK project registry with immutable versions and explicit CAS activation.
+
+    Native schema v1 only; arbitrary donor JSON requires explicit material/class mapping.
+    Historical registered versions remain readable for frozen receipts.
+    """
+    def __init__(self, authority):
+        self.authority = authority
+        with transaction(authority.db, write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS authority_taxonomy_versions (
+                project TEXT NOT NULL, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
+                sha TEXT NOT NULL, payload BLOB NOT NULL,
+                PRIMARY KEY(project,taxonomy_id,version), UNIQUE(project,sha))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS authority_taxonomy_current (
+                project TEXT PRIMARY KEY, taxonomy_id TEXT NOT NULL, version TEXT NOT NULL,
+                sha TEXT NOT NULL, generation INTEGER NOT NULL,
+                actor TEXT NOT NULL, updated_at TEXT NOT NULL,
+                FOREIGN KEY(project,taxonomy_id,version)
+                  REFERENCES authority_taxonomy_versions(project,taxonomy_id,version))""")
+            for project in TAXONOMY_ADMINS.values():
+                if db.execute("SELECT 1 FROM authority_taxonomy_current WHERE project=?", (project,)).fetchone():
+                    continue
+                d, raw = fixture_snapshot(MockSession("annotator-a", project))
+                db.execute("INSERT INTO authority_taxonomy_versions VALUES (?,?,?,?,?)",
+                           (project,d.taxonomy_id,d.version,d.sha256,raw))
+                db.execute("INSERT INTO authority_taxonomy_current VALUES (?,?,?,?,?,?,?)",
+                           (project,d.taxonomy_id,d.version,d.sha256,1,"MOCK_BOOTSTRAP",utc_now()))
+
+    @staticmethod
+    def current_row(db, project):
+        row = db.execute("SELECT * FROM authority_taxonomy_current WHERE project=?", (project,)).fetchone()
+        if row is None:
+            raise ValueError("Missing project taxonomy authority")
+        return dict(row)
+
+    @staticmethod
+    def _verified(db, project, sha):
+        row = db.execute("SELECT * FROM authority_taxonomy_versions WHERE project=? AND sha=?",
+                         (project,sha)).fetchone()
+        if row is None:
+            raise ValueError("Taxonomy not authorised")
+        d = Descriptor(project,row["taxonomy_id"],row["version"],row["sha"],len(row["payload"]))
+        parse_snapshot(d,row["payload"])
+        return d,row["payload"]
+
+    def current(self, session):
+        authorize(session)
+        with transaction(self.authority.db) as db:
+            row = self.current_row(db,session.project_id)
+            return self._verified(db,session.project_id,row["sha"])
+
+    def historical(self, session, sha):
+        authorize(session)
+        with transaction(self.authority.db) as db:
+            return self._verified(db,session.project_id,sha)
+
+    def admin_current(self, administrator):
+        project = TAXONOMY_ADMINS.get(administrator)
+        if project is None:
+            raise PermissionError("MOCK taxonomy administrator required")
+        with transaction(self.authority.db) as db:
+            row = self.current_row(db,project)
+            return row,self._verified(db,project,row["sha"])
+
+    @staticmethod
+    def _validate_transition(previous, candidate, history):
+        # Retired IDs must remain reserved; no recycling codes/COCO IDs.
+        current = {c["categoryId"]: c for c in candidate["categories"]}
+        if not any(c["active"] and c["assignable"] and c["scope"] in ("MATERIAL","BOTH") for c in current.values()):
+            raise ValueError("At least one assignable material category required")
+        if not any(c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH") for c in current.values()):
+            raise ValueError("At least one assignable instance category required")
+        for old in history:
+            for c in old["categories"]:
+                new = current.get(c["categoryId"])
+                if new is None:
+                    raise ValueError("Retain historical category ID; retire explicitly")
+                if (new["code"],new["cocoId"],new["scope"]) != (c["code"],c["cocoId"],c["scope"]):
+                    raise ValueError("Historical category identity cannot change")
+                if not c["active"] and new["active"]:
+                    raise ValueError("Retired category cannot reactivate")
+        return category_diff(previous,candidate)
+
+    def activate(self, administrator, expected_generation, raw):
+        project = TAXONOMY_ADMINS.get(administrator)
+        if project is None:
+            raise PermissionError("MOCK taxonomy administrator required")
+        d,candidate = descriptor_from_bytes(raw)
+        if d.project_id != project:
+            raise PermissionError("Foreign project taxonomy")
+        with transaction(self.authority.db,write=True) as db:
+            row = self.current_row(db,project)
+            if type(expected_generation) is not int or row["generation"] != expected_generation:
+                raise ValueError("TAXONOMY_VERSION_CONFLICT: refresh authority generation")
+            if row["taxonomy_id"] != d.taxonomy_id:
+                raise ValueError("Explicit taxonomy-family migration required")
+            if row["sha"] == d.sha256:
+                return row
+            previous_d,previous_raw = self._verified(db,project,row["sha"])
+            versions = db.execute("SELECT * FROM authority_taxonomy_versions WHERE project=?", (project,)).fetchall()
+            if any(v["version"] == d.version for v in versions):
+                raise ValueError("Immutable taxonomy version conflict; use a new version")
+            history = [parse_snapshot(Descriptor(project,v["taxonomy_id"],v["version"],v["sha"],len(v["payload"])),
+                                      v["payload"]) for v in versions]
+            self._validate_transition(parse_snapshot(previous_d,previous_raw),candidate,history)
+            db.execute("INSERT INTO authority_taxonomy_versions VALUES (?,?,?,?,?)",
+                       (project,d.taxonomy_id,d.version,d.sha256,raw))
+            db.execute("""UPDATE authority_taxonomy_current SET version=?,sha=?,generation=generation+1,
+                       actor=?,updated_at=? WHERE project=?""", (d.version,d.sha256,administrator,utc_now(),project))
+            return self.current_row(db,project)
