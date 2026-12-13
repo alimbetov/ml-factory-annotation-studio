@@ -370,6 +370,7 @@ class Studio:
     def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None):
         with transaction(self.db_path,write=True) as db:
             asset=self._asset(db,identifier)
+            self.require_project_binding(db, identifier)
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED": raise ValueError("Approval required")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
@@ -396,6 +397,7 @@ class Studio:
             raise ValueError("Invalid or duplicate augmentation operations")
         with transaction(self.db_path,write=True) as db:
             asset=self._asset(db,identifier)
+            self.require_project_binding(db, identifier)
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED":
                 raise ValueError("Аугментация возможна после локального подтверждения разметки")
