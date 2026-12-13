@@ -1,9 +1,84 @@
 """Native CropMaster-inspired preview; never mutates source."""
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLabel,QSpinBox,QDoubleSpinBox,
-                               QCheckBox,QComboBox,QPushButton,QDialogButtonBox)
-from PySide6.QtGui import QPixmap
-from PySide6.QtCore import Qt
+                               QCheckBox,QComboBox,QPushButton,QDialogButtonBox,QWidget)
+from PySide6.QtGui import QPixmap,QPainter,QColor,QPen
+from PySide6.QtCore import Qt,QRectF,Signal
 from backend.studio.preparation import Recipe, render
+
+class CropCanvas(QWidget):
+    """Selection in rotated canonical pixels, independent of widget scale."""
+    selected=Signal(int,int,int,int)
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(420,240)
+        self.pix=QPixmap()
+        self.bounds=None
+        self.fixed=None
+        self.start=None
+        self.current=None
+
+    def set_image(self,data):
+        pix=QPixmap()
+        if not pix.loadFromData(data): raise ValueError("Crop preview decode failed")
+        self.pix=pix
+        self.start=self.current=None
+        self.update()
+
+    def image_rect(self):
+        if self.pix.isNull(): return QRectF()
+        scale=min(self.width()/self.pix.width(),self.height()/self.pix.height())
+        w,h=self.pix.width()*scale,self.pix.height()*scale
+        return QRectF((self.width()-w)/2,(self.height()-h)/2,w,h)
+
+    def pixel(self,point):
+        r=self.image_rect()
+        return (max(0,min(self.pix.width(),round((point.x()-r.x())*self.pix.width()/r.width()))),
+                max(0,min(self.pix.height(),round((point.y()-r.y())*self.pix.height()/r.height()))))
+
+    def selection(self,a,b):
+        if self.fixed is not None:
+            w,h=self.fixed
+            if w>self.pix.width() or h>self.pix.height(): return None
+            return (max(0,min(self.pix.width()-w,b[0]-w//2)),
+                    max(0,min(self.pix.height()-h,b[1]-h//2)),w,h)
+        x,y=min(a[0],b[0]),min(a[1],b[1])
+        w,h=abs(a[0]-b[0]),abs(a[1]-b[1])
+        return (x,y,w,h) if w and h else None
+
+    def paintEvent(self,event):
+        painter=QPainter(self)
+        painter.fillRect(self.rect(),QColor("#22343d"))
+        if self.pix.isNull(): return
+        r=self.image_rect()
+        painter.drawPixmap(r,self.pix,QRectF(self.pix.rect()))
+        bounds=self.selection(self.start,self.current) if self.start is not None else self.bounds
+        if bounds:
+            x,y,w,h=bounds
+            sx,sy=r.width()/self.pix.width(),r.height()/self.pix.height()
+            painter.setPen(QPen(QColor("#ff6565"),2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(r.x()+x*sx,r.y()+y*sy,w*sx,h*sy))
+
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton and self.image_rect().contains(event.position()):
+            self.start=self.current=self.pixel(event.position())
+            self.update()
+
+    def mouseMoveEvent(self,event):
+        if self.start is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.current=self.pixel(event.position())
+            self.update()
+
+    def mouseReleaseEvent(self,event):
+        if self.start is not None and event.button()==Qt.MouseButton.LeftButton:
+            bounds=self.selection(self.start,self.pixel(event.position()))
+            self.start=self.current=None
+            if bounds:
+                self.bounds=bounds
+                self.selected.emit(*bounds)
+            self.update()
+
 
 class PreparationDialog(QDialog):
     def __init__(self,png,parent=None):
@@ -34,15 +109,43 @@ class PreparationDialog(QDialog):
         self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
+        self.crop_canvas=CropCanvas();layout.addWidget(self.crop_canvas)
+        self.crop_canvas.selected.connect(self.select_crop)
+        refresh_crop=QPushButton("Обновить исходник / поворот для Crop");refresh_crop.clicked.connect(self.refresh_crop);layout.addWidget(refresh_crop)
+        self.rotation.valueChanged.connect(self.clear_crop_view)
         self.preview=QLabel();self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(self.preview)
         self.info=QLabel("Проверьте предпросмотр перед сохранением.");layout.addWidget(self.info)
         button=QPushButton("Предпросмотр");button.clicked.connect(self.render_preview);layout.addWidget(button)
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept);self.buttons.rejected.connect(self.reject);layout.addWidget(self.buttons)
+        self.refresh_crop()
+        self.invalidate()
+
+    def clear_crop_view(self,*_):
+        self.crop_canvas.pix=QPixmap();self.crop_canvas.start=self.crop_canvas.current=None;self.crop_canvas.update()
+
+    def refresh_crop(self):
+        try:
+            data,_,_=render(self.png,Recipe(rotation=self.rotation.value()))
+            self.crop_canvas.set_image(data)
+            self.sync_crop()
+        except Exception as exc:
+            self.clear_crop_view();self.info.setText(str(exc))
+
+    def sync_crop(self):
+        if hasattr(self,"crop_canvas"):
+            preset=self.preset.currentText()
+            self.crop_canvas.fixed=None if preset=="Custom" else (int(preset),int(preset))
+            self.crop_canvas.bounds=(self.x.value(),self.y.value(),self.w.value(),self.h.value()) if self.crop.isChecked() else None
+            self.crop_canvas.update()
+
+    def select_crop(self,x,y,w,h):
+        self.x.setValue(x);self.y.setValue(y);self.w.setValue(w);self.h.setValue(h);self.crop.setChecked(True)
         self.invalidate()
 
     def invalidate(self,*_):
         self.recipe=None;self.preview_sha=None
+        self.sync_crop()
         if hasattr(self,"buttons"):
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
             self.preview.clear();self.info.setText("Параметры изменены — обновите предпросмотр.")
