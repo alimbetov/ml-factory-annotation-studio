@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as coco_mask
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox)
 
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
@@ -437,7 +437,11 @@ class Canvas(QWidget):
                     else:
                         x,y=self.ai_corner;u,v=canonical
                         self.ai_corner=None
-                        if x==u or y==v: raise ValueError("Empty AI box")
+                        if x==u or y==v:
+                            self.ai_box=None
+                            self.ai_preview=QImage()
+                            self.promptChanged.emit()
+                            raise ValueError("Empty AI box")
                         self.ai_box=(min(x,u),min(y,v),max(x,u),max(y,v))
                 else:
                     if len(self.ai_points)>=256: raise ValueError("Too many AI points")
@@ -510,6 +514,11 @@ class StudioWindow(QMainWindow):
         self.sam=SamProcess()
         self.ai_proposal=None
         self.ai_refine=None
+        self._ai_epoch=0
+        self._ai_timer=QTimer(self)
+        self._ai_timer.setSingleShot(True)
+        self._ai_timer.setInterval(180)
+        self._ai_timer.timeout.connect(self.run_smart_click)
         self.setWindowTitle("ML Factory Annotation Studio — MOCK")
         self.resize(1420, 880)
         self.setMinimumSize(980, 640)
@@ -703,6 +712,11 @@ class StudioWindow(QMainWindow):
         self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
         right_l.addWidget(self.ai_model)
+        self.ai_smart_click=QCheckBox("Smart Click · автоматически предложить маску")
+        self.ai_smart_click.setObjectName("ai_smart_click")
+        self.ai_smart_click.setToolTip("После точки или завершённого прямоугольника запускает выбранную CPU-модель. Маска только предварительная; принятие вручную.")
+        self.ai_smart_click.toggled.connect(self.smart_click_toggled)
+        right_l.addWidget(self.ai_smart_click)
         self.ai_weights=QPushButton("Проверить локальные веса")
         self.ai_weights.clicked.connect(self.check_ai_weights);right_l.addWidget(self.ai_weights)
         self.ai_info=QLabel();self.ai_info.setWordWrap(True);right_l.addWidget(self.ai_info)
@@ -787,6 +801,7 @@ class StudioWindow(QMainWindow):
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
             return
+        self._ai_timer.stop()
         self._job_done = on_success
         self._job = StudioJob(operation, self, journal=self.studio, label=label)
         self.splitter.setEnabled(False)
@@ -881,6 +896,8 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def load_asset(self, identifier):
+        self._ai_timer.stop()
+        self._ai_epoch+=1
         self.ai_proposal=self.ai_refine=None
         asset = self.studio.get_asset(identifier)
         self.asset = asset
@@ -1020,14 +1037,46 @@ class StudioWindow(QMainWindow):
         self.refresh_overlay()
 
     def clear_ai(self,*_):
+        self._ai_timer.stop()
+        self._ai_epoch+=1
         self.ai_proposal=self.ai_refine=None
         self.canvas.clear_ai()
         if hasattr(self,"ai_accept"):
             self.update_state()
 
+    def smart_click_toggled(self, enabled):
+        # Opt-in, no inference from old prompts merely by enabling the mode.
+        self._ai_timer.stop()
+        if enabled:
+            self.status.setText("Smart Click включён: укажите объект; принятие маски вручную.")
+
     def ai_prompt_changed(self):
+        self._ai_timer.stop()
+        self._ai_epoch+=1
         self.ai_proposal=None
         self.update_state()
+        if (self.ai_smart_click.isChecked() and self._job is None and self.ai_run.isEnabled()
+                and self.canvas.tool_mode in {"AI_POS","AI_NEG","AI_BOX"}
+                and (self.canvas.ai_box or any(p[2]==1 for p in self.canvas.ai_points))):
+            self._ai_timer.start()
+
+    def run_smart_click(self):
+        # Re-evaluate the same UI/domain guards as manual inference after debounce.
+        # In ClientWindow update_state additionally enforces project taxonomy binding.
+        if (not self.ai_smart_click.isChecked() or self._job is not None
+                or self.canvas.tool_mode not in {"AI_POS","AI_NEG","AI_BOX"}
+                or not self.canvas.isVisible()):
+            return
+        self.update_state()
+        if not self.ai_run.isEnabled():
+            return
+        if not (self.canvas.ai_box or any(p[2]==1 for p in self.canvas.ai_points)):
+            return
+        target=self.ai_checkpoint(self.ai_model.currentData())
+        if target is not None and (not target.is_file() or target.is_symlink()):
+            self.status.setText("Smart Click: веса модели отсутствуют или недоступны. Установите проверенные веса.")
+            return
+        self.run_ai()
 
     def ai_checkpoint(self,model):
         engine_id="sam21-"+model if model in {"tiny","small"} else model
@@ -1085,9 +1134,13 @@ class StudioWindow(QMainWindow):
         return True
 
     def run_ai(self):
-        if self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
+        self._ai_timer.stop()
+        if self._job is not None or self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
             return
-        if not self.ai_prompt_ready():return
+        self.update_state()
+        if not self.ai_run.isEnabled() or not self.ai_prompt_ready():return
+        epoch=self._ai_epoch
+        revision=self.asset["revision"]
         model=self.ai_model.currentData()
         checkpoint=self.ai_checkpoint(model)
         identifier=self.asset["id"]
@@ -1098,12 +1151,21 @@ class StudioWindow(QMainWindow):
         self.canvas.ai_preview=QImage()
         def operation(control):
             identity,png=self.studio.segmentation_input(identifier)
+            if identity.revision!=revision:
+                raise ValueError("Stale AI input revision")
             prompts.arrays(identity)
             control.progress("SAM CPU: загрузка / embedding / prediction")
             return self.sam.predict(model,checkpoint,identity,png,category,prompts,refine,control)
         def success(proposal):
-            if self.asset["id"]!=proposal.image.asset_id or self.asset["revision"]!=proposal.image.revision or self.dirty:
-                raise ValueError("Stale AI proposal")
+            if (self.asset is None or epoch!=self._ai_epoch or self.asset["id"]!=proposal.image.asset_id
+                    or self.asset["revision"]!=proposal.image.revision or self.dirty
+                    or self.ai_model.currentData()!=model or self.category.currentData()!=category
+                    or proposal.category!=category or proposal.model!=model
+                    or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
+                    or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner is not None):
+                self.ai_refine=None
+                self.status.setText("Устаревшее AI-предложение отброшено")
+                return
             self.canvas.show_proposal(proposal)
             self.ai_proposal=proposal
             self.ai_refine=proposal.proposal_id
@@ -1112,7 +1174,8 @@ class StudioWindow(QMainWindow):
         self.start_job("SAM CPU…",operation,success)
 
     def accept_ai(self):
-        if self.ai_proposal is None or self.dirty or self.canvas.pending or self.canvas.stroke:
+        if (self._job is not None or not self.ai_accept.isEnabled() or self.ai_proposal is None
+                or self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke):
             return
         proposal=self.ai_proposal
         try:
@@ -1127,6 +1190,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def change_tool(self, *_):
+        self._ai_timer.stop()
         try:
             self.canvas.set_tool(self.tool.currentData())
             if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
@@ -1168,7 +1232,8 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
-        self.ai_run.setEnabled(active and not self.dirty and not pending and self.canvas.ai_corner is None
+        self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
+                               and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
         model=self.ai_model.currentData();spec=engine_spec(model);target=self.ai_checkpoint(model)
         if hasattr(self,"ai_info"):
@@ -1177,7 +1242,7 @@ class StudioWindow(QMainWindow):
             self.ai_install.setEnabled(target is not None)
             self.ai_import.setEnabled(target is not None)
             self.ai_remove.setEnabled(target is not None and target.is_file() and not target.is_symlink())
-        self.ai_accept.setEnabled(active and not self.dirty and not pending and self.ai_proposal is not None)
+        self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
         self.tool.setEnabled(active and not pending)
@@ -1319,6 +1384,7 @@ class StudioWindow(QMainWindow):
             f"Проверено объектов SHA-256: {count}. Исходная БД сохранена."))
 
     def closeEvent(self, event):
+        self._ai_timer.stop()
         if self._job is not None:
             event.ignore()
             return
