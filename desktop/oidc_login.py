@@ -1,6 +1,6 @@
 """Opt-in native OAuth authorization code flow; no LIVE UI admission.
 Explicit issuer/origin trust, public client, system browser, one-use PKCE.
-Refresh deliberately requires a fresh validated ID token until provider policy agrees.
+Refresh requires a new verified ID token; its nonce may be omitted per OIDC.
 """
 from dataclasses import dataclass,field
 from http.server import HTTPServer,BaseHTTPRequestHandler
@@ -95,7 +95,7 @@ def parse_tokens(raw,*,issuer,client_id,nonce,jwks,clock=time.monotonic,old_refr
         (refresh is not None and (not isinstance(refresh,str) or not 0<len(refresh)<=16384))):
         raise PermissionError("Invalid token response")
     subject=verify_id_token(raw.get("id_token"),issuer=issuer,client_id=client_id,nonce=nonce,
-                           jwks=jwks,access_token=access)
+                           jwks=jwks,access_token=access,refresh=old_refresh is not None)
     return VerifiedGrant(issuer,subject,access,refresh,clock()+duration)
 
 @dataclass(frozen=True)
@@ -125,8 +125,8 @@ def login(config,*,opener=webbrowser.open,checkpoint=lambda:None,clock=time.mono
                             nonce=attempt.nonce,jwks=keys,clock=clock,old_refresh=old)
     grant=parse(raw)
     def refresh(token):
-        # Conservative initial policy: refresh must return an ID token carrying
-        # the original nonce. Providers omitting it force reauthentication.
+        # Require a fresh signed ID token and unchanged subject; a missing
+        # nonce is permitted on refresh, but a supplied nonce must match.
         value=token_post(discovery.token_endpoint,{"grant_type":"refresh_token","client_id":config.client_id,
                          "refresh_token":token},trusted)
         return parse(value,token)

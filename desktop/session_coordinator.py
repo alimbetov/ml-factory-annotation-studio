@@ -57,4 +57,5 @@ class SessionCoordinator:
                 raise PermissionError("Session refresh failed; authenticate again") from None
 
     def logout(self):
+        """Local logout only; no claim of remote revocation or IdP session logout."""
         with self._lock:self._grant=None

@@ -33,7 +33,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-oidc.txt
       - run: python -m scripts.generate_api_contract --check
-      - run: python -m pytest -q -rs tests/desktop/test_connection_r3_contract.py tests/desktop/test_connection_r3_tls.py tests/desktop/test_connection_r3b_dto_matrix.py tests/desktop/test_connection_r3b_repositories.py tests/desktop/test_connection_r3b_oidc.py tests/desktop/test_connection_r3c_login.py
+      - run: python -m pytest -q -rs tests/desktop/test_connection_r3_contract.py tests/desktop/test_connection_r3_tls.py tests/desktop/test_connection_r3b_dto_matrix.py tests/desktop/test_connection_r3b_repositories.py tests/desktop/test_connection_r3b_oidc.py tests/desktop/test_connection_r3c_login.py tests/desktop/test_connection_r3d_reference_oidc.py
       - name: Native keychain roundtrip (explicit opt-in)
         if: github.event_name == 'workflow_dispatch' && inputs.native_keychain_approved && runner.os != 'Linux'
         run: python -m scripts.qualify_native_keychain

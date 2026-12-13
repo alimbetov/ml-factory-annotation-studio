@@ -66,8 +66,8 @@ def discover(issuer,approved_origins):
     endpoint(issuer,trusted)
     return parse_discovery(issuer,fetch_json(issuer.rstrip("/")+"/.well-known/openid-configuration",trusted),trusted)
 
-def verify_id_token(token,*,issuer,client_id,nonce,jwks,access_token=None):
-    """Validate initial login ID token with trusted, separately retrieved JWKS.
+def verify_id_token(token,*,issuer,client_id,nonce,jwks,access_token=None,refresh=False):
+    """Validate login or refresh ID token with trusted, separately retrieved JWKS.
     RS256 only, strict exact issuer, audience, nonce and azp. Never fetch token header URLs.
     """
     import jwt
@@ -88,11 +88,13 @@ def verify_id_token(token,*,issuer,client_id,nonce,jwks,access_token=None):
         key=jwt.PyJWK.from_dict(k,algorithm="RS256").key
         if key.key_size<2048:raise ValueError("RSA key too small")
         claims=jwt.decode(token,key,algorithms=["RS256"],audience=client_id,issuer=issuer,
-                          options={"require":["iss","sub","aud","exp","iat","nonce"]},leeway=30)
+                          options={"require":["iss","sub","aud","exp","iat"]+([] if refresh else ["nonce"])},leeway=30)
         if claims["iss"]!=issuer or not isinstance(claims["sub"],str) or not claims["sub"]:
             raise ValueError("ID token identity mismatch")
-        if not isinstance(claims["nonce"],str) or not hmac.compare_digest(claims["nonce"].encode(),nonce.encode()):
-            raise ValueError("ID token nonce mismatch")
+        # On refresh the ID token may omit nonce; if present it must match.
+        if not refresh or "nonce" in claims:
+            if not isinstance(claims.get("nonce"),str) or not hmac.compare_digest(claims["nonce"].encode(),nonce.encode()):
+                raise ValueError("ID token nonce mismatch")
         aud=claims["aud"]
         if (isinstance(aud,list) and len(aud)>1 and claims.get("azp")!=client_id) or ("azp" in claims and claims["azp"]!=client_id):
             raise ValueError("ID token authorised party mismatch")
