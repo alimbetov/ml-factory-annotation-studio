@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QFontDatabase, QFontMetrics
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QAbstractButton, QComboBox
 
 from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
 from backend.studio.project_taxonomy import fixture_snapshot
@@ -78,7 +78,7 @@ def capture(window, output, app):
                 pixmap=window.grab()
                 name=f"{width}x{height}-{theme}-{'focus' if focus else 'normal'}.png"
                 require(pixmap.save(str(output/name),"PNG"),"Screenshot write failed")
-                controls=[window.save_btn,window.finish,window.ai_accept,window.ai_run,window.focus_btn,*window.tool_buttons.values()]
+                controls=[window.save_btn,window.finish,window.ai_accept,window.ai_run,window.focus_btn,window.category,window.ai_model,window.ai_smart_click,*window.tool_buttons.values()]
                 clipped=[]
                 for widget in controls:
                     top=widget.mapTo(window,widget.rect().topLeft())
@@ -86,11 +86,19 @@ def capture(window, output, app):
                     if not widget.isVisible() or not window.rect().contains(top) or not window.rect().contains(bottom):
                         clipped.append(widget.text())
                 target=.90 if focus else .60
+                missing=[]
+                for widget in [w for kind in (QLabel,QAbstractButton,QComboBox) for w in window.findChildren(kind)]:
+                    if not widget.isVisible(): continue
+                    label=widget.currentText() if isinstance(widget,QComboBox) else widget.text()
+                    metrics=QFontMetrics(widget.font())
+                    for ch in sorted(set(label)):
+                        if ch.isprintable() and not ch.isspace() and not metrics.inFontUcs4(ord(ch)):
+                            missing.append({"widget":widget.objectName() or type(widget).__name__,"codepoint":f"U+{ord(ch):04X}"})
                 rows.append({"requested": [width,height],"actual":actual,"theme":theme,"focus":focus,
                              "canvas":canvas,"editorClient":client,"canvasRatio":round(ratio,4),
                              "targetRatio":target,"dpr":pixmap.devicePixelRatio(),"screenshot":name,
                              "clippedControls":clipped,"exactWindowSize":actual==[width,height],
-                             "criteriaMet":actual==[width,height] and ratio>=target and not clipped})
+                             "missingGlyphs":missing,"criteriaMet":actual==[width,height] and ratio>=target and not clipped and not missing})
     window.focus_btn.setChecked(False)
     return rows
 

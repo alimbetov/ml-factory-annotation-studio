@@ -52,6 +52,7 @@ def test_theme_focus_and_overlay_are_display_only(editor):
     window.focus_btn.click()
     QTest.qWait(50)
     assert not window.left_panel.isVisible() and not window.right_panel.isVisible()
+    assert window.category.isVisible() and window.ai_model.isVisible() and window.ai_smart_click.isVisible()
     assert window.canvas.width()>before and window.save_btn.isVisible() and window.ai_accept.isVisible()
     def rendered_color():
         pixmap=window.canvas.grab()
