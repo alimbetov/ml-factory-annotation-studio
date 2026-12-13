@@ -134,7 +134,7 @@ class Studio:
             return self._current(db, self._asset(db, identifier))
 
     def import_video(self, path: Path, interval_seconds: int, *, checkpoint=lambda: None,
-                     progress=lambda message: None, before_commit=lambda: None):
+                     progress=lambda message: None, before_commit=lambda: None, on_import=None):
         """Stage one video and publish all selected canonical frames atomically."""
         if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 1 <= interval_seconds <= 600:
             raise VideoError("Интервал должен быть от 1 до 600 секунд")
@@ -198,6 +198,8 @@ class Studio:
                                (frame_id, video_id, frame.index, decoded["sourceSha256"], frame_bytes,
                                 json.dumps(metadata, ensure_ascii=False)))
                     imported.append(self._current(db, self._asset(db, frame_id)))
+                if on_import is not None:
+                    on_import(db, video_id, sha, imported)
                 return imported
 
     @staticmethod
