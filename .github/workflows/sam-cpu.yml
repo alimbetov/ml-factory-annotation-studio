@@ -3,23 +3,6 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/python-desktop-mock-r1]
-    paths:
-      - '.github/workflows/sam-cpu.yml'
-      - 'backend/studio/sam_cpu.py'
-      - 'backend/studio/segmentation.py'
-      - 'backend/studio/geometry.py'
-      - 'backend/studio/service.py'
-      - 'scripts/qualify_sam_cpu.py'
-      - 'scripts/qualify_sam_qt.py'
-      - 'backend/studio/preparation.py'
-      - 'backend/studio/augmentation.py'
-      - 'backend/studio/taxonomy.py'
-      - 'backend/studio/db.py'
-      - 'backend/studio/export.py'
-      - 'desktop/**'
-      - 'scripts/download_sam_weights.py'
-      - 'scripts/prepare_sam_smoke.py'
-      - 'tests/fixtures/sam-smoke-v1/**'
 permissions:
   contents: read
 jobs:

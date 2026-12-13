@@ -1,0 +1,4 @@
+# Desktop Pilot qualification gates
+Previous head 58dfe11: Desktop push/PR passed, real SAM service inference passed for both variants; Qt stage failed at import (missing libEGL.so.1), not an inference or geometry verdict. Linux system dependency install added at 98e659d. SAM CPU workflow runs on every feature-branch push so current exact SHA can produce evidence even for pilot setup changes. 
+Implemented: interactive crop (9e8c175), append-only local taxonomy with stable COCO IDs and revision taxonomy metadata (a97b8af), eight parameterized additional augmentations (98e659d), source setup/launch (34d5859). Desktop CI for crop and taxonomy passed; fresh qualification required for later commits. 
+Release gate: desktop Push and PR on current head, both actual service and Qt CPU jobs with 10/10 each, real local Mac/Windows acceptance and backup/restore, downstream COCO qualification. No signed binary installer yet. No production approval.
