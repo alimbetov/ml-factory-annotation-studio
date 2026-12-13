@@ -667,6 +667,9 @@ class StudioWindow(QMainWindow):
         remove = QPushButton("Удалить выбранный объект")
         remove.clicked.connect(self.remove_object)
         right_l.addWidget(remove)
+        self.reclassify_btn = QPushButton("Применить выбранный класс к объекту")
+        self.reclassify_btn.clicked.connect(self.reclassify_object)
+        right_l.addWidget(self.reclassify_btn)
         self.save_btn = QPushButton("Сохранить черновик")
         self.save_btn.setObjectName("save_button")
         self.save_btn.clicked.connect(self.save)
@@ -863,8 +866,9 @@ class StudioWindow(QMainWindow):
     def load_asset(self, identifier):
         self.ai_proposal=self.ai_refine=None
         asset = self.studio.get_asset(identifier)
-        self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
         self.asset = asset
+        self.refresh_categories()
+        self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
         self.dirty = False
         self.refresh_object_list()
         self.refresh_assets(identifier)
@@ -942,7 +946,7 @@ class StudioWindow(QMainWindow):
 
     def refresh_categories(self):
         previous=self.category.currentData()
-        rows=self.studio.taxonomy()
+        rows=self.studio.taxonomy_for(self.asset["id"]) if self.asset else self.studio.taxonomy()
         self.canvas.categories={row["id"]:row["name"] for row in rows}
         self.canvas.colors={row["id"]:COLORS.get(row["id"],QColor.fromHsv((row["coco_id"]*137)%360,180,225)) for row in rows}
         self.category.blockSignals(True)
@@ -953,6 +957,9 @@ class StudioWindow(QMainWindow):
         self.category.blockSignals(False)
 
     def add_category(self):
+        if self.asset and self.studio.material_binding(self.asset["id"]) is not None:
+            self.show_error("Классификатор проекта неизменяем; локальные классы не добавляются")
+            return
         name,ok=QInputDialog.getText(self,"Новый класс","Название")
         if not ok: return
         group,ok=QInputDialog.getText(self,"Новый класс","Суперкласс",text="object")
@@ -1121,6 +1128,20 @@ class StudioWindow(QMainWindow):
                 self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
             except Exception as exc:
                 self.show_error(exc)
+
+    def reclassify_object(self):
+        index = self.object_list.currentRow()
+        category = self.category.currentData()
+        if self._job is not None or self.canvas.pending or self.canvas.stroke:
+            return
+        if not 0 <= index < len(self.canvas.objects) or category not in self.canvas.categories:
+            return
+        if self.canvas.objects[index]["categoryId"] == category:
+            return
+        self.canvas._remember()
+        self.canvas.objects[index]["categoryId"] = category
+        self.canvas.update()
+        self.on_canvas_changed()
 
     def remove_object(self):
         self.canvas.remove_object(self.object_list.currentRow())
