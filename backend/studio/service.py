@@ -23,14 +23,12 @@ from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
     inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material, image_disposition, record_disposition, validate_disposition, snapshot_for)
 from .augmentation import apply
+from . import typed_attributes
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
 
 class ConflictError(ValueError):
     pass
-
-
-from . import typed_attributes
 
 
 class Studio:
@@ -290,10 +288,11 @@ class Studio:
             bound = binding(db,identifier)
             if bound is None: raise ValueError("Project taxonomy required")
             rev = latest_revision(db,identifier)
-            return {"snapshot":snapshot_for(db,bound),"labels":json.loads(bound["material_json"]),
+            snapshot = snapshot_for(db,bound)
+            return {"snapshot":snapshot,"labels":json.loads(bound["material_json"]),
                     "revision":rev["revision"] if rev else 0,
                     "objects":json.loads(rev["objects_json"]) if rev else [],
-                    "values":typed_attributes.read(db,identifier,rev["revision"]) if rev else {"material":{},"instances":{}}}
+                    "values":typed_attributes.read(db,identifier,rev["revision"],required_record=bool(typed_attributes.definitions(snapshot))) if rev else {"material":{},"instances":{}}}
 
     def set_semantic_attributes(self, identifier, expected, values):
         with transaction(self.db_path,write=True) as db:
