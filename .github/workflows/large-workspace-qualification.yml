@@ -1,0 +1,50 @@
+name: Large workspace resource qualification
+on:
+  push:
+    branches: [feat/desktop-client-shell-r1]
+    paths:
+      - '.github/workflows/large-workspace-qualification.yml'
+      - 'scripts/qualify_large_export.py'
+      - 'backend/studio/export.py'
+      - 'backend/studio/service.py'
+      - 'backend/studio/storage_budget.py'
+      - 'backend/studio/db.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  large-export:
+    name: Actual ${{ matrix.gib }} GiB export
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        gib: [10,25]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Capacity admission before installing dependencies
+        env:
+          TARGET_GIB: ${{ matrix.gib }}
+        run: |
+          python -c 'import os,shutil; n=int(os.environ["TARGET_GIB"]); free=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free; print("freeBytes",free,"requiredBytes",(3*n+2)*1024**3); assert free >= (3*n+2)*1024**3, "Runner capacity insufficient"'
+      - name: Install isolated qualification dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m pip check
+      - name: Actual disk-backed export and kernel peak RSS
+        env:
+          TARGET_GIB: ${{ matrix.gib }}
+        run: |
+          python -m scripts.qualify_large_export "$RUNNER_TEMP/mlf-large-${TARGET_GIB}gib-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --gib "$TARGET_GIB"
+      - name: Publish measurement only, no database or media
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: large-export-${{ matrix.gib }}gib-${{ github.sha }}
+          path: ${{ runner.temp }}/mlf-large-${{ matrix.gib }}gib-${{ github.run_id }}-${{ github.run_attempt }}/report.json
+          if-no-files-found: warn
+          retention-days: 14
