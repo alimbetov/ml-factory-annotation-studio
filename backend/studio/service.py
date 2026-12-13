@@ -469,7 +469,7 @@ class Studio:
             return ImageIdentity(identifier, asset["canonical_sha"], current["revision"],
                                  asset["width"],asset["height"]), png
 
-    def accept_proposal(self, proposal, *, prompts=None):
+    def accept_proposal(self, proposal, *, prompts=None, roi=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
         image = proposal.image
         with transaction(self.db_path, write=True) as db:
@@ -479,12 +479,23 @@ class Studio:
                     or (asset["width"],asset["height"]) != (image.width,image.height)):
                 raise ConflictError("Canonical image changed")
             prior = self._expect(db, asset, image.revision)
+            if roi is not None:
+                from .roi_inference import crop_input
+                from .geometry import coco_stats
+                from pycocotools import mask as cm
+                if prompts is None:raise ValueError("ROI prompts required")
+                _,_,_,expected_roi=crop_input(image,asset["canonical_blob"],prompts)
+                if roi!=expected_roi:raise ValueError("ROI provenance mismatch")
+                l,t,r,b=roi["xyxy"]
+                mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
+                if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
+                    raise ValueError("ROI mask outside bounds or inconsistent with prompts")
             objects = json.loads(prior["objects_json"]) if prior else []
             objects.append(proposal.object())
             checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
             accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
-            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts)
+            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi)
             return self._current(db,asset)
 
     def ai_provenance(self, identifier, revision):

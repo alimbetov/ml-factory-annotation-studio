@@ -894,6 +894,11 @@ class StudioWindow(QMainWindow):
         self.ai_smart_click.setObjectName("ai_smart_click")
         self.ai_smart_click.setToolTip("После точки или завершённого прямоугольника запускает выбранную CPU-модель. Маска только предварительная; принятие вручную.")
         self.ai_smart_click.toggled.connect(self.smart_click_toggled)
+        self.ai_roi=QCheckBox("Локальный ROI по AI box")
+        self.ai_roi.setToolTip("Обрабатывает фрагмент с полями; маска возвращается в исходные координаты. Без скрытого уточнения.")
+        self.ai_roi.toggled.connect(self.clear_ai)
+        right_l.addWidget(self.ai_roi)
+        self.ai_roi_evidence=None
         self.ai_smart_click.setText("Smart Click")
         common.addWidget(self.ai_smart_click)
         self.ai_weights=QPushButton("Проверить локальные веса")
@@ -1534,6 +1539,7 @@ class StudioWindow(QMainWindow):
     def ai_prompt_ready(self):
         model=self.ai_model.currentData();cap=engine_spec(model).capability
         pts=self.canvas.ai_points;box=self.canvas.ai_box
+        if self.ai_roi.isChecked() and box is None:return False
         if not (pts or box) or (pts and not cap.points) or (box and not cap.box):return False
         slots=len(pts)+(2 if box and model.startswith("efficientsam-") else 0)
         if slots>cap.max_points:return False
@@ -1554,7 +1560,9 @@ class StudioWindow(QMainWindow):
         identifier=self.asset["id"]
         category=self.category.currentData()
         prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
-        refine=self.ai_refine if engine_spec(model).capability.refinement else None
+        use_roi=self.ai_roi.isChecked()
+        refine=self.ai_refine if engine_spec(model).capability.refinement and not use_roi else None
+        self.ai_roi_evidence=None
         self.ai_proposal=None
         self.canvas.ai_preview=QImage()
         def operation(control):
@@ -1563,11 +1571,18 @@ class StudioWindow(QMainWindow):
                 raise ValueError("Stale AI input revision")
             prompts.arrays(identity)
             control.progress("SAM CPU: загрузка / embedding / prediction")
-            return self.sam.predict(model,checkpoint,identity,png,category,prompts,refine,control)
-        def success(proposal):
+            if use_roi:
+                from backend.studio.roi_inference import crop_input,restore_proposal
+                local,raw,local_prompts,evidence=crop_input(identity,png,prompts)
+                prediction=self.sam.predict(model,checkpoint,local,raw,category,local_prompts,None,control)
+                control.checkpoint()
+                return restore_proposal(prediction,local,identity,prompts,evidence),evidence
+            return self.sam.predict(model,checkpoint,identity,png,category,prompts,refine,control),None
+        def success(result):
+            proposal,evidence=result
             if (self.asset is None or epoch!=self._ai_epoch or self.asset["id"]!=proposal.image.asset_id
                     or self.asset["revision"]!=proposal.image.revision or self.dirty
-                    or self.ai_model.currentData()!=model or self.category.currentData()!=category
+                    or self.ai_roi.isChecked()!=use_roi or self.ai_model.currentData()!=model or self.category.currentData()!=category
                     or proposal.category!=category or proposal.model!=model
                     or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
                     or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner is not None):
@@ -1576,7 +1591,8 @@ class StudioWindow(QMainWindow):
                 return
             self.canvas.show_proposal(proposal)
             self.ai_proposal=proposal
-            self.ai_refine=proposal.proposal_id
+            self.ai_refine=None if use_roi else proposal.proposal_id
+            self.ai_roi_evidence=evidence
             score_text="без оценки уверенности" if model=="grabcut" else f"proposal score {proposal.score:.3f}"
             self.status.setText(f"{model}: {score_text}; требуется ручное подтверждение")
         self.start_job("SAM CPU…",operation,success)
@@ -1590,7 +1606,7 @@ class StudioWindow(QMainWindow):
             if self.asset["id"]!=proposal.image.asset_id or self.asset["revision"]!=proposal.image.revision:
                 raise ValueError("Stale AI proposal")
             result=self.studio.accept_proposal(proposal,
-                prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box))
+                prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box),roi=self.ai_roi_evidence)
             self.load_asset(result["id"])
             self.overlay.setCurrentIndex(self.overlay.findData("ALL_MASKS"))
             self.status.setText("AI-маска сохранена как DRAFT; проверьте и подтвердите вручную.")

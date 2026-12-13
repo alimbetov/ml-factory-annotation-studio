@@ -15,7 +15,7 @@ def encoded(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
 
 
-def record(db, proposal, revision, accepted, prompts=None):
+def record(db, proposal, revision, accepted, prompts=None, *, roi=None):
     image=proposal.image
     if not all(isinstance(x,str) and 0<len(x)<=128
                for x in (proposal.model,proposal.model_sha256,proposal.proposal_id)):
@@ -32,6 +32,8 @@ def record(db, proposal, revision, accepted, prompts=None):
               "acceptedAt":utc_now(),"acceptedObjectSha256":digest(encoded(accepted)),
               "prompts":None if prompts is None else {"points":[list(p) for p in prompts.points],
                     "box":list(prompts.box) if prompts.box is not None else None}}
+    if roi is not None:
+        evidence["roi"]=roi
     raw=encoded(evidence)
     db.execute("INSERT INTO ai_acceptance_events VALUES (?,?,?,?,?)",
                (image.asset_id,revision,proposal.proposal_id,raw.decode("utf-8"),digest(raw)))
