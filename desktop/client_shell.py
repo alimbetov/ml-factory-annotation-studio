@@ -147,6 +147,17 @@ class ClientWindow(StudioWindow):
         self._build_outbox()
         self.pages.setCurrentWidget(self.incoming)
 
+    def update_state(self):
+        super().update_state()
+        if not hasattr(self, "export_btn"):
+            return
+        self.export_btn.setEnabled(False)
+        self.submit_btn.setEnabled(False)
+        if self.asset is not None and self.studio.material_binding(self.asset["id"]) is None:
+            for widget in (self.save_btn, self.approve_btn, self.ai_run, self.ai_accept,
+                           self.finish, self.prepare_btn, self.augment_btn, self.batch_btn, self.extra_aug):
+                widget.setEnabled(False)
+
     def _build_incoming(self):
         layout = QVBoxLayout(self.incoming)
         layout.addWidget(self._heading("Входящие материалы / задания"))
@@ -234,9 +245,9 @@ class ClientWindow(StudioWindow):
 
     def _build_outgoing(self):
         layout = QVBoxLayout(self.outgoing)
-        layout.addWidget(self._heading("Исходящие · локальный MOCK dataset"))
-        note = QLabel("Legacy batch export: только сохранённые подтверждённые изображения. "
-                      "TRAIN/MOCK. Не ANNOTATION_SUBMISSION v2 и не серверная отправка.")
+        layout.addWidget(self._heading("Исходящие · проектный MOCK"))
+        note = QLabel("Только проектная разметка. Старый пакетный экспорт отключён; "
+                      "локальное подтверждение не заменяет независимый Reviewer.")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.outgoing_counts = QLabel()
@@ -249,6 +260,8 @@ class ClientWindow(StudioWindow):
         self.send_action = QPushButton("Сформировать и зарегистрировать MOCK receipt")
         self.send_action.clicked.connect(self.send_from_page)
         layout.addWidget(self.send_action)
+        self.export_action.hide()
+        self.send_action.hide()
         self.semantic_export_action = QPushButton("COCO + метаданные выбранной проектной ревизии (локально)")
         self.semantic_export_action.clicked.connect(self.export_semantic_from_page)
         layout.addWidget(self.semantic_export_action)
@@ -291,14 +304,16 @@ class ClientWindow(StudioWindow):
         for item in self.studio.list_assets():
             if item["status"] == "APPROVED":
                 bound = self.studio.material_binding(item["id"])
-                bound_count += int(bound is not None)
+                if bound is None:
+                    continue  # legacy revisions are not eligible in project mode
+                bound_count += 1
                 row = QListWidgetItem(f"{item['name']} | revision {item['revision']} | "
                                       f"{'PROJECT BOUND' if bound else 'LEGACY'}")
                 row.setData(Qt.ItemDataRole.UserRole, (item["id"], item["revision"]))
                 self.outgoing_items.addItem(row)
-        self.outgoing_counts.setText(f"Подтверждено: {approved} | Черновики: {drafts} | Project bound: {bound_count}")
-        self.send_action.setEnabled(approved > 0 and bound_count == 0)
-        self.export_action.setEnabled(approved > 0 and bound_count == 0)
+        self.outgoing_counts.setText(f"Project bound: {bound_count} | Legacy исключено: {approved-bound_count} | Черновики: {drafts}")
+        self.send_action.setEnabled(False)
+        self.export_action.setEnabled(False)
         self.semantic_export_action.setEnabled(bound_count > 0)
 
     def refresh_receipts(self):
