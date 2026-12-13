@@ -43,6 +43,21 @@ class MockIntake:
                 (*self._key(source, interval), json.dumps(asdict(source), sort_keys=True),
                  state, detail[:500], utc_now()))
 
+    def enqueue(self, sources, interval):
+        if type(interval) is not int or not 1 <= interval <= 600:
+            raise ValueError("Invalid extraction interval")
+        sources = tuple(sources)
+        for source in sources:
+            if self.authority._source(self.session, source.id, source.version) != source:
+                raise ValueError("MOCK: source metadata mismatch")
+        with transaction(self.studio.db_path, write=True) as db:
+            for source in sources:
+                db.execute("""INSERT INTO mock_intake_jobs VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT(source_id,version,interval) DO UPDATE SET
+                        state=excluded.state,detail=excluded.detail,updated_at=excluded.updated_at""",
+                    (*self._key(source, interval), json.dumps(asdict(source), sort_keys=True),
+                     "QUEUED", "", utc_now()))
+
     def jobs(self):
         with transaction(self.studio.db_path) as db:
             return [dict(r) for r in db.execute("SELECT * FROM mock_intake_jobs ORDER BY updated_at DESC")]
