@@ -960,6 +960,10 @@ class StudioWindow(QMainWindow):
         self.submit_btn.setObjectName("submit_button")
         self.submit_btn.clicked.connect(self.submit)
         right_l.addWidget(self.submit_btn)
+        self.image_quality_btn=QPushButton("Качество изображения…")
+        self.image_quality_btn.clicked.connect(self.image_quality_report);right_l.addWidget(self.image_quality_btn)
+        self.dataset_stats_btn=QPushButton("Статистика локальных данных…")
+        self.dataset_stats_btn.clicked.connect(self.local_dataset_statistics);right_l.addWidget(self.dataset_stats_btn)
         backup = QPushButton("Резервная копия workspace")
         backup.clicked.connect(self.backup)
         right_l.addWidget(backup)
@@ -1649,6 +1653,32 @@ class StudioWindow(QMainWindow):
         self.canvas.objects[index]["categoryId"] = category
         self.canvas.update()
         self.on_canvas_changed()
+
+    def image_quality_report(self):
+        if self.asset is None or self._job is not None:return
+        from backend.studio.data_quality import image_quality
+        identifier=self.asset["id"]
+        def operation(control):
+            control.checkpoint()
+            identity,png=self.studio.segmentation_input(identifier)
+            return image_quality(identity,png)
+        def success(report):
+            QMessageBox.information(self,"Диагностика изображения (не QC admission)",
+                                    json.dumps(report,ensure_ascii=False,indent=2))
+        self.start_job("Диагностика изображения…",operation,success)
+
+    def local_dataset_statistics(self):
+        if self._job is not None:return
+        from backend.studio.data_quality import dataset_statistics
+        def operation(control):
+            return dataset_statistics(self.studio.list_assets(),checkpoint=control.checkpoint)
+        def success(report):
+            dialog=QMessageBox(self)
+            dialog.setWindowTitle("Статистика локального workspace")
+            dialog.setText("Последние сохранённые ревизии; не серверный датасет, не split admission.")
+            dialog.setDetailedText(json.dumps(report,ensure_ascii=False,indent=2))
+            dialog.exec()
+        self.start_job("Статистика…",operation,success)
 
     def postprocess_mask(self):
         if self.asset is None or self._job is not None or self.canvas.pending or self.canvas.stroke:
