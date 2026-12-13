@@ -109,6 +109,8 @@ class MockIntake:
                 ids = [existing] if existing else None
             if not ids:
                 self._record(source, interval, "IMPORTING")
+                from .storage_inventory import require_ingest_capacity
+                require_ingest_capacity(Path(tempfile.gettempdir()),estimated_bytes=len(data))
                 with tempfile.TemporaryDirectory(prefix="mlf-mock-") as directory:
                     path = Path(directory) / source.name
                     path.write_bytes(data)

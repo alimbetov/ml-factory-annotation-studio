@@ -78,7 +78,13 @@ class Studio:
         except Timeout as exc:
             raise ConflictError("Эта рабочая папка уже открыта в другом экземпляре приложения") from exc
         self.db_path = self.workspace / "studio.sqlite3"
+        self.protected_roots={self.workspace}
+        if self.workspace.parent.name=="scopes":
+            self.protected_roots.add(self.workspace.parent.parent)
+        self.protected_roots.add(Path(os.environ.get("MLF_MODELS",str(Path.home()/"MLF_Models"))).expanduser().resolve())
         try:
+            if self.db_path.is_symlink() or getattr(self.db_path,"is_junction",lambda:False)():
+                raise ValueError("Unsafe workspace database")
             initialize(self.db_path)
             self.content = WorkspaceContent(self.workspace,self.db_path)
         except Exception:
@@ -183,6 +189,8 @@ class Studio:
         with path.open("rb") as src:
             data = src.read(MAX_BYTES + 1)
         decoded = import_image(data)
+        from .storage_budget import sqlite_write_budget
+        sqlite_write_budget(self.workspace,len(decoded["source"]),len(decoded["canonical"]))
         identifier = str(uuid.uuid4())
         now = utc_now()
         before_commit()
@@ -211,12 +219,20 @@ class Studio:
         from .storage_inventory import require_ingest_capacity
         size=path.stat().st_size
         require_ingest_capacity(self.workspace,estimated_bytes=2*size)
-        require_ingest_capacity(Path(tempfile.gettempdir()),estimated_bytes=2*size)
+        from .storage_budget import sqlite_write_budget,video_temp_budget
+        from .video import MAX_OUTPUT_BYTES,MAX_SOURCE_BYTES
+        if not 0<size<=MAX_SOURCE_BYTES:raise VideoError("Invalid source video size")
+        video_temp_budget(Path(tempfile.gettempdir()),size,MAX_OUTPUT_BYTES)
         with tempfile.TemporaryDirectory(prefix="mlf-video-") as temporary:
             snapshot, sha, size = stage_video(path, Path(temporary), checkpoint=checkpoint, progress=progress)
             plan = extract_frames(snapshot, sha, size, interval_seconds * 1_000_000,
                                   checkpoint=checkpoint, progress=progress)
             checkpoint()
+            # Bound frame expansion before the write transaction. PNG re-encoding
+            # may differ; use raw RGBA pixels plus conservative PNG overhead.
+            frame_bound=5*plan.source_width*plan.source_height+65536
+            sqlite_write_budget(self.workspace,size,sum(p.stat().st_size for p in plan.output_files),
+                                len(plan.output_files)*frame_bound)
             video_id = str(uuid.uuid4())
             video_meta = {"sourceVideoId": video_id, "sourceVideoSha256": sha, "sourceSizeBytes": size,
                           "streamIndex": plan.stream_index, "sourceWidth": plan.source_width,
@@ -365,6 +381,8 @@ class Studio:
         if identity.revision!=expected or expected!=0:
             raise ConflictError("Подготовка допускается только до первой ревизии разметки")
         data,(w,h),metadata=render(png,recipe)
+        from .storage_budget import sqlite_write_budget
+        sqlite_write_budget(self.workspace,len(data))
         if preview_sha is not None and metadata["outputSha256"]!=preview_sha:
             raise ConflictError("Результат не совпадает с предпросмотром")
         before_commit()
@@ -468,6 +486,8 @@ class Studio:
                 raise ValueError("Negative augmentation deferred until dataset split policy")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
             png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
+            from .storage_budget import sqlite_write_budget
+            sqlite_write_budget(self.workspace,len(png),len(json.dumps(objects).encode("utf-8")))
             child=str(uuid.uuid4())
             before_commit()
             db.execute("""INSERT INTO assets
@@ -500,12 +520,15 @@ class Studio:
                 raise ValueError("Negative augmentation deferred until dataset split policy")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
                 raise ValueError("Исходное изображение повреждено")
+            from .storage_budget import sqlite_write_budget
+            sqlite_write_budget(self.workspace,len(operations)*(5*asset["width"]*asset["height"]+65536+len(rev["objects_json"].encode("utf-8"))))
             results=[]
             for operation in operations:
                 checkpoint()
                 changed, width, height = transform_objects(json.loads(rev["objects_json"]),
                                                            asset["width"], asset["height"], operation, labels_for(db, identifier))
                 png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
+                sqlite_write_budget(self.workspace,len(png),len(json.dumps(changed).encode("utf-8")))
                 child = str(uuid.uuid4())
                 db.execute("""INSERT INTO assets
                     (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
@@ -555,19 +578,15 @@ class Studio:
                        fingerprint, json.dumps(receipt, ensure_ascii=False), archive, receipt["createdAt"]))
             return receipt
 
-    def _external_destination(self, path: Path) -> Path:
-        requested = Path(path).expanduser()
-        if requested.is_symlink():
-            raise ValueError("Нельзя записывать результат через символическую ссылку")
-        target = requested.resolve()
-        if target == self.workspace or self.workspace in target.parents:
-            raise ValueError("Нельзя записывать результат в служебную рабочую папку")
-        if target.exists() and not target.is_file():
-            raise ValueError("Путь результата не является файлом")
-        return target
+    def _external_destination(self, path: Path, *, suffix=".zip") -> Path:
+        from .protected_paths import external_destination
+        return external_destination(path,roots=self.protected_roots,suffix=suffix)
 
     def write_export(self, path: Path, data: bytes, *, before_commit=lambda: None):
+        from .protected_paths import publish_new
+        from .storage_inventory import require_ingest_capacity
         path = self._external_destination(path)
+        require_ingest_capacity(path.parent,estimated_bytes=len(data))
         fd, temporary = tempfile.mkstemp(prefix=".mlf-export-", dir=path.parent)
         try:
             with os.fdopen(fd, "wb") as out:
@@ -575,17 +594,18 @@ class Studio:
                 out.flush()
                 os.fsync(out.fileno())
             before_commit()
-            os.replace(temporary, path)
-        except Exception:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
-            raise
+            publish_new(temporary,self._external_destination(path))
+        finally:
+            Path(temporary).unlink(missing_ok=True)
 
     def backup_workspace(self, path: Path):
         """Consistent SQLite backup, including committed WAL data; no raw file copy."""
-        path = self._external_destination(path)
+        from .protected_paths import publish_new
+        from .storage_inventory import require_ingest_capacity
+        path = self._external_destination(path,suffix=".sqlite3")
+        with transaction(self.db_path) as db:
+            logical=db.execute("PRAGMA page_count").fetchone()[0]*db.execute("PRAGMA page_size").fetchone()[0]
+        require_ingest_capacity(path.parent,estimated_bytes=2*logical)
         fd, temporary = tempfile.mkstemp(prefix=".mlf-backup-", dir=path.parent)
         os.close(fd)
         try:
@@ -593,16 +613,16 @@ class Studio:
                 target = sqlite3.connect(temporary)
                 try:
                     source.backup(target)
-                    if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or target.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise ValueError("Резервная копия не прошла проверку целостности")
+                    target.execute("PRAGMA journal_mode=DELETE")
                 finally:
                     target.close()
             with open(temporary, "r+b") as result:
                 os.fsync(result.fileno())
-            os.replace(temporary, path)
+            publish_new(temporary,self._external_destination(path,suffix=".sqlite3"))
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            Path(temporary).unlink(missing_ok=True)
 
     def start_job_record(self, identifier: str, label: str):
         with transaction(self.db_path, write=True) as db:

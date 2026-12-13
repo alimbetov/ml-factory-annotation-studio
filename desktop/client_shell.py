@@ -152,6 +152,7 @@ class ClientWindow(StudioWindow):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
         self.authority = authority
+        studio.protected_roots.add(authority.root)
         self.task_repository = MockTaskRepository(authority,session)
         self.taxonomy_repository = MockTaxonomyRepository(authority,session)
         self.intake = MockIntake(studio, session, authority)

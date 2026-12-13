@@ -79,6 +79,8 @@ def register(studio, session, authority, asset_id, *, confirmed=False):
         interval = int(meta["intervalUs"]) // 1_000_000
     key = hashlib.sha256(("MOCK\0"+session.project_id+"\0"+session.user_id+"\0"+video_id).encode()).hexdigest()
     source_id, task_id = "local-video-"+key, "local-video-task-"+key
+    from .storage_budget import sqlite_write_budget
+    sqlite_write_budget(authority.root,len(raw))
     with transaction(authority.db, write=True) as db:
         db.execute("INSERT OR IGNORE INTO mock_local_videos VALUES (?,?,?,?,?,?,?,?,?)",
                    (session.project_id,session.user_id,source_id,video_id,task_id,mime,sha,len(raw),raw))

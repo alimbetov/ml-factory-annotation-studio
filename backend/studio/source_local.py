@@ -68,6 +68,8 @@ def register(studio, session, authority, asset_id, *, confirmed=False):
     key = hashlib.sha256(("MOCK\0"+session.project_id+"\0"+session.user_id+"\0"+local_id).encode()).hexdigest()
     source_id, task_id = "local-image-"+key, "local-task-"+key
     mime = "image/png" if decoded["sourceFormat"] == "PNG" else "image/jpeg"
+    from .storage_budget import sqlite_write_budget
+    sqlite_write_budget(authority.root,len(raw))
     with transaction(authority.db, write=True) as db:
         db.execute("INSERT OR IGNORE INTO mock_local_images VALUES (?,?,?,?,?,?,?,?,?)",
                    (session.project_id,session.user_id,source_id,local_id,task_id,mime,sha,len(raw),raw))
