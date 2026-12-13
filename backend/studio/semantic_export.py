@@ -5,6 +5,7 @@ import io
 import json
 import zipfile
 
+from . import typed_attributes
 from .db import transaction, latest_revision
 from .export import json_bytes
 from .geometry import validate_objects, coco_stats
@@ -55,6 +56,9 @@ def export_semantic_revision(studio, identifier, expected_revision):
             "imageDisposition": image_disposition(db,identifier,expected_revision,objects),
             "materialClassification": {"categoryIds": json.loads(pinned["material_json"])},
             "instances": instances}
+        if typed_attributes.definitions(snapshot):
+            metadata["format"] = "MLF_LOCAL_SEMANTIC_PREVIEW_2"
+            metadata["attributes"] = typed_attributes.read(db,identifier,expected_revision)
         taxonomy_raw = db.execute("""SELECT payload FROM project_taxonomy_snapshots
             WHERE project_id=? AND taxonomy_id=? AND version=?""",
             (pinned["project_id"], pinned["taxonomy_id"], pinned["version"])).fetchone()[0]
