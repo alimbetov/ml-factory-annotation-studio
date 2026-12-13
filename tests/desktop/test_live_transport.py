@@ -126,3 +126,50 @@ def test_signed_storage_integrity_and_no_bearer(monkeypatch,tmp_path):
         s.download("https://storage.example.org/key",tmp_path/"bad",len(payload),"0"*64)
     assert not (tmp_path/"bad").exists()
     assert not list(tmp_path.glob(".download-*"))
+
+
+def test_signed_put_snapshot(monkeypatch,tmp_path):
+    payload=b"verified bytes"
+    sha=hashlib.sha256(payload).hexdigest()
+    source=tmp_path/"image.png"
+    source.write_bytes(payload)
+    s=SignedStorage(ConnectionProfile("LIVE","ml.example.org"),["storage.example.org"])
+    class Put(Connection):
+        def __init__(self):
+            super().__init__(Response(204,b""))
+            self.headers={}
+            self.sent=bytearray()
+        def putrequest(self,method,path,**kwargs):
+            self.calls.append((method,path))
+        def putheader(self,name,value):
+            self.headers[name]=value
+        def endheaders(self):
+            # Change original after snapshot; outgoing bytes must remain exact.
+            source.write_bytes(b"mutated")
+        def send(self,chunk):
+            self.sent.extend(chunk)
+    c=Put()
+    monkeypatch.setattr(s,"_connect",lambda u:c)
+    result=s.upload("https://storage.example.org/key?signature=abc",source,len(payload),sha,"image/png")
+    assert c.sent==payload and "Authorization" not in c.headers
+    assert result["serverCommitted"] is False and c.closed
+    with pytest.raises(ValueError,match="size mismatch|integrity mismatch"):
+        s.upload("https://storage.example.org/key",source,len(payload),sha,"image/png")
+    assert len(c.calls)==1
+
+
+def test_all_draft_routes():
+    class Recorder:
+        def __init__(self): self.calls=[]
+        def request(self,method,path,**kwargs): self.calls.append((method,path))
+    r=Recorder()
+    a=LiveApi(r)
+    a.session(); a.projects(); a.context("p"); a.tasks("p"); a.task("t")
+    for action in ("claim","renew","release"): a.lease("t",action,{},"k")
+    a.assets("p"); a.asset("a"); a.download_url("a",{},"k"); a.register_asset("p",{},"k")
+    a.asset_upload_urls("a",{},"k"); a.asset_upload_status("a"); a.complete_asset("a",{},"k")
+    a.annotations("i"); a.reserve_submission("p",{},"k"); a.submission_upload_urls("s",{},"k")
+    a.submission_upload_status("s"); a.complete_submission("s",{},"k"); a.submission("s")
+    a.review("s",{},"k"); a.datasets("p"); a.create_dataset("p",{},"k")
+    a.dataset_version("d","v"); a.validate_dataset("d",{},"k")
+    assert len(r.calls)==len(set(r.calls))==26
