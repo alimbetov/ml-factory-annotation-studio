@@ -10,7 +10,7 @@ import sys
 
 from PySide6.QtWidgets import (
     QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton,
-    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea,
+    QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea, QInputDialog, QFormLayout,
 )
 
 from PySide6.QtCore import Qt, QSize
@@ -21,6 +21,7 @@ from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJ
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
 from backend.studio.curation import measure, suggest_frames
+from backend.studio import typed_attributes
 from backend.studio.semantic_export import export_semantic_revision
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview, REVIEWERS
@@ -492,8 +493,15 @@ class ClientWindow(StudioWindow):
             self.taxonomy_detail.clear()
             return
         category = current.data(0, Qt.ItemDataRole.UserRole)
-        self.taxonomy_detail.setText(
-            f"ID: {category['categoryId']} | {category['description'] or 'Описание не задано'}")
+        key = category["categoryId"]
+        guide = self.project_taxonomy.get("annotationGuidelines",{}).get(key)
+        attrs = [d for d in self.project_taxonomy["attributeDefinitions"] if key in d["categoryIds"]]
+        detail = f"ID: {key} | {category['description'] or 'Описание не задано'}"
+        if guide:
+            detail += "\\n" + "\\n".join(f"{k}: {v}" for k,v in guide.items())
+        if attrs:
+            detail += "\\nАтрибуты: " + ", ".join(d["name"] + (" *" if d["required"] else "") for d in attrs)
+        self.taxonomy_detail.setText(detail.replace("\\n","\n"))
 
     def _build_workspace(self):
         layout = QVBoxLayout(self.workspace_page)
@@ -517,6 +525,9 @@ class ClientWindow(StudioWindow):
         bind = QPushButton("Привязать классификатор / изменить метки материала")
         bind.clicked.connect(self.bind_workspace_material)
         layout.addWidget(bind)
+        attributes = QPushButton("Атрибуты материала / объектов · сохранённая ревизия")
+        attributes.clicked.connect(self.workspace_attributes)
+        layout.addWidget(attributes)
         quality = QPushButton("Оценить качество выбранного изображения")
         quality.clicked.connect(self.workspace_quality)
         layout.addWidget(quality)
@@ -536,6 +547,93 @@ class ClientWindow(StudioWindow):
         self.workspace_offset = 0
         self.workspace_query.textChanged.connect(self.workspace_reset)
         self.workspace_filter.currentIndexChanged.connect(self.workspace_reset)
+
+    def workspace_attributes(self):
+        item = self.workspace_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        if self.dirty or self.canvas.pending or self.canvas.stroke:
+            QMessageBox.warning(self,"Атрибуты","Сохраните или отмените изменения в редакторе.")
+            return
+        identifier = item.data(Qt.ItemDataRole.UserRole)
+        try:
+            data = self.studio.semantic_attributes(identifier)
+            snapshot = data["snapshot"]
+            active,_ = TaxonomyAuthority(self.authority).current(self.session)
+            bound = self.studio.material_binding(identifier)
+            if bound["sha"] != active.sha256:
+                raise ValueError("TAXONOMY_VERSION_CONFLICT: сначала выполните миграцию")
+            targets = [("MATERIAL",None,data["labels"],"Материал целиком")]
+            targets += [("INSTANCE",o["id"],[o["categoryId"]],f"Объект {o['id']} · {o['categoryId']}") for o in data["objects"]]
+            targets = [t for t in targets if typed_attributes.applicable(snapshot,t[0],t[2])]
+            if not targets:
+                raise ValueError("Нет применимых атрибутов в сохранённой ревизии")
+            choice,ok = QInputDialog.getItem(self,"Атрибуты","Выберите материал или объект",
+                                            [t[3] for t in targets],0,False)
+            if not ok:
+                return
+            scope,key,categories,_ = next(t for t in targets if t[3]==choice)
+            payload = data["values"]
+            values = payload["material"] if scope=="MATERIAL" else payload["instances"].get(key,{})
+            dialog = QDialog(self)
+            dialog.setWindowTitle(f"Атрибуты · rev {data['revision']} · {choice}")
+            layout = QVBoxLayout(dialog)
+            note = QLabel("Сохранение создаёт новую ревизию DRAFT. Пустое поле = не указано; обязательные поля проверяются QC. После изменения геометрии значения объекта требуют повторного ввода.")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            body = QWidget()
+            form = QFormLayout(body)
+            fields = []
+            for d in typed_attributes.applicable(snapshot,scope,categories):
+                attr = d["attributeId"]
+                kind = d["type"]
+                old = values.get(attr)
+                if kind in ("ENUM","BOOL"):
+                    field = QComboBox()
+                    field.addItem("— не указано —",None)
+                    options = d["constraints"]["options"] if kind=="ENUM" else [True,False]
+                    for option in options:
+                        field.addItem(str(option) if kind=="ENUM" else ("Да" if option else "Нет"),option)
+                    field.setCurrentIndex(next((i for i in range(field.count()) if type(field.itemData(i)) is type(old) and field.itemData(i)==old),0))
+                else:
+                    field = QLineEdit("" if old is None else str(old))
+                    field.setMaxLength(d["constraints"].get("maxLength",64))
+                    if kind in ("INT","DECIMAL"):
+                        field.setPlaceholderText(f"{d['constraints']['min']} … {d['constraints']['max']}")
+                form.addRow(d["name"] + (" *" if d["required"] else ""),field)
+                fields.append((d,field))
+            scroll.setWidget(body)
+            layout.addWidget(scroll)
+            save = QPushButton("Сохранить новую ревизию")
+            save.clicked.connect(dialog.accept)
+            layout.addWidget(save)
+            cancel = QPushButton("Отмена")
+            cancel.clicked.connect(dialog.reject)
+            layout.addWidget(cancel)
+            dialog.resize(680,520)
+            if dialog.exec()!=QDialog.DialogCode.Accepted:
+                return
+            result = {}
+            for d,field in fields:
+                kind = d["type"]
+                value = field.currentData() if kind in ("ENUM","BOOL") else field.text().strip()
+                if value is None or (isinstance(value,str) and not value):
+                    continue
+                if kind=="INT": value = int(value)
+                if kind=="DECIMAL": value = float(value)
+                result[d["attributeId"]] = value
+            if scope=="MATERIAL":
+                payload["material"] = result
+            else:
+                payload["instances"][key] = result
+            self.studio.set_semantic_attributes(identifier,data["revision"],payload)
+            if self.asset and self.asset["id"]==identifier:
+                self.load_asset(identifier)
+            self.refresh_workspace()
+        except Exception as exc:
+            self.show_error(exc)
 
     def workspace_quality(self):
         item = self.workspace_items.currentItem()
