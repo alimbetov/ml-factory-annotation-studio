@@ -1,0 +1,130 @@
+"""Actual package construction, tamper checks, durable commit reconciliation."""
+import io
+import json
+import zipfile
+
+import pytest
+
+from backend.studio.db import transaction
+from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
+from backend.studio.mock_intake import MockIntake
+from backend.studio.mock_outbox import MockOutbox
+from backend.studio.mock_submission import validate, checksums
+from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
+from backend.studio.service import Studio
+from backend.studio.images import digest
+
+
+def prepare(studio, authority, session):
+    source = authority.list_sources(session, media="IMAGE")[0]
+    lease = authority.change_lease(session, source.task_id, 0, "claim")
+    asset = MockIntake(studio, session, authority).receive(source)[0]
+    cache = TaxonomyCache(studio, session, authority)
+    descriptor, raw = fixture_snapshot(session)
+    cache.store(descriptor, raw)
+    studio.bind_project_taxonomy(cache, descriptor, asset["id"], ["PL-LEAF"])
+    saved = studio.save(asset["id"], 0, [
+        {"id":"one","categoryId":"PL-HEALTHY","points":[[10,10],[40,10],[40,40],[10,40]]},
+        {"id":"two","categoryId":"PL-DAMAGE","points":[[70,70],[100,70],[100,100],[70,100]]},
+    ])
+    return studio.approve_mock(asset["id"], saved["revision"]), source, lease
+
+
+def read_archive(studio, operation_id):
+    with transaction(studio.db_path) as db:
+        return db.execute("SELECT archive FROM semantic_outbox WHERE id=?", (operation_id,)).fetchone()[0]
+
+
+def test_freeze_replay_ambiguous_commit_and_scope(tmp_path):
+    session = MockSession("annotator-a","plants")
+    now = [1000.]
+    authority = MockCatalog(tmp_path, clock=lambda: now[0])
+    workspace = workspace_for(tmp_path, session)
+    with Studio(workspace) as studio:
+        asset, source, lease = prepare(studio, authority, session)
+        outbox = MockOutbox(studio, session, authority)
+        job = outbox.stage(asset["id"], asset["revision"])
+        assert job["state"] == "STAGED"
+        raw = read_archive(studio, job["id"])
+        assert outbox.stage(asset["id"], asset["revision"])["id"] == job["id"]
+        assert read_archive(studio, job["id"]) == raw
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            assert manifest["packageType"] == "ANNOTATION_SUBMISSION"
+            assert len(manifest["imageRefs"]) == 1
+            assert [a["category_id"] for a in json.loads(z.read("instances.coco.json"))["annotations"]] == [1,2]
+            assert digest(z.read("manifest.json")) == job["manifest_sha"]
+        def interrupt():
+            raise RuntimeError("simulated process interruption after authority commit")
+        with pytest.raises(RuntimeError, match="interruption"):
+            outbox.send(job["id"], after_authority_commit=interrupt)
+        assert outbox.jobs()[0]["state"] == "COMMIT_UNKNOWN"
+    now[0] += 901
+    with Studio(workspace) as studio:
+        outbox = MockOutbox(studio, session, authority)
+        receipt = outbox.send(job["id"])
+        assert receipt["status"] == "MOCK_ACCEPTED"
+        assert receipt["reviewStatus"] == "PENDING_REVIEW"
+        assert receipt["reviewImplemented"] is False
+        assert outbox.send(job["id"]) == receipt
+        assert outbox.jobs()[0]["state"] == "ACCEPTED"
+        assert read_archive(studio, job["id"]) == raw
+    with transaction(authority.db) as db:
+        assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0] == 1
+    with Studio(workspace_for(tmp_path, MockSession("annotator-b","plants"))) as other:
+        other_outbox = MockOutbox(other, MockSession("annotator-b","plants"), authority)
+        assert other_outbox.jobs() == []
+        with pytest.raises(ValueError, match="Unknown"):
+            other_outbox.send(job["id"])
+
+
+def test_expired_lease_and_stale_revision_do_not_publish(tmp_path):
+    session = MockSession("annotator-a","plants")
+    now = [1000.]
+    authority = MockCatalog(tmp_path, clock=lambda: now[0])
+    with Studio(workspace_for(tmp_path, session)) as studio:
+        asset, source, lease = prepare(studio, authority, session)
+        outbox = MockOutbox(studio, session, authority)
+        job = outbox.stage(asset["id"], asset["revision"])
+        now[0] += 901
+        with pytest.raises(ValueError, match="lease"):
+            outbox.send(job["id"])
+        authority.change_lease(session,source.task_id,lease["revision"],"claim")
+        studio.save(asset["id"],asset["revision"],asset["objects"])
+        with pytest.raises(ValueError, match="Stale"):
+            outbox.send(job["id"])
+        with transaction(authority.db) as db:
+            assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0] == 0
+
+
+def test_rehashed_semantic_tamper_and_cancel(tmp_path):
+    session = MockSession("annotator-a","plants")
+    authority = MockCatalog(tmp_path)
+    with Studio(workspace_for(tmp_path,session)) as studio:
+        asset, _, _ = prepare(studio,authority,session)
+        outbox = MockOutbox(studio,session,authority)
+        job = outbox.stage(asset["id"],asset["revision"])
+        raw = read_archive(studio,job["id"])
+        assert validate(raw,session,authority)["revision"] == asset["revision"]
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            payload = {name:z.read(name) for name in z.namelist()}
+        # Recompute both checksum layers: integrity alone must not admit a wrong class.
+        coco = json.loads(payload["instances.coco.json"])
+        coco["annotations"][0]["category_id"] = 2
+        payload["instances.coco.json"] = json.dumps(coco).encode()
+        manifest = json.loads(payload["manifest.json"])
+        for entry in manifest["files"]:
+            if entry["path"] == "instances.coco.json":
+                entry.update(sha256=digest(payload[entry["path"]]),sizeBytes=len(payload[entry["path"]]))
+        payload["manifest.json"] = json.dumps(manifest).encode()
+        payload.pop("checksums.sha256")
+        payload["checksums.sha256"] = checksums(payload)
+        out = io.BytesIO()
+        with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as z:
+            for path,data in payload.items():
+                z.writestr(path,data)
+        with pytest.raises(ValueError, match="COCO semantic"):
+            validate(out.getvalue(),session,authority)
+        outbox.cancel(job["id"])
+        with pytest.raises(ValueError,match="Cancelled"):
+            outbox.send(job["id"])
