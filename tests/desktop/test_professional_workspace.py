@@ -25,6 +25,7 @@ def editor(tmp_path,monkeypatch):
     window=StudioWindow(studio)
     window.resize(1280,800)
     window.show()
+    window.activateWindow()
     window.load_asset(asset["id"])
     app.processEvents()
     try:
@@ -52,7 +53,13 @@ def test_theme_focus_and_overlay_are_display_only(editor):
     QTest.qWait(50)
     assert not window.left_panel.isVisible() and not window.right_panel.isVisible()
     assert window.canvas.width()>before and window.save_btn.isVisible() and window.ai_accept.isVisible()
+    def rendered_color():
+        pixmap=window.canvas.grab()
+        point=window.canvas.map_point([20,20])*pixmap.devicePixelRatio()
+        return pixmap.toImage().pixelColor(point.toPoint()).getRgb()[:3]
+    assert rendered_color()!=(100,120,140)
     window.show_overlays.setChecked(False)
+    assert rendered_color()==(100,120,140)
     window.mask_strength.setValue(20)
     assert not window.canvas.overlays_visible and window.canvas.overlay_strength==20
     window.focus_btn.click()
@@ -73,8 +80,10 @@ def test_tool_rail_keyboard_and_save_preserve_context(editor):
     window.object_list.setCurrentRow(1)
     window.canvas.setFocus()
     # Create through the existing editor, not a parallel shortcut implementation.
-    for p in ([15,45],[30,45],[30,55],[15,55]):
-        QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point(p).toPoint())
+    for p in ([48,34],[63,34],[63,44],[48,44]):
+        point=window.canvas.map_point(p).toPoint()
+        assert window.canvas.rect().contains(point)
+        QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=point)
     assert len(window.canvas.pending)==4 and window.finish.isEnabled()
     QTest.keyClick(window.canvas,Qt.Key.Key_Return)
     assert len(window.canvas.objects)==3 and window.dirty
