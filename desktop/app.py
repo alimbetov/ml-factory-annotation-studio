@@ -15,7 +15,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget)
 
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
@@ -612,13 +612,24 @@ class StudioWindow(QMainWindow):
         center_l.addWidget(hint)
         splitter.addWidget(center)
 
-        right_scroll = QScrollArea()
-        right_scroll.setObjectName("right_scroll")
-        right_scroll.setWidgetResizable(True)
-        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right = QFrame()
         right.setObjectName("panel")
-        right_l = QVBoxLayout(right)
+        controls = QVBoxLayout(right)
+        self.inspector_tabs = QTabWidget()
+        self.inspector_tabs.setObjectName("inspector_tabs")
+        controls.addWidget(self.inspector_tabs, 1)
+
+        def inspector_page(title):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            content = QWidget()
+            column = QVBoxLayout(content)
+            scroll.setWidget(content)
+            self.inspector_tabs.addTab(scroll, title)
+            return column
+
+        right_l = inspector_page("Объекты")
         right_l.addWidget(self._heading("1  Разметка"))
         right_l.addWidget(QLabel("Класс нового полигона"))
         self.category = QComboBox()
@@ -673,14 +684,16 @@ class StudioWindow(QMainWindow):
         self.save_btn = QPushButton("Сохранить черновик")
         self.save_btn.setObjectName("save_button")
         self.save_btn.clicked.connect(self.save)
-        right_l.addWidget(self.save_btn)
+        controls.addWidget(self.save_btn)
         self.negative_btn = QPushButton("Подтвердить отсутствие целевых объектов")
         self.negative_btn.clicked.connect(self.mark_negative)
-        right_l.addWidget(self.negative_btn)
+        controls.addWidget(self.negative_btn)
         self.approve_btn = QPushButton("Подтвердить локально")
         self.approve_btn.setObjectName("approve_button")
         self.approve_btn.clicked.connect(self.approve)
-        right_l.addWidget(self.approve_btn)
+        controls.addWidget(self.approve_btn)
+        right_l.addStretch()
+        right_l = inspector_page("AI")
         right_l.addWidget(self._heading("Segmentation CPU"))
         self.ai_model=QComboBox()
         self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
@@ -709,7 +722,8 @@ class StudioWindow(QMainWindow):
         local_note.setWordWrap(True)
         local_note.setObjectName("muted")
         right_l.addWidget(local_note)
-        right_l.addSpacing(12)
+        right_l.addStretch()
+        right_l = inspector_page("AUG")
         right_l.addWidget(self._heading("2  Аугментация"))
         self.operation = QComboBox()
         self.operation.setObjectName("operation")
@@ -730,7 +744,8 @@ class StudioWindow(QMainWindow):
         aug_note.setWordWrap(True)
         aug_note.setObjectName("muted")
         right_l.addWidget(aug_note)
-        right_l.addSpacing(12)
+        right_l.addStretch()
+        right_l = inspector_page("Сервис")
         right_l.addWidget(self._heading("3  Результат"))
         self.export_btn = QPushButton("Экспортировать COCO")
         self.export_btn.setObjectName("export_button")
@@ -751,8 +766,7 @@ class StudioWindow(QMainWindow):
         export_note.setObjectName("muted")
         right_l.addWidget(export_note)
         right_l.addStretch()
-        right_scroll.setWidget(right)
-        splitter.addWidget(right_scroll)
+        splitter.addWidget(right)
         splitter.setSizes([240, 800, 320])
         self.status = QLabel("Готово")
         self.status.setObjectName("status")
