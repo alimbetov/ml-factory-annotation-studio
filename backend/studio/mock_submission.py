@@ -18,7 +18,7 @@ from .export import json_bytes
 from .geometry import validate_objects, coco_stats
 from .images import digest, MAX_PIXELS
 from .mock_qc import inspect_revision
-from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, validate_material
+from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, validate_material, image_disposition, validate_disposition
 from .project_taxonomy import TaxonomyAuthority, parse_snapshot, _unique, _invalid_constant
 from .mock_catalog import workspace_for
 
@@ -103,17 +103,18 @@ def build(studio, session, authority, identifier, revision):
                 "Authorised project taxonomy required")
         snap = snapshot_for(db, bound)
         rows = instance_rows(snap)
-        material = validate_material(snap, json.loads(pinned["material_json"]))
-        require(bool(material), "Material classification unresolved")
+        material = validate_material(snap, json.loads(pinned["material_json"]), complete=True)
         report = inspect_revision(studio, identifier, revision, connection=db)
         require(report["preflightPassed"], "QC preflight failed")
         objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"],
                                    {c["id"]:c["name"] for c in rows})
+        disposition = image_disposition(db,identifier,revision,objects)
+        validate_disposition(snap,disposition,objects)
         image = {"imageId": identifier, "imageVersion": 1, "sha256": asset["canonical_sha"],
                  "width": asset["width"], "height": asset["height"]}
         ann = {"schemaVersion":"1.0.0", "annotationId": identifier, "revision": revision,
                "projectId": session.project_id, "image": image, "taxonomyVersion": descriptor.version,
-               "environment":"MOCK", "reviewStatus":"SUBMITTED", "imageDisposition":"ANNOTATED",
+               "environment":"MOCK", "reviewStatus":"SUBMITTED", "imageDisposition":disposition,
                "instances":[{"instanceId":o["id"], "categoryId":o["categoryId"], "iscrowd":0,
                              "geometry":geometry_wire(o)} for o in objects]}
         meta = {"format":"MLF_MOCK_SEMANTIC_SUBMISSION_1", "projectId":session.project_id,
@@ -183,7 +184,7 @@ def validate(raw, session, authority):
                        "environment","reviewStatus","imageDisposition","instances"}
             and a["schemaVersion"] == "1.0.0" and a["projectId"] == session.project_id
             and a["taxonomyVersion"] == descriptor.version and a["environment"] == "MOCK"
-            and a["reviewStatus"] == "SUBMITTED" and a["imageDisposition"] == "ANNOTATED"
+            and a["reviewStatus"] == "SUBMITTED" and a["imageDisposition"] in ("ANNOTATED","NEGATIVE")
             and type(a["revision"]) is int and 1 <= a["revision"] <= 9007199254740991
             and ID.fullmatch(a["annotationId"]), "Annotation identity invalid")
     require(set(image) == {"imageId","imageVersion","sha256","width","height"} and ID.fullmatch(image["imageId"])
@@ -205,7 +206,7 @@ def validate(raw, session, authority):
                      "localReview":"LOCAL_ONLY"}
     require(meta == expected_meta and remote.media_type.startswith("image/") and ID.fullmatch(meta["groupId"]),
             "Metadata context mismatch")
-    require(bool(validate_material(snap, meta["materialCategoryIds"])), "Material classification unresolved")
+    validate_material(snap,meta["materialCategoryIds"],complete=True)
     # This bounded pilot accepts only canonical bytes produced from the exact original fixture.
     from .images import import_image
     from .mock_catalog import _fixtures
@@ -214,7 +215,8 @@ def validate(raw, session, authority):
             "Canonical/source derivation mismatch")
     objects = validate_objects([geometry_local(o) for o in a["instances"]], image["width"], image["height"],
                                {c["id"]:c["name"] for c in rows})
-    require(bool(objects) and strict_json(payload["instances.coco.json"]) == coco_for(image, rows, objects), "COCO semantic mismatch")
+    validate_disposition(snap,a["imageDisposition"],objects)
+    require(strict_json(payload["instances.coco.json"]) == coco_for(image, rows, objects), "COCO semantic mismatch")
     report = strict_json(payload["qc-report.json"])
     require(report["assetId"] == image["imageId"] and report["revision"] == a["revision"]
             and report["mode"] == "MOCK" and report["preflightPassed"] is True
@@ -238,4 +240,4 @@ def validate(raw, session, authority):
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
             "imageSha256":image["sha256"], "materialCategoryIds":meta["materialCategoryIds"],
-            "instances":a["instances"]}
+            "instances":a["instances"], "imageDisposition":a["imageDisposition"]}
