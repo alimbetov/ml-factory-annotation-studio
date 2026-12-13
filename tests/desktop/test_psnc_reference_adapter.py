@@ -98,3 +98,15 @@ def test_failed_selection_preserves_diagnostics(tmp_path,monkeypatch):
     assert len(report["inventory"])==2 and len(report["rejected"])==1
     assert sum(report["rejectionCounts"].values())==1
     assert not (output/"manifest.json").exists()
+
+
+def test_multiframe_png_rejected():
+    a=np.zeros((64,96),dtype=np.uint8);a[15:40,20:45]=255
+    first=Image.fromarray(a)
+    second=Image.fromarray(np.roll(a,4,axis=0))
+    apng=encoded(first,save_all=True,append_images=[second],duration=100,loop=0)
+    with pytest.raises(ValueError,match="Unsupported image format"):
+        pair(apng,encoded(first))
+    with Image.open(io.BytesIO(apng)) as im:
+        with pytest.raises(ValueError,match="single PNG"):
+            binary_mask(im)

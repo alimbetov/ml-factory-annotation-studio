@@ -41,7 +41,7 @@ def prompts(mask):
 
 def binary_mask(mask):
     """Exact binary coding only; never threshold a soft or multi-class mask."""
-    require(mask.format=="PNG" and mask.n_frames==1,"Expected single PNG mask")
+    require(mask.format=="PNG" and getattr(mask,"n_frames",1)==1,"Expected single PNG mask")
     if mask.mode in ("1","L","I","I;16","I;16B","I;16L"):
         a=np.asarray(mask)
         levels=np.unique(a)
@@ -90,7 +90,7 @@ def align(image,mask):
 def pair(image_bytes,mask_bytes):
     with Image.open(io.BytesIO(image_bytes)) as image, Image.open(io.BytesIO(mask_bytes)) as mask:
         require(image.width*image.height<=60_000_000 and mask.width*mask.height<=60_000_000,"Pixel budget")
-        require(image.format in ("JPEG","PNG") and image.n_frames==1,"Unsupported image format")
+        require(image.format in ("JPEG","PNG") and getattr(image,"n_frames",1)==1,"Unsupported image format")
         image,mask,encoding,orientation=align(image,mask)
         image=image.convert("RGB")
         image.thumbnail((1024,1024),Image.Resampling.LANCZOS)
