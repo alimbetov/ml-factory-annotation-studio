@@ -18,6 +18,7 @@ from .images import MAX_BYTES, digest, import_image, transpose_png
 from .segmentation import ImageIdentity
 from .workspace_content import WorkspaceContent
 from .preparation import render
+from .taxonomy import catalog, labels, version
 
 
 class ConflictError(ValueError):
@@ -64,6 +65,23 @@ class Studio:
                 "height": asset["height"], "revision": rev["revision"] if rev else 0,
                 "status": rev["status"] if rev else "DRAFT", "objects": json.loads(rev["objects_json"]) if rev else [],
                 "parentId": asset["parent_id"], "operation": asset["operation"], "groupId": asset["group_id"]}
+
+    def taxonomy(self):
+        with transaction(self.db_path) as db:
+            return catalog(db)
+
+    def add_category(self,name,supercategory):
+        name,supercategory=name.strip(),supercategory.strip()
+        if not name or not supercategory or len(name)>80 or len(supercategory)>80 or any(ord(c)<32 for c in name+supercategory):
+            raise ValueError("Invalid category name")
+        with transaction(self.db_path,write=True) as db:
+            existing=catalog(db)
+            if len(existing)>=200 or any(row["name"].casefold()==name.casefold() for row in existing):
+                raise ValueError("Duplicate category or taxonomy limit")
+            number=max(row["coco_id"] for row in existing)+1
+            db.execute("INSERT INTO taxonomy_categories VALUES (?,?,?,?,?)",
+                       (f"class-{number}",number,name,supercategory,version(db)+1))
+            return catalog(db)
 
     def list_assets(self):
         with transaction(self.db_path) as db:
@@ -121,6 +139,7 @@ class Studio:
     def _insert_revision(db, asset_id, number, status, objects, actor):
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
+        db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
 
     def save(self, identifier, expected, objects):
         with transaction(self.db_path, write=True) as db:
@@ -137,7 +156,7 @@ class Studio:
                 if "maskRle" in item or (prior and "maskRle" in prior):
                     if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
                         raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
-            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"])
+            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels(db))
             self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
             return self._current(db, asset)
 
@@ -187,7 +206,7 @@ class Studio:
             prior = self._expect(db, asset, image.revision)
             objects = json.loads(prior["objects_json"]) if prior else []
             objects.append(proposal.object())
-            checked = validate_objects(objects,image.width,image.height)
+            checked = validate_objects(objects,image.width,image.height,labels(db))
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
             return self._current(db,asset)
 
@@ -197,7 +216,7 @@ class Studio:
             rev = self._expect(db, asset, expected)
             if not rev or rev["status"] != "DRAFT":
                 raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
-            objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"])
+            objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels(db))
             if not objects:
                 raise ValueError("Добавьте хотя бы один объект: пустые изображения пока не поддерживаются")
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer")
@@ -221,7 +240,7 @@ class Studio:
             for operation in operations:
                 checkpoint()
                 changed, width, height = transform_objects(json.loads(rev["objects_json"]),
-                                                           asset["width"], asset["height"], operation)
+                                                           asset["width"], asset["height"], operation, labels(db))
                 png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
                 child = str(uuid.uuid4())
                 db.execute("""INSERT INTO assets
@@ -246,7 +265,7 @@ class Studio:
     def export_bytes(self):
         with transaction(self.db_path) as db:
             approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
-            return build_dataset(PROJECT_ID, approved, skipped)
+            return build_dataset(PROJECT_ID, approved, skipped, catalog(db))
 
     def mock_submit(self, idempotency_key: str | None = None):
         if idempotency_key is not None and (not idempotency_key or len(idempotency_key) > 128):
@@ -262,7 +281,7 @@ class Studio:
                 if stored["snapshot_hash"] != fingerprint:
                     raise ConflictError("Этот ключ уже использован для другого набора данных")
                 return json.loads(stored["receipt"])
-            archive = build_dataset(PROJECT_ID, approved, skipped)
+            archive = build_dataset(PROJECT_ID, approved, skipped, catalog(db))
             receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
                        "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped}
             db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,?,?)", (PROJECT_ID, idempotency_key,

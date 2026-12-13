@@ -51,7 +51,7 @@ class Proposal:
 
     @classmethod
     def from_mask(cls, image, category, mask, model, model_sha256, score):
-        if category not in CATEGORIES or not math.isfinite(float(score)):
+        if not isinstance(category,str) or not category or len(category)>128 or not math.isfinite(float(score)):
             raise ValueError("Invalid proposal category or score")
         rle = mask_from_array(mask, image.width, image.height)
         return cls(image, str(uuid.uuid4()), category, rle["counts"], model, model_sha256, float(score))

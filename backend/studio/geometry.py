@@ -72,7 +72,8 @@ def mask_from_array(mask, width, height):
     return checked_rle({"size": [height, width], "counts": rle["counts"].decode("ascii")}, width, height)
 
 
-def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> list[dict[str, Any]]:
+def validate_objects(objects: list[dict[str, Any]], width: int, height: int, categories=None) -> list[dict[str, Any]]:
+    categories = CATEGORIES if categories is None else categories
     if len(objects) > 200:
         raise GeometryError("Максимум 200 объектов на изображении")
     normalized: list[dict[str, Any]] = []
@@ -83,7 +84,7 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> 
         points = obj.get("points")
         if not identifier or len(identifier) > 128 or identifier in seen:
             raise GeometryError("Некорректный или повторяющийся идентификатор объекта")
-        if category not in CATEGORIES:
+        if category not in categories:
             raise GeometryError("Неизвестная категория объекта")
         if obj.get("geometryType") == "MASK":
             if points not in (None, []):
@@ -159,10 +160,10 @@ def transform_point(x: float, y: float, width: int, height: int, operation: str)
 
 
 def transform_objects(objects: list[dict[str, Any]], width: int, height: int,
-                      operation: str) -> tuple[list[dict[str, Any]], int, int]:
+                      operation: str, categories=None) -> tuple[list[dict[str, Any]], int, int]:
     if operation not in OPERATIONS:
         raise GeometryError("Это преобразование пока не поддерживается")
-    objects = validate_objects(objects, width, height)
+    objects = validate_objects(objects, width, height, categories)
     new_width, new_height = (height, width) if operation in {"ROTATE_90_CW", "ROTATE_270_CW"} else (width, height)
     result = []
     for obj in objects:
@@ -186,4 +187,4 @@ def transform_objects(objects: list[dict[str, Any]], width: int, height: int,
             rle = coco_mask.encode(np.asfortranarray(expected.astype(np.uint8)))
             changed["maskRle"] = {"size": [new_height, new_width], "counts": rle["counts"].decode("ascii")}
         result.append(changed)
-    return validate_objects(result, new_width, new_height), new_width, new_height
+    return validate_objects(result, new_width, new_height, categories), new_width, new_height

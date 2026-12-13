@@ -15,7 +15,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog)
 
 from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
@@ -42,6 +42,8 @@ class Canvas(QWidget):
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self.category = "class-1"
+        self.categories=dict(CATEGORIES)
+        self.colors=dict(COLORS)
         self.zoom = 1.0
         self.pan = QPointF()
         self._pan_start = None
@@ -109,7 +111,7 @@ class Canvas(QWidget):
                 for obj in self.objects:
                     pixels = np.ascontiguousarray(coco_mask.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
                     layer = QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
-                    color = QColor(COLORS[obj["categoryId"]])
+                    color = QColor(self.colors[obj["categoryId"]])
                     color.setAlpha(120)
                     layer.setColorTable([QColor(0,0,0,0).rgba(),color.rgba()])
                     painter.drawImage(0,0,layer)
@@ -125,7 +127,7 @@ class Canvas(QWidget):
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
             pixels = np.ascontiguousarray(mask, dtype=np.uint8)
             h, w = pixels.shape
-            color = QColor(COLORS[obj["categoryId"]])
+            color = QColor(self.colors[obj["categoryId"]])
             color.setAlpha(120)
             palette = [QColor(0, 0, 0, 0).rgba(), color.rgba()]
             if mode == "DIFF" and obj.get("geometryType") == "MASK":
@@ -175,7 +177,7 @@ class Canvas(QWidget):
     def edit_vertices(self, points):
         obj = self.editable_object()
         updated = dict(obj, points=points)
-        checked = validate_objects([updated], self.image.width(), self.image.height())[0]
+        checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
         self._remember()
         self.objects[self.selected_index] = checked
         self.vertex_index = -1
@@ -324,7 +326,7 @@ class Canvas(QWidget):
         for index, obj in enumerate(self.objects):
             if obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
                 continue
-            color = COLORS[obj["categoryId"]]
+            color = self.colors[obj["categoryId"]]
             fill = QColor(color)
             fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else 70)
             painter.setPen(QPen(color, 2.5))
@@ -352,7 +354,7 @@ class Canvas(QWidget):
             painter.setBrush(QColor("#70b7ff"))
             painter.drawEllipse(self.map_point(self.ai_corner),4,4)
         if self.stroke:
-            color = QColor("#ff6961" if self.tool_mode == "ERASER" else COLORS[self.category])
+            color = QColor("#ff6961" if self.tool_mode == "ERASER" else self.colors[self.category])
             color.setAlpha(150)
             width = max(1, 2*self.brush_radius*rect.width()/self.image.width())
             painter.setPen(QPen(color,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
@@ -361,7 +363,7 @@ class Canvas(QWidget):
             else:
                 painter.drawPolyline(QPolygonF([self.map_point(p) for p in self.stroke]))
         if self.pending:
-            color = COLORS[self.category]
+            color = self.colors[self.category]
             painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             points = [self.map_point(point) for point in self.pending]
@@ -474,7 +476,7 @@ class Canvas(QWidget):
 
     def finish_polygon(self):
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
-        checked = validate_objects([candidate], self.image.width(), self.image.height())
+        checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
             raise ValueError("Максимум 200 объектов на изображении")
         self._remember()
@@ -613,10 +615,12 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(QLabel("Класс нового полигона"))
         self.category = QComboBox()
         self.category.setObjectName("category")
-        for code, label in CATEGORIES.items():
-            self.category.addItem(label, code)
+        self.refresh_categories()
         self.category.currentIndexChanged.connect(self.category_changed)
         right_l.addWidget(self.category)
+        add_category=QPushButton("Добавить класс")
+        add_category.clicked.connect(self.add_category)
+        right_l.addWidget(add_category)
         self.tool = QComboBox()
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
@@ -883,6 +887,30 @@ class StudioWindow(QMainWindow):
             self.import_path(Path(urls[0].toLocalFile()))
             event.acceptProposedAction()
 
+    def refresh_categories(self):
+        previous=self.category.currentData()
+        rows=self.studio.taxonomy()
+        self.canvas.categories={row["id"]:row["name"] for row in rows}
+        self.canvas.colors={row["id"]:COLORS.get(row["id"],QColor.fromHsv((row["coco_id"]*137)%360,180,225)) for row in rows}
+        self.category.blockSignals(True)
+        self.category.clear()
+        for row in rows: self.category.addItem(row["name"],row["id"])
+        self.category.setCurrentIndex(max(0,self.category.findData(previous)))
+        self.canvas.category=self.category.currentData()
+        self.category.blockSignals(False)
+
+    def add_category(self):
+        name,ok=QInputDialog.getText(self,"Новый класс","Название")
+        if not ok: return
+        group,ok=QInputDialog.getText(self,"Новый класс","Суперкласс",text="object")
+        if not ok: return
+        try:
+            self.studio.add_category(name,group)
+            self.refresh_categories()
+            self.clear_ai()
+        except Exception as exc:
+            self.show_error(exc)
+
     def category_changed(self):
         self.clear_ai()
         self.canvas.category = self.category.currentData()
@@ -907,7 +935,7 @@ class StudioWindow(QMainWindow):
             self.object_list.clear()
             for index, obj in enumerate(self.canvas.objects, 1):
                 geometry = "маска RLE" if obj.get("geometryType") == "MASK" else f"{len(obj['points'])} точек"
-                self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {geometry}")
+                self.object_list.addItem(f"{index}. {self.canvas.categories[obj['categoryId']]} · {geometry}")
             if self.canvas.objects:
                 self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
         finally:

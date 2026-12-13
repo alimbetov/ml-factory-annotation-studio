@@ -10,6 +10,7 @@ import zipfile
 from .db import latest_revision, utc_now
 from .geometry import CATEGORIES, coco_stats, validate_objects
 from .images import digest
+from .taxonomy import catalog, labels, revision_version
 
 
 def json_bytes(value: object) -> bytes:
@@ -25,7 +26,7 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
         if revision is None or revision["status"] != "APPROVED":
             skipped += 1
             continue
-        objects = validate_objects(json.loads(revision["objects_json"]), asset["width"], asset["height"])
+        objects = validate_objects(json.loads(revision["objects_json"]), asset["width"], asset["height"], labels(db))
         if not objects:
             raise ValueError("Подтверждённая ревизия не содержит объектов")
         if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
@@ -45,22 +46,22 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str):
                                 (asset["parent_id"], asset["parent_revision"])).fetchone()
             if parent is None or parent["status"] != "APPROVED":
                 raise ValueError("Исходная ревизия аугментации не подтверждена")
-        approved.append((dict(asset, preparation=preparation), revision, objects))
+        approved.append((dict(asset, preparation=preparation, taxonomy_version=revision_version(db,asset["id"],revision["revision"])), revision, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
-                                                  for a, r, objects in approved], "skipped": skipped}))
+                                                  for a, r, objects in approved], "skipped": skipped,"taxonomy":catalog(db)}))
     return approved, skipped, fingerprint
 
 
-def build_dataset(project_id: str, approved, skipped: int) -> bytes:
+def build_dataset(project_id: str, approved, skipped: int, categories=None) -> bytes:
+    categories=categories if categories is not None else [{"id":key,"coco_id":n,"name":name,"supercategory":"object","introduced_version":1} for n,(key,name) in enumerate(CATEGORIES.items(),1)]
     payload: dict[str, bytes] = {}
     files: list[dict] = []
     coco: dict = {"info": {"description": "ML Factory MOCK preparation dataset; TRAIN only"},
                   "licenses": [], "images": [], "annotations": [],
-                  "categories": [{"id": n, "name": name, "supercategory": "object"}
-                                 for n, name in enumerate(CATEGORIES.values(), 1)]}
-    category_ids = {key: n for n, key in enumerate(CATEGORIES, 1)}
+                  "categories": [{"id": row["coco_id"],"name":row["name"],"supercategory":row["supercategory"]} for row in categories]}
+    category_ids = {row["id"]:row["coco_id"] for row in categories}
 
     def add(path: str, content: bytes, identifier: str, kind: str, **fields):
         if path in payload:
@@ -76,7 +77,7 @@ def build_dataset(project_id: str, approved, skipped: int) -> bytes:
         provenance = {"imageId": identifier, "imageSha256": asset["canonical_sha"],
                       "sourceAssetId": asset["source_id"], "sourceSha256": asset["source_sha"],
                       "parentImageId": asset["parent_id"], "parentAnnotationRevision": asset["parent_revision"],
-                      "operation": asset["operation"], "annotationRevision": revision["revision"],
+                      "operation": asset["operation"], "annotationRevision": revision["revision"], "taxonomyVersion": asset.get("taxonomy_version",1),
                       "review": "MOCK_LOCAL", "split": "TRAIN", "groupId": asset["group_id"]}
         if asset.get("preparation") is not None:
             provenance["preparation"]=asset["preparation"]
@@ -100,7 +101,7 @@ def build_dataset(project_id: str, approved, skipped: int) -> bytes:
         "qc-report", "QC_REPORT")
     manifest = {"schemaVersion": "2.0.0", "packageId": f"dataset-{uuid.uuid4()}",
                 "projectId": project_id, "packageType": "DATASET_EXPORT", "createdAt": utc_now(),
-                "taxonomyVersion": "mock-v1", "files": files}
+                "taxonomyVersion": f"mock-v{max(row['introduced_version'] for row in categories)}", "files": files}
     payload["manifest.json"] = json_bytes(manifest)
     checksums = "".join(f"{digest(payload[path])}  {path}\n" for path in sorted(payload, key=lambda s: s.encode("utf-8")))
     payload["checksums.sha256"] = checksums.encode("utf-8")
