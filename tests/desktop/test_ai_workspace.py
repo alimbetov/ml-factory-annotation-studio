@@ -42,7 +42,7 @@ def test_ai_ui_accept_and_reset(tmp_path,monkeypatch):
 
 
 def test_ai_failure_manual_fallback_save_reopen(tmp_path,monkeypatch):
-    """Injected inference failure, actual Qt manual polygon/brush/save/reopen."""
+    """Injected inference failure, actual Qt manual polygon/save/reload."""
     app=QApplication.instance() or QApplication([])
     workspace=tmp_path/"fallback"
     window=StudioWindow(Studio(workspace))
@@ -63,7 +63,7 @@ def test_ai_failure_manual_fallback_save_reopen(tmp_path,monkeypatch):
         assert window.ai_proposal is None and not window.ai_accept.isEnabled()
         assert window.studio.get_asset("demo-image")["revision"]==0
         window.clear_ai()
-        window.tool.setCurrentIndex(window.tool.findData("POLYGON"))
+        window.tool.setCurrentIndex(window.tool.findData("DRAW"))
         window.canvas.pending=[[10,10],[50,10],[30,50]]
         window.canvas.finish_polygon()
         assert window.dirty and len(window.canvas.objects)==1

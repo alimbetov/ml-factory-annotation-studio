@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/qualify_assisted_annotation.py'
       - 'tests/desktop/test_assisted_annotation.py'
+      - 'tests/desktop/test_ai_workspace.py'
       - '.github/workflows/ml-assisted-annotation.yml'
 permissions:
   contents: read
