@@ -3,6 +3,7 @@ on:
   push:
     branches: [feat/desktop-client-shell-r1]
     paths:
+      - 'docs/qualification/standalone-candidate.json'
       - '.github/workflows/large-workspace-qualification.yml'
       - 'scripts/qualify_large_export.py'
       - 'backend/studio/export.py'

@@ -4,6 +4,7 @@ on:
   push:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
+      - 'docs/qualification/standalone-candidate.json'
       - 'backend/**'
       - 'desktop/**'
       - 'scripts/qualify_external_training.py'

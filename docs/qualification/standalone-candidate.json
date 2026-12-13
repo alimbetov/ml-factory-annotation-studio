@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "candidate": "DEFECT-RECOVERY-R1-CLOSURE",
+  "baselineSha": "946c2f1c33a5a52a288dcb9ca5394af577984039",
+  "scope": "STANDALONE_MOCK_PILOT",
+  "admission": "PENDING",
+  "required": {
+    "engineeringJobs": 22,
+    "securityJobs": 2,
+    "visualRows": 96,
+    "retentionScenarios": 33,
+    "projectRestoreScenarios": 3,
+    "largeExportGiB": [
+      1,
+      10,
+      25
+    ]
+  },
+  "recoveryScope": {
+    "sqliteVerifiedRestore": "REQUIRED",
+    "missingExternalFileReconciliation": "REQUIRED",
+    "casMirror": "REBUILDABLE_NOT_FULL_BACKUP",
+    "sharedMockAuthority": "NOT_RESTORED",
+    "externalManagedFiles": "NOT_RESTORED",
+    "fullFilesystemDisasterRecovery": "OPEN",
+    "businessMaterialPurge": "BLOCKED",
+    "scopeDecision": "PROPOSED_SQLITE_ONLY_PILOT_NOT_FULL_RECOVERY"
+  },
+  "physicalRelease": {
+    "nativeFrozenAI": "OPEN",
+    "physicalUAT": "OPEN",
+    "shiftSoak": "OPEN",
+    "production": "HOLD"
+  },
+  "dataServer": "DEFERRED"
+}

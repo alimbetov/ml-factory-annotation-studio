@@ -3,6 +3,7 @@ on:
   push:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
+      - 'docs/qualification/standalone-candidate.json'
       - 'backend/requirements*.txt'
       - 'backend/studio/**'
       - 'desktop/**'

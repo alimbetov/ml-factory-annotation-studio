@@ -3,6 +3,7 @@ on:
   push:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
+      - 'docs/qualification/standalone-candidate.json'
       - 'desktop/**'
       - 'docs/contracts/**'
       - 'tests/desktop/test_connection_r3*.py'
