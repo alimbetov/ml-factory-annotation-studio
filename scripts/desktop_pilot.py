@@ -17,12 +17,15 @@ def main():
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--setup",action="store_true")
     mode.add_argument("--launch",action="store_true")
+    parser.add_argument("--client-shell",action="store_true",help="Launch the separate MOCK client shell R1A")
     parser.add_argument("--sam",action="store_true",help="Explicit optional install/download of both SAM models")
     parser.add_argument("--workspace",type=Path,default=Path.home()/"MLF_Annotation_Pilot")
     parser.add_argument("--models",type=Path,default=Path.home()/"MLF_Models")
     args=parser.parse_args()
     if sys.version_info[:2]!=(3,12):
         raise SystemExit("Use Python 3.12 for the pilot")
+    if args.client_shell and not args.launch:
+        parser.error("--client-shell requires --launch")
     if args.sam and not args.setup:
         parser.error("--sam requires --setup")
     py=VENV/("Scripts/python.exe" if os.name=="nt" else "bin/python")
@@ -50,7 +53,10 @@ def main():
         print("Setup complete. Launch separately with --launch (same paths).")
     else:
         if not py.is_file(): raise SystemExit("Run --setup first")
-        run("-m","desktop.app")
+        if args.client_shell:
+            run("-m","desktop.client_shell")
+        else:
+            run("-m","desktop.app")
 
 if __name__=="__main__":
     main()
