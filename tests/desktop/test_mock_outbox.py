@@ -86,7 +86,7 @@ def test_freeze_replay_ambiguous_commit_and_scope(tmp_path):
         receipt = outbox.send(job["id"])
         assert receipt["status"] == "MOCK_ACCEPTED"
         assert receipt["reviewStatus"] == "PENDING_REVIEW"
-        assert receipt["reviewImplemented"] is False
+        assert receipt["reviewImplemented"] is True
         assert outbox.send(job["id"]) == receipt
         assert outbox.jobs()[0]["state"] == "ACCEPTED"
         assert read_archive(studio, job["id"]) == raw
