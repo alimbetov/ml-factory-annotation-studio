@@ -16,6 +16,7 @@ from backend.studio.db import PROJECT_ID, transaction
 from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
 from backend.studio.mock_intake import MockIntake
+from backend.studio.mock_qc import inspect_revision
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
 
@@ -90,11 +91,12 @@ class ClientWindow(StudioWindow):
         self.incoming = QWidget()
         self.workspace_page = QWidget()
         self.transfers_page = QWidget()
+        self.qc_page = QWidget()
         self.outgoing = QWidget()
         self.history = QWidget()
         for label, page in (
             ("Входящие", self.incoming), ("Рабочая область", self.workspace_page), ("Редактор", editor),
-            ("Загрузки", self.transfers_page),
+            ("Загрузки", self.transfers_page), ("QC · preflight", self.qc_page),
             ("Исходящие", self.outgoing), ("История", self.history),
         ):
             self.pages.addWidget(page)
@@ -114,6 +116,7 @@ class ClientWindow(StudioWindow):
         self._build_incoming()
         self._build_workspace()
         self._build_transfers()
+        self._build_qc()
         self._build_outgoing()
         self._build_history()
         self.pages.setCurrentWidget(self.incoming)
@@ -259,6 +262,8 @@ class ClientWindow(StudioWindow):
                 self.refresh_workspace()
             elif page is self.transfers_page:
                 self.refresh_transfers()
+            elif page is self.qc_page:
+                self.refresh_qc()
             elif page is self.outgoing:
                 self.refresh_outgoing()
             elif page is self.history:
@@ -294,6 +299,45 @@ class ClientWindow(StudioWindow):
             return
         self.open_page(self.editor_page)
         self.load_asset(item.data(Qt.ItemDataRole.UserRole))
+
+    def _build_qc(self):
+        layout = QVBoxLayout(self.qc_page)
+        layout.addWidget(self._heading("QC · предварительная проверка сохранённой ревизии"))
+        note = QLabel("Проверка canonical, COCO-геометрии и происхождения. Не полная серверная приёмка.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.qc_items = QListWidget()
+        layout.addWidget(self.qc_items)
+        self.qc_checks = QListWidget()
+        layout.addWidget(self.qc_checks)
+        button = QPushButton("Проверить выбранную сохранённую ревизию")
+        button.clicked.connect(self.run_qc)
+        layout.addWidget(button)
+        self.qc_items.currentItemChanged.connect(lambda *_: self.qc_checks.clear())
+
+    def refresh_qc(self):
+        self.qc_items.clear()
+        self.qc_checks.clear()
+        for asset in self.studio.list_assets():
+            item = QListWidgetItem(f"{asset['name']} | rev {asset['revision']} | {asset['status']}")
+            item.setData(Qt.ItemDataRole.UserRole, (asset["id"], asset["revision"]))
+            self.qc_items.addItem(item)
+
+    def run_qc(self):
+        item = self.qc_items.currentItem()
+        if item is None or self._job is not None:
+            return
+        identifier, revision = item.data(Qt.ItemDataRole.UserRole)
+        def operation(control):
+            control.progress("QC: проверка сохранённой ревизии…")
+            return inspect_revision(self.studio, identifier, revision)
+        def success(report):
+            self.open_page(self.qc_page)
+            self.qc_checks.addItem(f"Ревизия {report['assetId']} / {report['revision']}")
+            for name, status, detail in report["checks"]:
+                self.qc_checks.addItem(f"{status} | {name} | {detail}")
+            self.qc_checks.addItem("Полный QC: NOT QUALIFIED")
+        self.start_job("QC preflight…", operation, success)
 
     def _build_transfers(self):
         layout = QVBoxLayout(self.transfers_page)
