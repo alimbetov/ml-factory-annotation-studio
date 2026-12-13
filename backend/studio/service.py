@@ -121,6 +121,9 @@ class Studio:
             old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
             for item in objects:
                 prior = old.get(item.get("id"))
+                if item.get("geometryType") == "MASK":
+                    # Explicit conversion to canonical raster geometry; validated below.
+                    continue
                 if "maskRle" in item or (prior and "maskRle" in prior):
                     if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
                         raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")

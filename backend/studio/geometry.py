@@ -23,6 +23,55 @@ class GeometryError(ValueError):
     pass
 
 
+def checked_rle(encoded, width, height):
+    """Validate compressed COCO runs before calling native mask decoder."""
+    if (not isinstance(encoded, dict) or encoded.get("size") != [height, width]
+            or not isinstance(encoded.get("counts"), str) or not encoded["counts"]):
+        raise GeometryError("Некорректная размерность сохранённой маски")
+    counts = encoded["counts"]
+    limit = width * height
+    if not 0 < limit <= 60_000_000 or len(counts) > 2 * limit + 16:
+        raise GeometryError("Размер RLE превышает допустимый предел")
+    previous = [0, 0]
+    offset = total = runs = 0
+    while offset < len(counts):
+        value = shift = 0
+        while True:
+            if offset >= len(counts) or shift > 35:
+                raise GeometryError("Некорректное кодирование маски")
+            c = ord(counts[offset]) - 48
+            offset += 1
+            if not 0 <= c <= 63:
+                raise GeometryError("Некорректное кодирование маски")
+            value |= (c & 31) << shift
+            shift += 5
+            if not c & 32:
+                if c & 16:
+                    value -= 1 << shift
+                break
+        if runs > 2:
+            value += previous[runs % 2]
+        if value < 0 or (value == 0 and runs != 0) or total + value > limit:
+            raise GeometryError("Некорректные длины RLE")
+        previous[runs % 2] = value
+        total += value
+        runs += 1
+    if total != limit:
+        raise GeometryError("RLE не покрывает размер изображения")
+    return {"size": [height, width], "counts": counts}
+
+
+def mask_from_array(mask, width, height):
+    """Model-neutral binary mask: canonical image pixels, no polygon conversion."""
+    array = np.asarray(mask)
+    if array.shape != (height, width) or not 0 < width * height <= 60_000_000:
+        raise GeometryError("Размер маски не совпадает с изображением")
+    if array.dtype.kind not in "bui" or not np.all((array == 0) | (array == 1)) or not np.any(array):
+        raise GeometryError("Ожидается непустая бинарная маска")
+    rle = coco_mask.encode(np.asfortranarray(array, dtype=np.uint8))
+    return checked_rle({"size": [height, width], "counts": rle["counts"].decode("ascii")}, width, height)
+
+
 def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> list[dict[str, Any]]:
     if len(objects) > 200:
         raise GeometryError("Максимум 200 объектов на изображении")
@@ -36,6 +85,18 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> 
             raise GeometryError("Некорректный или повторяющийся идентификатор объекта")
         if category not in CATEGORIES:
             raise GeometryError("Неизвестная категория объекта")
+        if obj.get("geometryType") == "MASK":
+            if points not in (None, []):
+                raise GeometryError("У растровой маски нет авторитетного полигона")
+            item = {"id": identifier, "categoryId": category, "geometryType": "MASK",
+                    "maskRle": checked_rle(obj.get("maskRle"), width, height)}
+            if coco_stats(item, width, height)["area"] <= 0:
+                raise GeometryError("Пустая маска")
+            normalized.append(item)
+            seen.add(identifier)
+            continue
+        if obj.get("geometryType") not in (None, "POLYGON"):
+            raise GeometryError("Неизвестный тип геометрии")
         if not isinstance(points, list) or not 3 <= len(points) <= 5000:
             raise GeometryError("Полигон должен содержать от 3 до 5000 точек")
         normalized_points: list[list[float]] = []
@@ -55,15 +116,7 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> 
             raise GeometryError("Полигон пересекает себя или имеет нулевую площадь")
         item = {"id": identifier, "categoryId": category, "points": normalized_points}
         if "maskRle" in obj:
-            encoded = obj["maskRle"]
-            if (not isinstance(encoded, dict) or encoded.get("size") != [height, width]
-                    or not isinstance(encoded.get("counts"), str) or not encoded["counts"]):
-                raise GeometryError("Некорректная размерность сохранённой маски")
-            try:
-                encoded["counts"].encode("ascii")
-            except UnicodeEncodeError as exc:
-                raise GeometryError("Некорректное кодирование маски") from exc
-            item["maskRle"] = {"size": [height, width], "counts": encoded["counts"]}
+            item["maskRle"] = checked_rle(obj["maskRle"], width, height)
         if int(coco_stats(item, width, height)["area"]) == 0:
             raise GeometryError("Полигон не покрывает ни одного пикселя")
         normalized.append(item)
@@ -72,10 +125,10 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int) -> 
 
 
 def coco_stats(obj: dict[str, Any], width: int, height: int) -> dict[str, Any]:
-    flat = [number for point in obj["points"] for number in point]
+    flat = [number for point in obj.get("points", []) for number in point]
     try:
         if "maskRle" in obj:
-            stored = obj["maskRle"]
+            stored = checked_rle(obj["maskRle"], width, height)
             rle = {"size": [height, width], "counts": stored["counts"].encode("ascii")}
             # Decode before trusting area/bbox; storage is created by our own transformer.
             decoded = coco_mask.decode(rle)
@@ -113,14 +166,19 @@ def transform_objects(objects: list[dict[str, Any]], width: int, height: int,
     new_width, new_height = (height, width) if operation in {"ROTATE_90_CW", "ROTATE_270_CW"} else (width, height)
     result = []
     for obj in objects:
-        changed = {"id": obj["id"], "categoryId": obj["categoryId"],
-                   "points": [transform_point(x, y, width, height, operation) for x, y in obj["points"]]}
+        changed = {"id": obj["id"], "categoryId": obj["categoryId"]}
         before = coco_mask.decode(coco_stats(obj, width, height)["rle"])
         expected = {
             "HFLIP": lambda m: np.fliplr(m), "VFLIP": lambda m: np.flipud(m),
             "ROTATE_90_CW": lambda m: np.rot90(m, -1), "ROTATE_180": lambda m: np.rot90(m, 2),
             "ROTATE_270_CW": lambda m: np.rot90(m, 1),
         }[operation](before)
+        if obj.get("geometryType") == "MASK":
+            changed["geometryType"] = "MASK"
+            changed["maskRle"] = mask_from_array(expected, new_width, new_height)
+            result.append(changed)
+            continue
+        changed["points"] = [transform_point(x, y, width, height, operation) for x, y in obj["points"]]
         actual = coco_mask.decode(coco_stats(changed, new_width, new_height)["rle"])
         if not np.array_equal(expected, actual):
             # COCO polygon rasterization has asymmetric edge tie-breaking. Keep the exact

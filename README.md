@@ -85,3 +85,7 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests/contracts tests/simulations 
 ### R1.3: журнал и версия workspace
 
 SQLite user_version=1 вводит таблицу desktop_jobs без удаления прежних данных. При новом запуске оставшиеся RUNNING помечаются INTERRUPTED_UNVERIFIED; приложение сообщает о необходимости проверить результат перед повтором, автоматического replay нет. Статус не доказывает, была ли публикация до падения. ContentStore — отдельно тестируемый SHA-256 файловый примитив с проверкой чтения и атомарной публикацией. Он ещё не заменяет активное BLOB-хранилище: миграция файлов, ссылки в БД, backup нового формата, garbage collection и crash/power-loss tests остаются открытыми.
+
+### R1.5 — canonical raster masks
+
+A MASK instance uses geometryType=MASK plus binary COCO RLE, no required polygon. Existing polygon/RLE fallback objects remain supported. Select an object and use brush/eraser (one click = one undoable disk, radius in canonical pixels). Painting explicitly converts the selected geometry to raster authority; an empty instance is rejected. Pure raster masks may contain holes and disconnected components. Only the selected raster instance is previewed; this is not yet a full continuous brush or multi-mask overlay. Diff is meaningful only for polygon-backed objects. SAM is not integrated yet; mask_from_array is the common ingestion contract. New schema and CVAT consumer qualification remain open.

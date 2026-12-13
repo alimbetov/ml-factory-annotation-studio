@@ -14,9 +14,9 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox)
 
-from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects
+from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import Studio
 from desktop.jobs import StudioJob
 
@@ -41,6 +41,7 @@ class Canvas(QWidget):
         self._pan_start = None
         self.overlay_mode = "POLYGON"
         self.tool_mode = "DRAW"
+        self.brush_radius = 8
         self.vertex_index = -1
         self.editFailed = None
         self.selected_index = -1
@@ -78,7 +79,8 @@ class Canvas(QWidget):
             self.vertex_index = -1
         self.selected_index = selected_index
         self.mask_preview = QImage()
-        if mode != "POLYGON" and 0 <= selected_index < len(self.objects):
+        if 0 <= selected_index < len(self.objects) and (
+                mode != "POLYGON" or self.objects[selected_index].get("geometryType") == "MASK"):
             obj = self.objects[selected_index]
             mask = coco_mask.decode(coco_stats(obj, self.image.width(), self.image.height())["rle"])
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
@@ -87,6 +89,9 @@ class Canvas(QWidget):
             color = QColor(COLORS[obj["categoryId"]])
             color.setAlpha(120)
             palette = [QColor(0, 0, 0, 0).rgba(), color.rgba()]
+            if mode == "DIFF" and obj.get("geometryType") == "MASK":
+                self.update()
+                return
             if mode == "DIFF":
                 contour = {k: v for k, v in obj.items() if k != "maskRle"}
                 polygon = coco_mask.decode(coco_stats(contour, w, h)["rle"])
@@ -98,7 +103,7 @@ class Canvas(QWidget):
         self.update()
 
     def set_tool(self, mode):
-        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX"}:
+        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER"}:
             raise ValueError("Неизвестный инструмент")
         if self.pending:
             raise ValueError("Завершите или отмените текущую разметку")
@@ -160,6 +165,35 @@ class Canvas(QWidget):
             raise ValueError("Выберите точку рядом с ребром")
         return index
 
+    def paint_mask(self, point, erase=False):
+        """One click is one undoable raster edit; holes and islands are kept."""
+        w, h = self.image.width(), self.image.height()
+        selected = 0 <= self.selected_index < len(self.objects)
+        if erase and not selected:
+            raise ValueError("Выберите маску")
+        if selected:
+            obj = self.objects[self.selected_index]
+            mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
+        else:
+            if len(self.objects) >= 200:
+                raise ValueError("Максимум 200 объектов на изображении")
+            obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
+            mask = np.zeros((h, w), dtype=np.uint8)
+        x, y = min(w-1, int(point[0])), min(h-1, int(point[1]))
+        r = self.brush_radius
+        x0, x1, y0, y1 = max(0,x-r), min(w,x+r+1), max(0,y-r), min(h,y+r+1)
+        yy, xx = np.ogrid[y0:y1,x0:x1]
+        mask[y0:y1,x0:x1][(xx-x)**2+(yy-y)**2 <= r*r] = 0 if erase else 1
+        updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
+                   "maskRle": mask_from_array(mask,w,h)}
+        self._remember()
+        if selected:
+            self.objects[self.selected_index] = updated
+        else:
+            self.objects.append(updated)
+        self.changed.emit()
+        self.update()
+
     def _remember(self):
         self._undo.append(copy.deepcopy(self.objects))
         if len(self._undo) > 50:
@@ -219,11 +253,11 @@ class Canvas(QWidget):
             return
         rect = self.image_rect()
         painter.drawImage(rect, self.image)
-        if not self.mask_preview.isNull() and self.overlay_mode != "POLYGON":
+        if not self.mask_preview.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(rect, self.mask_preview)
         for index, obj in enumerate(self.objects):
-            if self.overlay_mode in {"MASK", "DIFF"}:
+            if obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF"}:
                 continue
             color = COLORS[obj["categoryId"]]
             fill = QColor(color)
@@ -283,7 +317,9 @@ class Canvas(QWidget):
             return
         canonical = self.canonical_point(point)
         try:
-            if self.tool_mode == "MOVE":
+            if self.tool_mode in {"BRUSH", "ERASER"}:
+                self.paint_mask(canonical, erase=self.tool_mode == "ERASER")
+            elif self.tool_mode == "MOVE":
                 if self.vertex_index < 0:
                     self.vertex_index = self.nearest_vertex(point)
                 else:
@@ -449,10 +485,17 @@ class StudioWindow(QMainWindow):
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
                             ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
-                            ("Прямоугольник (2 угла)", "BOX")]:
+                            ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски (клик)", "BRUSH"),
+                            ("Ластик маски (клик)", "ERASER")]:
             self.tool.addItem(label, mode)
         self.tool.currentIndexChanged.connect(self.change_tool)
         right_l.addWidget(self.tool)
+        self.brush_size = QSpinBox()
+        self.brush_size.setRange(1, 100)
+        self.brush_size.setValue(8)
+        self.brush_size.setSuffix(" px")
+        self.brush_size.valueChanged.connect(lambda value: setattr(self.canvas, "brush_radius", value))
+        right_l.addWidget(self.brush_size)
         self.finish = QPushButton("Завершить полигон")
         self.finish.setObjectName("finish_button")
         self.finish.clicked.connect(self.finish_polygon)
@@ -690,7 +733,8 @@ class StudioWindow(QMainWindow):
         try:
             self.object_list.clear()
             for index, obj in enumerate(self.canvas.objects, 1):
-                self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {len(obj['points'])} точек")
+                geometry = "маска RLE" if obj.get("geometryType") == "MASK" else f"{len(obj['points'])} точек"
+                self.object_list.addItem(f"{index}. {CATEGORIES[obj['categoryId']]} · {geometry}")
             if self.canvas.objects:
                 self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
         finally:
@@ -700,6 +744,8 @@ class StudioWindow(QMainWindow):
     def change_tool(self, *_):
         try:
             self.canvas.set_tool(self.tool.currentData())
+            if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
+                self.overlay.setCurrentIndex(self.overlay.findData("MASK"))
             if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF"}:
                 self.overlay.setCurrentIndex(0)
         except Exception as exc:
