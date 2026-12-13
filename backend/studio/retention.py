@@ -40,7 +40,7 @@ class RetentionPolicy:
 
 def ordinary(path):
     """Never traverse symlinks, Windows junctions or mount points."""
-    if path.is_symlink() or getattr(path,"is_junction",lambda:False)():
+    if path.is_symlink() or getattr(path,"is_junction",lambda:False)() or path.is_mount():
         raise PermissionError("Unsafe retention path")
     return path
 
@@ -64,6 +64,8 @@ def fingerprint(path):
 class WorkspaceRetention:
     def __init__(self,studio,*,clock=time.time):
         self.studio,self.root,self.db,self.clock=studio,studio.workspace,studio.db_path,clock
+        ordinary(self.db)
+        if not self.db.is_file():raise PermissionError("Workspace database missing")
         with transaction(self.db,write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS retention_policy (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),material_days INTEGER NOT NULL,
@@ -88,6 +90,8 @@ class WorkspaceRetention:
 
     def _idle(self):
         if not self.studio.lock.is_locked:raise PermissionError("Workspace lock required")
+        ordinary(self.db)
+        if not self.db.is_file():raise PermissionError("Workspace database missing")
         with transaction(self.db) as db:
             if db.execute("SELECT 1 FROM desktop_jobs WHERE state='RUNNING' LIMIT 1").fetchone():
                 raise PermissionError("Workspace has an active job")
@@ -131,8 +135,12 @@ class WorkspaceRetention:
         # bytes, not just its declared hash. No reliance on MOCK or cached receipts.
         with transaction(self.db) as db:
             for column in ("canonical","source"):
-                row=db.execute(f"SELECT {column}_blob FROM assets WHERE {column}_sha=? AND length({column}_blob)=? LIMIT 1",(sha,size)).fetchone()
-                if row is not None and hashlib.sha256(row[0]).hexdigest()==sha:return True
+                row=db.execute(f"SELECT rowid FROM assets WHERE {column}_sha=? AND length({column}_blob)=? LIMIT 1",(sha,size)).fetchone()
+                if row is None:continue
+                with db.blobopen("assets",column+"_blob",row[0],readonly=True) as blob:
+                    checksum=hashlib.sha256()
+                    while chunk:=blob.read(1024*1024):checksum.update(chunk)
+                    if checksum.hexdigest()==sha:return True
         return False
 
     def _candidate(self,relative):
@@ -151,7 +159,8 @@ class WorkspaceRetention:
         candidates=[]
         blocked=0
         scanned=0
-        for directory,dirs,files in os.walk(self.root,followlinks=False):
+        def fail_scan(error):raise error
+        for directory,dirs,files in os.walk(self.root,followlinks=False,onerror=fail_scan):
             here=Path(directory)
             safe=[]
             for name in dirs:
@@ -192,12 +201,15 @@ class WorkspaceRetention:
             page_size=db.execute("PRAGMA page_size").fetchone()[0]
             free_pages=db.execute("PRAGMA freelist_count").fetchone()[0]
             records=[dict(x) for x in db.execute("SELECT * FROM retention_scratch ORDER BY quarantined_at,id")]
+            audit_count=db.execute("SELECT COUNT(*) FROM retention_audit").fetchone()[0]
+            recent_audit=[dict(x) for x in db.execute("SELECT * FROM retention_audit ORDER BY sequence DESC LIMIT 100")]
         return {"policy":asdict(policy),"workspaceBytes":sum(x["bytes"] for x in categories.values()),
                 "physicalFiles":categories,"logicalBlobBytes":logical,"sqliteReusableBytes":page_size*free_pages,
                 "materials":assets,"olderThanPolicyByImport":old,"materialEligible":0,
                 "materialPurge":"BLOCKED_NO_AUTHORITATIVE_LIVE_RECEIPT",
                 "scratchCandidates":candidates,"scratchCandidateBytes":sum(x["bytes"] for x in candidates),
-                "excludedOrUnverifiedFiles":blocked,"quarantineRecords":records}
+                "excludedOrUnverifiedFiles":blocked,"quarantineRecords":records,
+                "auditEventCount":audit_count,"recentAuditEvents":recent_audit}
 
     def _row(self,identifier):
         if not isinstance(identifier,str) or not IDENTIFIER.fullmatch(identifier):raise ValueError("Invalid retention ID")

@@ -88,3 +88,35 @@ def test_tampered_quarantine_never_purged(tmp_path):
         now[0]+=8*DAY
         with pytest.raises(PermissionError):r.purge(identifier)
         assert target.exists()
+
+
+def test_linked_scratch_and_external_files_are_protected(tmp_path):
+    now=2000000000.
+    with Studio(tmp_path/"work") as studio:
+        r=WorkspaceRetention(studio,clock=lambda:now)
+        path,relative=fixture(studio,now)
+        outside=tmp_path/"outside";outside.write_bytes(path.read_bytes())
+        os.utime(outside,(now-2*DAY,now-2*DAY))
+        path.unlink()
+        try:os.link(outside,path)
+        except OSError:pytest.skip("Hard links unavailable")
+        assert r.report()["scratchCandidates"]==[]
+        with pytest.raises(PermissionError):r.quarantine(relative)
+        assert outside.exists() and path.exists()
+        path.unlink()
+        try:path.symlink_to(outside)
+        except OSError:return
+        with pytest.raises(PermissionError):r.quarantine(relative)
+        assert outside.exists()
+
+def test_missing_authoritative_duplicate_after_quarantine(tmp_path):
+    now=[2000000000.]
+    with Studio(tmp_path/"work") as studio:
+        r=WorkspaceRetention(studio,clock=lambda:now[0])
+        _,relative=fixture(studio,now[0])
+        identifier=r.quarantine(relative)
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("UPDATE assets SET canonical_blob=?,source_blob=? WHERE id='demo-image'",(b"changed",b"changed"))
+        now[0]+=8*DAY
+        with pytest.raises(PermissionError):r.purge(identifier)
+        assert (studio.workspace/"retention-quarantine"/identifier).is_file()

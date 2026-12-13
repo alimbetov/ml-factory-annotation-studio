@@ -28,3 +28,5 @@ integrity, foreign keys, disk headroom and checkpoints; VACUUM opt-in only,
 not forensic erasure. No schema rewrite of NOT NULL BLOBs; future archive /
 rehydration must be independently qualified before actual material purge.
 UI read-only storage report; policy and cleanup CLI. No automatic scheduling.
+
+R1A.2 hardening: stream SQLite BLOB checksum in 1 MiB chunks using sqlite3.blobopen; reject mount points and symlink database; fail scan on traversal errors; expose recent 100 immutable audit events and total count. Added link and changed-authority negative tests. No new deletion classes. New CI pending.
