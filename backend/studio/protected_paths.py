@@ -2,12 +2,16 @@
 same-user concurrent ancestor replacement guarantee."""
 from pathlib import Path
 import os
+import sys
 from .content_store import ContentStore
 
 def external_destination(requested,*,roots=(),suffix):
     requested=Path(requested).expanduser().absolute()
     for p in (requested,*requested.parents):
         if p.is_symlink() or getattr(p,"is_junction",lambda:False)():
+            # macOS standard aliases are not arbitrary user-provided redirects.
+            if sys.platform=="darwin" and str(p) in ("/tmp","/var") and p.resolve()==Path("/private"+str(p)):
+                continue
             raise ValueError("Нельзя записывать результат через символическую ссылку")
     target=requested.resolve()
     for root in roots:

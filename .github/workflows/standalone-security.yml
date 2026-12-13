@@ -4,6 +4,7 @@ on:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
       - 'backend/requirements*.txt'
+      - 'backend/studio/**'
       - 'desktop/**'
       - 'scripts/inventory_desktop_dependencies.py'
       - 'scripts/build_desktop_bundle.py'

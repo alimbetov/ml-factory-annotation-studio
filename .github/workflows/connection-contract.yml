@@ -9,6 +9,7 @@ on:
       - 'scripts/generate_api_contract.py'
       - 'scripts/qualify_native_keychain.py'
       - 'backend/requirements*.txt'
+      - 'backend/studio/**'
       - '.github/workflows/connection-contract.yml'
   workflow_dispatch:
     inputs:

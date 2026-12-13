@@ -22,9 +22,14 @@ def test_cancel_before_publication_leaves_previous_data(tmp_path):
         assert len(studio.list_assets()) == 1
         destination = tmp_path / "result.zip"
         destination.write_bytes(b"previous")
-        with pytest.raises(JobCancelled):
+        # Existing file rejection now precedes publication/cancellation.
+        with pytest.raises(ValueError,match="уже существует"):
             studio.write_export(destination, b"new", before_commit=token.publish)
         assert destination.read_bytes() == b"previous"
+        fresh=tmp_path/"fresh.zip"
+        with pytest.raises(JobCancelled):
+            studio.write_export(fresh,b"new",before_commit=token.publish)
+        assert not fresh.exists()
         assert not list(tmp_path.glob(".mlf-export-*"))
         token = JobControl()
         token.publish()

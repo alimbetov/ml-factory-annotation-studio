@@ -10,6 +10,7 @@ on:
     branches: [feat/desktop-client-shell-r1, main]
     paths:
       - 'backend/requirements*.txt'
+      - 'backend/studio/**'
       - 'backend/studio/sam_onnx_cpu.py'
       - 'backend/studio/segmentation_registry.py'
       - 'backend/studio/model_manager.py'

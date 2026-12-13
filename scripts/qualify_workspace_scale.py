@@ -97,8 +97,11 @@ def qualify(output,counts,side):
             with transaction(reopened.db_path) as conn:
                 check(conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok","Workspace integrity failed")
                 check(not conn.execute("PRAGMA foreign_key_check").fetchall(),"Foreign key violation")
-        restore=output/"restored";restore.mkdir()
-        shutil.copyfile(output/"backup.sqlite3",restore/"studio.sqlite3")
+        from backend.studio.workspace_restore import restore_workspace
+        restore=output/"restored"
+        with (output/"backup.sqlite3").open("rb") as stream:
+            backup_sha=hashlib.file_digest(stream,"sha256").hexdigest()
+        report["restoreEvidence"]=restore_workspace(output/"backup.sqlite3",restore,backup_sha)
         with Studio(restore) as restored:
             check(restored.get_asset(identifier)==before and sha(restored.get_image(identifier))==before_sha,"Backup restore mismatch")
             check(len(restored.list_assets())==counts[-1]+1,"Backup catalog mismatch")

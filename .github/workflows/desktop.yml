@@ -52,6 +52,9 @@ jobs:
       - name: Synthetic catalog scaling and actual crash recovery (Linux)
         if: runner.os == 'Linux'
         run: python -m scripts.qualify_workspace_scale scale-evidence --counts 100 1000 10000
+      - name: Actual 1 GiB export and isolated OS peak RSS (Linux)
+        if: runner.os == 'Linux'
+        run: python -m scripts.qualify_large_export large-export-evidence --gib 1
       - name: Professional workspace visual and bounded persistence qualification
         run: python -m scripts.qualify_professional_workspace ux-evidence --assets 4 --cycles 12
       - name: Professional workspace simulated HiDPI
@@ -68,6 +71,7 @@ jobs:
           name: professional-workspace-${{ matrix.os }}
           path: |
             scale-evidence/report.json
+            large-export-evidence/report.json
             visual-qualification.json
             ux-evidence/report.json
             ux-evidence/cycles.jsonl
