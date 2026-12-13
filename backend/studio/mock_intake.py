@@ -17,6 +17,7 @@ class MockIntake:
         if studio.workspace != workspace_for(authority.root, session):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.studio, self.session, self.authority = studio, session, authority
+        studio.enable_project_workflow(session.project_id, session.user_id)
         ensure_mapping(studio)
         with transaction(studio.db_path, write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS mock_video_mapping (
