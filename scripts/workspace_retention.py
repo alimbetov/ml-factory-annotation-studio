@@ -10,6 +10,11 @@ def main():
     p.add_argument("workspace",type=Path)
     sub=p.add_subparsers(dest="command")
     sub.add_parser("report")
+    sub.add_parser("reference-graph")
+    schedule=sub.add_parser("schedule")
+    schedule.add_argument("mode",choices=("off","quarantine","purge"))
+    schedule.add_argument("--confirm",action="store_true",required=True)
+    sub.add_parser("tick")
     policy=sub.add_parser("policy")
     policy.add_argument("--material-days",type=int,default=180)
     policy.add_argument("--temporary-days",type=int,default=1)
@@ -31,6 +36,13 @@ def main():
         elif a.command=="quarantine":result={"id":retention.quarantine(a.relative_path)}
         elif a.command in ("restore","recover","purge"):result={"state":getattr(retention,a.command)(a.id)}
         elif a.command=="maintenance":result=retention.maintenance(vacuum=a.vacuum)
+        elif a.command=="reference-graph":
+            from backend.studio.storage_inventory import reference_graph
+            result=reference_graph(studio.db_path)
+        elif a.command=="schedule":
+            retention.configure_schedule(a.mode!="off",purge=a.mode=="purge")
+            result=retention.schedule()
+        elif a.command=="tick":result=retention.scheduled_tick()
         else:result=retention.report()
     print(json.dumps(result,ensure_ascii=False,indent=2))
 

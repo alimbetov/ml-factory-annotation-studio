@@ -1,0 +1,96 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+from collections import namedtuple
+import pytest
+from backend.studio.service import Studio
+from backend.studio.mock_catalog import MockCatalog
+from backend.studio.retention import WorkspaceRetention,DAY
+from backend.studio.storage_inventory import reference_graph,authority_inventory,disk_pressure
+from backend.studio.images import digest
+
+def scratch(studio,now,name="abcdefgh"):
+    raw=studio.get_image("demo-image")
+    p=studio.workspace/"objects"/digest(raw)[:2]/(".pending-"+name)
+    p.parent.mkdir(exist_ok=True);p.write_bytes(raw)
+    os.utime(p,(now-2*DAY,now-2*DAY))
+    return p
+
+def test_inventory_graph_and_shared_authority(tmp_path):
+    authority=MockCatalog(tmp_path/"authority")
+    (authority.root/"scopes").mkdir()
+    (authority.root/"scopes"/"private-data").write_bytes(b"not inspected")
+    with Studio(tmp_path/"workspace") as studio:
+        studio.mirror_workspace()
+        graph=reference_graph(studio.db_path)
+        sha=digest(studio.get_image("demo-image"))
+        assert graph["references"][sha]=={"assets.source_sha":1,"assets.canonical_sha":1}
+        assert graph["sharedHashes"]==1 and graph["publishedObjectPurge"]=="BLOCKED"
+        (studio.workspace/"old.zip").write_bytes(b"export")
+        (studio.workspace/"old.bak").write_bytes(b"backup")
+        report=WorkspaceRetention(studio).report()
+        assert report["physicalFiles"]["possible_export_protected"]["bytes"]==6
+        assert report["physicalFiles"]["possible_backup_protected"]["bytes"]==6
+        assert report["materialEligible"]==0
+        shared=authority_inventory(authority)
+        assert shared["databaseFiles"]["mock-authority.sqlite3"]>0
+        assert shared["excludedRootEntries"]>=1
+        assert "private-data" not in str(shared)
+
+@pytest.mark.parametrize("used,expected",[(79,"NORMAL"),(80,"WARNING"),(89,"WARNING"),(90,"CRITICAL")])
+def test_disk_pressure_boundaries(used,expected):
+    Usage=namedtuple("Usage","total used free")
+    assert disk_pressure(".",usage=lambda _:Usage(100,used,100-used))["level"]==expected
+
+def test_scheduled_cleanup_opt_in_cooldown_and_no_material_purge(tmp_path):
+    now=[2000000000.]
+    with Studio(tmp_path/"work") as studio:
+        r=WorkspaceRetention(studio,clock=lambda:now[0])
+        path=scratch(studio,now[0])
+        assert r.scheduled_tick()["status"]=="DISABLED" and path.exists()
+        r.configure_schedule(True)
+        assert r.scheduled_tick()=={"status":"PASS","quarantined":1,"purged":0}
+        assert not path.exists() and r.scheduled_tick()["status"]=="NOT_DUE"
+        now[0]+=8*DAY
+        assert r.scheduled_tick()["purged"]==0
+        r.configure_schedule(True,purge=True)
+        now[0]+=DAY
+        assert r.scheduled_tick()["purged"]==1
+        assert studio.get_image("demo-image") and r.report()["materialEligible"]==0
+
+CHILD=r"""
+import os,sys
+from pathlib import Path
+from backend.studio.service import Studio
+from backend.studio.retention import WorkspaceRetention,DAY
+root,relative,boundary=sys.argv[1:]
+now=2000000000.
+def kill(state):
+    if state==boundary:os._exit(74)
+with Studio(Path(root)) as studio:
+    r=WorkspaceRetention(studio,clock=lambda:now)
+    if boundary in ("MOVE_INTENT","RENAMED"):
+        r.quarantine(relative,failure_hook=kill)
+    else:
+        ident=r.quarantine(relative)
+        r.clock=lambda:now+8*DAY
+        r.purge(ident,failure_hook=kill)
+raise RuntimeError("Crash boundary not reached")
+"""
+
+@pytest.mark.parametrize("boundary",["MOVE_INTENT","RENAMED","PURGE_INTENT","UNLINKED"])
+def test_actual_process_exit_and_retention_replay(tmp_path,boundary):
+    root=tmp_path/"workspace"
+    with Studio(root) as studio:
+        original=studio.get_image("demo-image")
+        p=scratch(studio,2000000000.)
+        relative=p.relative_to(root).as_posix()
+    result=subprocess.run([sys.executable,"-c",CHILD,str(root),relative,boundary],timeout=60)
+    assert result.returncode==74
+    with Studio(root) as studio:
+        r=WorkspaceRetention(studio,clock=lambda:2000000000.+8*DAY)
+        row=r.report()["quarantineRecords"][0]
+        assert r.recover(row["id"])==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "PURGED")
+        assert studio.get_image("demo-image")==original
+        assert r.report()["materialEligible"]==0

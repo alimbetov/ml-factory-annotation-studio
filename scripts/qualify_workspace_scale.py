@@ -84,7 +84,8 @@ def qualify(output,counts,side):
             check(retention["materials"]==counts[-1]+1 and retention["materialEligible"]==0,
                   "Retention must protect all MOCK materials")
             report["retentionDryRun"]={"materials":retention["materials"],"materialEligible":0,
-                                      "scratchCandidates":len(retention["scratchCandidates"]),"elapsedMs":retention_ms}
+                                      "scratchCandidates":len(retention["scratchCandidates"]),"elapsedMs":retention_ms,
+                                      "referenceGraph":retention["referenceGraph"],"disk":retention["disk"]}
             identifier=ids[0]
             before=studio.get_asset(identifier);before_sha=sha(studio.get_image(identifier))
             _,backup_ms=timed(lambda:studio.backup_workspace(output/"backup.sqlite3"))

@@ -4,7 +4,7 @@ Call with an exclusively opened Studio, serialized with all workspace jobs.
 Only abandoned CAS scratch files with a verified authoritative SQLite duplicate
 may be quarantined/purged. Age, MOCK receipts and local approval never authorize
 deletion of a material. Unknown files, exports, backups and published objects
-are inventory-only. No scheduled deletion.
+are inventory-only. Scheduled scratch cleanup is opt-in, externally invoked.
 """
 from dataclasses import dataclass,asdict
 from datetime import datetime,timezone
@@ -71,6 +71,10 @@ class WorkspaceRetention:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),material_days INTEGER NOT NULL,
                 temporary_days INTEGER NOT NULL,quarantine_days INTEGER NOT NULL)""")
             db.execute("INSERT OR IGNORE INTO retention_policy VALUES (1,180,1,7)")
+            db.execute("""CREATE TABLE IF NOT EXISTS retention_schedule (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+                purge_enabled INTEGER NOT NULL CHECK(purge_enabled IN (0,1)), last_attempt REAL)""")
+            db.execute("INSERT OR IGNORE INTO retention_schedule VALUES (1,0,0,NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS retention_scratch (
                 id TEXT PRIMARY KEY,relative_path TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL,
                 mtime_ns INTEGER NOT NULL,state TEXT NOT NULL,
@@ -154,6 +158,7 @@ class WorkspaceRetention:
 
     def report(self,checkpoint=lambda:None):
         """Read inventory only, never rename/delete; logical BLOB bytes overlap DB bytes."""
+        from .storage_inventory import classify_workspace_file,disk_pressure,reference_graph
         policy=self.policy()
         categories={}
         candidates=[]
@@ -177,10 +182,7 @@ class WorkspaceRetention:
                 st=path.stat()
                 if not stat.S_ISREG(st.st_mode):blocked+=1;continue
                 relative=path.relative_to(self.root).as_posix()
-                if relative in ("studio.sqlite3","studio.sqlite3-wal","studio.sqlite3-shm"):category="sqlite"
-                elif relative.startswith("objects/"):category="content_store"
-                elif relative.startswith("retention-quarantine/"):category="quarantine"
-                else:category="other_protected"
+                category=classify_workspace_file(relative)
                 row=categories.setdefault(category,{"files":0,"bytes":0})
                 row["files"]+=1;row["bytes"]+=st.st_size
                 if PENDING.fullmatch(relative) and self.clock()-st.st_mtime>=policy.temporary_days*DAY:
@@ -203,7 +205,12 @@ class WorkspaceRetention:
             records=[dict(x) for x in db.execute("SELECT * FROM retention_scratch ORDER BY quarantined_at,id")]
             audit_count=db.execute("SELECT COUNT(*) FROM retention_audit").fetchone()[0]
             recent_audit=[dict(x) for x in db.execute("SELECT * FROM retention_audit ORDER BY sequence DESC LIMIT 100")]
+        graph=reference_graph(self.db,checkpoint=checkpoint)
+        # Keep the desktop report bounded; full graph is available via explicit CLI.
+        graph.pop("references")
         return {"policy":asdict(policy),"workspaceBytes":sum(x["bytes"] for x in categories.values()),
+                "disk":disk_pressure(self.root),"referenceGraph":graph,"schedule":self.schedule(),
+                "backupRetention":"PROTECTED_MANUAL_ONLY","exportRetention":"PROTECTED_MANUAL_ONLY",
                 "physicalFiles":categories,"logicalBlobBytes":logical,"sqliteReusableBytes":page_size*free_pages,
                 "materials":assets,"olderThanPolicyByImport":old,"materialEligible":0,
                 "materialPurge":"BLOCKED_NO_AUTHORITATIVE_LIVE_RECEIPT",
@@ -283,6 +290,48 @@ class WorkspaceRetention:
         self._state(identifier,"QUARANTINED","PURGE_INTENT")
         failure_hook("PURGE_INTENT")
         return self.recover(identifier,failure_hook=failure_hook)
+
+    def schedule(self):
+        with transaction(self.db) as db:
+            enabled,purge,last=db.execute("SELECT enabled,purge_enabled,last_attempt FROM retention_schedule WHERE singleton=1").fetchone()
+        return {"enabled":bool(enabled),"purgeEnabled":bool(purge),"lastAttempt":last,"intervalSeconds":DAY}
+
+    def configure_schedule(self,enabled,*,purge=False):
+        self._idle()
+        if type(enabled) is not bool or type(purge) is not bool or (purge and not enabled):
+            raise ValueError("Invalid scheduled cleanup policy")
+        with transaction(self.db,write=True) as db:
+            db.execute("UPDATE retention_schedule SET enabled=?,purge_enabled=? WHERE singleton=1",(int(enabled),int(purge)))
+            self._event(db,"schedule","ENABLED" if enabled else "DISABLED")
+
+    def scheduled_tick(self):
+        """External scheduler entry point; no daemon, no OS task registration.
+        Only existing R1A scratch class, explicit opt-in, once per 24h,
+        at most 25 total operations. Ambiguous intents require manual recovery.
+        """
+        self._idle()
+        config=self.schedule()
+        now=self.clock()
+        if not config["enabled"]:return {"status":"DISABLED","quarantined":0,"purged":0}
+        if config["lastAttempt"] is not None and now-config["lastAttempt"]<DAY:
+            return {"status":"NOT_DUE","quarantined":0,"purged":0}
+        with transaction(self.db,write=True) as db:
+            db.execute("UPDATE retention_schedule SET last_attempt=? WHERE singleton=1",(now,))
+            self._event(db,"schedule","ATTEMPT")
+        report=self.report()
+        records=report["quarantineRecords"]
+        if any(x["state"] in ("MOVE_INTENT","RESTORE_INTENT","PURGE_INTENT") for x in records):
+            raise PermissionError("Interrupted retention intent requires explicit recovery")
+        count=removed=0
+        if config["purgeEnabled"]:
+            for row in records:
+                if row["state"]=="QUARANTINED" and row["purge_after"]<=now:
+                    self.purge(row["id"]);removed+=1
+                    if removed>=25:break
+        for row in sorted(report["scratchCandidates"],key=lambda x:x["path"])[:25-removed]:
+            self.quarantine(row["path"]);count+=1
+        with transaction(self.db,write=True) as db:self._event(db,"schedule","COMPLETED")
+        return {"status":"PASS","quarantined":count,"purged":removed}
 
     def maintenance(self,*,vacuum=False):
         self._idle()

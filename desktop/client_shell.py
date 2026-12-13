@@ -228,23 +228,43 @@ class ClientWindow(StudioWindow):
 
     def storage_report(self):
         if self._job is not None:return
-        from backend.studio.retention import WorkspaceRetention
+        from backend.studio.retention import WorkspaceRetention,RetentionPolicy
+        from backend.studio.storage_inventory import authority_inventory
         def operation(control):
-            return WorkspaceRetention(self.studio).report(checkpoint=control.checkpoint)
+            result=WorkspaceRetention(self.studio).report(checkpoint=control.checkpoint)
+            result["mockAuthority"]=authority_inventory(self.authority,checkpoint=control.checkpoint)
+            return result
         def success(result):
             dialog=QDialog(self)
             dialog.setWindowTitle("Хранилище · анализ без удаления")
             dialog.resize(760,580)
             layout=QVBoxLayout(dialog)
-            label=QLabel("MOCK: удаление материалов заблокировано. Данные отчёта относятся только к открытому workspace.")
+            label=QLabel("MOCK: удаление материалов заблокировано. Общая authority показана отдельно, только агрегаты.")
             label.setWordWrap(True)
             layout.addWidget(label)
             body=QPlainTextEdit()
             body.setReadOnly(True)
             body.setPlainText(json.dumps(result,ensure_ascii=False,indent=2))
             layout.addWidget(body)
-            close=QPushButton("Закрыть");close.clicked.connect(dialog.accept);layout.addWidget(close)
-            dialog.exec()
+            disk=result["disk"]
+            pressure=QLabel(f"Диск: {disk['usedPercent']:.1f}% · {disk['level']} · свободно {disk['freeBytes']/1024**3:.2f} ГиБ")
+            layout.addWidget(pressure)
+            form=QFormLayout()
+            fields={}
+            for key,title,minimum in (("material_days","Хранение материалов (дней, будущий LIVE)",1),
+                                      ("temporary_days","Временные дубликаты (дней)",1),
+                                      ("quarantine_days","Карантин (дней)",7)):
+                spin=QSpinBox();spin.setRange(minimum,3650);spin.setValue(result["policy"][key])
+                fields[key]=spin;form.addRow(title,spin)
+            layout.addLayout(form)
+            actions=QHBoxLayout()
+            save=QPushButton("Сохранить политику");save.clicked.connect(dialog.accept)
+            close=QPushButton("Закрыть без изменений");close.clicked.connect(dialog.reject)
+            actions.addWidget(save);actions.addWidget(close);layout.addLayout(actions)
+            if dialog.exec()==QDialog.DialogCode.Accepted:
+                # Callback runs on GUI owner thread after job journal completion.
+                WorkspaceRetention(self.studio).set_policy(RetentionPolicy(**{k:w.value() for k,w in fields.items()}))
+                self.status.setText("Политика хранения сохранена. Удаление материалов запрещено.")
         self.start_job("Анализ хранилища",operation,success)
 
     def update_state(self):
