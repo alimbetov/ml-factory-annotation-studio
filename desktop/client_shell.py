@@ -1619,6 +1619,32 @@ class ReviewDialog(QDialog):
             QMessageBox.warning(self, "MOCK Reviewer", str(exc))
 
 
+def run_mock_workspaces(app,root,session,authority,profile,*,studio_factory=DesktopStudio,window_factory=ClientWindow):
+    """Reopen each scope separately; recover the prior scope on target-open failure."""
+    previous=None
+    while True:
+        studio=None
+        try:
+            studio=studio_factory(workspace_for(root,session))
+            window=window_factory(studio,session,authority,profile)
+        except Exception:
+            if studio is not None:studio.close()
+            if previous is None:raise
+            QMessageBox.warning(None,"Смена проекта","Не удалось открыть выбранный проект. Возвращаемся к прежнему рабочему пространству.")
+            session,previous=previous,None
+            continue
+        previous=None
+        try:
+            window.show()
+            code=app.exec()
+            target=window.next_session
+        finally:
+            studio.close()
+            window.deleteLater()
+        if target is None:return code
+        previous,session=session,target
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ML Factory Client Shell")
@@ -1650,27 +1676,7 @@ def main():
         if entry.taxonomy_admin_mode:
             TaxonomyAdminDialog(authority).exec()
             return 0
-        previous=None
-        while True:
-            try:
-                studio = DesktopStudio(workspace_for(root, session))
-                window = ClientWindow(studio, session, authority, entry.profile)
-            except Exception:
-                if studio is not None:studio.close();studio=None
-                if previous is None:raise
-                QMessageBox.warning(None,"Смена проекта","Не удалось открыть выбранный проект. Возвращаемся к прежнему рабочему пространству.")
-                session,previous=previous,None
-                continue
-            previous=None
-            window.show()
-            code=app.exec()
-            target=window.next_session
-            studio.close()
-            studio=None
-            window.deleteLater()
-            if target is None:return code
-            # Revalidate before opening a fresh Studio; never retarget the old instance.
-            previous,session=session,target
+        return run_mock_workspaces(app,root,session,authority,entry.profile)
     except Exception as exc:
         QMessageBox.critical(None, "Ошибка запуска", str(exc))
         if studio is not None:
