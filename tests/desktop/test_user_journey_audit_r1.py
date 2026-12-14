@@ -129,7 +129,8 @@ def test_hybrid_user_journey_four_origins(tmp_path,monkeypatch,origin):
             receipt=json.loads(accepted["receipt"])
             assert receipt["status"]=="MOCK_ACCEPTED"
             assert accepted["state"]=="ACCEPTED"
-            assert receipt["receiptId"] in window.receipt_list.item(0).text()
+            window.receipt_list.setCurrentRow(0)
+            assert receipt["receiptId"] in window.history_detail.toPlainText()
             assert "PENDING_REVIEW" in window.receipt_list.item(0).text()
             window.open_page(window.outbox_page)
             window.outbox_items.setCurrentRow(0)

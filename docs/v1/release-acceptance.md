@@ -48,3 +48,6 @@ Copy per target OS and operator. All entries start OPEN; document actual failure
 | Seven-day practical use without P0/P1 | OPEN | |
 
 See [final admission](../audits/desktop-v1-final-admission.md), [local pilot](../runbooks/local-pilot-final.md) and [physical workspace UAT](../runbooks/professional-workspace-uat.md). Real AI quality, license/distribution of model weights, scientific dataset and LIVE integration remain explicitly separate.
+
+## UI-FINAL R1–R7 (additional release gate)
+Account/logout, active project save/discard/cancel, state-dependent Outbox and history actions require current SHA regression. Main screen capture gate covers 9 workspace pages and 5 existing dialogs, 1280x800 and 1440x900, dark/light, DPR1/2 (112 observations per OS; 336 total). This supplements 96 editor-focused observations; neither proves physical usability, non-clipped text inside every control, all populated states or modal workflows. Inspect actual PNGs and physical UAT. Add physical checks: logout/relogin different account; project A→B→A draft parity; save/discard/cancel, unavailable/locked target; frozen operation state buttons; history selection and details; domain persistence, offline/TLS messages. LIVE remains HOLD; no new functionality beyond UI polish. No release until current mandatory CI and physical pilot complete.

@@ -77,6 +77,12 @@ jobs:
       - name: Exact-SHA visual qualification summary (separate from engineering CI)
         if: always()
         run: python -m scripts.check_visual_qualification ux-evidence/report.json ux-hidpi/report.json visual-qualification.json
+      - name: UI-FINAL main screen captures and geometry gate
+        run: python -m scripts.qualify_ui_final ui-final-evidence
+      - name: UI-FINAL main screen simulated HiDPI
+        env:
+          QT_SCALE_FACTOR: '2'
+        run: python -m scripts.qualify_ui_final ui-final-hidpi
       - name: Upload actual Qt captures and engineering measurements
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,5 +97,7 @@ jobs:
             ux-evidence/screenshots/
             ux-hidpi/report.json
             ux-hidpi/screenshots/
+            ui-final-evidence/
+            ui-final-hidpi/
           if-no-files-found: warn
           retention-days: 14

@@ -91,7 +91,8 @@ def test_shell_catalog_receipt_and_editor(tmp_path):
             assert window.outbox.send(job["id"])["receiptId"] == receipt["receiptId"]
             window.open_page(window.history)
             assert window.receipt_list.count() == 1
-            assert receipt["receiptId"] in window.receipt_list.item(0).text()
+            window.receipt_list.setCurrentRow(0)
+            assert receipt["receiptId"] in window.history_detail.toPlainText()
             from desktop.client_shell import ReviewDialog
             from PySide6.QtTest import QTest
             reviewer = ReviewDialog(authority)

@@ -261,9 +261,18 @@ class ClientWindow(StudioWindow):
         finally:
             self.project_selector.blockSignals(False)
 
+    def show_error(self,error):
+        from desktop.rest_transport import ApiError
+        from desktop.connection_recovery import failure,message
+        if isinstance(error,ApiError):error=message(failure(error))
+        super().show_error(error)
+
     def request_logout(self):
         if self._job is not None:return
-        if not self.resolve_workspace_edits():return
+        try:
+            if not self.resolve_workspace_edits():return
+        except Exception as exc:
+            self.show_error(exc);return
         self.logout_requested=True
         if not self.close():self.logout_requested=False
 
@@ -615,7 +624,7 @@ class ClientWindow(StudioWindow):
                     if local["receiptId"]!=receipt["receiptId"]:raise ValueError("MOCK history receipt conflict")
             local_state=job["state"] if job else "NO_LOCAL_COPY"
             name=names.get(receipt["assetId"],receipt["assetId"])
-            item=QListWidgetItem(f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {state} · {local_state}")
+            item=QListWidgetItem(f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {receipt['status']} · {state} · {local_state}")
             item.setData(Qt.ItemDataRole.UserRole+1, f"Материал: {name}\nПринятие: {receipt['status']}\nПроверка: {state}\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
             if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
                 item.setData(Qt.ItemDataRole.UserRole,operation)
