@@ -214,6 +214,12 @@ def test_project_sara_requires_attribute_recheck_and_receipt_replay(tmp_path,mod
                 validate(rehash(raw,tamper),session,authority)
         with transaction(authority.db) as db:
             assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==1
+        def lost_response():
+            raise RuntimeError("SARA commit response lost")
+        with pytest.raises(RuntimeError,match="SARA commit response lost"):
+            outbox.send(job["id"],after_authority_commit=lost_response)
+        assert next(j for j in outbox.jobs() if j["id"]==job["id"])["state"]=="COMMIT_UNKNOWN"
+        outbox=MockOutbox(studio,session,authority)
         receipt=outbox.send(job["id"])
         assert receipt["status"]=="MOCK_ACCEPTED" and receipt["reviewStatus"]=="PENDING_REVIEW"
         assert outbox.send(job["id"])==receipt
