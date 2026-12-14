@@ -2,7 +2,7 @@ name: ML assisted annotation paired point box ROI
 on:
   workflow_dispatch:
   push:
-    branches: [research/real-photo-quality-r1]
+    branches: [main]
     paths:
       - 'scripts/prepare_psnc_reference.py'
       - 'scripts/qualify_ai_reference.py'
