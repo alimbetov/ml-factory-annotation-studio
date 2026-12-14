@@ -51,8 +51,10 @@ def test_project_switch_reopens_isolated_workspace(tmp_path,monkeypatch):
         assert "annotator-a" in w.account_label.text()
         assert w.project_selector.count()==2 and w.project_selector.currentData()=="plants"
         idx=w.project_selector.findData("industrial")
+        monkeypatch.setattr(w,"resolve_workspace_edits",lambda:False)
         w.dirty=True;w.request_project_switch(idx)
         assert w.next_session is None and w.project_selector.currentData()=="plants"
+        monkeypatch.setattr(w,"resolve_workspace_edits",lambda:True)
         w.dirty=False;w.request_project_switch(idx)
         assert w.next_session==b
     with Studio(workspace_for(tmp_path,b)) as studio:

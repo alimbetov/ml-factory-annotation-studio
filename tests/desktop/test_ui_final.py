@@ -1,0 +1,53 @@
+import pytest
+from PySide6.QtWidgets import QApplication,QMessageBox
+from backend.studio.service import DesktopStudio
+from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+from desktop.client_shell import ClientWindow,run_mock_workspaces,RETURN_TO_LOGIN
+from desktop.connection_profile import ConnectionProfile
+
+@pytest.fixture
+def ui(tmp_path):
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants")
+    with DesktopStudio(workspace_for(tmp_path,session)) as studio:
+        w=ClientWindow(studio,session,authority)
+        try:yield w
+        finally:
+            w.dirty=False;w.canvas.cancel_pending();w.close()
+
+@pytest.mark.parametrize("state,enabled",[
+ ("STAGED",{"preview_staged","send_staged","cancel_staged"}),
+ ("COMMIT_UNKNOWN",{"preview_staged","send_staged"}),
+ ("ACCEPTED",{"preview_staged"}),("CANCELLED",{"preview_staged","reopen_staged"})])
+def test_outbox_state_controls(ui,monkeypatch,state,enabled):
+    assert not any(b.isEnabled() for b in ui.outbox_actions.values())
+    job=dict(id="op",asset_id="asset",revision=1,state=state,size_bytes=10,error_code=None,
+             updated_at="2026-12-14",manifest_sha="m",archive_sha="a")
+    monkeypatch.setattr(ui.outbox,"jobs",lambda:[job])
+    ui.refresh_outbox();ui.outbox_items.setCurrentRow(0)
+    assert {k for k,b in ui.outbox_actions.items() if b.isEnabled()}==enabled
+    assert "Operation: op" in ui.outbox_detail.toPlainText()
+    ui.outbox_items.clear()
+    assert not any(b.isEnabled() for b in ui.outbox_actions.values())
+
+def test_history_no_selection_disables_rework(ui):
+    ui.refresh_receipts()
+    assert ui.history_fresh and not ui.rework_action.isEnabled()
+
+def test_cancel_logout_leaves_workspace(ui,monkeypatch):
+    ui.dirty=True
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Cancel)
+    ui.request_logout()
+    assert not ui.logout_requested and ui.dirty
+
+def test_explicit_logout_returns_to_login(tmp_path):
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants");windows=[]
+    def factory(*args):
+        w=ClientWindow(*args);windows.append(w);return w
+    class Events:
+        def exec(self):
+            windows[-1].request_logout()
+            return 0
+    assert run_mock_workspaces(Events(),tmp_path,session,authority,ConnectionProfile(),window_factory=factory)==RETURN_TO_LOGIN
+    with DesktopStudio(workspace_for(tmp_path,session)):pass

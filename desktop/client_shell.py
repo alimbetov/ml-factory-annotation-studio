@@ -153,6 +153,7 @@ class ClientWindow(StudioWindow):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
         self.next_session = None
+        self.logout_requested = False
         self.authority = authority
         studio.protected_roots.add(authority.root)
         self.task_repository = MockTaskRepository(authority,session)
@@ -183,10 +184,17 @@ class ClientWindow(StudioWindow):
         self.account_label.setObjectName("workspace_account")
         self.account_label.setTextFormat(Qt.TextFormat.PlainText)
         self.account_label.setToolTip("Демо-учётная запись; не серверная авторизация")
+        self.account_label.setAccessibleName("Текущая учётная запись")
         top.addWidget(self.account_label,1)
+        self.connection_notice=QLabel("MOCK · без сети")
+        self.connection_notice.setObjectName("connection_state")
+        self.connection_notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.connection_notice.setToolTip("Серверный обмен отключён. LIVE не допущен.")
+        top.addWidget(self.connection_notice)
         top.addWidget(QLabel("Активный проект"))
         self.project_selector=QComboBox()
         self.project_selector.setObjectName("active_project")
+        self.project_selector.setAccessibleName("Активный проект")
         self.reload_project_selector()
         top.addWidget(self.project_selector)
         self.project_selector.activated.connect(self.request_project_switch)
@@ -220,8 +228,9 @@ class ClientWindow(StudioWindow):
         storage.setObjectName("storage_retention")
         storage.clicked.connect(self.storage_report)
         nav.addWidget(storage)
-        logout = QPushButton("Выйти")
-        logout.clicked.connect(self.close)
+        logout = QPushButton("Выйти из учётной записи")
+        logout.setObjectName("workspace_logout")
+        logout.clicked.connect(self.request_logout)
         nav.addWidget(logout)
         nav.addStretch()
         body = QHBoxLayout()
@@ -252,15 +261,37 @@ class ClientWindow(StudioWindow):
         finally:
             self.project_selector.blockSignals(False)
 
+    def request_logout(self):
+        if self._job is not None:return
+        if not self.resolve_workspace_edits():return
+        self.logout_requested=True
+        if not self.close():self.logout_requested=False
+
+    def resolve_workspace_edits(self):
+        """Explicit decision; save is unavailable for unfinished geometry."""
+        if not self.dirty and not self.canvas.pending and not self.canvas.stroke:
+            return True
+        buttons=QMessageBox.StandardButton.Discard|QMessageBox.StandardButton.Cancel
+        if self.dirty and not self.canvas.pending and not self.canvas.stroke:
+            buttons|=QMessageBox.StandardButton.Save
+        result=QMessageBox.question(self,"Несохранённая разметка",
+            "Сохранить завершённую разметку, отказаться от изменений или остаться в проекте?",
+            buttons,QMessageBox.StandardButton.Cancel)
+        if result==QMessageBox.StandardButton.Save and buttons & QMessageBox.StandardButton.Save:
+            self.save()
+            return not self.dirty and not self.canvas.pending and not self.canvas.stroke
+        if result==QMessageBox.StandardButton.Discard:
+            if self.asset is not None:self.load_asset(self.asset["id"])
+            else:self.canvas.cancel_pending()
+            return not self.dirty and not self.canvas.pending and not self.canvas.stroke
+        return False
+
     def request_project_switch(self,index):
         target=self.project_selector.itemData(index)
         # The active indicator must remain bound to the current workspace until it closes.
         self.reload_project_selector()
         if target==self.session.project_id or target is None:return
         if self._job is not None:return
-        if self.dirty or self.canvas.pending or self.canvas.stroke:
-            QMessageBox.information(self,"Смена проекта","Сохраните или отмените несохранённые изменения перед сменой проекта.")
-            return
         if target not in {p.project_id for p in MockProjectRepository(self.session.user_id).projects()}:
             self.show_error(PermissionError("MOCK: проект недоступен"));return
         candidate=MockSession(self.session.user_id,target)
@@ -269,6 +300,7 @@ class ClientWindow(StudioWindow):
             if QMessageBox.question(self,"Смена проекта",
                 "Открыть другой проект? Черновики и очередь останутся в текущем проекте.")!=QMessageBox.StandardButton.Yes:
                 return
+            if not self.resolve_workspace_edits():return
             self.next_session=candidate
             if not self.close():self.next_session=None
         except Exception as exc:
@@ -486,9 +518,15 @@ class ClientWindow(StudioWindow):
     def _build_history(self):
         layout = QVBoxLayout(self.history)
         layout.addWidget(self._heading("История принятых материалов · MOCK authority"))
-        layout.addWidget(QLabel("MOCK_ACCEPTED ≠ серверное APPROVED. Локальная очередь — отдельный раздел."))
+        note=QLabel("MOCK_ACCEPTED ≠ серверное APPROVED. Локальная очередь — отдельный раздел.")
+        note.setWordWrap(True);layout.addWidget(note)
         self.receipt_list = QListWidget()
-        layout.addWidget(self.receipt_list)
+        self.receipt_list.setAccessibleName("История материалов")
+        layout.addWidget(self.receipt_list,2)
+        self.history_detail=QPlainTextEdit();self.history_detail.setReadOnly(True)
+        self.history_detail.setMaximumHeight(155)
+        self.history_detail.setAccessibleName("Детали выбранной отправки")
+        layout.addWidget(self.history_detail)
         refresh = QPushButton("Обновить историю")
         refresh.clicked.connect(self.refresh_receipts)
         layout.addWidget(refresh)
@@ -501,6 +539,7 @@ class ClientWindow(StudioWindow):
         self.rework_action.setEnabled(False)
         self.rework_action.clicked.connect(self.open_rework)
         layout.addWidget(self.rework_action)
+        self.receipt_list.currentItemChanged.connect(self.update_history_actions)
 
     def open_rework(self):
         item = self.receipt_list.currentItem()
@@ -549,8 +588,15 @@ class ClientWindow(StudioWindow):
         self.receipt_list.clear()
         for item in items:self.receipt_list.addItem(item)
         self.history_fresh=True
-        self.rework_action.setEnabled(True)
+        self.update_history_actions()
         self.history_notice.setText("MOCK authority: актуальная история · "+str(len(items))+" записей")
+
+    def update_history_actions(self,*_):
+        item=self.receipt_list.currentItem()
+        active=self.history_fresh and self._job is None and item is not None
+        self.rework_action.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole)))
+        detail=item.data(Qt.ItemDataRole.UserRole+1) if active else None
+        self.history_detail.setPlainText(detail or "")
 
     def _history_items(self):
         items=[]
@@ -569,8 +615,8 @@ class ClientWindow(StudioWindow):
                     if local["receiptId"]!=receipt["receiptId"]:raise ValueError("MOCK history receipt conflict")
             local_state=job["state"] if job else "NO_LOCAL_COPY"
             name=names.get(receipt["assetId"],receipt["assetId"])
-            item=QListWidgetItem(f"{name} | {receipt['createdAt']} | {receipt['status']} | {state} | "
-                                 f"rev {receipt['revision']} | {receipt['receiptId']} | local={local_state}"+detail)
+            item=QListWidgetItem(f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {state} · {local_state}")
+            item.setData(Qt.ItemDataRole.UserRole+1, f"Материал: {name}\nПринятие: {receipt['status']}\nПроверка: {state}\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
             if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
                 item.setData(Qt.ItemDataRole.UserRole,operation)
             items.append(item)
@@ -1183,22 +1229,43 @@ class ClientWindow(StudioWindow):
         note.setWordWrap(True)
         layout.addWidget(note)
         self.outbox_items = QListWidget()
-        layout.addWidget(self.outbox_items)
+        self.outbox_items.setAccessibleName("Очередь отправки")
+        layout.addWidget(self.outbox_items,2)
+        self.outbox_detail=QPlainTextEdit();self.outbox_detail.setReadOnly(True)
+        self.outbox_detail.setMaximumHeight(155)
+        self.outbox_detail.setAccessibleName("Детали выбранного пакета")
+        layout.addWidget(self.outbox_detail)
+        self.outbox_actions={}
         for name, action in (("Просмотреть точный сохранённый пакет", self.preview_staged),
                              ("Отправить / сверить квитанцию", self.send_staged),
                              ("Отменить подготовленный пакет", self.cancel_staged),
                              ("Восстановить отменённый пакет", self.reopen_staged)):
             button = QPushButton(name)
             button.clicked.connect(action)
+            button.setEnabled(False)
+            self.outbox_actions[action.__name__]=button
             layout.addWidget(button)
+        self.outbox_items.currentItemChanged.connect(self.update_outbox_actions)
 
     def refresh_outbox(self):
         self.outbox_items.clear()
+        names={a["id"]:a["name"] for a in self.studio.list_assets()}
         for job in self.outbox.jobs():
-            row = QListWidgetItem(f"{job['state']} | rev {job['revision']} | {job['size_bytes']} bytes | "
-                                  f"{job['asset_id']} | manifest SHA-256 {job['manifest_sha']} | {job['error_code'] or '—'}")
+            name=names.get(job["asset_id"],job["asset_id"])
+            row = QListWidgetItem(f"{name} · rev {job['revision']}\n{job['state']} · {job['size_bytes']} bytes · {job['error_code'] or '—'}")
             row.setData(Qt.ItemDataRole.UserRole, job["id"])
+            row.setData(Qt.ItemDataRole.UserRole+1,job["state"])
+            row.setData(Qt.ItemDataRole.UserRole+2,f"Operation: {job['id']}\nМатериал: {name}\nОбновлено: {job['updated_at']}\nManifest SHA-256: {job['manifest_sha']}\nArchive SHA-256: {job['archive_sha']}")
             self.outbox_items.addItem(row)
+        self.update_outbox_actions()
+
+    def update_outbox_actions(self,*_):
+        item=self.outbox_items.currentItem()
+        state=item.data(Qt.ItemDataRole.UserRole+1) if item is not None and self._job is None else None
+        allowed={"preview_staged":{"STAGED","COMMIT_UNKNOWN","ACCEPTED","CANCELLED"},
+                 "send_staged":{"STAGED","COMMIT_UNKNOWN"}, "cancel_staged":{"STAGED"}, "reopen_staged":{"CANCELLED"}}
+        for name,button in self.outbox_actions.items():button.setEnabled(state in allowed[name])
+        self.outbox_detail.setPlainText((item.data(Qt.ItemDataRole.UserRole+2) or "") if state else "")
 
     def register_local_from_page(self, *, video=False):
         item = self.outgoing_items.currentItem()
@@ -1367,6 +1434,8 @@ class ClientWindow(StudioWindow):
         self.pages.setCurrentWidget(self.editor_page)
         try:
             super().start_job(label, operation, on_success, cancellable=cancellable)
+            self.update_history_actions()
+            self.update_outbox_actions()
         except Exception:
             self.navigation.setEnabled(True)
             self.project_selector.setEnabled(True)
@@ -1378,6 +1447,8 @@ class ClientWindow(StudioWindow):
         finally:
             self.navigation.setEnabled(self._job is None)
             self.project_selector.setEnabled(self._job is None)
+            self.update_history_actions()
+            self.update_outbox_actions()
 
 
 class TaxonomyAdminDialog(QDialog):
@@ -1619,6 +1690,9 @@ class ReviewDialog(QDialog):
             QMessageBox.warning(self, "MOCK Reviewer", str(exc))
 
 
+RETURN_TO_LOGIN=42
+
+
 def run_mock_workspaces(app,root,session,authority,profile,*,studio_factory=DesktopStudio,window_factory=ClientWindow):
     """Reopen each scope separately; recover the prior scope on target-open failure."""
     previous=None
@@ -1638,9 +1712,11 @@ def run_mock_workspaces(app,root,session,authority,profile,*,studio_factory=Desk
             window.show()
             code=app.exec()
             target=window.next_session
+            logout=window.logout_requested
         finally:
             studio.close()
             window.deleteLater()
+        if logout:return RETURN_TO_LOGIN
         if target is None:return code
         previous,session=session,target
 
@@ -1657,31 +1733,27 @@ def main():
         if recovery.exec() != QDialog.DialogCode.Accepted:
             return 1
         profile = recovery.profile
-    entry = DemoEntry(profile,settings_path)
-    if entry.exec() != QDialog.DialogCode.Accepted:
-        return 0
-    if entry.profile.mode != "MOCK":
-        QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
-        return 1
-    session = entry.session()
-    # Isolate the pilot shell from an existing editor workspace by default.
-    root = Path(os.environ.get("MLF_CLIENT_WORKSPACE",
-                                    str(Path.home() / "MLF_Client_Mock_R1")))
-    studio = None
-    try:
-        authority = MockCatalog(root)
-        if entry.review_mode:
-            ReviewDialog(authority).exec()
-            return 0
-        if entry.taxonomy_admin_mode:
-            TaxonomyAdminDialog(authority).exec()
-            return 0
-        return run_mock_workspaces(app,root,session,authority,entry.profile)
-    except Exception as exc:
-        QMessageBox.critical(None, "Ошибка запуска", str(exc))
-        if studio is not None:
-            studio.close()
-        return 1
+    root = Path(os.environ.get("MLF_CLIENT_WORKSPACE",str(Path.home() / "MLF_Client_Mock_R1")))
+    while True:
+        entry=DemoEntry(profile,settings_path)
+        if entry.exec()!=QDialog.DialogCode.Accepted:return 0
+        profile=entry.profile
+        if profile.mode!="MOCK":
+            QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
+            return 1
+        try:
+            authority=MockCatalog(root)
+            if entry.review_mode:
+                ReviewDialog(authority).exec()
+                continue
+            if entry.taxonomy_admin_mode:
+                TaxonomyAdminDialog(authority).exec()
+                continue
+            code=run_mock_workspaces(app,root,entry.session(),authority,profile)
+            if code!=RETURN_TO_LOGIN:return code
+        except Exception as exc:
+            QMessageBox.critical(None,"Ошибка запуска",str(exc))
+            return 1
 
 
 if __name__ == "__main__":
