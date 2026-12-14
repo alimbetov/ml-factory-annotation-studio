@@ -9,7 +9,7 @@ class RotationPreviewDialog(QDialog):
         self.setWindowTitle("Предпросмотр профиля аугментации")
         layout=QVBoxLayout(self)
         p=sample["plan"];a=sample["parameters"]
-        text=QLabel(f"Шаг {p['step']}°, новых черновиков: {p['newImages']}. "
+        text=QLabel(f"{p.get('mode','LEGACY_EXPAND')} · шаг {p['step']}°, запланировано: {p['newImages']}. "
                     f"Оценка до сжатия: {p['estimatedBytes']/1024**2:.1f} МиБ.\n"
                     f"Пример: {a['degrees']}°, {sample['size'][0]} × {sample['size'][1]} px. "
                     f"Фотометрических операций: {len(a['photometric'])}.")
@@ -31,6 +31,9 @@ class RotationPreviewDialog(QDialog):
                 +r.get("reason","")+" "+str(r.get("nearDuplicate",{}).get("status",""))+" "
                 +"; ".join(w for v in r.get("visibility",[]) for w in v["warnings"]) for r in report["entries"]))
             layout.addWidget(details)
+            if p.get("mode")=="SARA":
+                coverage=QLabel("SARA: окно фиксированного размера из оригинала. Каждый новый кадр требует проверки всех объектов, включая новые области.")
+                coverage.setWordWrap(True);layout.addWidget(coverage)
         note=QLabel("Показан один пример. Все результаты — черновики. "
                     "В подтверждённом плане дубликаты и небезопасные варианты исключены; неожиданная ошибка отменяет весь пакет.")
         note.setWordWrap(True);layout.addWidget(note)

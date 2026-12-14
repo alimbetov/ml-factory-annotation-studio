@@ -36,7 +36,16 @@ def verify(db,asset):
         if row is None:raise ValueError("Augmentation replay recipe missing")
         old=json.loads(row[0])
         if old.get("operation")!=op or old.get("inputSha256")!=parent["canonical_sha"] or old.get("outputSha256")!=asset["canonical_sha"]:raise ValueError("Augmentation replay recipe identity mismatch")
-        png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
+        if "sourceAware" in old:
+            if op!="ROTATE_AFFINE":raise ValueError("Invalid SARA operation")
+            from .sara import renderer
+            png,changed,w,h,new=renderer(db,parent)(parent["canonical_blob"],objects,op,old["parameters"],labels)
+            from .db import latest_revision
+            latest=latest_revision(db,asset["id"])
+            if latest["status"]=="APPROVED" and latest["actor"]!="mock-local-reviewer-sara-coverage":
+                raise ValueError("SARA coverage approval missing")
+        else:
+            png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
         if not _historical_matches(old,json.loads(json.dumps(new,allow_nan=False))):raise ValueError("Augmentation replay recipe mismatch")
     else:raise ValueError("Unknown augmentation operation")
     if (w,h)!=(asset["width"],asset["height"]) or digest(png)!=asset["canonical_sha"] or changed!=json.loads(initial["objects_json"]):

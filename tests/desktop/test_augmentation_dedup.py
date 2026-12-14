@@ -75,10 +75,10 @@ def test_affine_profiles_dedup_against_orthogonal_and_repeat(tmp_path):
     with Studio(tmp_path/"work") as studio:
         root=source(studio,tmp_path);key=root["id"];rev=root["revision"]
         studio.augment(key,rev,"ROTATE_180")
-        result=studio.augment_rotation_profile(key,rev,"LIGHT")
+        result=studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True)
         assert len(result)==2
-        with pytest.raises(DuplicateAugmentation):studio.augment_rotation_profile(key,rev,"LIGHT")
+        with pytest.raises(DuplicateAugmentation):studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True)
         variants=[[{"operation":"BRIGHTNESS","parameters":{"factor":1.1}}]]
-        result=studio.augment_rotation_profile(key,rev,"LIGHT",variants=variants)
+        result=studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True,variants=variants)
         assert len(result)==4
-        with pytest.raises(DuplicateAugmentation):studio.augment_rotation_profile(key,rev,"LIGHT",variants=variants)
+        with pytest.raises(DuplicateAugmentation):studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True,variants=variants)

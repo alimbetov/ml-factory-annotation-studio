@@ -62,7 +62,7 @@ def photo_sequence(steps):
         out.append({"operation":op,"parameters":dict(p)})
     return out
 
-def plan(w,h,object_count,profile,*,step=None,variants=None):
+def plan(w,h,object_count,profile,*,step=None,variants=None,fixed_canvas=False):
     if type(object_count) is not int or not 1<=object_count<=200:raise ValueError("Positive approved annotations required")
     if profile=="CUSTOM":
         if type(step) is not int or not 5<=step<=180 or 360%step:raise ValueError("Custom step must divide 360 (5–180 degrees)")
@@ -76,7 +76,10 @@ def plan(w,h,object_count,profile,*,step=None,variants=None):
         raise ValueError("Empty or duplicate photometric variant")
     entries=[];pixels=0
     for angle in range(0,360,step):
-        nw,nh,_,_=geometry(w,h,angle)
+        if fixed_canvas:
+            if min(w,h)<1 or w*h>MAX_PIXELS or max(w,h)>8192:raise ValueError("SARA target limit")
+            nw,nh=w,h
+        else:nw,nh,_,_=geometry(w,h,angle)
         for seq in ([[]] if angle else [])+variants:
             entries.append({"degrees":angle,"photometric":seq})
             pixels+=nw*nh

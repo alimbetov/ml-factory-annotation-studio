@@ -1826,7 +1826,10 @@ class StudioWindow(QMainWindow):
 
     def approve(self):
         try:
-            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"])
+            coverage=self.studio.sara_coverage_required(self.asset["id"])
+            if coverage and QMessageBox.question(self,"Проверка SARA",
+                    "Вы проверили весь новый кадр, включая участки за пределами базовой вырезки, и разметили все объекты?")!=QMessageBox.StandardButton.Yes:return
+            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"],coverage_confirmed=coverage)
             self.load_asset(result["id"])
             self.status.setText("Разметка подтверждена локально в Mock.")
         except Exception as exc:
@@ -1863,7 +1866,7 @@ class StudioWindow(QMainWindow):
         if not self.extra_aug.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE":
             return
         from backend.studio.rotation_augmentation import PROFILES
-        profile,ok=QInputDialog.getItem(self,"Профиль поворотов","Профиль",[*PROFILES,"CUSTOM"],0,False)
+        profile,ok=QInputDialog.getItem(self,"SARA — поворот из оригинала","Профиль (фиксированная размерность)",[*PROFILES,"CUSTOM"],0,False)
         if not ok:return
         step=None
         if profile=="CUSTOM":

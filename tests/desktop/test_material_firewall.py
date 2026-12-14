@@ -36,18 +36,18 @@ def test_preflight_no_writes_and_exact_confirmation(tmp_path):
         a=root(s,tmp_path);k=a["id"];v=a["revision"]
         s.augment(k,v,"ROTATE_180")
         before={x["id"] for x in s.list_assets()}
-        report=s.inspect_rotation_profile(k,v,"LIGHT")
+        report=s.inspect_rotation_profile(k,v,"LIGHT",legacy_expanded=True)
         assert report["report"]["admitted"]==2 and report["report"]["duplicates"]==1
         assert {x["id"] for x in s.list_assets()}==before
         s.augment(k,v,"ROTATE_90_CW")
-        with pytest.raises(ConflictError):s.augment_rotation_profile(k,v,"LIGHT",confirmation_token=report["confirmationToken"])
-        fresh=s.inspect_rotation_profile(k,v,"LIGHT")
+        with pytest.raises(ConflictError):s.augment_rotation_profile(k,v,"LIGHT",legacy_expanded=True,confirmation_token=report["confirmationToken"])
+        fresh=s.inspect_rotation_profile(k,v,"LIGHT",legacy_expanded=True)
         assert fresh["report"]["admitted"]==1
-        assert len(s.augment_rotation_profile(k,v,"LIGHT",confirmation_token=fresh["confirmationToken"]))==1
+        assert len(s.augment_rotation_profile(k,v,"LIGHT",legacy_expanded=True,confirmation_token=fresh["confirmationToken"]))==1
 
 def test_unsafe_filtered_only_after_confirmation(tmp_path,monkeypatch):
     pytest.importorskip("cv2")
-    import backend.studio.material_preflight as module
+    import backend.studio.service as module
     from backend.studio.rotation_augmentation import UnsafeRotation
     actual=module.apply
     def guarded(png,objects,op,params,labels):
@@ -56,9 +56,9 @@ def test_unsafe_filtered_only_after_confirmation(tmp_path,monkeypatch):
     monkeypatch.setattr(module,"apply",guarded)
     with Studio(tmp_path/"work") as s:
         a=root(s,tmp_path);k=a["id"];v=a["revision"]
-        p=s.inspect_rotation_profile(k,v,"LIGHT")
+        p=s.inspect_rotation_profile(k,v,"LIGHT",legacy_expanded=True)
         assert p["report"]["unsafe"]==1 and p["report"]["admitted"]==2
-        result=s.augment_rotation_profile(k,v,"LIGHT",confirmation_token=p["confirmationToken"])
+        result=s.augment_rotation_profile(k,v,"LIGHT",legacy_expanded=True,confirmation_token=p["confirmationToken"])
         assert len(result)==2
 
 def test_replay_blocks_tampered_recipe_and_allows_human_edit(tmp_path):

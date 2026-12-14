@@ -539,7 +539,7 @@ class Studio:
             self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE")
             return self._current(db,asset)
 
-    def approve_mock(self, identifier, expected):
+    def approve_mock(self, identifier, expected, *, coverage_confirmed=False):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
             require_current(db,asset)
@@ -556,10 +556,28 @@ class Studio:
                 report = inspect_revision(self, identifier, expected, connection=db)
                 if not report["preflightPassed"]:
                     raise ValueError("PROJECT_QC_BLOCKED: " + "; ".join(name + ": " + detail for name, state, detail in report["checks"] if state == "FAIL"))
-            self._insert_revision(db, identifier, expected + 1, "APPROVED", objects, "mock-local-reviewer", disposition=disposition)
+            sara_review=self._sara_coverage_required(db,asset)
+            if sara_review and coverage_confirmed is not True:
+                raise ValueError("SARA_COVERAGE_REVIEW_REQUIRED: проверьте весь кадр и разметьте новые объекты")
+            if sara_review:
+                from .augmentation_replay import verify
+                verify(db,asset)
+            self._insert_revision(db, identifier, expected + 1, "APPROVED", objects,
+                                  "mock-local-reviewer-sara-coverage" if sara_review else "mock-local-reviewer", disposition=disposition)
             return self._current(db, asset)
 
-    def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None):
+    @staticmethod
+    def _sara_coverage_required(db,asset):
+        if asset["operation"]!="ROTATE_AFFINE":return False
+        row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
+        if row is None:raise ValueError("Missing rotation recipe")
+        return "sourceAware" in json.loads(row[0])
+
+    def sara_coverage_required(self,identifier):
+        with transaction(self.db_path) as db:
+            return self._sara_coverage_required(db,self._asset(db,identifier))
+
+    def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None,legacy_expanded=False):
         from .storage_inventory import require_ingest_capacity
         require_ingest_capacity(self.workspace)
         with transaction(self.db_path,write=True) as db:
@@ -574,7 +592,11 @@ class Studio:
             if operation=="ROTATE_AFFINE" and asset["kind"]!="CANONICAL_IMAGE":
                 raise ValueError("Affine rotation must start from an approved canonical parent")
             family=Family(db,asset)
-            png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
+            render_candidate=apply
+            if operation=="ROTATE_AFFINE" and not legacy_expanded:
+                from .sara import renderer
+                render_candidate=renderer(db,asset)
+            png,objects,w,h,recipe=render_candidate(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
             key=family.key(objects,w,h)
             if family.duplicate(key,photometric=is_photometric(operation,params),png=png,w=w,h=h):
                 raise no_variants()
@@ -593,7 +615,7 @@ class Studio:
             self._insert_revision(db,child,1,"DRAFT",objects,"augmentation")
             return self._current(db,self._asset(db,child))
 
-    def _rotation_plan(self,db,identifier,expected,profile,step,variants):
+    def _rotation_plan(self,db,identifier,expected,profile,step,variants,legacy_expanded=False):
         from .rotation_augmentation import plan
         asset=self._asset(db,identifier)
         require_current(db,asset)
@@ -606,42 +628,48 @@ class Studio:
             raise ValueError("Positive approved annotation required")
         if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
             raise ValueError("Source checksum mismatch")
-        return asset,objects,plan(asset["width"],asset["height"],len(objects),profile,step=step,variants=variants)
+        render_candidate=apply
+        if not legacy_expanded:
+            from .sara import renderer
+            render_candidate=renderer(db,asset)
+        p=plan(asset["width"],asset["height"],len(objects),profile,step=step,variants=variants,fixed_canvas=not legacy_expanded)
+        p["mode"]="LEGACY_EXPAND" if legacy_expanded else "SARA"
+        return asset,objects,p,render_candidate
 
-    def preview_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None):
+    def preview_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,legacy_expanded=False):
         with transaction(self.db_path) as db:
-            _,_,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            _,_,plan,_=self._rotation_plan(db,identifier,expected,profile,step,variants,legacy_expanded)
             return plan
 
-    def preview_rotation_sample(self,identifier,expected,profile,*,step=None,variants=None):
+    def preview_rotation_sample(self,identifier,expected,profile,*,step=None,variants=None,legacy_expanded=False):
         from .rotation_augmentation import preview_thumbnails
         with transaction(self.db_path) as db:
-            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            asset,objects,plan,render_candidate=self._rotation_plan(db,identifier,expected,profile,step,variants,legacy_expanded)
             labels=labels_for(db,identifier)
             png=asset["canonical_blob"]
         params=next((p for p in plan["entries"] if p["degrees"] and p["photometric"]),
                     next(p for p in plan["entries"] if p["degrees"]))
-        data,changed,w,h,recipe=apply(png,objects,"ROTATE_AFFINE",params,labels)
+        data,changed,w,h,recipe=render_candidate(png,objects,"ROTATE_AFFINE",params,labels)
         raw,overlay=preview_thumbnails(data,changed,w,h)
         return {"plan":plan,"parameters":params,"size":[w,h],"image":raw,"overlay":overlay,
                 "geometryChanges":recipe["geometryChanges"]}
 
-    def inspect_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None):
+    def inspect_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None,legacy_expanded=False):
         from .material_preflight import inspect
         with transaction(self.db_path) as db:
-            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
-            report,confirmation,sample=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint)
+            asset,objects,plan,render_candidate=self._rotation_plan(db,identifier,expected,profile,step,variants,legacy_expanded)
+            report,confirmation,sample=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint,render_candidate=render_candidate)
             return {"plan":plan,"report":report,"confirmationToken":confirmation,"sample":sample}
 
-    def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,confirmation_token=None,checkpoint=lambda:None,before_commit=lambda:None):
+    def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,confirmation_token=None,checkpoint=lambda:None,before_commit=lambda:None,legacy_expanded=False):
         from .rotation_augmentation import MAX_ENCODED_BYTES
         from .storage_budget import sqlite_write_budget
         with transaction(self.db_path,write=True) as db:
-            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            asset,objects,plan,render_candidate=self._rotation_plan(db,identifier,expected,profile,step,variants,legacy_expanded)
             sqlite_write_budget(self.workspace,plan["estimatedBytes"])
             if confirmation_token is not None:
                 from .material_preflight import inspect
-                report,actual,_=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint)
+                report,actual,_=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint,render_candidate=render_candidate)
                 if actual!=confirmation_token:raise ConflictError("Augmentation preflight changed; review the plan again")
                 plan["entries"]=[r["parameters"] for r in report["entries"] if r["status"]=="ADMITTED"]
                 if not plan["entries"]:raise ValueError("No safe unique augmentation variants")
@@ -649,7 +677,7 @@ class Studio:
             results=[];used=0;labels=labels_for(db,identifier)
             for params in plan["entries"]:
                 checkpoint()
-                png,changed,w,h,recipe=apply(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
+                png,changed,w,h,recipe=render_candidate(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
                 key=family.key(changed,w,h)
                 if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):
                     continue

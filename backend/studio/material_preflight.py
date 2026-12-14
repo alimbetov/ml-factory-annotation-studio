@@ -8,14 +8,15 @@ from .rotation_augmentation import UnsafeRotation,MAX_ENCODED_BYTES,preview_thum
 def token(report):
     return digest(json.dumps(report,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8"))
 
-def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None):
+def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None,*,render_candidate=None):
+    render_candidate=render_candidate or apply
     family=Family(db,asset,checkpoint=checkpoint)
     rows=[];sample=None;used=0
     for i,params in enumerate(plan["entries"]):
         checkpoint()
         row={"index":i,"parameters":params}
         try:
-            png,changed,w,h,recipe=apply(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
+            png,changed,w,h,recipe=render_candidate(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
         except UnsafeRotation as exc:
             row.update(status="UNSAFE",reason=str(exc));rows.append(row);continue
         key=family.key(changed,w,h)
@@ -27,6 +28,8 @@ def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None):
         used+=len(png)+len(raw)+len(recipe_raw)
         if used>MAX_ENCODED_BYTES:raise ValueError("Encoded preflight budget exceeded")
         row.update(status="ADMITTED",nearDuplicate=family.near(changed,w,h),
+                   coverageReviewRequired=bool(recipe.get("coverageReviewRequired")),
+                   sourceWindowCorners=recipe.get("sourceWindowCorners"),sourceAware=recipe.get("sourceAware"),
                    visibility=[x["visibilityReport"] for x in recipe.get("photometricSteps",[]) if "visibilityReport" in x])
         family.remember_transient(key,"candidate-"+str(i),w,h,png,changed)
         rows.append(row)
@@ -37,5 +40,5 @@ def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None):
             "profile":plan["profile"],"step":plan["step"],"entries":rows,
             "planned":len(rows),"admitted":sum(r["status"]=="ADMITTED" for r in rows),
             "duplicates":sum(r["status"]=="DUPLICATE" for r in rows),"unsafe":sum(r["status"]=="UNSAFE" for r in rows),
-            "reviewWarnings":sum(r.get("nearDuplicate",{}).get("status")=="NEAR_DUPLICATE" or any(v["status"]!="NO_WARNING" for v in r.get("visibility",[])) for r in rows)}
+            "reviewWarnings":sum(r.get("coverageReviewRequired") or r.get("nearDuplicate",{}).get("status")=="NEAR_DUPLICATE" or any(v["status"]!="NO_WARNING" for v in r.get("visibility",[])) for r in rows)}
     return report,token(report),sample

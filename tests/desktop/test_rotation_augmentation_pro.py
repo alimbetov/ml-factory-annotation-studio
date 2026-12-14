@@ -94,7 +94,7 @@ def test_actual_profile_atomic_lifecycle_and_coco(tmp_path):
     workspace=tmp_path/"workspace"
     with Studio(workspace) as studio:
         root=studio.import_file(src);key=root["id"]
-        with pytest.raises(ValueError):studio.preview_rotation_profile(key,0,"ADVANCED")
+        with pytest.raises(ValueError):studio.preview_rotation_profile(key,0,"ADVANCED",legacy_expanded=True)
         draft=studio.save(key,0,objects);parent=studio.approve_mock(key,draft["revision"])
         before=len(studio.list_assets())
         calls=[]
@@ -102,9 +102,9 @@ def test_actual_profile_atomic_lifecycle_and_coco(tmp_path):
             calls.append(1)
             if len(calls)==2:raise RuntimeError("cancel")
         with pytest.raises(RuntimeError,match="cancel"):
-            studio.augment_rotation_profile(key,parent["revision"],"LIGHT",checkpoint=checkpoint)
+            studio.augment_rotation_profile(key,parent["revision"],"LIGHT",legacy_expanded=True,checkpoint=checkpoint)
         assert len(studio.list_assets())==before
-        children=studio.augment_rotation_profile(key,parent["revision"],"ADVANCED")
+        children=studio.augment_rotation_profile(key,parent["revision"],"ADVANCED",legacy_expanded=True)
         assert len(children)==17 and all(c["status"]=="DRAFT" and c["parentId"]==key and c["groupId"]==parent["groupId"] for c in children)
         child=children[0];studio.approve_mock(child["id"],child["revision"])
         assert studio.get_image(key)==png
@@ -118,7 +118,7 @@ def test_actual_profile_atomic_lifecycle_and_coco(tmp_path):
             assert meta["parentAnnotationRevision"]==parent["revision"] and meta["augmentation"]["parameters"]["degrees"]==20
         studio.save(key,parent["revision"],objects[:1])
         assert all(studio.augmentation_stale_reason(c["id"]) for c in children)
-        with pytest.raises(ConflictError):studio.augment_rotation_profile(key,parent["revision"],"LIGHT")
+        with pytest.raises(ConflictError):studio.augment_rotation_profile(key,parent["revision"],"LIGHT",legacy_expanded=True)
 
 
 def test_read_only_preview_and_qt_dialog(tmp_path):
@@ -130,7 +130,7 @@ def test_read_only_preview_and_qt_dialog(tmp_path):
         root=studio.import_file(src)
         d=studio.save(root["id"],0,objects);p=studio.approve_mock(root["id"],d["revision"])
         count=len(studio.list_assets())
-        sample=studio.preview_rotation_sample(root["id"],p["revision"],"ADVANCED")
+        sample=studio.preview_rotation_sample(root["id"],p["revision"],"ADVANCED",legacy_expanded=True)
         assert sample["parameters"]["degrees"]==20 and sample["plan"]["newImages"]==17
         assert sample["image"]!=sample["overlay"] and len(sample["geometryChanges"])==2
         dialog=RotationPreviewDialog(sample)
@@ -209,8 +209,8 @@ def test_unsafe_angle_rolls_back_entire_profile(tmp_path):
         count=len(studio.list_assets())
         # CUSTOM 10°: a later unsafe angle must not leave earlier siblings.
         with pytest.raises(ValueError,match="Rotation"):
-            studio.augment_rotation_profile(root["id"],p["revision"],"EXPERT")
+            studio.augment_rotation_profile(root["id"],p["revision"],"EXPERT",legacy_expanded=True)
         assert len(studio.list_assets())==count
         assert studio.get_image(root["id"])==png
         assert studio.get_asset(root["id"])["revision"]==p["revision"]
-        assert len(studio.augment_rotation_profile(root["id"],p["revision"],"LIGHT"))==3
+        assert len(studio.augment_rotation_profile(root["id"],p["revision"],"LIGHT",legacy_expanded=True))==3
