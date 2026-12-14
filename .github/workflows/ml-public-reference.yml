@@ -2,10 +2,7 @@ name: ML public reference actual four-model benchmark
 on:
   workflow_dispatch:
   push:
-    branches: [audit/user-journey-r1-dc41218]
-    paths:
-      - 'scripts/prepare_psnc_reference.py'
-      - '.github/workflows/ml-public-reference.yml'
+    branches: [research/real-photo-quality-r1]
 permissions:
   contents: read
 jobs:

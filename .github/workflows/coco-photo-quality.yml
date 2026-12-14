@@ -1,0 +1,59 @@
+name: COCO diverse real-photo quality
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/real-photo-quality-r1]
+permissions:
+  contents: read
+jobs:
+  actual-coco-four-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - name: Install actual CPU runtimes
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt psutil==7.0.0
+          python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          python -m pip check
+      - name: Deterministic selection contract
+        run: python -m pip install pytest==8.3.5 && python -m pytest -q tests/desktop/test_coco_photo_reference.py
+      - name: Acquire pinned public annotations
+        run: |
+          curl --fail --location --retry 3 --max-time 900 -o /tmp/coco-annotations.zip 'https://images.cocodataset.org/annotations/annotations_trainval2017.zip'
+          echo '113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268  /tmp/coco-annotations.zip' | sha256sum -c -
+      - name: Freeze 18 distinct instance targets before model loading
+        run: python -m scripts.prepare_coco_photo_reference /tmp/coco-annotations.zip /tmp/mlf-coco
+      - name: Verify pinned model weights
+        run: |
+          python -m scripts.download_sam_weights tiny /tmp/mlf-weights
+          python -m scripts.download_sam_weights small /tmp/mlf-weights
+          python -m scripts.download_efficient_weights efficientsam-fp32 /tmp/mlf-weights
+          python -m scripts.download_efficient_weights efficientsam-int8 /tmp/mlf-weights
+      - name: Actual 216-request diverse photo benchmark
+        run: python -m scripts.qualify_coco_photo_reference /tmp/mlf-coco /tmp/mlf-weights /tmp/mlf-coco-quality
+      - name: Record report and provenance only
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          python -m pip freeze > /tmp/mlf-evidence/dependencies.txt
+          if test -f /tmp/mlf-coco/manifest.json; then cp /tmp/mlf-coco/manifest.json /tmp/mlf-evidence/; fi
+          if test -f /tmp/mlf-coco-quality/report.json; then cp /tmp/mlf-coco-quality/report.json /tmp/mlf-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coco-photo-quality-${{ github.sha }}
+          path: /tmp/mlf-evidence/
