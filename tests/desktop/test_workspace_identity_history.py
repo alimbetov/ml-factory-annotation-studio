@@ -82,3 +82,20 @@ def test_mock_authority_history_independent_of_local_outbox(tmp_path):
         window.refresh_receipts()
         assert window.receipt_list.count()==1 and "NO_LOCAL_COPY" in window.receipt_list.item(0).text()
         window.close()
+
+
+def test_history_refresh_failure_is_not_empty_success(tmp_path,monkeypatch):
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(tmp_path,session)) as studio:
+        w=ClientWindow(studio,session,authority)
+        before=studio.list_assets()
+        w.refresh_receipts()
+        assert w.history_fresh
+        def unavailable():raise OSError("private path")
+        monkeypatch.setattr(w,"_history_items",unavailable)
+        w.refresh_receipts()
+        assert not w.history_fresh and not w.rework_action.isEnabled()
+        assert "недоступна" in w.history_notice.text() and "private path" not in w.history_notice.text()
+        assert studio.list_assets()==before
+        w.close()
