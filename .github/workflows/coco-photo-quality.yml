@@ -29,12 +29,18 @@ jobs:
           python -m pip check
       - name: Deterministic selection contract
         run: python -m pip install pytest==8.3.5 && python -m pytest -q tests/desktop/test_coco_photo_reference.py
-      - name: Acquire pinned public annotations
+      - name: Acquire pinned annotation archive from HTTPS mirror
         run: |
-          curl --fail --location --retry 3 --max-time 900 -o /tmp/coco-annotations.zip 'https://s3.amazonaws.com/images.cocodataset.org/annotations/annotations_trainval2017.zip'
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 900 --max-filesize 252907541 -o /tmp/coco-annotations.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/annotations_trainval2017.zip'
+          test "$(stat -c %s /tmp/coco-annotations.zip)" = 252907541
           echo '113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268  /tmp/coco-annotations.zip' | sha256sum -c -
+      - name: Acquire pinned original validation images from HTTPS mirror
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 1200 --max-filesize 815585330 -o /tmp/coco-val2017.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/val2017.zip'
+          test "$(stat -c %s /tmp/coco-val2017.zip)" = 815585330
+          echo '4f7e2ccb2866ec5041993c9cf2a952bbed69647b115d0f74da7ce8f4bef82f05  /tmp/coco-val2017.zip' | sha256sum -c -
       - name: Freeze 18 distinct instance targets before model loading
-        run: python -m scripts.prepare_coco_photo_reference /tmp/coco-annotations.zip /tmp/mlf-coco
+        run: python -m scripts.prepare_coco_photo_reference /tmp/coco-annotations.zip /tmp/coco-val2017.zip /tmp/mlf-coco
       - name: Verify pinned model weights
         run: |
           python -m scripts.download_sam_weights tiny /tmp/mlf-weights

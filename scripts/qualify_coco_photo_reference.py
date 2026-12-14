@@ -13,7 +13,7 @@ from backend.studio.service import Studio
 from backend.studio.segmentation_registry import ENGINES,create_engine
 from scripts.qualify_ai_reference import MODELS,checked_path,reference,require,sha
 from scripts.qualify_assisted_annotation import MODES,measure
-from scripts.prepare_coco_photo_reference import ARCHIVE_SHA,CATEGORIES,BANDS,LICENSES
+from scripts.prepare_coco_photo_reference import ARCHIVE_SHA,IMAGE_ARCHIVE_SHA,MIRROR_REVISION,CATEGORIES,BANDS,LICENSES
 
 def metrics(rows):
     good=[r for r in rows if r["status"]=="CONSISTENT"]
@@ -40,7 +40,7 @@ def main():
     report={"scope":"PUBLIC_COCO_ORACLE_NOT_GOLDEN_OR_PRODUCTIVITY","sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"platform":platform.platform(),"threads":4,"status":"FAIL","models":[]}
     try:
         raw=(a.dataset/"manifest.json").read_bytes();m=json.loads(raw);report["manifestSha256"]=sha(raw)
-        require(m["version"]=="PUBLIC_COCO_PHOTO_REFERENCE_1" and m["archiveSha256"]==ARCHIVE_SHA,"Manifest identity")
+        require(m["version"]=="PUBLIC_COCO_PHOTO_REFERENCE_1" and m["archiveSha256"]==ARCHIVE_SHA and m["imageArchiveSha256"]==IMAGE_ARCHIVE_SHA and m["mirrorRevision"]==MIRROR_REVISION,"Manifest identity")
         rows=m["images"];require(len(rows)==18 and len({r["imageId"] for r in rows})==18 and len({r["imageSha256"] for r in rows})==18 and len({r["id"] for r in rows})==18,"Unique targets")
         require({(r["category"],r["sizeBand"]) for r in rows}=={(c,b) for c in CATEGORIES for b in BANDS},"Missing strata")
         require(all(r["license"]["id"] in LICENSES for r in rows),"Image license restriction")

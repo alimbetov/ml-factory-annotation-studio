@@ -27,15 +27,42 @@ def test_refusals_never_improve_quality():
     rows[1]["status"]="INCONSISTENT"
     assert not gate(metrics(rows),{"x":metrics(rows)})
 
-def test_coco_fetch_uses_valid_tls_host_and_preserves_filename(monkeypatch):
-    from scripts.prepare_coco_photo_reference import fetch_image
-    import io
-    class Response(io.BytesIO):
-        def geturl(self):return "https://s3.amazonaws.com/images.cocodataset.org/val2017/000000000001.jpg"
-    def open_url(request,timeout):
-        assert request.full_url=="https://s3.amazonaws.com/images.cocodataset.org/val2017/000000000001.jpg"
-        assert timeout==45
-        return Response(b"fixture")
-    monkeypatch.setattr("urllib.request.urlopen",open_url)
-    assert fetch_image("000000000001.jpg")==b"fixture"
-    with pytest.raises(ValueError):fetch_image("../bad.jpg")
+def test_verified_archive_rejects_corruption(tmp_path):
+    from scripts.prepare_coco_photo_reference import verify_archive
+    import hashlib
+    path=tmp_path/"source.zip";path.write_bytes(b"valid")
+    digest=hashlib.sha256(b"valid").hexdigest()
+    verify_archive(path,5,digest)
+    path.write_bytes(b"other")
+    with pytest.raises(ValueError,match="SHA-256"):verify_archive(path,5,digest)
+    with pytest.raises(ValueError,match="size"):verify_archive(path,6,digest)
+
+def test_selected_image_member_is_read_without_extraction(tmp_path):
+    from scripts.prepare_coco_photo_reference import image_inventory,read_image
+    import zipfile
+    path=tmp_path/"val.zip";name="000000000001.jpg"
+    with zipfile.ZipFile(path,"w") as z:z.writestr("val2017/"+name,b"fixture")
+    with zipfile.ZipFile(path) as z:
+        files=image_inventory(z,{name})
+        assert read_image(z,files,name)==b"fixture"
+        with pytest.raises(ValueError,match="Unsafe"):read_image(z,files,"../bad.jpg")
+        with pytest.raises(ValueError,match="inventory"):image_inventory(z,{name,"000000000002.jpg"})
+    assert not (tmp_path/"val2017").exists()
+
+def test_zip_path_traversal_rejected(tmp_path):
+    from scripts.prepare_coco_photo_reference import image_inventory
+    import zipfile
+    path=tmp_path/"val.zip"
+    with zipfile.ZipFile(path,"w") as z:z.writestr("../outside.jpg",b"x")
+    with zipfile.ZipFile(path) as z:
+        with pytest.raises(ValueError,match="path"):image_inventory(z,set())
+
+def test_duplicate_member_rejected(tmp_path):
+    from scripts.prepare_coco_photo_reference import image_inventory
+    import zipfile
+    path=tmp_path/"val.zip";name="000000000001.jpg"
+    with zipfile.ZipFile(path,"w") as z:
+        z.writestr("val2017/"+name,b"a")
+        with pytest.warns(UserWarning,match="Duplicate"):z.writestr("val2017/"+name,b"b")
+    with zipfile.ZipFile(path) as z:
+        with pytest.raises(ValueError,match="Duplicate"):image_inventory(z,{name})
