@@ -26,6 +26,7 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
+            backend/requirements-opencv.txt
       - name: Install Qt system libraries
         if: runner.os == 'Linux'
         run: |
@@ -45,7 +46,11 @@ jobs:
           }
           ffmpeg -version
           ffprobe -version
-      - run: python -m pip install -r backend/requirements-dev.txt
+      - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+      - run: python -m pip check
+      - run: python -c "import cv2; print(cv2.__version__)"
+      - name: Mandatory video ROI SARA regression
+        run: python -m pytest -q -rs tests/desktop/test_local_video.py::test_qt_video_import_roi_sara_coco_backup_and_reopen
       - run: python -m pytest -q -rs tests/contracts tests/simulations tests/desktop
       - name: Install qualification measurement dependency
         run: python -m pip install psutil==7.0.0
