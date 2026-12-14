@@ -30,7 +30,7 @@ from backend.studio.source_local_video import register as register_local_video
 from backend.studio.mock_review import MockReview, REVIEWERS
 from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, TAXONOMY_ADMINS, descriptor_from_bytes, category_diff,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
-from backend.studio.service import Studio
+from backend.studio.service import DesktopStudio
 from desktop.app import StudioWindow, Canvas
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
@@ -316,7 +316,7 @@ class ClientWindow(StudioWindow):
         self.submit_btn.setEnabled(False)
         if self.asset is not None and self.studio.material_binding(self.asset["id"]) is None:
             for widget in (self.save_btn, self.approve_btn, self.ai_run, self.ai_accept,
-                           self.finish, self.prepare_btn, self.tiles_btn, self.postprocess_btn, self.separate_btn, self.coco_import_btn, self.augment_btn, self.batch_btn, self.extra_aug):
+                           self.finish, self.prepare_btn, self.tiles_btn, self.postprocess_btn, self.separate_btn, self.coco_import_btn, self.augment_btn):
                 widget.setEnabled(False)
 
     def _build_incoming(self):
@@ -1569,7 +1569,7 @@ def main():
         if entry.taxonomy_admin_mode:
             TaxonomyAdminDialog(authority).exec()
             return 0
-        studio = Studio(workspace_for(root, session))
+        studio = DesktopStudio(workspace_for(root, session))
         window = ClientWindow(studio, session, authority, entry.profile)
         window.show()
         return app.exec()

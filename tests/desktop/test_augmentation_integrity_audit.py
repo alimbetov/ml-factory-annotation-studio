@@ -113,14 +113,15 @@ def test_qt_approval_gate_and_actual_overlay(tmp_path):
     window=StudioWindow(studio);window.show()
     try:
         window.load_asset(root["id"])
-        controls=(window.augment_btn,window.batch_btn,window.extra_aug)
+        controls=(window.augment_btn,)
         assert not any(x.isEnabled() for x in controls)
         window.canvas.objects=objects;window.canvas.changed.emit()
         assert window.dirty and not any(x.isEnabled() for x in controls)
         window.save();assert not any(x.isEnabled() for x in controls)
-        window.approve();assert all(x.isEnabled() for x in controls)
-        window.operation.setCurrentIndex(window.operation.findData("HFLIP"))
-        QTest.mouseClick(window.augment_btn,Qt.MouseButton.LeftButton)
+        window.approve();assert not any(x.isEnabled() for x in controls)
+        # This is an old-engine mask replay fixture, no longer a user action.
+        historical=studio.augment(root["id"],window.asset["revision"],"HFLIP")
+        window.load_asset(historical["id"])
         for _ in range(1000):
             if window._job is None:break
             QTest.qWait(10)

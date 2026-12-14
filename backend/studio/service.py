@@ -906,3 +906,31 @@ class Studio:
 
     def mirror_workspace(self, *, checkpoint=lambda: None, progress=lambda message: None):
         return self.content.mirror(checkpoint=checkpoint,progress=progress)
+
+
+class DesktopStudio(Studio):
+    """Production desktop creation boundary: SARA is the only augmentation.
+
+    Studio retains compatibility operations for historical standalone
+    engineering fixtures; neither application launcher instantiates it.
+    Historical recipes remain readable/replayable without generating new
+    legacy material in the desktop product.
+    """
+    @staticmethod
+    def _require_sara(operation="ROTATE_AFFINE",legacy_expanded=False):
+        if operation!="ROTATE_AFFINE" or legacy_expanded:
+            raise ValueError("SARA_ONLY: доступна только Source-Aware ROI Augmentation")
+
+    def augment_parameterized(self,identifier,expected,operation,params,*,before_commit=lambda:None,legacy_expanded=False):
+        self._require_sara(operation,legacy_expanded)
+        return super().augment_parameterized(identifier,expected,operation,params,before_commit=before_commit)
+
+    def _rotation_plan(self,db,identifier,expected,profile,step,variants,legacy_expanded=False):
+        self._require_sara(legacy_expanded=legacy_expanded)
+        return super()._rotation_plan(db,identifier,expected,profile,step,variants)
+
+    def augment(self,identifier,expected,operation):
+        raise ValueError("SARA_ONLY: используйте профиль SARA")
+
+    def augment_batch(self,identifier,expected,operations,*,checkpoint=lambda:None,before_commit=lambda:None):
+        raise ValueError("SARA_ONLY: используйте профиль SARA")

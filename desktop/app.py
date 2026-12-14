@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton)
 
-from backend.studio.geometry import CATEGORIES, OPERATIONS, coco_stats, validate_objects, mask_from_array
-from backend.studio.service import Studio
+from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
+from backend.studio.service import DesktopStudio, Studio
 from desktop.jobs import StudioJob
 from desktop.studio_theme import studio_style
 from desktop.preparation_dialog import PreparationDialog
@@ -27,7 +27,6 @@ from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
 from backend.studio.segmentation_registry import ENGINES, verify_weights
 from backend.studio.model_manager import engine_spec, install_weights, remove_weights, is_model_pack, weights_present
-from backend.studio.augmentation import EXTRA_OPERATIONS
 import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
@@ -935,26 +934,20 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(local_note)
         right_l.addStretch()
         right_l = inspector_page("AUG")
-        right_l.addWidget(self._heading("2  Аугментация"))
-        self.operation = QComboBox()
-        self.operation.setObjectName("operation")
-        for code, (label, _) in OPERATIONS.items():
-            self.operation.addItem(label, code)
-        right_l.addWidget(self.operation)
-        self.augment_btn = QPushButton("Создать вариант")
+        right_l.addWidget(self._heading("Source-Aware ROI Augmentation"))
+        self.augment_btn = QPushButton("Source-Aware ROI Augmentation")
         self.augment_btn.setObjectName("augment_button")
-        self.augment_btn.clicked.connect(self.augment)
+        self.augment_btn.clicked.connect(self.rotation_profile_dialog)
         right_l.addWidget(self.augment_btn)
-        self.batch_btn=QPushButton("Создать все 5 вариантов")
-        self.batch_btn.clicked.connect(self.augment_batch)
-        right_l.addWidget(self.batch_btn)
-        self.extra_aug=QPushButton("Дополнительная аугментация…")
-        self.extra_aug.clicked.connect(self.augment_extra)
-        right_l.addWidget(self.extra_aug)
-        aug_note = QLabel("Создаётся отдельное изображение с черновиком преобразованных полигонов.")
+        aug_note = QLabel("Извлечение из оригинала с фиксированной размерностью и проверкой сохранности объектов.")
         aug_note.setWordWrap(True)
         aug_note.setObjectName("muted")
         right_l.addWidget(aug_note)
+        sara_note = QLabel("Сначала подготовьте вырезку 1:1 из оригинала, разметьте и подтвердите её. "
+                           "Повороты и фотометрические вариации — только SARA; результаты требуют проверки.")
+        sara_note.setWordWrap(True)
+        sara_note.setObjectName("muted")
+        right_l.addWidget(sara_note)
         right_l.addStretch()
         right_l = inspector_page("Сервис")
         right_l.addWidget(self._heading("3  Результат"))
@@ -1786,10 +1779,9 @@ class StudioWindow(QMainWindow):
                                     and self.asset["status"] == "DRAFT" and (bool(self.canvas.objects) or negative))
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
-        self.augment_btn.setEnabled(active and not stale and not negative and self._job is None and not self.dirty and not pending and self.asset["status"] == "APPROVED")
-        self.augment_btn.setToolTip(stale or "Доступно после сохранения и подтверждения разметки")
-        self.batch_btn.setEnabled(self.augment_btn.isEnabled())
-        self.extra_aug.setEnabled(self.augment_btn.isEnabled())
+        sara_base=active and self.asset["kind"]=="CANONICAL_IMAGE" and self.asset["operation"]=="PREPARE"
+        self.augment_btn.setEnabled(sara_base and not stale and not negative and self._job is None and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+        self.augment_btn.setToolTip(stale or "SARA: подтверждённая вырезка 1:1 из оригинала, без Resize/Letterbox")
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -1835,38 +1827,11 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
-    def augment(self):
-        identifier, revision, kind = self.asset["id"], self.asset["revision"], self.operation.currentData()
-        def operation(control):
-            control.publish()
-            return self.studio.augment(identifier, revision, kind)
-        def success(result):
-            self.load_asset(result["id"])
-            self.status.setText("Вариант создан. Проверьте и подтвердите его разметку.")
-        self.start_job("Аугментация…", operation, success, cancellable=False)
-
-    def augment_extra(self):
-        name,ok=QInputDialog.getItem(self,"Аугментация","Операция",["ROTATION_PROFILE",*EXTRA_OPERATIONS],0,False)
-        if not ok: return
-        if name=="ROTATION_PROFILE":
-            self.rotation_profile_dialog();return
-        w,h=self.asset["width"],self.asset["height"]
-        defaults={"ROTATE_AFFINE":{"degrees":20,"photometric":[]},"RESIZE":{"width":w,"height":h},"CROP":{"x":0,"y":0,"width":w,"height":h,"minVisibleFraction":0.5},
-                  "GAUSSIAN_NOISE":{"sigma":3,"seed":42},"GAUSSIAN_BLUR":{"factor":1}}
-        raw,ok=QInputDialog.getText(self,"Параметры","JSON",text=json.dumps(defaults.get(name,{"factor":1.1})))
-        if not ok: return
-        try: params=json.loads(raw)
-        except ValueError as exc:
-            self.show_error(exc);return
-        identifier,revision=self.asset["id"],self.asset["revision"]
-        self.start_job("Аугментация…",lambda control:self.studio.augment_parameterized(identifier,revision,name,params,before_commit=control.publish),
-                       lambda result:self.load_asset(result["id"]))
-
     def rotation_profile_dialog(self):
-        if not self.extra_aug.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE":
+        if not self.augment_btn.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE" or self.asset["operation"]!="PREPARE":
             return
         from backend.studio.rotation_augmentation import PROFILES
-        profile,ok=QInputDialog.getItem(self,"SARA — поворот из оригинала","Профиль (фиксированная размерность)",[*PROFILES,"CUSTOM"],0,False)
+        profile,ok=QInputDialog.getItem(self,"Source-Aware ROI Augmentation","Профиль (фиксированная размерность)",[*PROFILES,"CUSTOM"],0,False)
         if not ok:return
         step=None
         if profile=="CUSTOM":
@@ -1906,16 +1871,6 @@ class StudioWindow(QMainWindow):
             if RotationPreviewDialog(sample,self).exec()!=QDialog.DialogCode.Accepted:return
             self.start_job("Профиль поворотов…",lambda control:operation(control,result["confirmationToken"]),success)
         self.start_job("Предпросмотр профиля…",preview,confirm)
-
-    def augment_batch(self):
-        identifier,revision=self.asset["id"],self.asset["revision"]
-        def operation(control):
-            return self.studio.augment_batch(identifier,revision,list(OPERATIONS),
-                checkpoint=control.checkpoint,before_commit=control.publish)
-        def success(results):
-            self.load_asset(results[0]["id"])
-            self.status.setText(f"Создано {len(results)} из {len(OPERATIONS)} уникальных черновиков; дубликаты пропущены.")
-        self.start_job("Пакетная аугментация…",operation,success)
 
     def confirm_export(self):
         approved, drafts = self.studio.export_counts()
@@ -2005,7 +1960,7 @@ def main():
     app.setApplicationName("ML Factory Annotation Studio")
     workspace = Path(os.environ.get("MLF_WORKSPACE", str(Path.home() / "MLF_Annotation_Studio")))
     try:
-        studio = Studio(workspace)
+        studio = DesktopStudio(workspace)
         window = StudioWindow(studio)
         window.show()
         return app.exec()

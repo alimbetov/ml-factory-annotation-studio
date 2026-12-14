@@ -68,7 +68,7 @@ def verify_archive(archive_bytes: bytes, tmp_path: Path):
         return manifest, coco, {name: archive.read(name) for name in names}
 
 
-def test_actual_qt_flow_with_two_objects_rotation_and_coco(tmp_path, qt_app, monkeypatch):
+def test_actual_qt_flow_with_historical_rotation_fixture_and_coco(tmp_path, qt_app, monkeypatch):
     source = tmp_path / "source.png"
     expected_pixels = image_file(source)
     workspace = tmp_path / "workspace"
@@ -114,9 +114,11 @@ def test_actual_qt_flow_with_two_objects_rotation_and_coco(tmp_path, qt_app, mon
     QTest.mouseClick(window.approve_btn, Qt.MouseButton.LeftButton)
     assert window.asset["revision"] == 2 and window.asset["status"] == "APPROVED"
     original_points = [item["points"] for item in window.canvas.objects]
-    window.operation.setCurrentIndex(window.operation.findData("ROTATE_90_CW"))
-    QTest.mouseClick(window.augment_btn, Qt.MouseButton.LeftButton)
-    wait_job()
+    # Historical fixture only: the old dimension-swapping operation is no
+    # longer offered by the Desktop. Preserve archive/replay regression.
+    assert not window.augment_btn.isEnabled()
+    historical = window.studio.augment(source_id, window.asset["revision"], "ROTATE_90_CW")
+    window.load_asset(historical["id"])
     assert not warnings
     child_id = window.asset["id"]
     assert (window.asset["width"], window.asset["height"], window.asset["status"]) == (80, 120, "DRAFT")
