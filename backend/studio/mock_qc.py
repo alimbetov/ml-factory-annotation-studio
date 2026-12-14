@@ -112,6 +112,8 @@ def inspect_revision(studio, identifier, expected_revision, *, connection=None):
             return "Original image and parent hashes verified"
 
         check("Source / group lineage", lineage_check)
+        from .augmentation_lineage import require_current
+        if asset["kind"]=="AUGMENTED_IMAGE":check("Current augmentation lineage",lambda:require_current(db,asset))
     return {"assetId": identifier, "revision": expected_revision,
             "mode": "MOCK", "checks": checks,
             "preflightPassed": all(status in ("PASS", "NA") for _, status, _ in checks),

@@ -1784,7 +1784,10 @@ class StudioWindow(QMainWindow):
         self.negative_btn.setEnabled(bool(bound) and not self.dirty and not pending and not self.canvas.objects and not negative)
         self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0
                                     and self.asset["status"] == "DRAFT" and (bool(self.canvas.objects) or negative))
-        self.augment_btn.setEnabled(active and not negative and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+        stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
+        if stale:self.approve_btn.setEnabled(False)
+        self.augment_btn.setEnabled(active and not stale and not negative and self._job is None and not self.dirty and not pending and self.asset["status"] == "APPROVED")
+        self.augment_btn.setToolTip(stale or "Доступно после сохранения и подтверждения разметки")
         self.batch_btn.setEnabled(self.augment_btn.isEnabled())
         self.extra_aug.setEnabled(self.augment_btn.isEnabled())
         approved, _ = self.studio.export_counts()
@@ -1794,6 +1797,7 @@ class StudioWindow(QMainWindow):
             self.image_title.setText(self.asset["name"])
             self.image_title.setToolTip(self.asset["name"])
             state = "Подтверждено локально" if self.asset["status"] == "APPROVED" else "Черновик"
+            if stale:state += " · STALE: изменена исходная ревизия"
             if self.dirty:
                 state += " · есть несохранённые изменения"
             mask_note = "  ·  точная маска COCO RLE" if any("maskRle" in obj for obj in self.canvas.objects) else ""

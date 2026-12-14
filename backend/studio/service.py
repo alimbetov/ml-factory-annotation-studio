@@ -23,6 +23,7 @@ from .taxonomy import catalog, version
 from .semantic_binding import (binding, bind_material, rows_for, labels_for,
     inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material, image_disposition, record_disposition, validate_disposition, snapshot_for)
 from .augmentation import apply
+from .augmentation_lineage import require_current,stale_reason
 from . import typed_attributes, ai_provenance
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -127,6 +128,10 @@ class Studio:
 
     def rebind_project_taxonomy(self, cache, descriptor, identifier, expected, categories, mapping):
         return rebind_material(self, cache, descriptor, identifier, expected, categories, mapping)
+
+    def augmentation_stale_reason(self, identifier):
+        with transaction(self.db_path) as db:
+            return stale_reason(db,self._asset(db,identifier))
 
     def material_binding(self, identifier):
         with transaction(self.db_path) as db:
@@ -536,6 +541,7 @@ class Studio:
     def approve_mock(self, identifier, expected):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
+            require_current(db,asset)
             self.require_project_binding(db, identifier)
             rev = self._expect(db, asset, expected)
             if not rev or rev["status"] != "DRAFT":
@@ -557,6 +563,7 @@ class Studio:
         require_ingest_capacity(self.workspace)
         with transaction(self.db_path,write=True) as db:
             asset=self._asset(db,identifier)
+            require_current(db,asset)
             self.require_project_binding(db, identifier)
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED": raise ValueError("Approval required")
@@ -590,6 +597,7 @@ class Studio:
             raise ValueError("Invalid or duplicate augmentation operations")
         with transaction(self.db_path,write=True) as db:
             asset=self._asset(db,identifier)
+            require_current(db,asset)
             self.require_project_binding(db, identifier)
             rev=self._expect(db,asset,expected)
             if not rev or rev["status"]!="APPROVED":
@@ -626,13 +634,18 @@ class Studio:
             total, approved = db.execute("""SELECT count(*), coalesce(sum(CASE WHEN
                 (SELECT status FROM annotation_revisions r WHERE r.asset_id=a.id ORDER BY revision DESC LIMIT 1)
                 = 'APPROVED' THEN 1 ELSE 0 END),0) FROM assets a WHERE project_id=?""", (PROJECT_ID,)).fetchone()
+            for asset in db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,group_id,source_id,source_sha
+                    FROM assets WHERE project_id=? AND kind='AUGMENTED_IMAGE' AND
+                    (SELECT status FROM annotation_revisions WHERE asset_id=assets.id ORDER BY revision DESC LIMIT 1)='APPROVED'""",(PROJECT_ID,)):
+                if stale_reason(db,asset):approved-=1
             return approved, total - approved
 
     def export_bytes(self):
         with transaction(self.db_path) as db:
             self.require_legacy_workflow(db)
-            approved, skipped, _ = collect_snapshot(db, PROJECT_ID)
-            return build_dataset(PROJECT_ID, approved, skipped, catalog(db))
+            stale=[]
+            approved, skipped, _ = collect_snapshot(db, PROJECT_ID,stale_excluded=stale)
+            return build_dataset(PROJECT_ID, approved, skipped, catalog(db),stale_count=len(stale))
 
     def write_dataset_file(self, path, *, checkpoint=lambda:None):
         """Internal writer for an already-owned empty temporary file."""
@@ -640,13 +653,14 @@ class Studio:
         path=Path(path)
         with transaction(self.db_path) as db:
             self.require_legacy_workflow(db)
-            approved,skipped,_=collect_snapshot(db,PROJECT_ID,metadata_only=True,checkpoint=checkpoint)
+            stale=[]
+            approved,skipped,_=collect_snapshot(db,PROJECT_ID,metadata_only=True,checkpoint=checkpoint,stale_excluded=stale)
             require_ingest_capacity(path.parent,estimated_bytes=sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
             from .retention import file_stat
             if file_stat(path).st_size!=0:raise ValueError("Dataset writer requires empty owned temporary file")
             with path.open("r+b") as out:
                 if os.fstat(out.fileno()).st_size!=0:raise ValueError("Dataset temporary file changed")
-                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=out,db=db,checkpoint=checkpoint)
+                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=out,db=db,checkpoint=checkpoint,stale_count=len(stale))
                 out.flush();os.fsync(out.fileno())
 
     def export_to(self,path,*,checkpoint=lambda:None,before_commit=lambda:None):
@@ -665,7 +679,8 @@ class Studio:
             raise ValueError("Некорректный ключ операции")
         with transaction(self.db_path, write=True) as db:
             self.require_legacy_workflow(db)
-            approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID,metadata_only=True)
+            stale=[]
+            approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID,metadata_only=True,stale_excluded=stale)
             # A repeated UI submit of the same immutable snapshot reuses its receipt.
             if idempotency_key is None:
                 idempotency_key = "snapshot:" + fingerprint
@@ -679,13 +694,13 @@ class Studio:
             from .storage_budget import sqlite_write_budget
             require_ingest_capacity(self.workspace,estimated_bytes=3*sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
             with tempfile.TemporaryFile(dir=self.workspace) as archive:
-                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=archive,db=db)
+                build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=archive,db=db,stale_count=len(stale))
                 size=archive.tell()
                 # SQLite's BLOB limit is finite; do not attempt an oversized insert.
                 if size>512*1024**2:raise ValueError("MOCK archive exceeds 512 MiB; export to file instead")
                 sqlite_write_budget(self.workspace,size)
                 receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
-                           "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped}
+                           "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped-len(stale), "excludedStaleAugmentations":len(stale)}
                 cursor=db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,zeroblob(?),?)",(PROJECT_ID,idempotency_key,
                     fingerprint,json.dumps(receipt,ensure_ascii=False),size,receipt["createdAt"]))
                 archive.seek(0)

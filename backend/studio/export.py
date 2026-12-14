@@ -19,6 +19,7 @@ from .images import digest
 from .taxonomy import catalog, labels, revision_version
 from .semantic_binding import binding, revision_binding, labels_for
 from .augmentation import EXTRA_OPERATIONS
+from .augmentation_lineage import stale_reason
 from .video import MAX_SOURCE_BYTES, int64
 
 
@@ -87,7 +88,7 @@ def video_lineage(db: sqlite3.Connection, asset, project_id: str, verified_sourc
     return None
 
 
-def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=False, checkpoint=lambda:None):
+def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=False, checkpoint=lambda:None, stale_excluded=None):
     # Select only metadata for all rows; load one approved image at a time.
     assets = db.execute("""SELECT id,project_id,name,kind,source_id,source_sha,source_format,
         canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at,
@@ -102,6 +103,11 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
         revision = latest_revision(db, asset["id"])
         if revision is None or revision["status"] != "APPROVED":
             skipped += 1
+            continue
+        reason=stale_reason(db,asset)
+        if reason:
+            if stale_excluded is not None:stale_excluded.append(asset["id"])
+            skipped+=1
             continue
         if binding(db, asset["id"]) is not None:
             revision_binding(db, asset["id"], revision["revision"])
@@ -161,22 +167,24 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
     fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
                                                   for a, r, objects in approved], "skipped": skipped,"taxonomy":catalog(db)}))
+    if stale_excluded:
+        fingerprint=digest(json_bytes({"snapshot":fingerprint,"staleExcluded":sorted(stale_excluded)}))
     return approved, skipped, fingerprint
 
 
 def build_dataset(project_id: str, approved, skipped: int, categories=None, *, output=None, db=None,
-                  checkpoint=lambda:None):
+                  checkpoint=lambda:None, stale_count=0):
     """Write directly to a seekable file when supplied; legacy bytes are bounded."""
     if output is None:
         out=io.BytesIO()
     else:out=output
     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED,allowZip64=True) as archive:
-        _write_dataset(archive,project_id,approved,skipped,categories,db=db,checkpoint=checkpoint)
+        _write_dataset(archive,project_id,approved,skipped,categories,db=db,checkpoint=checkpoint,stale_count=stale_count)
     if output is None:
         if out.tell()>MAX_LEGACY_BYTES:raise ValueError("In-memory export limit; use file export")
         return out.getvalue()
 
-def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoint):
+def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoint,stale_count):
     categories=categories if categories is not None else [{"id":key,"coco_id":n,"name":name,"supercategory":"object","introduced_version":1} for n,(key,name) in enumerate(CATEGORIES.items(),1)]
     hashes: dict[str,str] = {}
     files: list[dict] = []
@@ -236,7 +244,8 @@ def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoin
                                         "bbox": stats["bbox"]})
     add("instances.json", json_bytes(coco, ascii_only=True), "coco", "COCO")
     add("qc-report.json", json_bytes({"mode": "MOCK", "review": "LOCAL_ONLY", "split": "TRAIN_ONLY",
-                                       "includedImages": len(approved), "excludedDrafts": skipped,
+                                       "includedImages": len(approved), "excludedDrafts": skipped-stale_count,
+                                       "excludedStaleAugmentations":stale_count,
                                        "limitations": ["No independent review", "No validation or test split"]}),
         "qc-report", "QC_REPORT")
     manifest = {"schemaVersion": "2.0.0", "packageId": f"dataset-{uuid.uuid4()}",
