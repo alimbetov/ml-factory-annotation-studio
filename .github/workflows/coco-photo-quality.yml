@@ -65,3 +65,24 @@ jobs:
         with:
           name: coco-photo-quality-${{ github.sha }}
           path: /tmp/mlf-evidence/
+
+  assisted-technical-integrity:
+    # Do not change the original ML quality job or mask its failure.
+    needs: actual-coco-four-models
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: coco-photo-quality-${{ github.sha }}
+          path: evidence
+      - name: Verify technical evidence independently of ML quality
+        run: python -m scripts.check_assisted_technical evidence/report.json "${{ github.sha }}" assisted-technical.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assisted-technical-${{ github.sha }}
+          path: assisted-technical.json
