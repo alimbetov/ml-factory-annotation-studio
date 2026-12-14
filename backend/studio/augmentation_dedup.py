@@ -44,7 +44,7 @@ def pixel_key(png,w,h):
 
 class Family:
     def __init__(self,db,asset,*,checkpoint=lambda:None):
-        self.db=db;self.by_geometry={};self.pixel_cache={};self.mask_pixels=0;self.image_pixels=0
+        self.db=db;self.by_geometry={};self.pixel_cache={};self.mask_pixels=0;self.image_pixels=0;self.near_rows=[]
         self.checkpoint=checkpoint
         root=asset
         # Caller already checked lineage, but do not trust direct invocations.
@@ -59,7 +59,9 @@ class Family:
             rev=latest_revision(db,a["id"])
             if rev is None:raise ValueError("Missing augmentation family revision")
             objects=json.loads(rev["objects_json"])
-            if objects:self.remember(self.key(objects,a["width"],a["height"]),a["id"],a["width"],a["height"],a["canonical_sha"])
+            if objects:
+                self.remember(self.key(objects,a["width"],a["height"]),a["id"],a["width"],a["height"],a["canonical_sha"])
+                self.near_rows.append((a["id"],a["width"],a["height"],objects))
             if rev["status"]=="APPROVED":
                 rows=db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,source_id,source_sha,group_id,width,height,canonical_sha
                     FROM assets WHERE project_id=? AND parent_id=? AND parent_revision=? AND kind='AUGMENTED_IMAGE'
@@ -79,6 +81,28 @@ class Family:
         self.image_pixels+=w*h
         if self.image_pixels>MAX_IMAGE_PIXELS:raise ValueError("Augmentation dedup image work budget exceeded")
         return pixel_key(png,w,h)
+    def remember_transient(self,key,identifier,w,h,png,objects):
+        self.remember(key,identifier,w,h,digest(png))
+        self.pixel_cache[identifier]=self._pixel(png,w,h)
+        self.near_rows.append((identifier,w,h,objects))
+    def near(self,objects,w,h):
+        # Advisory only: stable instance identities and equal canvas, no
+        # resizing/alignment or global matching. Bound comparisons.
+        index={o["id"]:o for o in objects}
+        candidates=[]
+        for identifier,ow,oh,other in self.near_rows:
+            if (ow,oh)!=(w,h) or len(other)!=len(objects):continue
+            if any(o["id"] not in index or index[o["id"]]["categoryId"]!=o["categoryId"] for o in other):continue
+            candidates.append((identifier,other))
+        if len(candidates)*len(objects)>2048:return {"status":"NOT_MEASURED","reason":"comparison budget"}
+        if not candidates:return {"status":"NO_MATCH"}
+        masks={k:coco_stats(v,w,h)["rle"] for k,v in index.items()}
+        best=0;match=None
+        for identifier,other in candidates:
+            self.checkpoint()
+            score=min(float(cm.iou([masks[o["id"]]],[coco_stats(o,w,h)["rle"]],[0])[0,0]) for o in other)
+            if score>best:best=score;match=identifier
+        return {"status":"NEAR_DUPLICATE" if best>=.95 else "NO_MATCH","minimumInstanceIoU":best,"match":match}
     def duplicate(self,key,*,photometric=False,png=None,w=None,h=None):
         rows=self.by_geometry.get(key,[])
         if not rows:return False

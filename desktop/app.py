@@ -1882,22 +1882,26 @@ class StudioWindow(QMainWindow):
         if not ok:return
         variants=options[choice]
         identifier,revision=self.asset["id"],self.asset["revision"]
-        def operation(control):
-            return self.studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,
+        def operation(control,token):
+            return self.studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,confirmation_token=token,
                 checkpoint=control.checkpoint,before_commit=control.publish)
         def success(results):
             self.load_asset(results[0]["id"])
             self.status.setText(f"Создано {len(results)} уникальных черновиков; дубликаты пропущены. Проверьте каждый перед утверждением.")
         def preview(control):
             control.checkpoint()
-            sample=self.studio.preview_rotation_sample(identifier,revision,profile,step=step,variants=variants)
+            result=self.studio.inspect_rotation_profile(identifier,revision,profile,step=step,variants=variants,checkpoint=control.checkpoint)
             control.checkpoint()
-            return sample
-        def confirm(sample):
+            return result
+        def confirm(result):
             from desktop.rotation_preview_dialog import RotationPreviewDialog
             from PySide6.QtWidgets import QDialog
+            sample=result["sample"]
+            if sample is None:
+                self.show_error(ValueError(f"Нет безопасных уникальных вариантов: {result['report']['duplicates']} дубликатов, {result['report']['unsafe']} небезопасных"));return
+            sample.update(plan=result["plan"],report=result["report"])
             if RotationPreviewDialog(sample,self).exec()!=QDialog.DialogCode.Accepted:return
-            self.start_job("Профиль поворотов…",operation,success)
+            self.start_job("Профиль поворотов…",lambda control:operation(control,result["confirmationToken"]),success)
         self.start_job("Предпросмотр профиля…",preview,confirm)
 
     def augment_batch(self):

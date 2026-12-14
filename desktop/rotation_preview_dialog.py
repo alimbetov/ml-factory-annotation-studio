@@ -1,5 +1,5 @@
 """Bounded real transformed sample, read-only; final service rechecks revision."""
-from PySide6.QtWidgets import QDialog,QDialogButtonBox,QLabel,QVBoxLayout,QHBoxLayout
+from PySide6.QtWidgets import QDialog,QDialogButtonBox,QLabel,QVBoxLayout,QHBoxLayout,QPlainTextEdit
 from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt
 
@@ -21,8 +21,18 @@ class RotationPreviewDialog(QDialog):
             label=QLabel();pix=QPixmap()
             if not pix.loadFromData(sample[key],"PNG"):raise ValueError("Invalid preview PNG")
             label.setPixmap(pix);label.setAlignment(Qt.AlignmentFlag.AlignCenter);col.addWidget(label);self.views.append(label)
-        note=QLabel("Это один пример, не проверка всех вариантов. Все результаты — черновики. "
-                    "При потере компонента или нарушении QC весь пакет отменяется.")
+        report=sample.get("report")
+        if report is not None:
+            summary=QLabel(f"Допущено: {report['admitted']} / {report['planned']}; дубликаты: {report['duplicates']}; "
+                           f"небезопасные: {report['unsafe']}; предупреждения: {report['reviewWarnings']}.")
+            summary.setWordWrap(True);layout.addWidget(summary)
+            details=QPlainTextEdit();details.setReadOnly(True);details.setMaximumHeight(160)
+            details.setPlainText("\n".join(f"{r['index']+1}: {r['parameters']['degrees']}° {r['status']} "
+                +r.get("reason","")+" "+str(r.get("nearDuplicate",{}).get("status",""))+" "
+                +"; ".join(w for v in r.get("visibility",[]) for w in v["warnings"]) for r in report["entries"]))
+            layout.addWidget(details)
+        note=QLabel("Показан один пример. Все результаты — черновики. "
+                    "В подтверждённом плане дубликаты и небезопасные варианты исключены; неожиданная ошибка отменяет весь пакет.")
         note.setWordWrap(True);layout.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)

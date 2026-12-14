@@ -24,6 +24,9 @@ MAX_ENCODED_BYTES=256*1024**2
 SMALL_COMPONENT_PIXELS=64
 QUALITY_POLICY="NO_CLIP_SMALL_COMPONENT_V1"
 
+class UnsafeRotation(ValueError):
+    """Known geometry QC rejection; unexpected failures must not be skipped."""
+
 def geometry(w,h,degrees):
     if type(degrees) is not int or not 0<=degrees<360:
         raise ValueError("Rotation must be an integer CCW angle 0–359")
@@ -89,11 +92,11 @@ def require_full_canvas(w,h,nw,nh,forward):
     a,b,c,d,e,f=forward
     corners=[(a*x+b*y+c,d*x+e*y+f) for x,y in ((0,0),(w,0),(0,h),(w,h))]
     if any(not math.isfinite(v) for p in corners for v in p):
-        raise ValueError("Rotation clipping risk: nonfinite canvas geometry")
+        raise UnsafeRotation("Rotation clipping risk: nonfinite canvas geometry")
     # Only roundoff at exact boundaries is tolerated, not a pixel of clipping.
     eps=1e-9
     if any(x< -eps or y< -eps or x>nw+eps or y>nh+eps for x,y in corners):
-        raise ValueError("Rotation clipping risk: source field exceeds canvas")
+        raise UnsafeRotation("Rotation clipping risk: source field exceeds canvas")
     return corners
 
 def _rotate(image,size,inverse,resample):
@@ -124,7 +127,7 @@ def _guard_small_regions(labels,stats,sampled,indices,kind):
     if not small.any():return 0
     selected=small[labels]
     if np.any(selected & ~sampled):
-        raise ValueError("Rotation risks losing pixels of a small "+kind)
+        raise UnsafeRotation("Rotation risks losing pixels of a small "+kind)
     return int(small.sum())
 
 def _guard_holes(source,changed,mapping,sampled):
@@ -140,7 +143,7 @@ def _guard_holes(source,changed,mapping,sampled):
     out_n,out_labels,_,out_ext=regions(changed)
     holes=[i for i in range(1,n) if i!=ext]
     out_holes={i for i in range(1,out_n) if i!=out_ext}
-    if len(holes)!=len(out_holes):raise ValueError("Rotation changed hole topology")
+    if len(holes)!=len(out_holes):raise UnsafeRotation("Rotation changed hole topology")
     if not holes:return 0,0
     small=_guard_small_regions(labels,stats,sampled,holes,"hole")
     projected=project_nearest(labels,mapping)
@@ -148,10 +151,10 @@ def _guard_holes(source,changed,mapping,sampled):
     pairs=np.unique(projected[is_hole].astype(np.int64)*out_n+out_labels[is_hole])
     if (len(pairs)!=len(holes) or set((pairs//out_n).tolist())!=set(holes)
             or set((pairs%out_n).tolist())!=out_holes):
-        raise ValueError("Rotation lost, merged or replaced an individual hole")
+        raise UnsafeRotation("Rotation lost, merged or replaced an individual hole")
     counts=np.bincount(projected.ravel(),minlength=n)
     if any(not .7*stats[i,4]<=counts[i]<=1.3*stats[i,4] for i in holes):
-        raise ValueError("Rotation changed individual hole area beyond 30%")
+        raise UnsafeRotation("Rotation changed individual hole area beyond 30%")
     return len(holes),small
 
 def _component_guard(source,changed,mapping,sampled):
@@ -161,16 +164,16 @@ def _component_guard(source,changed,mapping,sampled):
     projected=project_nearest(labels,mapping)
     if not np.array_equal(projected>0,changed>0):raise ValueError("Label projection mismatch")
     counts=np.bincount(projected.ravel(),minlength=n)
-    if np.any(counts[1:]==0):raise ValueError("Rotation lost a foreground component")
+    if np.any(counts[1:]==0):raise UnsafeRotation("Rotation lost a foreground component")
     old=stats[1:,cv2.CC_STAT_AREA]
     small=_guard_small_regions(labels,stats,sampled,range(1,n),"foreground component")
-    if np.any(counts[1:]<.7*old) or np.any(counts[1:]>1.3*old):raise ValueError("Rotation changed component area beyond 30%")
+    if np.any(counts[1:]<.7*old) or np.any(counts[1:]>1.3*old):raise UnsafeRotation("Rotation changed component area beyond 30%")
     out_n,out_labels=cv2.connectedComponents(changed,connectivity=8)
     # Every original component maps to exactly one distinct output component.
     inside=projected>0
     pairs=np.unique(projected[inside].astype(np.int64)*out_n+out_labels[inside])
     if out_n!=n or len(pairs)!=n-1 or len(np.unique(pairs//out_n))!=n-1 or len(np.unique(pairs%out_n))!=n-1:
-        raise ValueError("Rotation merged or split foreground components")
+        raise UnsafeRotation("Rotation merged or split foreground components")
     before_holes,small_holes=_guard_holes(source,changed,mapping,sampled)
     return {"sourceArea":int(source.sum()),"outputArea":int(changed.sum()),"components":n-1,
             "holes":before_holes,"protectedSmallComponents":small,"protectedSmallHoles":small_holes}
@@ -196,7 +199,7 @@ def apply_rotation(png,objects,params,categories=None):
         for obj in objects:
             source=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
             changed=project_nearest(source,mapping)
-            if not changed.any():raise ValueError("Rotation lost an annotated instance")
+            if not changed.any():raise UnsafeRotation("Rotation lost an annotated instance")
             report=_component_guard(source,changed,mapping,sampled)
             result.append({"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,nw,nh)})
             changes.append({"instanceId":obj["id"],**report})

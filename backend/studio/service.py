@@ -626,12 +626,25 @@ class Studio:
         return {"plan":plan,"parameters":params,"size":[w,h],"image":raw,"overlay":overlay,
                 "geometryChanges":recipe["geometryChanges"]}
 
-    def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None,before_commit=lambda:None):
+    def inspect_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None):
+        from .material_preflight import inspect
+        with transaction(self.db_path) as db:
+            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            report,confirmation,sample=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint)
+            return {"plan":plan,"report":report,"confirmationToken":confirmation,"sample":sample}
+
+    def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,confirmation_token=None,checkpoint=lambda:None,before_commit=lambda:None):
         from .rotation_augmentation import MAX_ENCODED_BYTES
         from .storage_budget import sqlite_write_budget
         with transaction(self.db_path,write=True) as db:
             asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
             sqlite_write_budget(self.workspace,plan["estimatedBytes"])
+            if confirmation_token is not None:
+                from .material_preflight import inspect
+                report,actual,_=inspect(db,asset,expected,objects,plan,labels_for(db,identifier),checkpoint)
+                if actual!=confirmation_token:raise ConflictError("Augmentation preflight changed; review the plan again")
+                plan["entries"]=[r["parameters"] for r in report["entries"] if r["status"]=="ADMITTED"]
+                if not plan["entries"]:raise ValueError("No safe unique augmentation variants")
             family=Family(db,asset,checkpoint=checkpoint)
             results=[];used=0;labels=labels_for(db,identifier)
             for params in plan["entries"]:

@@ -91,6 +91,10 @@ def apply(png,objects,operation,params,categories=None):
     image.save(out,format="PNG")
     data=out.getvalue()
     nw,nh=image.size
-    return data,validate_objects(objects,nw,nh,categories),nw,nh,{"version":1,"operation":operation,
+    recipe={"version":1,"operation":operation,
         "parameters":params,"inputSha256":digest(png),"outputSha256":digest(data),"inputSize":[w,h],
         "outputSize":[nw,nh],"geometryChanges":changes,"engine":"Pillow "+PIL_VERSION+" / NumPy "+np.__version__}
+    if operation not in ("RESIZE","CROP"):
+        from .material_visibility import inspect_visibility
+        recipe["visibilityReport"]=inspect_visibility(png,data,objects,nw,nh)
+    return data,validate_objects(objects,nw,nh,categories),nw,nh,recipe

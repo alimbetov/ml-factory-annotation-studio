@@ -142,6 +142,9 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
                                 (asset["parent_id"], asset["parent_revision"])).fetchone()
             if parent is None or parent["status"] != "APPROVED":
                 raise ValueError("Исходная ревизия аугментации не подтверждена")
+        if asset["kind"]=="AUGMENTED_IMAGE":
+            from .augmentation_replay import verify
+            verify(db,asset)
         augmentation=None
         if asset["operation"] in EXTRA_OPERATIONS:
             row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
