@@ -66,3 +66,38 @@ def test_duplicate_member_rejected(tmp_path):
         with pytest.warns(UserWarning,match="Duplicate"):z.writestr("val2017/"+name,b"b")
     with zipfile.ZipFile(path) as z:
         with pytest.raises(ValueError,match="Duplicate"):image_inventory(z,{name})
+
+def test_matching_reassigns_to_recover_unique_images():
+    from scripts.prepare_coco_photo_reference import match_slots,rank
+    shared={"id":1,"image_id":1};other={"id":2,"image_id":2}
+    # Find deterministic order with shared first; a second slot needs that image.
+    while rank(shared)>rank(other):other["id"]+=1
+    slots={("a","SMALL"):[shared,other],("b","SMALL"):[shared,dict(shared,id=3)]}
+    matched=match_slots(slots)
+    assert len(matched)==2 and len({a["image_id"] for a in matched.values()})==2
+
+def test_relative_protocol_recovers_empty_absolute_band():
+    from scripts.prepare_coco_photo_reference import RELATIVE,ABSOLUTE
+    d=inventory()
+    for a in d["annotations"]:
+        if a["category_id"]==3 and a["area"]>=1500:a["area"]=1000
+    diagnostic={}
+    with pytest.raises(ValueError,match="bottle/LARGE"):select(d,diagnostic)
+    assert diagnostic["absoluteInventory"]["bottle/LARGE"]["annotations"]==0
+    report={};chosen=select(d,report,allow_relative=True)
+    assert report["sizeProtocol"]==RELATIVE and report["relativeMatchedSlots"]==18
+    assert len({r[3]["id"] for r in chosen})==18
+    assert report["absoluteMatchedSlots"]==17
+    assert report["selected"][-1]["category"]=="car"
+    d["annotations"].reverse()
+    again={};assert chosen==select(d,again,allow_relative=True) and report==again
+
+def test_absolute_protocol_preferred_when_complete():
+    from scripts.prepare_coco_photo_reference import ABSOLUTE
+    diagnostic={};assert len(select(inventory(),diagnostic,allow_relative=True))==18
+    assert diagnostic["sizeProtocol"]==ABSOLUTE and diagnostic["absoluteMatchedSlots"]==18
+
+def test_raster_area_takes_precedence_over_published_area():
+    from scripts.prepare_coco_photo_reference import fraction,absolute_band
+    im={1:{"width":100,"height":100}}
+    assert absolute_band(fraction({"image_id":1,"area":2000,"_rasterArea":150},im))=="SMALL"

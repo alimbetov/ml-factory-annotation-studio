@@ -13,7 +13,7 @@ from backend.studio.service import Studio
 from backend.studio.segmentation_registry import ENGINES,create_engine
 from scripts.qualify_ai_reference import MODELS,checked_path,reference,require,sha
 from scripts.qualify_assisted_annotation import MODES,measure
-from scripts.prepare_coco_photo_reference import ARCHIVE_SHA,IMAGE_ARCHIVE_SHA,MIRROR_REVISION,CATEGORIES,BANDS,LICENSES
+from scripts.prepare_coco_photo_reference import ARCHIVE_SHA,IMAGE_ARCHIVE_SHA,MIRROR_REVISION,CATEGORIES,BANDS,LICENSES,VERSION,ABSOLUTE,RELATIVE,absolute_band
 
 def metrics(rows):
     good=[r for r in rows if r["status"]=="CONSISTENT"]
@@ -40,10 +40,21 @@ def main():
     report={"scope":"PUBLIC_COCO_ORACLE_NOT_GOLDEN_OR_PRODUCTIVITY","sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"platform":platform.platform(),"threads":4,"status":"FAIL","models":[]}
     try:
         raw=(a.dataset/"manifest.json").read_bytes();m=json.loads(raw);report["manifestSha256"]=sha(raw)
-        require(m["version"]=="PUBLIC_COCO_PHOTO_REFERENCE_1" and m["archiveSha256"]==ARCHIVE_SHA and m["imageArchiveSha256"]==IMAGE_ARCHIVE_SHA and m["mirrorRevision"]==MIRROR_REVISION,"Manifest identity")
+        require(m["version"]==VERSION and m["archiveSha256"]==ARCHIVE_SHA and m["imageArchiveSha256"]==IMAGE_ARCHIVE_SHA and m["mirrorRevision"]==MIRROR_REVISION,"Manifest identity")
+        selection_raw=(a.dataset/"selection.json").read_bytes();selection=json.loads(selection_raw)
+        require(sha(selection_raw)==m["selectionSha256"] and selection["status"]=="SELECTION_PASS" and selection["version"]==VERSION,"Selection evidence mismatch")
+        protocol=m["sizeProtocol"];require(protocol in (ABSOLUTE,RELATIVE) and protocol==selection["sizeProtocol"],"Size protocol mismatch")
+        report.update(sizeProtocol=protocol,selectionSha256=m["selectionSha256"])
         rows=m["images"];require(len(rows)==18 and len({r["imageId"] for r in rows})==18 and len({r["imageSha256"] for r in rows})==18 and len({r["id"] for r in rows})==18,"Unique targets")
         require({(r["category"],r["sizeBand"]) for r in rows}=={(c,b) for c in CATEGORIES for b in BANDS},"Missing strata")
         require(all(r["license"]["id"] in LICENSES for r in rows),"Image license restriction")
+        require([{k:r[k] for k in ("category","sizeBand","annotationId","imageId","maskFraction","absoluteSizeBand")} for r in rows]==selection["selected"],"Frozen target identity mismatch")
+        for r in rows:
+            require(absolute_band(r["maskFraction"])==r["absoluteSizeBand"],"Invalid absolute size band")
+            if protocol==ABSOLUTE:require(r["sizeBand"]==r["absoluteSizeBand"],"Absolute stratum mismatch")
+            else:
+                bounds=selection["relativeBounds"][r["category"]+"/"+r["sizeBand"]]
+                require(bounds["minFraction"]<=r["maskFraction"]<=bounds["maxFraction"],"Relative stratum mismatch")
         for model in MODELS:
             spec=ENGINES[model];result={"model":model,"weightsSha256":spec.weight_sha256,"cases":[]};report["models"].append(result)
             engine=create_engine(model,a.weights/spec.weight_name,threads=4)
@@ -56,7 +67,7 @@ def main():
                         gt,points=reference(a.dataset,r,identity);require(abs(float(gt.mean())-r["maskFraction"])<1e-12,"Mask area changed")
                         for mode in MODES:
                             row=measure(engine,spec,identity,png,gt,points[:4],mode)
-                            row.update(id=r["id"],category=r["category"],sizeBand=r["sizeBand"])
+                            row.update(id=r["id"],category=r["category"],sizeBand=r["sizeBand"],absoluteSizeBand=r["absoluteSizeBand"],maskFraction=r["maskFraction"])
                             result["cases"].append(row)
                     print(model,r["id"],[x["status"] for x in result["cases"][-3:]],flush=True)
             finally:
@@ -66,7 +77,8 @@ def main():
                 subset=[r for r in result["cases"] if r["mode"]==mode]
                 overall=metrics(subset);bycat={c:metrics([r for r in subset if r["category"]==c]) for c in CATEGORIES}
                 bysize={b:metrics([r for r in subset if r["sizeBand"]==b]) for b in BANDS}
-                result["byMode"][mode]={"overall":overall,"byCategory":bycat,"bySize":bysize,"provisionalQualityMet":gate(overall,bycat)}
+                byabsolute={b:metrics([r for r in subset if r["absoluteSizeBand"]==b]) for b in BANDS if any(r["absoluteSizeBand"]==b for r in subset)}
+                result["byMode"][mode]={"overall":overall,"byCategory":bycat,"bySize":bysize,"byAbsoluteSize":byabsolute,"provisionalQualityMet":gate(overall,bycat)}
         all_rows=[r for m in report["models"] for r in m["cases"]]
         report["expectedRequests"]=216;report["actualRequests"]=len(all_rows)
         report["technicalIntegrityMet"]=len(all_rows)==216 and all(r["status"] in ("CONSISTENT","NO_CANDIDATE") for r in all_rows)
