@@ -9,6 +9,7 @@ from .geometry import OPERATIONS,transform_objects
 from .augmentation import apply,EXTRA_OPERATIONS
 from .semantic_binding import labels_for
 from .augmentation_lineage import require_current
+from .material_contract import require_output,require_inherited_instances,validate_output
 
 def _historical_matches(old,new):
     if isinstance(old,dict) and isinstance(new,dict):
@@ -21,6 +22,7 @@ def _historical_matches(old,new):
 def verify(db,asset):
     require_current(db,asset)
     if asset["kind"]!="AUGMENTED_IMAGE":return
+    require_output(db,asset,asset["width"],asset["height"])
     parent=db.execute("SELECT * FROM assets WHERE id=? AND project_id=?",(asset["parent_id"],asset["project_id"])).fetchone()
     if parent is None or digest(parent["canonical_blob"])!=parent["canonical_sha"]:raise ValueError("Augmentation replay parent checksum mismatch")
     rev=db.execute("SELECT status,objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",(parent["id"],asset["parent_revision"])).fetchone()
@@ -42,12 +44,14 @@ def verify(db,asset):
             png,changed,w,h,new=renderer(db,parent)(parent["canonical_blob"],objects,op,old["parameters"],labels)
             from .db import latest_revision
             latest=latest_revision(db,asset["id"])
-            if latest["status"]=="APPROVED" and latest["actor"]!="mock-local-reviewer-sara-coverage":
-                raise ValueError("SARA coverage approval missing")
+            if latest["status"]=="APPROVED":
+                if latest["actor"]!="mock-local-reviewer-sara-coverage":raise ValueError("SARA coverage approval missing")
+                require_inherited_instances(db,asset,json.loads(latest["objects_json"]))
         else:
             png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
         if not _historical_matches(old,json.loads(json.dumps(new,allow_nan=False))):raise ValueError("Augmentation replay recipe mismatch")
     else:raise ValueError("Unknown augmentation operation")
+    validate_output(png,changed,w,h,labels)
     if (w,h)!=(asset["width"],asset["height"]) or digest(png)!=asset["canonical_sha"] or changed!=json.loads(initial["objects_json"]):
         raise ValueError("Augmentation replay image or initial geometry mismatch")
     return "Verified generated revision 1 against approved parent"

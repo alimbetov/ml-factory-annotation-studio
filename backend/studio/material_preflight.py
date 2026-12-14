@@ -2,6 +2,7 @@
 import json
 from .images import digest
 from .augmentation import apply
+from .material_contract import require_output,validate_output
 from .augmentation_dedup import Family,is_photometric
 from .rotation_augmentation import UnsafeRotation,MAX_ENCODED_BYTES,preview_thumbnails
 
@@ -19,6 +20,8 @@ def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None,*,rende
             png,changed,w,h,recipe=render_candidate(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
         except UnsafeRotation as exc:
             row.update(status="UNSAFE",reason=str(exc));rows.append(row);continue
+        require_output(db,asset,w,h)
+        changed=validate_output(png,changed,w,h,labels)
         key=family.key(changed,w,h)
         row.update(geometryFingerprint=key,imageSha256=digest(png))
         if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):

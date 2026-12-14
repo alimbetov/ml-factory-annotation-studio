@@ -3,7 +3,7 @@ import io,math
 import numpy as np
 from PIL import Image,__version__ as PIL_VERSION
 from pycocotools import mask as cm
-from .images import digest
+from .images import digest,import_image
 from .geometry import validate_objects,coco_stats,mask_from_array
 from .preparation import Recipe,render
 from .source_preparation import collect,same_json
@@ -18,6 +18,15 @@ def context(db,asset):
     root,provenance=collect(db,asset)
     if not provenance or len(provenance["chain"])!=1:
         raise ValueError("SARA requires one direct preparation edge")
+    # Independently tie the canonical root to original source bytes.
+    if root["source_format"]=="VIDEO_FRAME":
+        from .export import video_lineage
+        video_lineage(db,root,root["project_id"],set())
+        frame=db.execute("SELECT frame_blob FROM video_frames WHERE asset_id=?",(root["id"],)).fetchone()
+        if frame is None or import_image(frame[0])["canonical"]!=root["canonical_blob"]:
+            raise ValueError("SARA_FRAME_CANONICAL_MISMATCH")
+    elif import_image(root["source_blob"])["canonical"]!=root["canonical_blob"]:
+        raise ValueError("SARA_SOURCE_CANONICAL_MISMATCH")
     meta=provenance["chain"][0]["metadata"]
     p=Recipe(**meta["recipe"]);p.validate()
     if (p.crop is None or p.rotation!=0 or p.output is not None and tuple(p.output)!=tuple(p.crop[2:])
@@ -78,6 +87,10 @@ def apply_roi(ctx,source_png,base_png,objects,params,categories=None):
     result=[];changes=[]
     for obj in objects:
         mask=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
+        # An object intersecting the base crop edge may already be truncated.
+        # New source context cannot establish the missing portion from this ROI.
+        if angle%360 and (mask[0,:].any() or mask[-1,:].any() or mask[:,0].any() or mask[:,-1].any()):
+            raise UnsafeRotation("SARA_BASE_EDGE_OBJECT: полнота объекта на границе базовой ROI не доказана")
         require_object_inside(mask,forward,w,h)
         points=[]
         for u,v in obj.get("points",[]):

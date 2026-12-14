@@ -65,6 +65,15 @@ def export_semantic_revision(studio, identifier, expected_revision):
         payload = {path: asset["canonical_blob"], "instances.json": json_bytes(coco, ascii_only=True),
                    "metadata.json": json_bytes(metadata), "taxonomy.json": taxonomy_raw,
                    "qc-preflight.json": json_bytes(report)}
+        if asset["operation"]=="ROTATE_AFFINE":
+            recipe=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(identifier,)).fetchone()
+            if recipe is None:raise ValueError("Missing rotation provenance")
+            recipe=json.loads(recipe[0])
+            if "sourceAware" in recipe:
+                payload["sara-provenance.json"]=json_bytes({"format":"MLF_SARA_LOCAL_PROVENANCE_1",
+                    "imageId":identifier,"imageSha256":asset["canonical_sha"],"annotationRevision":expected_revision,
+                    "annotationCoordinateSpace":"OUTPUT_PIXEL_EDGES","outputSize":[asset["width"],asset["height"]],
+                    "coverageReview":"LOCAL_CONFIRMED","recipe":recipe})
         payload["checksums.sha256"] = "".join(
             f"{digest(data)}  {name}\n" for name, data in sorted(payload.items())).encode("utf-8")
         out = io.BytesIO()

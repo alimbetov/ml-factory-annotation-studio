@@ -25,6 +25,7 @@ from .semantic_binding import (binding, bind_material, rows_for, labels_for,
 from .augmentation import apply
 from .augmentation_lineage import require_current,stale_reason
 from .augmentation_dedup import Family,is_photometric,no_variants
+from .material_contract import require_output,require_operation,validate_output,require_inherited_instances
 from . import typed_attributes, ai_provenance
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -560,8 +561,11 @@ class Studio:
             if sara_review and coverage_confirmed is not True:
                 raise ValueError("SARA_COVERAGE_REVIEW_REQUIRED: проверьте весь кадр и разметьте новые объекты")
             if sara_review:
+                require_inherited_instances(db,asset,objects)
                 from .augmentation_replay import verify
                 verify(db,asset)
+            if asset["kind"]=="AUGMENTED_IMAGE":
+                require_output(db,asset,asset["width"],asset["height"])
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects,
                                   "mock-local-reviewer-sara-coverage" if sara_review else "mock-local-reviewer", disposition=disposition)
             return self._current(db, asset)
@@ -591,12 +595,15 @@ class Studio:
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
             if operation=="ROTATE_AFFINE" and asset["kind"]!="CANONICAL_IMAGE":
                 raise ValueError("Affine rotation must start from an approved canonical parent")
+            require_operation(db,asset,operation,legacy_expanded)
             family=Family(db,asset)
             render_candidate=apply
             if operation=="ROTATE_AFFINE" and not legacy_expanded:
                 from .sara import renderer
                 render_candidate=renderer(db,asset)
             png,objects,w,h,recipe=render_candidate(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
+            require_output(db,asset,w,h)
+            objects=validate_output(png,objects,w,h,labels_for(db,identifier))
             key=family.key(objects,w,h)
             if family.duplicate(key,photometric=is_photometric(operation,params),png=png,w=w,h=h):
                 raise no_variants()
@@ -628,6 +635,7 @@ class Studio:
             raise ValueError("Positive approved annotation required")
         if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
             raise ValueError("Source checksum mismatch")
+        require_operation(db,asset,"ROTATE_AFFINE",legacy_expanded)
         render_candidate=apply
         if not legacy_expanded:
             from .sara import renderer
@@ -678,6 +686,8 @@ class Studio:
             for params in plan["entries"]:
                 checkpoint()
                 png,changed,w,h,recipe=render_candidate(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
+                require_output(db,asset,w,h)
+                changed=validate_output(png,changed,w,h,labels)
                 key=family.key(changed,w,h)
                 if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):
                     continue
@@ -730,9 +740,11 @@ class Studio:
                 checkpoint()
                 changed, width, height = transform_objects(json.loads(rev["objects_json"]),
                                                            asset["width"], asset["height"], operation, labels_for(db, identifier))
+                require_output(db,asset,width,height)
                 key=family.key(changed,width,height)
                 if family.duplicate(key):continue
                 png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
+                changed=validate_output(png,changed,width,height,labels_for(db,identifier))
                 sqlite_write_budget(self.workspace,len(png),len(json.dumps(changed).encode("utf-8")))
                 child = str(uuid.uuid4())
                 db.execute("""INSERT INTO assets
