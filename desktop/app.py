@@ -1230,7 +1230,9 @@ class StudioWindow(QMainWindow):
             return
         identifier,revision=self.asset["id"],self.asset["revision"]
         try:
-            dialog=PreparationDialog(self.studio.get_image(identifier),self,strict=self.studio.strict_standardization)
+            _,policy=self.studio.preparation_policy(identifier)
+            dialog=PreparationDialog(self.studio.get_image(identifier),self,strict=self.studio.strict_standardization,
+                                     target_sizes=None if policy is None else policy["targetSizes"])
             if not dialog.exec() or dialog.recipe is None:
                 return
             recipe,sha=dialog.recipe,dialog.preview_sha
@@ -1831,7 +1833,13 @@ class StudioWindow(QMainWindow):
         if not self.augment_btn.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE" or self.asset["operation"]!="PREPARE":
             return
         from backend.studio.rotation_augmentation import PROFILES
-        profile,ok=QInputDialog.getItem(self,"Source-Aware ROI Augmentation","Профиль (фиксированная размерность)",[*PROFILES,"CUSTOM"],0,False)
+        try:
+            project_bound,policy=self.studio.preparation_policy(self.asset["id"])
+        except Exception as exc:
+            self.show_error(exc);return
+        profiles=[name for name,interval in PROFILES.items() if policy is None
+                  or set(range(interval,360,interval))<=set(policy["angles"])]
+        profile,ok=QInputDialog.getItem(self,"Source-Aware ROI Augmentation","Профиль (фиксированная размерность)",[*profiles,"CUSTOM"],0,False)
         if not ok:return
         step=None
         if profile=="CUSTOM":
@@ -1846,6 +1854,12 @@ class StudioWindow(QMainWindow):
             [{"operation":"GAUSSIAN_NOISE","parameters":{"sigma":3,"seed":42}}],
         ]
         options={"Только повороты":[],"Повороты + яркость":variants[:1],"Повороты + 3 варианта":variants[:3],"Повороты + 6 вариантов":variants}
+        if project_bound:
+            options={"Только повороты":[]}
+            if policy is not None and policy["photometricVariants"]:
+                interval=step if profile=="CUSTOM" else PROFILES[profile]
+                if interval and set(range(0,360,interval))<=set(policy["angles"]):
+                    options["Разрешённые проектом варианты"]=policy["photometricVariants"]
         choice,ok=QInputDialog.getItem(self,"Вариации","Фотометрические варианты (независимые)",list(options),0,False)
         if not ok:return
         variants=options[choice]

@@ -403,6 +403,15 @@ class Studio:
     def _require_prepared_export(self, db):
         pass
 
+    def preparation_policy(self, identifier):
+        """Return verified project policy for user choices; commit rechecks in transaction."""
+        if not self.strict_standardization:
+            return False,None
+        from .project_augmentation_policy import pinned
+        with transaction(self.db_path) as db:
+            bound,policy=pinned(db,identifier)
+            return bound is not None,policy
+
     def _require_preparation_target(self, db, identifier, w, h):
         pass
 

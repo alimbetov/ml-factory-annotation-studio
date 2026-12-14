@@ -82,9 +82,10 @@ class CropCanvas(QWidget):
 
 
 class PreparationDialog(QDialog):
-    def __init__(self,png,parent=None,*,strict=False):
+    def __init__(self,png,parent=None,*,strict=False,target_sizes=None):
         super().__init__(parent)
         self.strict=strict
+        self.target_sizes=None if target_sizes is None else {tuple(size) for size in target_sizes}
         self.png=png
         self.recipe=None
         self.preview_sha=None
@@ -111,7 +112,7 @@ class PreparationDialog(QDialog):
         self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
-        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*PROFILES]);form.addRow("ROI profile 1:1" if strict else "Output profile v1 (Letterbox)",self.output_profile)
+        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*[name for name,size in PROFILES.items() if self.target_sizes is None or size in self.target_sizes]]);form.addRow("ROI profile 1:1" if strict else "Output profile v1 (Letterbox)",self.output_profile)
         self.output_profile.currentTextChanged.connect(self.apply_output_profile)
         self.crop_canvas=CropCanvas();layout.addWidget(self.crop_canvas)
         self.crop_canvas.selected.connect(self.select_crop)
@@ -186,6 +187,8 @@ class PreparationDialog(QDialog):
                 data,size,meta=render_strict(self.png,recipe)
                 if self.output_profile.currentText() in PROFILES and size!=PROFILES[self.output_profile.currentText()]:
                     raise ValueError("STANDARDIZATION_QUALITY_GATE: TARGET_DIMENSION_PROFILE_MISMATCH")
+                if self.target_sizes is not None and size not in self.target_sizes:
+                    raise ValueError("PROJECT_AUGMENTATION_POLICY: TARGET_SIZE_NOT_ALLOWED")
             else:
                 data,size,meta=render(self.png,recipe)
             pix=QPixmap();pix.loadFromData(data)

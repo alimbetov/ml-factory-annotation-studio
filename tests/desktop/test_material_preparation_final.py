@@ -254,3 +254,22 @@ def test_project_policy_validation():
     for patch in ({"targetSizes":[[64,48],[64,48]]},{"angles":[True]},{"version":True},{"photometricVariants":[[]]}):
         with pytest.raises(ValueError,match="PROJECT_AUGMENTATION_POLICY"):
             validate({**policy,**patch})
+
+
+def test_project_target_size_enforced_in_qt_preview(qt_app_for_standardization):
+    from backend.studio.db import demo_png
+    from desktop.preparation_dialog import PreparationDialog
+    from PySide6.QtWidgets import QDialogButtonBox
+    dialog=PreparationDialog(demo_png(),strict=True,target_sizes=[[512,512],[64,48]])
+    try:
+        assert dialog.output_profile.findText("640")==-1
+        dialog.select_crop(8,8,64,48)
+        dialog.render_preview()
+        ok=dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok.isEnabled() and dialog.preview_sha
+        dialog.select_crop(8,8,64,64)
+        dialog.render_preview()
+        assert not ok.isEnabled() and dialog.preview_sha is None
+        assert "TARGET_SIZE_NOT_ALLOWED" in dialog.info.text()
+    finally:
+        dialog.close()
