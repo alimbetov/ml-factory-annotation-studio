@@ -2,7 +2,7 @@ name: COCO diverse real-photo quality
 on:
   workflow_dispatch:
   push:
-    branches: [research/real-photo-quality-r1]
+    branches: [main]
 permissions:
   contents: read
 jobs:
