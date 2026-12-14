@@ -2,7 +2,7 @@ name: Multi-model R4 actual CPU and Qt
 on:
   workflow_dispatch:
   push:
-    branches: [feat/desktop-client-shell-r1, main]
+    branches: [feat/desktop-client-shell-r1, main, fix/ai-ci-recovery]
 permissions:
   contents: read
 jobs:

@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import platform
-import resource
 import statistics
 import sys
 import time
@@ -74,6 +73,7 @@ def qualify_legacy_transforms(studio,identifier,approved_revision,source_mask,ex
 
 
 def main():
+    import resource  # Linux/macOS runtime measurement; helpers stay portable.
     parser=argparse.ArgumentParser()
     parser.add_argument("model",choices=MODELS)
     parser.add_argument("dataset",type=Path)

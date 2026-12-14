@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [feat/desktop-client-shell-r1, main]
+    branches: [feat/desktop-client-shell-r1, main, fix/ai-ci-recovery]
     paths:
       - 'docs/qualification/standalone-candidate.json'
       - 'backend/requirements*.txt'

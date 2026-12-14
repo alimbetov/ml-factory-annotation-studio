@@ -121,7 +121,6 @@ def test_sara_exact_pixels_and_masks_not_geometry_alone(tmp_path,uniform):
 @pytest.mark.parametrize("uniform",[True,False])
 def test_legacy_smoke_oracle_distinguishes_duplicate_from_publication(tmp_path,uniform):
     from scripts.qualify_sam_cpu import qualify_legacy_transforms,archive_check
-    from backend.studio.segmentation import Proposal
     with Studio(tmp_path/"work") as studio:
         root=source(studio,tmp_path)
         identity,_=studio.segmentation_input(root["id"])
