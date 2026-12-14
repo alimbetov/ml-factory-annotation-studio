@@ -46,6 +46,8 @@ def require_candidate(db,identifier,w,h,params,*,creation=False):
 def check_candidate(bound,policy,w,h,params,*,creation=False):
     if bound is None:
         return
+    if not isinstance(params,dict) or set(params)!={"degrees","photometric"} or type(params["degrees"]) is not int or not 0<=params["degrees"]<360:
+        reject("INVALID_CANDIDATE")
     sequence=sequence_key(params["photometric"])
     if policy is None:
         # Existing snapshots remain replayable. Newly created project variants

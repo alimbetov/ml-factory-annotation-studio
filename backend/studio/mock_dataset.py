@@ -12,7 +12,8 @@ from .mock_review import MockReview
 from .mock_submission import validate, require
 
 SPLITS = {"TRAIN", "VAL", "TEST"}
-FORMATS = {"MLF_MOCK_SEMANTIC_SUBMISSION_"+str(i) for i in (4,5,6,7)}
+from .sara_exchange import FORMAT as SARA_FORMAT
+FORMATS = {"MLF_MOCK_SEMANTIC_SUBMISSION_"+str(i) for i in (4,5,6,7,8)}
 MAX_ITEMS = 100
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
@@ -21,7 +22,7 @@ class MockDatasetRegistry:
     """Reviewer-only snapshot creation; immutable versions and family split locks.
 
     D6 evaluation policy is not approved: all snapshots are PREPARATION_ONLY.
-    No actual DATASET_EXPORT or augmentation publication is implemented here.
+    SARA derivatives are TRAIN-only and require independently reviewed current base receipts.
     """
     def __init__(self, authority):
         self.authority = authority
@@ -100,6 +101,8 @@ class MockDatasetRegistry:
             group = info["groupId"]
             require(group in group_splits, "UNASSIGNED group")
             split = group_splits[group]
+            if info["metadataFormat"]==SARA_FORMAT:
+                require(split=="TRAIN","SARA_TRAIN_ONLY: derived images cannot enter VAL or TEST")
             image_sha = info["imageSha256"]
             require(image_splits.setdefault(image_sha,split) == split, "Identical canonical image across splits")
             groups.add(group)
@@ -114,6 +117,14 @@ class MockDatasetRegistry:
             items = []
             for user,operation,receipt,info,split in sorted(candidates,key=lambda x:(x[0],x[1])):
                 decision = self._assert_current_approved(db,project,user,operation,receipt)
+                if info["metadataFormat"]==SARA_FORMAT:
+                    evidence=info["sara"]
+                    _,parent=self.review._verified(db,project,user,evidence["baseOperationId"])
+                    require(parent["receiptId"]==evidence["baseReceiptId"]
+                            and parent["archiveSha256"]==evidence["baseArchiveSha256"]
+                            and parent["assetId"]==evidence["baseImageId"]
+                            and parent["revision"]==evidence["baseRevision"],"SARA base receipt changed")
+                    self._assert_current_approved(db,project,user,evidence["baseOperationId"],parent)
                 group = db.execute("SELECT group_id FROM authority_source_groups WHERE project=? AND source_sha=?",
                                    (project,info["sourceSha256"])).fetchone()
                 require(group is not None and group["group_id"] == info["groupId"], "Authority group mismatch")

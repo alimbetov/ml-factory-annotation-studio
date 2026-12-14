@@ -2,6 +2,8 @@
 import hashlib,io,json,math,os,sys,zipfile
 from pathlib import Path
 import urllib.request
+import urllib.error
+import time
 import numpy as np
 from PIL import Image
 from pycocotools import mask as cm
@@ -20,12 +22,25 @@ MEMBER="CoffeeLeaf-CO/images/train/ROYA_RECORTES_14.jpg"
 def acquire(out):
     archive=out/"public-source.zip"
     if not archive.exists():
-        total=0
-        with urllib.request.urlopen(URL,timeout=90) as response, archive.open("wb") as f:
-            while chunk:=response.read(1024*1024):
-                total+=len(chunk)
-                if total>256*1024**2:raise ValueError("Public archive size exceeded")
-                f.write(chunk)
+        partial=archive.with_suffix(".part")
+        for attempt in range(3):
+            total=0
+            try:
+                with urllib.request.urlopen(URL,timeout=90) as response, partial.open("wb") as f:
+                    while chunk:=response.read(1024*1024):
+                        total+=len(chunk)
+                        if total>256*1024**2:raise ValueError("Public archive size exceeded")
+                        f.write(chunk)
+                with partial.open("rb") as f:
+                    if hashlib.file_digest(f,"sha256").hexdigest()!=ARCHIVE_SHA:
+                        raise ValueError("Archive checksum mismatch")
+                partial.replace(archive)
+                break
+            except (urllib.error.URLError,TimeoutError,ConnectionError):
+                if attempt==2:raise
+                time.sleep(2**attempt)
+            finally:
+                partial.unlink(missing_ok=True)
     with archive.open("rb") as f:
         if hashlib.file_digest(f,"sha256").hexdigest()!=ARCHIVE_SHA:raise ValueError("Archive checksum mismatch")
     with zipfile.ZipFile(archive) as z:
@@ -34,7 +49,8 @@ def acquire(out):
 
 def main():
     out=Path(sys.argv[1]);out.mkdir(parents=True,exist_ok=True)
-    raw=Path(sys.argv[2]).read_bytes() if len(sys.argv)>2 else acquire(out)
+    cached=out/"C087.jpg"
+    raw=Path(sys.argv[2]).read_bytes() if len(sys.argv)>2 else (cached.read_bytes() if cached.is_file() else acquire(out))
     if hashlib.sha256(raw).hexdigest()!=PHOTO_SHA:raise ValueError("Photo checksum mismatch")
     photo=out/"C087.jpg";photo.write_bytes(raw)
     canonical=import_image(raw)

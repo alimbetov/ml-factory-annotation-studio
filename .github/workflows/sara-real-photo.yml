@@ -19,6 +19,10 @@ jobs:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sara-rq/C087.jpg
+          key: sara-public-photo-7102211c2eae1da52baba522c993d571c61513458b06ff307f9f5639ddeddfef
       - run: python -m scripts.qualify_sara_real_photo "${{ runner.temp }}/sara-rq"
       - uses: actions/upload-artifact@v4
         if: always()
