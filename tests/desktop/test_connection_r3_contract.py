@@ -10,7 +10,7 @@ from desktop.task_repository import MockTaskRepository,LiveTaskRepository
 
 ROOT=Path(__file__).resolve().parents[2]
 
-def test_openapi_exact_and_26_routes():
+def test_openapi_exact_and_27_routes():
     assert json.loads((ROOT/"docs/contracts/openapi-v1.json").read_text(encoding="utf-8"))==_DOCUMENT
     seen=[]
     class Recorder:
@@ -21,11 +21,11 @@ def test_openapi_exact_and_26_routes():
     for action in ("claim","renew","release"):a.lease("t",action,{},"k")
     a.assets("p");a.asset("a");a.download_url("a",{},"k");a.register_asset("p",{},"k")
     a.asset_upload_urls("a",{},"k");a.asset_upload_status("a");a.complete_asset("a",{},"k")
-    a.annotations("i");a.reserve_submission("p",{},"k");a.submission_upload_urls("s",{},"k")
+    a.annotations("i");a.submission_history("p");a.reserve_submission("p",{},"k");a.submission_upload_urls("s",{},"k")
     a.submission_upload_status("s");a.complete_submission("s",{},"k");a.submission("s")
     a.review("s",{},"k");a.datasets("p");a.create_dataset("p",{},"k")
     a.dataset_version("d","v");a.validate_dataset("d",{},"k")
-    assert len(seen)==len(set(seen))==sum(len(x) for x in _DOCUMENT["paths"].values())==26
+    assert len(seen)==len(set(seen))==sum(len(x) for x in _DOCUMENT["paths"].values())==27
 
 def test_contract_invalid_before_network_and_bad_response():
     class Recorder:

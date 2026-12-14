@@ -24,7 +24,7 @@ CONTEXT=dict(SCOPE,capabilities=["SOURCE_DOWNLOAD"],rawPolicy="REQUIRED",
              storageOrigins=["https://store.example.invalid"],
              taxonomy={"taxonomyId":"tax","version":"v","sha256":SHA,"sizeBytes":2,"utf8":"{}"})
 CASES=[
-("session",lambda a:a.session(),IDENTITY),
+("session",lambda a:a.session(),dict(IDENTITY,username="annotator",displayName="Annotator",organizationName="Org",roles=["ANNOTATOR"])),
 ("projects",lambda a:a.projects({"limit":20}),{"items":[{"projectId":"p"}]}),
 ("context",lambda a:a.context("p"),CONTEXT),
 ("tasks",lambda a:a.tasks("p",{"cursor":"next","limit":20}),{"items":[TASK]}),
@@ -40,6 +40,7 @@ CASES=[
 ("assetUploadStatus",lambda a:a.asset_upload_status("a"),STATUS),
 ("completeAsset",lambda a:a.complete_asset("a",COMPLETE,"key"),BOUND),
 ("annotations",lambda a:a.annotations("i"),{"items":[dict(SCOPE,imageId="i",revision=1,taxonomyVersion="v",sha256=SHA)]}),
+("submissionHistory",lambda a:a.submission_history("p",{"limit":20}),{"items":[dict(BOUND,status="ACCEPTED",receiptId="receipt",files=FILES,manifestDigest=SHA,submittedAt="2026-12-14T10:00:00Z",reviewStatus="PENDING_REVIEW")]}),
 ("reserveSubmission",lambda a:a.reserve_submission("p",dict(RESERVE,kind="SUBMISSION",manifestDigest=SHA),"key"),BOUND),
 ("submissionUploadUrls",lambda a:a.submission_upload_urls("s",{"files":FILES},"key"),GRANTS),
 ("submissionUploadStatus",lambda a:a.submission_upload_status("s"),STATUS),
@@ -60,7 +61,7 @@ class Recorder:
 
 def test_fixture_inventory():
     assert {x[0] for x in CASES}=={op["operationId"] for methods in _DOCUMENT["paths"].values() for op in methods.values()}
-    assert len(CASES)==26
+    assert len(CASES)==27
 
 @pytest.mark.parametrize("name,call,result",CASES,ids=[x[0] for x in CASES])
 def test_valid_and_invalid_route_dtos(name,call,result):

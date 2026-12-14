@@ -92,6 +92,9 @@ class LiveApi:
     def annotations(self,image,query=None):
         return self._get(f"/images/{identifier(image)}/annotations",query)
 
+    def submission_history(self,project,query=None):
+        return self._get(f"/projects/{identifier(project)}/submissions",query)
+
     def reserve_submission(self,project,body,key):
         return self._post(f"/projects/{identifier(project)}/submissions",body,key)
 
