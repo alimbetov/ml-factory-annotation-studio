@@ -229,6 +229,9 @@ def test_project_sara_requires_attribute_recheck_and_receipt_replay(tmp_path,mod
         with transaction(authority.db) as db:
             assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==2
         assert studio.get_asset(approved["id"])["status"]=="APPROVED"
+        # Server must independently require a review reason for changed invariant attributes.
+        with pytest.raises(ValueError,match="SARA_EDIT_REVIEW_REQUIRED"):
+            validate(rehash(raw,lambda m:m["attributes"]["instances"]["spot"].update(disease="B")),session,authority)
 
 
 def test_invalid_attribute_inheritance_policy():

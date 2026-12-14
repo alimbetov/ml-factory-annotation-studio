@@ -579,7 +579,7 @@ class Studio:
             self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE")
             return self._current(db,asset)
 
-    def approve_mock(self, identifier, expected, *, coverage_confirmed=False):
+    def approve_mock(self, identifier, expected, *, coverage_confirmed=False, edit_reason=None):
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, identifier)
             require_current(db,asset)
@@ -599,14 +599,20 @@ class Studio:
             sara_review=self._sara_coverage_required(db,asset)
             if sara_review and coverage_confirmed is not True:
                 raise ValueError("SARA_COVERAGE_REVIEW_REQUIRED: проверьте весь кадр и разметьте новые объекты")
+            review_evidence=None
             if sara_review:
                 require_inherited_instances(db,asset,objects)
                 from .augmentation_replay import verify
+                from .sara_review import local_report,evidence
                 verify(db,asset)
+                review_evidence=evidence(local_report(db,asset,expected,objects),edit_reason)
             if asset["kind"]=="AUGMENTED_IMAGE":
                 require_output(db,asset,asset["width"],asset["height"])
             self._insert_revision(db, identifier, expected + 1, "APPROVED", objects,
                                   "mock-local-reviewer-sara-coverage" if sara_review else "mock-local-reviewer", disposition=disposition)
+            if review_evidence is not None:
+                from .sara_review import record
+                record(db,identifier,expected+1,review_evidence)
             return self._current(db, asset)
 
     @staticmethod
@@ -615,6 +621,16 @@ class Studio:
         row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
         if row is None:raise ValueError("Missing rotation recipe")
         return "sourceAware" in json.loads(row[0])
+
+    def sara_review_info(self,identifier,expected):
+        from .sara_review import new_area,local_report
+        with transaction(self.db_path) as db:
+            asset=self._asset(db,identifier)
+            rev=self._expect(db,asset,expected)
+            if not self._sara_coverage_required(db,asset) or rev is None:
+                raise ValueError("SARA review requires saved derivative")
+            recipe=json.loads(db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(identifier,)).fetchone()[0])
+            return new_area(recipe),local_report(db,asset,expected,json.loads(rev["objects_json"]))
 
     def sara_coverage_required(self,identifier):
         with transaction(self.db_path) as db:

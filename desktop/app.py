@@ -69,6 +69,8 @@ class Canvas(QWidget):
         self.editFailed = None
         self.selected_index = -1
         self.mask_preview = QImage()
+        self.sara_new_area = QImage()
+        self.sara_area_visible = False
         self._undo = []
         self._redo = []
         self.mask_operation=None
@@ -80,6 +82,8 @@ class Canvas(QWidget):
         if image.isNull():
             raise ValueError("Не удалось показать изображение")
         self.image = image
+        self.sara_new_area=QImage()
+        self.sara_area_visible=False
         self.objects = copy.deepcopy(objects)
         self.pending = []
         self.stroke = []
@@ -331,6 +335,8 @@ class Canvas(QWidget):
             return
         rect = self.image_rect()
         painter.drawImage(rect, self.image)
+        if self.sara_area_visible and not self.sara_new_area.isNull():
+            painter.drawImage(rect,self.sara_new_area)
         if self.overlays_visible and not self.mask_preview.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.save()
@@ -877,6 +883,12 @@ class StudioWindow(QMainWindow):
         self.approve_btn.setObjectName("approve_button")
         self.approve_btn.clicked.connect(self.approve)
         controls.addWidget(self.approve_btn)
+        self.sara_review_btn=QPushButton("Новые области SARA")
+        self.sara_review_btn.setCheckable(True)
+        self.sara_review_btn.setToolTip("Янтарная область: пиксели вне базовой ROI. Не маска объектов.")
+        self.sara_review_btn.toggled.connect(self.toggle_sara_area)
+        self.sara_review_btn.hide()
+        controls.addWidget(self.sara_review_btn)
         right_l.addStretch()
         right_l = inspector_page("AI")
         right_l.addWidget(self._heading("Segmentation CPU"))
@@ -1212,6 +1224,8 @@ class StudioWindow(QMainWindow):
         self.asset = asset
         self.refresh_categories()
         self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
+        self.sara_review_btn.setChecked(False)
+        self.sara_review_btn.setVisible(asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier))
         if view is not None:
             self.canvas.zoom,self.canvas.pan=view
             self.canvas.update()
@@ -1818,12 +1832,45 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def display_sara_area(self,mask):
+        h,w=mask.shape
+        layer=QImage(mask.data,w,h,mask.strides[0],QImage.Format.Format_Indexed8).copy()
+        layer.setColorTable([QColor(0,0,0,0).rgba(),QColor(255,165,0,100).rgba()])
+        self.canvas.sara_new_area=layer
+        self.canvas.sara_area_visible=True
+        self.canvas.update()
+
+    def toggle_sara_area(self,checked):
+        if not checked:
+            self.canvas.sara_area_visible=False
+            self.canvas.update()
+            return
+        try:
+            mask,_=self.studio.sara_review_info(self.asset["id"],self.asset["revision"])
+            self.display_sara_area(mask)
+        except Exception as exc:
+            self.sara_review_btn.setChecked(False)
+            self.show_error(exc)
+
     def approve(self):
         try:
             coverage=self.studio.sara_coverage_required(self.asset["id"])
-            if coverage and QMessageBox.question(self,"Проверка SARA",
-                    "Вы проверили весь новый кадр, включая участки за пределами базовой вырезки, и разметили все объекты?")!=QMessageBox.StandardButton.Yes:return
-            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"],coverage_confirmed=coverage)
+            reason=None
+            if coverage:
+                mask,report=self.studio.sara_review_info(self.asset["id"],self.asset["revision"])
+                self.sara_review_btn.blockSignals(True)
+                self.sara_review_btn.setChecked(True)
+                self.sara_review_btn.blockSignals(False)
+                self.display_sara_area(mask)
+                self.canvas.repaint()
+                if QMessageBox.question(self,"Проверка SARA",
+                        f"Янтарная область вне базовой ROI: {100*float(mask.mean()):.1f}%. "
+                        "Вы проверили весь новый кадр и разметили все объекты?")!=QMessageBox.StandardButton.Yes:return
+                if report["changes"]:
+                    detail="; ".join(f"{x['instanceId']}: IoU={x['maskIoU']:.3f}, площадь={x['areaRatio']:.3f}, атрибуты={','.join(x['changedInheritedAttributes'])}" for x in report["changes"])
+                    reason,ok=QInputDialog.getText(self,"Изменения SARA",detail+"\nУкажите причину существенной коррекции:")
+                    if not ok:return
+            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"],coverage_confirmed=coverage,edit_reason=reason)
             self.load_asset(result["id"])
             self.status.setText("Разметка подтверждена локально в Mock.")
         except Exception as exc:

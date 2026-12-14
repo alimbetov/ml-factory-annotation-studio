@@ -57,6 +57,10 @@ def collect_exchange(db,asset,*,strict=False):
               "baseRevision":asset["parent_revision"],"recipe":recipe,"coverageConfirmed":True,
               "generatedInstances":[{"instanceId":o["id"],"categoryId":o["categoryId"],"iscrowd":0,
                                      "geometry":geometry_wire(o)} for o in json.loads(initial[0])]}
+    from .sara_review import read,local_report,validate_evidence
+    edit=read(db,asset["id"],latest["revision"])
+    validate_evidence(local_report(db,asset,latest["revision"],json.loads(latest["objects_json"])),edit)
+    if edit is not None:evidence["editReview"]=edit
     return root,prep,evidence
 
 def validate_exchange(evidence, *, session,authority,original,preparation,image,meta,
@@ -64,7 +68,7 @@ def validate_exchange(evidence, *, session,authority,original,preparation,image,
     """Do not trust sender's base image, geometry, recipe or checksums independently."""
     from .mock_submission import validate, geometry_local, ID, MAX_PACKAGE
     from .project_augmentation_policy import check_candidate
-    require(isinstance(evidence,dict) and set(evidence)=={"baseOperationId","baseReceiptId","baseArchiveSha256",
+    require(isinstance(evidence,dict) and set(evidence)-{"editReview"}=={"baseOperationId","baseReceiptId","baseArchiveSha256",
         "baseImageId","baseRevision","recipe","coverageConfirmed","generatedInstances"} and
         evidence["coverageConfirmed"] is True and type(evidence["baseRevision"]) is int
         and evidence["baseRevision"]>0 and all(isinstance(evidence[k],str) and ID.fullmatch(evidence[k])
@@ -125,3 +129,7 @@ def validate_exchange(evidence, *, session,authority,original,preparation,image,
     require(raster_identity(initial)==raster_identity(generated),"SARA generated mask mismatch")
     final={o["id"]:o["categoryId"] for o in objects}
     require(all(final.get(o["id"])==o["categoryId"] for o in generated),"SARA inherited instance lost or relabeled")
+    from .sara_review import edit_report,inherited_from_parent,validate_evidence
+    inherited=inherited_from_parent(snapshot,base["instances"],base["attributes"])
+    report=edit_report(generated,objects,w,h,inherited,meta.get("attributes",{}))
+    validate_evidence(report,evidence.get("editReview"))
