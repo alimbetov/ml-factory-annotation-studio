@@ -103,3 +103,104 @@ def test_sara_approval_and_export_tamper_fail_closed(tmp_path,tamper):
                 db.execute("UPDATE augmentation_recipes SET recipe_json=? WHERE asset_id=?",(json.dumps(recipe),c["id"]))
         with pytest.raises(ValueError,match="replay"):studio.approve_mock(c["id"],c["revision"],coverage_confirmed=True)
         assert studio.get_asset(c["id"])["status"]=="DRAFT"
+
+
+def test_confirmed_profile_publish_failure_rolls_back_every_child(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        a,_=fixture(studio,tmp_path);k,v=a["id"],a["revision"]
+        before={x["id"] for x in studio.list_assets()}
+        p=studio.inspect_rotation_profile(k,v,"LIGHT")
+        assert p["report"]["admitted"]==3
+        def cancel():
+            raise RuntimeError("cancel at publication")
+        with pytest.raises(RuntimeError,match="cancel at publication"):
+            studio.augment_rotation_profile(k,v,"LIGHT",confirmation_token=p["confirmationToken"],before_commit=cancel)
+        assert {x["id"] for x in studio.list_assets()}==before
+        assert studio.inspect_rotation_profile(k,v,"LIGHT")["confirmationToken"]==p["confirmationToken"]
+        with transaction(studio.db_path) as db:
+            assert db.execute("SELECT COUNT(*) FROM augmentation_recipes").fetchone()[0]==0
+
+def test_sara_duplicate_and_photometric_exception(tmp_path):
+    from backend.studio.augmentation_dedup import DuplicateAugmentation
+    from backend.studio.geometry import coco_stats
+    with Studio(tmp_path/"work") as studio:
+        a,_=fixture(studio,tmp_path);k,v=a["id"],a["revision"]
+        plain={"degrees":90,"photometric":[]}
+        bright={"degrees":90,"photometric":[{"operation":"BRIGHTNESS","parameters":{"factor":1.1}}]}
+        c=studio.augment_parameterized(k,v,"ROTATE_AFFINE",plain)
+        p=studio.augment_parameterized(k,v,"ROTATE_AFFINE",bright)
+        assert studio.get_image(c["id"])!=studio.get_image(p["id"])
+        np.testing.assert_array_equal(cm.decode(coco_stats(c["objects"][0],128,128)["rle"]),
+                                      cm.decode(coco_stats(p["objects"][0],128,128)["rle"]))
+        before={x["id"] for x in studio.list_assets()}
+        for params in (plain,bright):
+            with pytest.raises(DuplicateAugmentation):
+                studio.augment_parameterized(k,v,"ROTATE_AFFINE",params)
+        assert {x["id"] for x in studio.list_assets()}==before
+
+def test_approved_sara_recipe_tamper_blocks_export_after_reopen(tmp_path):
+    work=tmp_path/"work"
+    with Studio(work) as studio:
+        a,_=fixture(studio,tmp_path)
+        c=studio.augment_parameterized(a["id"],a["revision"],"ROTATE_AFFINE",{"degrees":10,"photometric":[]})
+        studio.approve_mock(c["id"],c["revision"],coverage_confirmed=True)
+        assert studio.export_bytes()
+        with transaction(studio.db_path,write=True) as db:
+            row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(c["id"],)).fetchone()
+            recipe=json.loads(row[0]);recipe["sourceAware"]["roi"][0]+=1
+            db.execute("UPDATE augmentation_recipes SET recipe_json=? WHERE asset_id=?",(json.dumps(recipe),c["id"]))
+    with Studio(work) as studio:
+        with pytest.raises(ValueError,match="replay recipe mismatch"):studio.export_bytes()
+
+def test_parent_revision_change_excludes_previously_approved_sara(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        a,_=fixture(studio,tmp_path)
+        c=studio.augment_parameterized(a["id"],a["revision"],"ROTATE_AFFINE",{"degrees":10,"photometric":[]})
+        studio.approve_mock(c["id"],c["revision"],coverage_confirmed=True)
+        d=studio.save(a["id"],a["revision"],a["objects"])
+        studio.approve_mock(d["id"],d["revision"])
+        assert studio.augmentation_stale_reason(c["id"])
+        with zipfile.ZipFile(io.BytesIO(studio.export_bytes())) as z:
+            assert "images/"+c["id"]+".png" not in z.namelist()
+            assert "images/"+a["id"]+".png" in z.namelist()
+
+def test_independent_oracle_rejects_unsampled_single_pixel(tmp_path):
+    from backend.studio.geometry import mask_from_array
+    from backend.studio.rotation_augmentation import UnsafeRotation
+    # Compute the source sampling coverage independently and select a
+    # central pixel that a 10-degree inverse nearest mapping never samples.
+    c,s=trig(10);yy,xx=np.indices((128,128),dtype=np.float64)
+    x=np.floor(c*(xx+.5-64)-s*(yy+.5-64)+64).astype(int)
+    y=np.floor(s*(xx+.5-64)+c*(yy+.5-64)+64).astype(int)
+    valid=(x>=0)&(x<128)&(y>=0)&(y<128)
+    covered=np.zeros((128,128),bool);covered[y[valid],x[valid]]=True
+    missing=np.argwhere(~covered[24:104,24:104])
+    assert len(missing)>0
+    py,px=missing[0]+24
+    mask=np.zeros((128,128),np.uint8);mask[py,px]=1
+    assert not mask_oracle(mask,10).any()
+    with Studio(tmp_path/"work") as studio:
+        a,_=fixture(studio,tmp_path)
+        d=studio.save(a["id"],a["revision"],[{"id":"tiny","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(mask,128,128)}])
+        a=studio.approve_mock(d["id"],d["revision"])
+        before={x["id"] for x in studio.list_assets()}
+        with pytest.raises(UnsafeRotation,match="SARA_OBJECT_LOST"):
+            studio.augment_parameterized(a["id"],a["revision"],"ROTATE_AFFINE",{"degrees":10,"photometric":[]})
+        assert {x["id"] for x in studio.list_assets()}==before
+
+def test_nonzero_asymmetric_source_offset_never_leaks_into_coco(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        a,rgb=fixture(studio,tmp_path,(53,207))
+        c=studio.augment_parameterized(a["id"],a["revision"],"ROTATE_AFFINE",{"degrees":90,"photometric":[]})
+        studio.approve_mock(c["id"],c["revision"],coverage_confirmed=True)
+        with zipfile.ZipFile(io.BytesIO(studio.export_bytes())) as z:
+            api=COCO();api.dataset=json.loads(z.read("instances.json"));api.createIndex()
+            row=next(i for i in api.imgs.values() if i["file_name"]=="images/"+c["id"]+".png")
+            ann=api.loadAnns(api.getAnnIds(imgIds=[row["id"]]))[0]
+            mask=cm.decode(cm.merge(cm.frPyObjects([[v for pt in POINTS for v in pt]],128,128)))
+            np.testing.assert_array_equal(api.annToMask(ann),np.rot90(mask))
+            np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(z.read(row["file_name"])))),np.rot90(rgb[207:335,53:181]))
+            recipe=json.loads(z.read("provenance/"+c["id"]+".json"))["augmentation"]
+            assert recipe["sourceAware"]["roi"]==[53,207,128,128]
+            assert recipe["annotationCoordinateSpace"]=="OUTPUT_PIXEL_EDGES"
+            np.testing.assert_allclose(c["objects"][0]["points"],[[y,128-x] for x,y in POINTS])
