@@ -18,3 +18,15 @@ A real ablation needs reviewed observation groups, held-out TEST, fixed split,
 model/config/seeds, family-balanced sampler and equal optimization budget;
 evaluate multiple seeds on VAL before final held-out TEST once. Require actual
 model adapter-specific input scale and small-object checks. No feature expansion.
+
+## R5B paired annotation agreement
+Private second-mask directory uses manifest schema PAIRED_HUMAN_MASKS_1,
+goldenManifestSha256 and items with id, canonicalSha256, target, mask,
+maskSha256, author, independentBlindDeclaration. Exactly all 50 original
+golden case IDs, same target/canonical dimensions, distinct declared author.
+Missing target receives zero IoU/Dice/boundary F1, not excluded.
+Run:
+    python -m scripts.audit_annotation_agreement GOLDEN PAIRED agreement.json
+This measures one declared binary target per case, not full instance matching,
+category agreement, severity or human independence itself. Real annotations
+and domain acceptance criteria remain external. No reference data fabricated.
