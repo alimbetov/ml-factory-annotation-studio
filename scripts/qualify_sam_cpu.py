@@ -16,6 +16,7 @@ import numpy as np
 from pycocotools import mask as cm
 from backend.studio.geometry import OPERATIONS, coco_stats
 from backend.studio.service import Studio, ConflictError
+from backend.studio.augmentation_dedup import DuplicateAugmentation
 from backend.studio.sam_cpu import MODELS, SamCpu, SAM_CODE_COMMIT
 from backend.studio.segmentation import Prompts
 
@@ -41,6 +42,35 @@ def archive_check(studio, expected):
         assert actual.keys()==expected.keys()
         for key,mask in expected.items():
             assert np.array_equal(actual[key],mask),key
+
+
+def qualify_legacy_transforms(studio,identifier,approved_revision,source_mask,expected):
+    """Independent raster oracle for the legacy diagnostic transform contract.
+    Equal geometry is rejected, not forced through; novel geometry must publish.
+    This is not the Desktop SARA path (covered by its separate mandatory tests).
+    """
+    transforms={"HFLIP":np.fliplr,"VFLIP":np.flipud,
+        "ROTATE_90_CW":lambda x:np.rot90(x,-1),"ROTATE_180":lambda x:np.rot90(x,2),
+        "ROTATE_270_CW":lambda x:np.rot90(x,1)}
+    rejected=[]
+    for op in OPERATIONS:
+        target=transforms[op](source_mask)
+        duplicate=any(np.array_equal(target,old) for old in expected.values())
+        before={a["id"] for a in studio.list_assets()}
+        try:
+            child=studio.augment(identifier,approved_revision,op)
+        except DuplicateAugmentation:
+            if not duplicate:
+                raise
+            assert {a["id"] for a in studio.list_assets()}==before
+            rejected.append(op)
+            continue
+        assert not duplicate,"Duplicate transform was published"
+        assert {a["id"] for a in studio.list_assets()}==before|{child["id"]}
+        studio.approve_mock(child["id"],child["revision"])
+        expected[child["id"]]=target
+    assert len(expected)-1+len(rejected)==len(OPERATIONS)
+    return rejected
 
 
 def main():
@@ -90,7 +120,7 @@ def main():
                     case["refinement_ms"]=(time.perf_counter()-start)*1000
                     case["predicted_score"]=refined.score
                     case["points"]=points
-                    result=studio.accept_proposal(refined)
+                    result=studio.accept_proposal(refined,prompts=Prompts(points))
                     assert result["status"]=="DRAFT"
                     try:
                         studio.accept_proposal(refined)
@@ -110,18 +140,11 @@ def main():
                     result=studio.save(asset["id"],result["revision"],[obj])
                     approved=studio.approve_mock(asset["id"],result["revision"])
                     expected[asset["id"]]=edited
-                    transforms={"HFLIP":np.fliplr,"VFLIP":np.flipud,
-                        "ROTATE_90_CW":lambda x:np.rot90(x,-1),"ROTATE_180":lambda x:np.rot90(x,2),
-                        "ROTATE_270_CW":lambda x:np.rot90(x,1)}
-                    for op in OPERATIONS:
-                        child=studio.augment(asset["id"],approved["revision"],op)
-                        child_id=child["id"]
-                        studio.approve_mock(child_id,child["revision"])
-                        expected[child_id]=transforms[op](edited)
+                    rejected=qualify_legacy_transforms(studio,asset["id"],approved["revision"],edited,expected)
                     archive_check(studio,expected)
                 with Studio(workspace) as reopened:
                     archive_check(reopened,expected)
-                case.update(status="PASS",transforms=len(OPERATIONS),saved_instances=len(expected))
+                case.update(status="PASS",transforms=len(expected)-1,duplicate_rejections=rejected,saved_instances=len(expected))
             except Exception as exc:
                 case.update(error_type=type(exc).__name__,error=str(exc))
                 print(record["id"],"FAIL",str(exc),flush=True)

@@ -82,20 +82,24 @@ class SamCpu:
             raise ValueError("Stale refinement")
         mask_input = self.logits if refine is not None else None
         self.last = self.logits = None
-        with self.torch.inference_mode():
-            masks, scores, logits = self.predictor.predict(point_coords=coords, point_labels=labels,
-                box=box, mask_input=mask_input, multimask_output=refine is None, return_logits=False)
-        if masks.ndim != 3 or masks.shape[1:] != (identity.height,identity.width):
-            raise ValueError("Invalid predictor mask shape")
-        if (scores.shape != (len(masks),) or logits.shape != (len(masks),256,256)
-                or not np.isfinite(scores).all() or not np.isfinite(logits).all()
-                or not np.all((masks == 0) | (masks == 1))):
-            raise ValueError("Invalid predictor outputs")
-        candidates = [i for i in range(len(masks)) if consistent_mask(masks[i],identity,prompts)]
-        if not candidates:
-            raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")
-        idx = max(candidates,key=lambda i: scores[i])
-        proposal = Proposal.from_mask(identity, category, masks[idx].astype(np.uint8),
-                                      self.model,self.model_sha,scores[idx])
-        self.last, self.logits = proposal, logits[idx:idx+1].copy()
-        return proposal
+        # Prefer the original official predictor mode. Only if no candidate
+        # satisfies every original point, try the complementary decoder head
+        # with the same image, prompts and refinement logits. Never relax prompts.
+        for multimask in (refine is None, refine is not None):
+            with self.torch.inference_mode():
+                masks, scores, logits = self.predictor.predict(point_coords=coords, point_labels=labels,
+                    box=box, mask_input=mask_input, multimask_output=multimask, return_logits=False)
+            if masks.ndim != 3 or masks.shape[1:] != (identity.height,identity.width):
+                raise ValueError("Invalid predictor mask shape")
+            if (scores.shape != (len(masks),) or logits.shape != (len(masks),256,256)
+                    or not np.isfinite(scores).all() or not np.isfinite(logits).all()
+                    or not np.all((masks == 0) | (masks == 1))):
+                raise ValueError("Invalid predictor outputs")
+            candidates = [i for i in range(len(masks)) if consistent_mask(masks[i],identity,prompts)]
+            if candidates:
+                idx = max(candidates,key=lambda i: scores[i])
+                proposal = Proposal.from_mask(identity, category, masks[idx].astype(np.uint8),
+                                              self.model,self.model_sha,scores[idx])
+                self.last, self.logits = proposal, logits[idx:idx+1].copy()
+                return proposal
+        raise NoConsistentCandidate("No nonempty candidate consistent with point prompts")

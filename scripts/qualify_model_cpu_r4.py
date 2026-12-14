@@ -14,7 +14,7 @@ from backend.studio.model_manager import install_weights
 from backend.studio.segmentation import Prompts
 from backend.studio.service import Studio,ConflictError
 from backend.studio.geometry import OPERATIONS
-from scripts.qualify_sam_cpu import raster,archive_check
+from scripts.qualify_sam_cpu import raster,archive_check,qualify_legacy_transforms
 
 def main():
     p=argparse.ArgumentParser()
@@ -44,22 +44,17 @@ def main():
                     case["first_prompt_ms"]=(time.perf_counter()-start)*1000
                     start=time.perf_counter();warm=engine.predict(i,"class-1",prompts)
                     case["warm_prompt_ms"]=(time.perf_counter()-start)*1000
-                    result=s.accept_proposal(warm)
+                    result=s.accept_proposal(warm,prompts=prompts)
                     assert result["status"]=="DRAFT"
                     try:s.accept_proposal(warm)
                     except ConflictError:pass
                     else:raise AssertionError("Stale proposal accepted")
                     mask=raster(result["objects"][0],i);expected[i.asset_id]=mask
                     approved=s.approve_mock(i.asset_id,result["revision"])
-                    transforms={"HFLIP":np.fliplr,"VFLIP":np.flipud,"ROTATE_90_CW":lambda x:np.rot90(x,-1),
-                       "ROTATE_180":lambda x:np.rot90(x,2),"ROTATE_270_CW":lambda x:np.rot90(x,1)}
-                    for op in OPERATIONS:
-                        child=s.augment(i.asset_id,approved["revision"],op)
-                        s.approve_mock(child["id"],child["revision"])
-                        expected[child["id"]]=transforms[op](mask)
+                    rejected=qualify_legacy_transforms(s,i.asset_id,approved["revision"],mask,expected)
                     archive_check(s,expected)
                 with Studio(workspace) as reopened:archive_check(reopened,expected)
-                case.update(status="PASS",transforms=len(OPERATIONS))
+                case.update(status="PASS",transforms=len(expected)-1,duplicate_rejections=rejected)
             except Exception as exc:case.update(error_type=type(exc).__name__,error=str(exc))
             print(case,flush=True)
         for field in ("prepare_ms","first_prompt_ms","warm_prompt_ms"):

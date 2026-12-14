@@ -157,9 +157,10 @@ class SamOnnxCpu:
              has_mask=np.array([float(refine is not None)],np.float32)))
         require(masks.shape==(1,4,256,256) and scores.shape==(1,4) and
                 np.isfinite(masks).all() and np.isfinite(scores).all(),"Invalid decoder outputs")
-        # Same policy as apply_postprocessing=False official predictor:
-        # cold multimask indices 1..3, refinement single index 0.
-        indices=[0] if refine is not None else sorted((1,2,3),key=lambda i:-scores[0,i])
+        # Same preferred mode and complementary fallback as the official
+        # Torch adapter. All candidates must satisfy the original prompts.
+        multi=sorted((1,2,3),key=lambda i:-scores[0,i])
+        indices=[0]+multi if refine is not None else multi+[0]
         for i in indices:
             mask=resize_logits(masks[0,i],identity.height,identity.width)
             if consistent_mask(mask,identity,prompts):

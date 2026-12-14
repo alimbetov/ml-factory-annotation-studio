@@ -117,3 +117,20 @@ def test_sara_exact_pixels_and_masks_not_geometry_alone(tmp_path,uniform):
     with DesktopStudio(workspace) as s:
         with pytest.raises(DuplicateAugmentation):
             s.augment_parameterized(base["id"],base["revision"],"ROTATE_AFFINE",params)
+
+@pytest.mark.parametrize("uniform",[True,False])
+def test_legacy_smoke_oracle_distinguishes_duplicate_from_publication(tmp_path,uniform):
+    from scripts.qualify_sam_cpu import qualify_legacy_transforms,archive_check
+    from backend.studio.segmentation import Proposal
+    with Studio(tmp_path/"work") as studio:
+        root=source(studio,tmp_path)
+        identity,_=studio.segmentation_input(root["id"])
+        mask=np.ones((identity.height,identity.width),np.uint8) if uniform else np.zeros((identity.height,identity.width),np.uint8)
+        if not uniform:mask[3:9,7:15]=1
+        obj={"id":"a","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(mask,identity.width,identity.height)}
+        draft=studio.save(root["id"],root["revision"],[obj])
+        approved=studio.approve_mock(root["id"],draft["revision"])
+        expected={root["id"]:mask}
+        rejected=qualify_legacy_transforms(studio,root["id"],approved["revision"],mask,expected)
+        assert len(rejected)==(4 if uniform else 0)
+        archive_check(studio,expected)
