@@ -1,0 +1,112 @@
+# ML Factory Data Server — Техническое задание v1.0 Revised
+
+Дата: 2026-12-14. Пакет MLF-DS-GAZ-DESIGN-R0. Статус: DESIGN BASELINE / IMPLEMENTATION OPEN.
+Исходная ревизия Annotation Studio: df9c72efdfc13ba8949b2ee20e3be2d073d438bf.
+Владелец выбрал: новый сервер с выборочным использованием двух Java-доноров, React + TypeScript вместо Vaadin, без Keycloak и OAuth2 Resource Server на первом этапе. Остальные параметры этого ТЗ — проектные решения для согласования R0-FINAL, не свидетельство выполненной реализации.
+
+## 1. Назначение и границы
+
+Цель: независимая серверная authority для управления подготовкой материала, от исходного фото/видео до неизменяемого проверенного набора обучения. Desktop остаётся универсальным клиентом подготовки/аннотирования; Web управляет проектами, назначениями, приёмкой и датасетами. Сервер не запускает SAM на каждый пользовательский клик. ML Training Factory отдельный P1, без исполнения произвольного кода из Desktop.
+
+Репозиторий реализации: предлагаемый alimbetov/ml-factory-data-server (backend/ + frontend/ + contracts/ + deployment/ + docs/). На момент аудита он недоступен через GitHub API; настоящий комплект хранится в main Annotation Studio как межпроектный baseline. Старые репозитории не модифицируются.
+
+Нормативные ссылки:
+- [Согласование Desktop](annotation-studio-v1.8-data-server-alignment.md).
+- [Инвентарь API и контракт проектирования](../contracts/data-server-v1.0-api-design.md).
+- [Логическая модель и lifecycle](data-server-v1.0-domain-model.md).
+- [Матрица доноров](../reviews/data-server-v1.0-legacy-reuse.md).
+- [FAS/GAZ и этапы приёмки](data-server-v1.0-acceptance.md).
+- [Desktop v1.8](annotation-studio-v1.8.md), [LIVE exchange v1.6](../contracts/live-exchange-contract-v1.6.md), [package semantics v2](../contracts/package-semantic-contract-v2.md), [SARA admission](../contracts/live-sara-admission-proposal.md), [Assisted Seal](../reviews/final-assisted-seal.md).
+
+Приоритет: для будущего Data Server v1.0 и согласования Desktop LIVE обязательный OIDC заменяется явной built-in session auth. Все прочие инварианты v1.6/v1.8 и пакетов 1.0.0/2.0.0 действуют, если здесь явно не уточнены. Исторические OIDC/PKCE документы и тесты остаются доказательством прежнего эксперимента, но не требованием v1.0. Никакой автоматический fallback OIDC → пароль. Не изменять утверждённый Desktop runtime, модель SAM, SARA-only или исходный красный Quality Gate.
+
+## 2. Этапность MVP
+
+- P0-A (Base Exchange): IAM, projects/members, taxonomy/profile, source registry, tasks/lease, canonical identity, upload/validation/receipt, независимый review/rework, React administrative/reviewer workflow, actual four-origin E2E. Временный bounded transport: не более 512 MiB на файл и пакет, до 32 файлов, JSON не более 4 MiB для текущего package reader; только negotiated smaller caps. Фото/видео сверх negotiated limit явно отклонять до staging, без скрытой потери. Multipart/Range отдельный P0-B до заявления поддержки больших видео.
+- P0-B (Dataset & SARA): server group assignment, source-aware augmentation admission, immutable dataset version, independent consumer, multipart/resume for large video, quarantine/revocation. P0-A не разрешает отправку SARA/создание готового training dataset без этих gates. Полный Data Server MVP требует P0-A и P0-B; возможен ограниченный base-exchange pilot после P0-A, без production claim.
+- P1: training jobs, adapters, artifact registry, monitoring обучения, optional OIDC/MFA. Не расширять Desktop во время текущей квалификации; изменения интеграции отдельным согласованным инкрементом.
+
+## 3. Архитектура и стек
+
+Java 21, поддерживаемая и совместимая версия Spring Boot (пин в R0-FINAL), Spring MVC, Spring Security Core/Web, Jakarta Validation, JPA/Hibernate, PostgreSQL, Liquibase, MapStruct по необходимости, Actuator/Micrometer, MinIO Java SDK либо другой проверенный S3-compatible adapter к RustFS. Точные версии, лицензии, SBOM и vulnerability gate обязательны до реализации релиза; не копировать устаревшие версии доноров. Modular Monolith с явными domain/application/infrastructure/web границами, без циклических межмодульных зависимостей (ArchUnit). REST Controllers только DTO/validation/authz delegation; транзакции в application services; entity не сериализуется в API.
+
+React + TypeScript, Vite, React Router, TanStack Query, Material UI, React Hook Form/Zod, OpenAPI-generated client, Vitest/Playwright (предлагаемый baseline, pin после compatibility review). Web и REST через один HTTPS origin (Nginx), backend и PostgreSQL во внутренней сети. RustFS signed URL доступен только по заранее разрешённому HTTPS origin (может быть отдельный hostname; без forwarding bearer/cookie). В MVP нет Vaadin, Keycloak, OAuth2 Resource Server, JWT signer, Redis, Kafka, Eureka, Kubernetes. Docker Compose: web/reverse proxy, backend, postgres, rustfs, bounded validation execution; Training Worker не обязательный контейнер P0-A.
+
+Java authority проверяет schema/identity/authorization/state и хранение; сложное COCO/RLE, FFmpeg/PTS и SARA replay квалифицируются независимым Python consumer (pycocotools-compatible) с версией/хешем, sandbox/ограничением CPU, памяти, диска, времени, без сети и credentials. Предпочтение изолированному процессу или worker внутри deployment, не публичному API и не копированию доверия к Desktop. Java не считает успешный exit code достаточным: проверяет связанный input digest, structured report, version и статус. Техническая ошибка/timeout блокирует публикацию. Выбор точного механизма изоляции R0-FINAL.
+
+## 4. Функциональные требования
+
+| ID | Модуль | Требование |
+|---|---|---|
+| DS-F01 | IAM | Admin provisioning, tenant/project membership, роли/permissions, session lifecycle, запрет self-registration |
+| DS-F02 | Project | Создание, настройка, закрытие без удаления истории; versioned context |
+| DS-F03 | Taxonomy | Стабильные categoryId/cocoId, instance/material classes, typed attributes, version publish/diff; без silent relabel |
+| DS-F04 | Profiles | Immutable preparation, video, SARA, QC, raw/offline/group/split policies; версии и SHA |
+| DS-F05 | Source | Четыре origin, verified bytes / client-declared reference, rights, group, неизменяемые версии |
+| DS-F06 | Task | Assignment, authorised intake, claim/renew/release CAS, expiry, rework |
+| DS-F07 | Storage | Scoped signed grants, stage/verify/publish, bounded streaming, quarantine/cleanup, multipart P0-B |
+| DS-F08 | Canonical | Серверное резервирование image/version/annotation revision, проверка parent, dimensions, profile, frame lineage |
+| DS-F09 | Submission | Per-image immutable byte snapshot, reserve/upload/status/complete, stable idempotency, durable receipt |
+| DS-F10 | Validation | Независимые SHA/COCO/geometry/taxonomy/QC/PTS/rights проверки, отрицательные сценарии |
+| DS-F11 | Review | Независимый Reviewer, approve/change/reject, reason, exact receipt/revision, rework/new draft |
+| DS-F12 | SARA | Source-backed fixed W×H, replay, complete object preservation, human coverage, TRAIN-only, P0-B |
+| DS-F13 | Dataset | Versioned approved snapshot, group split, leakage checks, READY/quarantine, P0-B |
+| DS-F14 | Audit | Actor, scope, action, correlation, exact object/version, result, server timestamp; append-only |
+| DS-F15 | Web | Admin/manager/reviewer/ML engineer UI с effective permissions и actual API |
+| DS-F16 | Training | P1: whitelist adapter + immutable dataset/version/digest + job + metrics/artifact |
+
+## 5. IAM / Security
+
+Built-in IAM. Spring Security AuthenticationManager + DaoAuthenticationProvider/UserDetailsService + PasswordEncoder BCrypt (cost измерить на целевом сервере; ограничение BCrypt 72 UTF-8 байта, без тихой обрезки; policy и rate limit). Пароли никогда не логировать; никаких встроенных/default паролей. Первый Admin через одноразовую защищённую bootstrap процедуру, не публичный register. Reset пароля через admin-authorised workflow с forced change и отзывом сессий. Уникальный нормализованный login и tenant membership; если несколько tenant, пользователь явно выбирает авторизованный tenant (без раскрытия membership до успешной проверки credentials). Сессия привязана к user/tenant/clientType/serverInstanceId, project — проверяется на каждом запросе.
+
+Opaque Session Token: 32 случайных байта SecureRandom, base64url без padding; хранить только lowercase SHA-256 токена, уникальный индекс, server timestamps issued/lastSeen/idleExpires/absoluteExpires/revokedAt. Не возвращать токен в истории сессий. Проверка active user/tenant/session и актуальных effective permissions при каждом запросе; revoke/password change/block немедленно после commit для новых запросов; повторная проверка в транзакции на критическом complete/review/claim. Idle 30 мин, absolute 12 ч (предлагаемые конфигурируемые defaults), без refresh token в v1.0. Re-login сохраняет outbox и требует проверки scope. При logout без сети очистить локальный credential, не утверждать remote revoke; revoke через повторный вход или администратор. Session list содержит только безопасный id, clientType, времена, revoke status. Rate limit по login/IP + общие лимиты, одинаковая ошибка для неверного пароля/неизвестного пользователя, аудит попыток без секретов.
+
+Desktop: отдельный unauthenticated HTTPS JSON login transport только на заранее настроенный origin; после login Bearer, пароль не сохраняется, token memory by default; OS Keychain opt-in только после native qualification, без plaintext fallback. Нет cookie, нет автоматической передачи токена storage/redirect. Web: same-origin Secure HttpOnly SameSite cookie (__Host- prefix, Path=/, без Domain), отдельный CSRF bootstrap до login и новый CSRF token после login, проверка CSRF на все unsafe cookie requests, включая login/logout/password. Browser не получает Bearer token в JSON, не хранит его в localStorage. Explicit channel matching; не принимать одновременно cookie и bearer; cookie не авторизует desktop-only routes; deny by default, никакого global csrf.disable(). CORS закрыт по умолчанию, TLS hostname/system trust, no downgrade. Auth secrets из protected env/secret mount, не в Git. OIDC сохранён как будущий adapter, не обязателен.
+
+Роли: TENANT_ADMIN (users/members/roles), PROJECT_MANAGER (project/taxonomy/profile/source/task/group/dataset), ANNOTATOR (assigned source, claim, local registration if granted, submit), REVIEWER (authorised queue/decision), ML_ENGINEER (read approved/snapshot, create/validate when granted, training P1). Роль — набор атомарных permissions, scoped membership; администратор не автоматически reviewer. Effective permissions = active user/session + tenant membership + project role/permission + resource scope + lifecycle predicate. Author cannot review own revision даже при совмещении ролей; overrides только отдельной утверждённой policy, отсутствуют в v1.0. Audit/security events append-only; UI visibility не заменяет authorization.
+
+## 6. Взаимодействие Desktop / Web / Server
+
+1. Desktop login → session → projects → exact context/taxonomy/profile.
+2. Claim assigned task; local origins получают authorised intake task. SERVER_IMAGE/VIDEO: source metadata + signed GET, проверка bytes. LOCAL_IMAGE/VIDEO: raw policy, staging + register/complete/receipt; REQUIRED требует bytes, OPTIONAL требует явного выбора, DERIVED_ONLY запрещает raw upload и помечает CLIENT_DECLARED_REFERENCE; не подменять отсутствие raw verified status.
+3. Desktop preparation (video FFmpeg original PTS) → manual/SAM proposal → explicit human accept to DRAFT → correction → explicit local approval/QC; Assisted Only не меняется.
+4. Reserve canonical server identity с task/lease, source version/hash, pinned context, dimensions, profile, lineage, annotation expected revision. ID/hash клиента не authority.
+5. Freeze per-image package; reserve submission, signed PUT, status, complete, verify exact final receipt. Batch = множество независимых операций. Технический ACCEPTED ≠ APPROVED. Web Reviewer проверяет original/canonical/overlay/attributes/QC, решение привязано к exact receipt/revision. CHANGES_REQUESTED создаёт новую разрешённую ревизию, старые байты неизменяемы.
+6. P0-B: group split server-owned, approved parent + TRAIN required для SARA, exact source replay + coverage; dataset snapshot approved exact versions. READY только после independent validation, no split leakage, no missing rights/lineage. P1: Training Worker получает immutable manifest и scoped read grants, model adapter/config/seed и возвращает metrics/artifacts.
+
+## 7. React business page inventory
+
+| ID | Страница | Роль / действие | Этап |
+|---|---|---|---|
+| WEB-01 | Login | user sign-in / errors | A |
+| WEB-02 | Account / Password | user change / logout | A |
+| WEB-03 | Sessions | user revoke own / admin revoke permitted | A |
+| WEB-04 | Dashboard | scoped counters, no invented completeness | A |
+| WEB-05 | Tenants / Users | admin provision, block/reset | A |
+| WEB-06 | Roles / Permissions | admin assignment, effective preview | A |
+| WEB-07 | Projects list/detail | manager create/configure/archive | A |
+| WEB-08 | Project members | manager permitted membership changes | A |
+| WEB-09 | Taxonomy editor/version history | manager draft/publish/diff | A |
+| WEB-10 | Profiles / policies | manager versioned draft/publish | A |
+| WEB-11 | Source catalog/detail | manager/annotator scoped read/upload | A |
+| WEB-12 | Task queue/detail | manager create/assign, status/lease | A |
+| WEB-13 | Submission inbox/detail | scoped history, receipt/validation | A |
+| WEB-14 | Review queue | reviewer scoped pending | A |
+| WEB-15 | Review workspace | original/canonical, mask/polygon overlay, metadata/QC, approve/rework/reject | A |
+| WEB-16 | Audit log | scoped authorised read/filter | A |
+| WEB-17 | Group / Split management | manager assignment/impact preview | B |
+| WEB-18 | Dataset registry/version | engineer/manager create/validate/export | B |
+| WEB-19 | SARA admission / quarantine | reviewer/manager inspect provenance | B |
+| WEB-20 | Training / Model Registry | engineer jobs/artifacts | P1 |
+
+No full Web polygon editor in v1.0; Viewer must preserve output coordinates/aspect ratio, actual masks/holes/components. API-driven forms, error/loading/empty/conflict states, responsive admin layout, accessible keyboard controls. Never infer permissions from role label only. Exact OpenAPI generation and Playwright actual backend flows required.
+
+## 8. NFR / deployment
+
+One configured root HTTPS origin for REST; storage origins explicitly negotiated and independently allowlisted. Dev compose uses isolated credentials; production TLS, secret injection, private DB/storage control ports, least privilege storage grants and separate stage/published zones. No hardcoded endpoint/bucket IDs. Streaming bounded by configured quotas/concurrency/timeouts; never load multi-GB video into Java heap. P0-A caps above; P0-B multipart limits defined/tested before enablement. Proposed benchmark target for metadata reads p95 <= 200 ms under declared reference workload (excluding binary transfer and independent validation; hardware, concurrency, data sizes and percentile method recorded; not measured). Expensive validations asynchronous with bounded worker/queue; P0-A legacy DTO bridge must not falsely return ACCEPTED before commit; new status negotiation required.
+
+DB migrations forward reproducible on empty and upgrade DB; backup/restore includes PostgreSQL and exact RustFS references/version consistency, restore verification, no secrets/media in Git. Health/readiness, correlation ID, queue age, failure rate, orphan count, latency, storage capacity and audit. Logs redact secrets/signed URL/raw paths and personal identifiers as policy. Retention and rights, quotas, audit TTL, deletion/quarantine and backup RPO/RTO agreed before real production data. No claim of regulatory compliance; medical/sensitive data requires separate rights/privacy review before pilot.
+
+## 9. Deliverables and acceptance
+
+R0 design artifacts are this document and five companion references. R0-FINAL requires review of proposed choices (session defaults, roles, caps, profile formats, DTO versioning, storage/validator runtime, dependency versions, group policy, retention), formal OpenAPI + metadata schema + DDL + fixtures and cross-consumer parity. No code generation before wire freeze. Existing OpenAPI v0.1.0-draft and JSON schemas not changed by this specification. R1 implementation only after R0-FINAL decision. All LIVE gates remain HOLD; no claims of server execution from mocks. Acceptance matrix defines actual evidence. Desktop standalone UAT/pilot remains independent and may proceed without server under LOCAL/MOCK labels.
