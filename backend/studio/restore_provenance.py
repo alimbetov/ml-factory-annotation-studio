@@ -53,13 +53,19 @@ def verify(db,tables,checkpoint):
                 raise ValueError("Invalid restore provenance record") from exc
 
     if "sara_edit_reviews" in tables:
-        from .sara_review import local_report,validate_evidence
-        for identifier,revision,raw in db.execute("SELECT asset_id,revision,evidence FROM sara_edit_reviews"):
-            checkpoint()
-            asset=db.execute("SELECT * FROM assets WHERE id=?",(identifier,)).fetchone()
-            row=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",(identifier,revision)).fetchone()
-            if (asset is None or row is None or asset["operation"]!="ROTATE_AFFINE"
-                    or row["status"]!="APPROVED" or row["actor"]!="mock-local-reviewer-sara-coverage"
-                    or not isinstance(raw,str) or len(raw)>1_000_000):
-                raise ValueError("Restore SARA edit review identity mismatch")
-            validate_evidence(local_report(db,asset,revision,json.loads(row["objects_json"])),json.loads(raw))
+        import sqlite3
+        old_factory=db.row_factory
+        db.row_factory=sqlite3.Row
+        try:
+            from .sara_review import local_report,validate_evidence
+            for identifier,revision,raw in db.execute("SELECT asset_id,revision,evidence FROM sara_edit_reviews"):
+                checkpoint()
+                asset=db.execute("SELECT * FROM assets WHERE id=?",(identifier,)).fetchone()
+                row=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",(identifier,revision)).fetchone()
+                if (asset is None or row is None or asset["operation"]!="ROTATE_AFFINE"
+                        or row["status"]!="APPROVED" or row["actor"]!="mock-local-reviewer-sara-coverage"
+                        or not isinstance(raw,str) or len(raw)>1_000_000):
+                    raise ValueError("Restore SARA edit review identity mismatch")
+                validate_evidence(local_report(db,asset,revision,json.loads(row["objects_json"])),json.loads(raw))
+        finally:
+            db.row_factory=old_factory

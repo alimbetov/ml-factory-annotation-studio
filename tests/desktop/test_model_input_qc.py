@@ -20,3 +20,10 @@ def test_identity_preserves_hole_and_components():
     assert r["sourceHoles"]==r["outputHoles"]==1
     assert r["sourceComponents"]==r["outputComponents"]==2
     assert not r["issues"]
+
+
+def test_invalid_model_target_rejected_before_archive_open():
+    import pytest
+    from scripts.qualify_model_input import qualify
+    with pytest.raises(ValueError,match="Invalid model target dimensions"):
+        qualify("not-a-file",100000,100000,1,{})

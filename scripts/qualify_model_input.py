@@ -13,12 +13,15 @@ from PIL import Image
 from pycocotools.coco import COCO
 from scripts.audit_dataset_leakage import audit_archive,strict
 
-def mask_qc(mask,width,height,minimum_side):
-    import cv2
+def validate_target(width,height,minimum_side):
     if type(width) is not int or type(height) is not int or not 1<=width<=4096 or not 1<=height<=4096 or width*height>12_000_000:
         raise ValueError("Invalid model target dimensions")
     if type(minimum_side) is not int or not 1<=minimum_side<=1024:
         raise ValueError("Invalid model minimum side")
+
+def mask_qc(mask,width,height,minimum_side):
+    import cv2
+    validate_target(width,height,minimum_side)
     mask=np.ascontiguousarray(mask,dtype=np.uint8)
     if mask.ndim!=2 or not mask.any() or mask.max()>1:
         raise ValueError("Invalid binary reference mask")
@@ -49,7 +52,10 @@ def mask_qc(mask,width,height,minimum_side):
             "sourceHoles":before_holes,"outputHoles":after_holes,"outputMinBBoxSide":side,"issues":issues}
 
 def qualify(archive,width,height,minimum_side,observations):
+    validate_target(width,height,minimum_side)
     audit=audit_archive(archive,observation_manifest=observations,require_observations=True)
+    if audit["status"]=="FAIL":
+        return {"status":"FAIL","archiveAudit":audit,"trainingAuthorized":False}
     rows=[];image_issues=[]
     with zipfile.ZipFile(archive) as z:
         coco=COCO();coco.dataset=strict(z.read("instances.json"));coco.createIndex()

@@ -170,6 +170,12 @@ def test_qt_sara_four_origins(tmp_path,monkeypatch,origin):
             classify(window,child["id"])
             window.approve_btn.click()
             assert window.asset["status"]=="DRAFT" and len(reviews)==1
+            assert window.sara_review_btn.isChecked() and window.canvas.sara_area_visible
+            assert not window.canvas.sara_new_area.isNull()
+            window.sara_review_btn.setChecked(False)
+            assert not window.canvas.sara_area_visible
+            window.sara_review_btn.setChecked(True)
+            assert window.canvas.sara_area_visible
             window.approve_btn.click()
             assert not warnings,warnings
             child=window.asset

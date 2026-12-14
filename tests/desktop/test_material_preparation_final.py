@@ -232,6 +232,22 @@ def test_project_sara_requires_attribute_recheck_and_receipt_replay(tmp_path,mod
         # Server must independently require a review reason for changed invariant attributes.
         with pytest.raises(ValueError,match="SARA_EDIT_REVIEW_REQUIRED"):
             validate(rehash(raw,lambda m:m["attributes"]["instances"]["spot"].update(disease="B")),session,authority)
+        corrected=studio.set_semantic_attributes(approved["id"],approved["revision"],
+                     {"material":{},"instances":{"spot":{"severity":4,"disease":"B"}}})
+        with pytest.raises(ValueError,match="SARA_EDIT_REVIEW_REQUIRED"):
+            studio.approve_mock(corrected["id"],corrected["revision"],coverage_confirmed=True)
+        corrected=studio.approve_mock(corrected["id"],corrected["revision"],coverage_confirmed=True,
+                                      edit_reason="Taxonomy invariant corrected after source review")
+        changed_job=outbox.stage(corrected["id"],corrected["revision"])
+        changed_meta=outbox.preview(changed_job["id"])["documents"]["metadata.json"]
+        assert changed_meta["sara"]["editReview"]["report"]["changes"][0]["changedInheritedAttributes"]==["disease"]
+        changed_raw=archive_bytes(studio,changed_job)
+        assert validate(changed_raw,session,authority)["revision"]==corrected["revision"]
+        with pytest.raises(ValueError,match="SARA_EDIT_REVIEW_MISMATCH"):
+            validate(rehash(changed_raw,lambda m:m["sara"]["editReview"]["report"].update(changes=[])),session,authority)
+        changed_receipt=outbox.send(changed_job["id"])
+        assert changed_receipt["receiptId"]!=receipt["receiptId"]
+        assert outbox.send(changed_job["id"])==changed_receipt
 
 
 def test_invalid_attribute_inheritance_policy():
