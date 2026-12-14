@@ -3,7 +3,8 @@
 Never deduplicate independent sources, compare only current descendants of a
 single canonical root revision. Geometry is the multiset of class + canonical
 COCO mask, including dimensions and multiplicity, not IDs or polygon ordering.
-Photometric variants additionally require equal decoded pixels to be duplicates.
+SARA and photometric variants require equal decoded pixels to be duplicates.
+Legacy fixture transforms keep their historical geometry-only contract.
 All admission runs under the caller's SQLite write transaction.
 """
 import io
@@ -103,11 +104,11 @@ class Family:
             score=min(float(cm.iou([masks[o["id"]]],[coco_stats(o,w,h)["rle"]],[0])[0,0]) for o in other)
             if score>best:best=score;match=identifier
         return {"status":"NEAR_DUPLICATE" if best>=.95 else "NO_MATCH","minimumInstanceIoU":best,"match":match}
-    def duplicate(self,key,*,photometric=False,png=None,w=None,h=None):
+    def duplicate(self,key,*,photometric=False,source_aware=False,png=None,w=None,h=None):
         rows=self.by_geometry.get(key,[])
         if not rows:return False
-        if not photometric:return True
-        if png is None:raise ValueError("Photometric dedup requires image")
+        if not (photometric or source_aware):return True
+        if png is None:raise ValueError("Pixel-aware dedup requires image")
         sha=digest(png)
         if any(row[3]==sha for row in rows):return True
         candidate=self._pixel(png,w,h)

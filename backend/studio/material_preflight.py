@@ -24,13 +24,14 @@ def inspect(db,asset,revision,objects,plan,labels,checkpoint=lambda:None,*,rende
         changed=validate_output(png,changed,w,h,labels)
         key=family.key(changed,w,h)
         row.update(geometryFingerprint=key,imageSha256=digest(png))
-        if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):
+        geometry_match=key in family.by_geometry
+        if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),source_aware="sourceAware" in recipe,png=png,w=w,h=h):
             row.update(status="DUPLICATE");rows.append(row);continue
         raw=json.dumps(changed,allow_nan=False).encode("utf-8")
         recipe_raw=json.dumps(recipe,sort_keys=True,allow_nan=False).encode("utf-8")
         used+=len(png)+len(raw)+len(recipe_raw)
         if used>MAX_ENCODED_BYTES:raise ValueError("Encoded preflight budget exceeded")
-        row.update(status="ADMITTED",nearDuplicate=family.near(changed,w,h),
+        row.update(status="ADMITTED",geometryDuplicate=geometry_match,nearDuplicate=family.near(changed,w,h),
                    coverageReviewRequired=bool(recipe.get("coverageReviewRequired")),
                    sourceWindowCorners=recipe.get("sourceWindowCorners"),sourceAware=recipe.get("sourceAware"),
                    visibility=[x["visibilityReport"] for x in recipe.get("photometricSteps",[]) if "visibilityReport" in x])

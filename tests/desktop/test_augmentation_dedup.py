@@ -82,3 +82,38 @@ def test_affine_profiles_dedup_against_orthogonal_and_repeat(tmp_path):
         result=studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True,variants=variants)
         assert len(result)==4
         with pytest.raises(DuplicateAugmentation):studio.augment_rotation_profile(key,rev,"LIGHT",legacy_expanded=True,variants=variants)
+
+
+@pytest.mark.parametrize("uniform",[False,True])
+def test_sara_exact_pixels_and_masks_not_geometry_alone(tmp_path,uniform):
+    from backend.studio.service import DesktopStudio
+    from backend.studio.preparation import Recipe
+    from backend.studio.geometry import coco_stats
+    import cv2
+    rgb=np.full((96,96,3),100,np.uint8)
+    if not uniform:rgb[20:30,25:35]=(230,40,90)
+    path=tmp_path/"symmetric.png";Image.fromarray(rgb).save(path)
+    workspace=tmp_path/"work"
+    with DesktopStudio(workspace) as s:
+        root=s.import_file(path)
+        base=s.prepare_image(root["id"],0,Recipe(crop=(16,16,64,64)))
+        d=s.save(base["id"],0,[{"id":"p","categoryId":"class-1","points":[[24,24],[40,24],[40,40],[24,40]]}])
+        base=s.approve_mock(base["id"],d["revision"])
+        plan=s.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+        assert plan["report"]["admitted"]==(0 if uniform else 1)
+        params={"degrees":180,"photometric":[]}
+        if uniform:
+            assert plan["report"]["duplicates"]==1
+            with pytest.raises(DuplicateAugmentation):
+                s.augment_parameterized(base["id"],base["revision"],"ROTATE_AFFINE",params)
+            return
+        assert plan["report"]["entries"][0]["geometryDuplicate"] is True
+        child,=s.augment_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180,
+                                         confirmation_token=plan["confirmationToken"])
+        assert geometry_key(base["objects"],64,64)==geometry_key(child["objects"],64,64)
+        assert s.get_image(base["id"])!=s.get_image(child["id"])
+        with pytest.raises(DuplicateAugmentation):
+            s.augment_parameterized(base["id"],base["revision"],"ROTATE_AFFINE",params)
+    with DesktopStudio(workspace) as s:
+        with pytest.raises(DuplicateAugmentation):
+            s.augment_parameterized(base["id"],base["revision"],"ROTATE_AFFINE",params)

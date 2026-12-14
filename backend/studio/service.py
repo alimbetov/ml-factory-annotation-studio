@@ -645,7 +645,7 @@ class Studio:
             require_output(db,asset,w,h)
             objects=validate_output(png,objects,w,h,labels_for(db,identifier))
             key=family.key(objects,w,h)
-            if family.duplicate(key,photometric=is_photometric(operation,params),png=png,w=w,h=h):
+            if family.duplicate(key,photometric=is_photometric(operation,params),source_aware="sourceAware" in recipe,png=png,w=w,h=h):
                 raise no_variants()
             from .storage_budget import sqlite_write_budget
             sqlite_write_budget(self.workspace,len(png),len(json.dumps(objects).encode("utf-8")))
@@ -733,7 +733,7 @@ class Studio:
                 require_output(db,asset,w,h)
                 changed=validate_output(png,changed,w,h,labels)
                 key=family.key(changed,w,h)
-                if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):
+                if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),source_aware="sourceAware" in recipe,png=png,w=w,h=h):
                     continue
                 raw=json.dumps(changed,allow_nan=False).encode("utf-8")
                 recipe_raw=json.dumps(recipe,sort_keys=True,allow_nan=False)

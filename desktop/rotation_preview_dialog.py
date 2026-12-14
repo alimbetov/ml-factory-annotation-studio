@@ -28,7 +28,7 @@ class RotationPreviewDialog(QDialog):
             summary.setWordWrap(True);layout.addWidget(summary)
             details=QPlainTextEdit();details.setReadOnly(True);details.setMaximumHeight(160)
             details.setPlainText("\n".join(f"{r['index']+1}: {r['parameters']['degrees']}° {r['status']} "
-                +r.get("reason","")+" "+str(r.get("nearDuplicate",{}).get("status",""))+" "
+                +r.get("reason","")+" "+("GEOMETRY_DUPLICATE (разные пиксели) " if r.get("geometryDuplicate") else "")+str(r.get("nearDuplicate",{}).get("status",""))+" "
                 +"; ".join(w for v in r.get("visibility",[]) for w in v["warnings"]) for r in report["entries"]))
             layout.addWidget(details)
             if p.get("mode")=="SARA":
