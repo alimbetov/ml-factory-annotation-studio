@@ -52,20 +52,35 @@ def verify(db,tables,checkpoint):
             except (KeyError,TypeError,IndexError,AttributeError) as exc:
                 raise ValueError("Invalid restore provenance record") from exc
 
-    if "sara_edit_reviews" in tables:
-        import sqlite3
-        old_factory=db.row_factory
-        db.row_factory=sqlite3.Row
-        try:
-            from .sara_review import local_report,validate_evidence
+    # Verify every SARA approval, including absence of a required sidecar.
+    # Historical no-change approvals remain compatible; significant legacy
+    # edits without evidence fail closed and require re-review from source.
+    import sqlite3
+    old_factory=db.row_factory
+    db.row_factory=sqlite3.Row
+    try:
+        from .sara_review import local_report,validate_evidence,read
+        seen=set()
+        if "augmentation_recipes" in tables:
+            for row in db.execute("""SELECT r.asset_id,r.revision,r.actor,r.objects_json,a.operation,
+                q.recipe_json FROM annotation_revisions r JOIN assets a ON a.id=r.asset_id
+                LEFT JOIN augmentation_recipes q ON q.asset_id=a.id
+                WHERE r.status='APPROVED' AND (a.operation='ROTATE_AFFINE' OR r.actor='mock-local-reviewer-sara-coverage')"""):
+                checkpoint()
+                recipe=json.loads(row["recipe_json"]) if row["recipe_json"] else {}
+                if "sourceAware" not in recipe and row["actor"]!="mock-local-reviewer-sara-coverage":
+                    continue
+                if row["operation"]!="ROTATE_AFFINE" or "sourceAware" not in recipe or row["actor"]!="mock-local-reviewer-sara-coverage":
+                    raise ValueError("Restore SARA approval identity mismatch")
+                identifier,revision=row["asset_id"],row["revision"]
+                asset=db.execute("SELECT id,width,height FROM assets WHERE id=?",(identifier,)).fetchone()
+                value=read(db,identifier,revision)
+                validate_evidence(local_report(db,asset,revision,json.loads(row["objects_json"])),value)
+                if value is not None:seen.add((identifier,revision))
+        if "sara_edit_reviews" in tables:
             for identifier,revision,raw in db.execute("SELECT asset_id,revision,evidence FROM sara_edit_reviews"):
                 checkpoint()
-                asset=db.execute("SELECT * FROM assets WHERE id=?",(identifier,)).fetchone()
-                row=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",(identifier,revision)).fetchone()
-                if (asset is None or row is None or asset["operation"]!="ROTATE_AFFINE"
-                        or row["status"]!="APPROVED" or row["actor"]!="mock-local-reviewer-sara-coverage"
-                        or not isinstance(raw,str) or len(raw)>1_000_000):
+                if (identifier,revision) not in seen or not isinstance(raw,str) or len(raw)>1_000_000:
                     raise ValueError("Restore SARA edit review identity mismatch")
-                validate_evidence(local_report(db,asset,revision,json.loads(row["objects_json"])),json.loads(raw))
-        finally:
-            db.row_factory=old_factory
+    finally:
+        db.row_factory=old_factory

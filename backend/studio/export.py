@@ -146,11 +146,17 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
             from .augmentation_replay import verify
             verify(db,asset)
         augmentation=None
+        edit_review=None
         if asset["operation"] in EXTRA_OPERATIONS:
             row=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(asset["id"],)).fetchone()
             parent=db.execute("SELECT canonical_sha,group_id FROM assets WHERE id=?",(asset["parent_id"],)).fetchone()
             if row is None or parent is None: raise ValueError("Missing augmentation recipe")
             augmentation=json.loads(row[0])
+            if "sourceAware" in augmentation:
+                from .sara_review import read
+                edit_review=read(db,asset["id"],revision["revision"])
+                metadata_bytes+=len(json_bytes(edit_review))
+                if metadata_bytes>MAX_METADATA_BYTES:raise ValueError("Dataset annotation metadata budget exceeded")
             if augmentation["inputSha256"]!=parent["canonical_sha"] or augmentation["outputSha256"]!=asset["canonical_sha"] or parent["group_id"]!=asset["group_id"]:
                 raise ValueError("Invalid augmentation lineage")
         # video_lineage needs the canonical bytes of a frame, but only one
@@ -165,10 +171,10 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
         if not metadata_only:
             current["canonical_blob"]=db.execute("SELECT canonical_blob FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
         approved.append((dict(current, preparation=preparation, augmentation=augmentation, video_frame=video,
-                              taxonomy_version=revision_version(db,asset["id"],revision["revision"])), {"revision":revision["revision"]}, objects))
+                              edit_review=edit_review,taxonomy_version=revision_version(db,asset["id"],revision["revision"])), {"revision":revision["revision"]}, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
-    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))]
+    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects)), digest(json_bytes(a.get("edit_review")))]
                                                   for a, r, objects in approved], "skipped": skipped,"taxonomy":catalog(db)}))
     if stale_excluded:
         fingerprint=digest(json_bytes({"snapshot":fingerprint,"staleExcluded":sorted(stale_excluded)}))
@@ -226,6 +232,8 @@ def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoin
                       "review": "MOCK_LOCAL", "split": "TRAIN", "groupId": asset["group_id"]}
         if asset.get("augmentation") is not None:
             provenance["augmentation"]=asset["augmentation"]
+        if asset.get("edit_review") is not None:
+            provenance["editReview"]=asset["edit_review"]
         if asset.get("preparation") is not None:
             provenance["preparation"]=asset["preparation"]
         if asset.get("video_frame") is not None:

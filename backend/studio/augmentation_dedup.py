@@ -63,6 +63,17 @@ class Family:
             if objects:
                 self.remember(self.key(objects,a["width"],a["height"]),a["id"],a["width"],a["height"],a["canonical_sha"])
                 self.near_rows.append((a["id"],a["width"],a["height"],objects))
+            # Preserve immutable generated geometry as well as current edits.
+            # The root revision and parent edge are already fixed by traversal.
+            if a["kind"]=="AUGMENTED_IMAGE":
+                recipe=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(a["id"],)).fetchone()
+                if recipe is not None and "sourceAware" in json.loads(recipe[0]):
+                    first=db.execute("SELECT objects_json,actor,status FROM annotation_revisions WHERE asset_id=? AND revision=1",(a["id"],)).fetchone()
+                    if first is None or first["actor"]!="augmentation" or first["status"]!="DRAFT":
+                        raise ValueError("Missing immutable SARA generation")
+                    initial=json.loads(first["objects_json"])
+                    if initial!=objects:
+                        self.remember(self.key(initial,a["width"],a["height"]),a["id"],a["width"],a["height"],a["canonical_sha"])
             if rev["status"]=="APPROVED":
                 rows=db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,source_id,source_sha,group_id,width,height,canonical_sha
                     FROM assets WHERE project_id=? AND parent_id=? AND parent_revision=? AND kind='AUGMENTED_IMAGE'

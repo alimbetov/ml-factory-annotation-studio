@@ -2,15 +2,8 @@ name: Competitive PRO external consumer and native bundle
 on:
   workflow_dispatch:
   push:
-    branches: [feat/desktop-client-shell-r1, main, audit/user-journey-r1-dc41218]
-    paths:
-      - 'docs/qualification/standalone-candidate.json'
-      - 'backend/**'
-      - 'desktop/**'
-      - 'scripts/qualify_external_training.py'
-      - 'scripts/frozen_desktop_entry.py'
-      - 'scripts/build_desktop_bundle.py'
-      - '.github/workflows/competitive-pro-release.yml'
+    branches: [feat/desktop-client-shell-r1, main, audit/user-journey-r1-dc41218, audit/material-preparation-final-r1-r6]
+
 permissions:
   contents: read
 jobs:

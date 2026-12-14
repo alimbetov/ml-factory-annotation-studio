@@ -4,12 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [audit/user-journey-r1-dc41218, audit/ml-qa-r1-r7, audit/material-preparation-final-r1-r6]
-    paths:
-      - 'scripts/qualify_external_training.py'
-      - 'scripts/qualify_sara_training.py'
-      - 'scripts/audit_dataset_leakage.py'
-      - 'backend/**'
-      - '.github/workflows/ml-expert-training.yml'
 
 permissions:
   contents: read
