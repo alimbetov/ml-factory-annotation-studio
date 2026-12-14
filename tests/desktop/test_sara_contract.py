@@ -52,7 +52,14 @@ def test_inherited_object_loss_cannot_be_approved(tmp_path):
         with pytest.raises(ValueError,match="SARA_INHERITED_INSTANCE_LOSS"):
             s.approve_mock(d["id"],d["revision"],coverage_confirmed=True)
         assert s.get_asset(c["id"])["status"]=="DRAFT"
-        corrected=s.save(d["id"],d["revision"],c["objects"]+[replacement])
+        from backend.studio.geometry import coco_stats
+        from pycocotools import mask as cm
+        # Restore the authoritative raster using the explicit MASK contract.
+        original=c["objects"][0]
+        mask=cm.decode(coco_stats(original,c["width"],c["height"])["rle"])
+        restored={"id":original["id"],"categoryId":original["categoryId"],"geometryType":"MASK",
+                  "maskRle":mask_from_array(mask,c["width"],c["height"])}
+        corrected=s.save(d["id"],d["revision"],[restored,replacement])
         assert s.approve_mock(corrected["id"],corrected["revision"],coverage_confirmed=True)["status"]=="APPROVED"
 
 def test_base_edge_unknown_object_rejected(tmp_path):
