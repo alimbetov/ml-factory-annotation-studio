@@ -49,9 +49,13 @@ def verify(db,asset):
                 require_inherited_instances(db,asset,json.loads(latest["objects_json"]))
         else:
             png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
-        if not _historical_matches(old,json.loads(json.dumps(new,allow_nan=False))):raise ValueError("Augmentation replay recipe mismatch")
+        normalized=json.loads(json.dumps(new,allow_nan=False))
+        if ("sourceAware" in old and old!=normalized) or ("sourceAware" not in old and not _historical_matches(old,normalized)):
+            raise ValueError("Augmentation replay recipe mismatch")
     else:raise ValueError("Unknown augmentation operation")
     validate_output(png,changed,w,h,labels)
+    stored=db.execute("SELECT canonical_blob FROM assets WHERE id=?",(asset["id"],)).fetchone()[0]
+    if stored!=png:raise ValueError("Augmentation replay stored image mismatch")
     if (w,h)!=(asset["width"],asset["height"]) or digest(png)!=asset["canonical_sha"] or changed!=json.loads(initial["objects_json"]):
         raise ValueError("Augmentation replay image or initial geometry mismatch")
     return "Verified generated revision 1 against approved parent"

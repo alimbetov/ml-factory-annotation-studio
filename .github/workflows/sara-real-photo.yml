@@ -1,0 +1,31 @@
+name: SARA real photo qualification
+on:
+  push:
+    branches: ['audit/sara-r0-r8']
+  pull_request:
+    paths: ['backend/studio/sara.py','scripts/qualify_sara_real_photo.py','.github/workflows/sara-real-photo.yml']
+permissions:
+  contents: read
+jobs:
+  real-photo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+      - run: python -m scripts.qualify_sara_real_photo "${{ runner.temp }}/sara-rq"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sara-real-photo-evidence
+          path: |
+            ${{ runner.temp }}/sara-rq/report.json
+            ${{ runner.temp }}/sara-rq/qt-preview.png
+            ${{ runner.temp }}/sara-rq/sample-*.png
+          if-no-files-found: warn
