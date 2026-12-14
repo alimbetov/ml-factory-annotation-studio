@@ -8,6 +8,7 @@ import http.client
 import json
 import re
 import ssl
+import socket
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
@@ -55,10 +56,19 @@ def strict_object(raw):
 
 
 def status_code(status):
-    return {400:"BAD_REQUEST",401:"AUTH_REQUIRED",403:"FORBIDDEN",404:"NOT_FOUND",
+    return {400:"BAD_REQUEST",401:"AUTH_REQUIRED",403:"FORBIDDEN",404:"NOT_FOUND",408:"REQUEST_TIMEOUT",
             409:"CONFLICT",412:"PRECONDITION_FAILED",413:"SIZE_LIMIT",422:"VALIDATION_FAILED",
             429:"RATE_LIMITED"}.get(status,"REDIRECT_BLOCKED" if 300<=status<400 else
                                        "SERVER_ERROR" if 500<=status<600 else "HTTP_ERROR")
+
+
+def network_code(exc):
+    if isinstance(exc,ssl.SSLError):return "TLS_ERROR"
+    if isinstance(exc,socket.gaierror):return "DNS_ERROR"
+    if isinstance(exc,TimeoutError):return "NETWORK_TIMEOUT"
+    if isinstance(exc,ConnectionRefusedError):return "CONNECTION_REFUSED"
+    if isinstance(exc,(ConnectionResetError,BrokenPipeError,http.client.RemoteDisconnected)):return "CONNECTION_LOST"
+    return "NETWORK_ERROR"
 
 
 @dataclass(frozen=True)
@@ -95,7 +105,12 @@ class RestTransport:
         if method=="POST" and (not isinstance(body,dict) or idempotency_key is None):
             raise ValueError("POST requires JSON and explicit stable idempotency key")
         rid = str(uuid4())
-        token = self._token_provider()
+        try:
+            token = self._token_provider()
+        except PermissionError:
+            raise ApiError("AUTH_REQUIRED",rid) from None
+        except (OSError,http.client.HTTPException) as exc:
+            raise ApiError(network_code(exc),rid) from None
         if not isinstance(token,str) or len(token)>16384 or not TOKEN.fullmatch(token):
             raise ApiError("AUTH_REQUIRED",rid)
         headers = {"Accept":"application/json","Authorization":"Bearer "+token,
@@ -125,7 +140,7 @@ class RestTransport:
             response = connection.getresponse()
             status = response.status
             if not 200<=status<300:
-                raise ApiError(status_code(status),rid,status,ambiguous=method=="POST" and status>=500)
+                raise ApiError(status_code(status),rid,status,ambiguous=method=="POST" and (status>=500 or status==408))
             if response.getheader("Content-Encoding","identity").lower()!="identity":
                 raise ApiError("UNSUPPORTED_ENCODING",rid,status,ambiguous=method=="POST")
             if response.getheader("Content-Type","").split(";",1)[0].strip().lower()!="application/json":
@@ -145,10 +160,8 @@ class RestTransport:
             return JsonResponse(data,rid,status,response.getheader("ETag"))
         except ApiError:
             raise
-        except ssl.SSLError:
-            raise ApiError("TLS_ERROR",rid,ambiguous=method=="POST") from None
-        except (OSError,http.client.HTTPException):
-            raise ApiError("NETWORK_ERROR",rid,ambiguous=method=="POST") from None
+        except (OSError,http.client.HTTPException) as exc:
+            raise ApiError(network_code(exc),rid,ambiguous=method=="POST") from None
         finally:
             if connection is not None:
                 connection.close()

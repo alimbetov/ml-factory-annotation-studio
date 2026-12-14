@@ -112,4 +112,8 @@ def probe_result(status):
         return "REDIRECT_BLOCKED", f"HTTP {status}: перенаправление запрещено"
     if status==404:
         return "ENDPOINT_NOT_FOUND", "HTTP 404: /v1/session не найден"
+    if status==429:
+        return "HTTP_ERROR","HTTP 429: лимит запросов, повторите проверку позже"
+    if 500<=status<600:
+        return "HTTP_ERROR",f"HTTP {status}: сервер недоступен или внутренняя ошибка"
     return "HTTP_ERROR", f"HTTP {status}: подключение не квалифицировано"

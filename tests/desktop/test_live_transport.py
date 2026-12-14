@@ -168,8 +168,8 @@ def test_all_draft_routes():
     for action in ("claim","renew","release"): a.lease("t",action,{},"k")
     a.assets("p"); a.asset("a"); a.download_url("a",{},"k"); a.register_asset("p",{},"k")
     a.asset_upload_urls("a",{},"k"); a.asset_upload_status("a"); a.complete_asset("a",{},"k")
-    a.annotations("i"); a.reserve_submission("p",{},"k"); a.submission_upload_urls("s",{},"k")
+    a.annotations("i"); a.submission_history("p"); a.reserve_submission("p",{},"k"); a.submission_upload_urls("s",{},"k")
     a.submission_upload_status("s"); a.complete_submission("s",{},"k"); a.submission("s")
     a.review("s",{},"k"); a.datasets("p"); a.create_dataset("p",{},"k")
     a.dataset_version("d","v"); a.validate_dataset("d",{},"k")
-    assert len(r.calls)==len(set(r.calls))==26
+    assert len(r.calls)==len(set(r.calls))==27

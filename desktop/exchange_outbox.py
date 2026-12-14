@@ -68,6 +68,8 @@ class ExchangeOutbox:
             db.execute("""CREATE TABLE IF NOT EXISTS exchange_jobs(
                 operation_id TEXT PRIMARY KEY, kind TEXT NOT NULL, request_json TEXT NOT NULL,
                 state TEXT NOT NULL, remote_id TEXT, receipt_json TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS exchange_failures(
+                operation_id TEXT PRIMARY KEY REFERENCES exchange_jobs(operation_id),diagnostic TEXT NOT NULL)""")
 
     def stage_raw(self, source, source_id, media_type, *, confirmed=False, video_probe=None):
         self.context.require_capability("RAW_REGISTER")
@@ -214,6 +216,11 @@ class ExchangeOutbox:
                      "remoteId":r["remote_id"],"receipt":json.loads(r["receipt_json"]) if r["receipt_json"] else None}
                     for r in db.execute("SELECT * FROM exchange_jobs ORDER BY rowid")]
 
+    def last_failure(self,operation):
+        with transaction(self.db) as db:
+            row=db.execute("SELECT diagnostic FROM exchange_failures WHERE operation_id=?",(identifier(operation),)).fetchone()
+            return json.loads(row[0]) if row else None
+
     def _bound(self,response,request,remote,*,receipt=False):
         result=data(response)
         require(all(result.get(k)==v for k,v in self.context.scope_fields().items())
@@ -335,8 +342,14 @@ class ExchangeOutbox:
                     WHERE operation_id=? AND remote_id=? AND state!='ACCEPTED'""",
                     (encoded(answer),operation,remote)).rowcount
                 require(changed==1,"Receipt journal conflict")
+                db.execute("DELETE FROM exchange_failures WHERE operation_id=?",(operation,))
             return answer
-        except Exception:
+        except Exception as exc:
+            from .connection_recovery import failure
+            diagnostic=failure(exc)
+            # UNRESOLVED is conservative even when the failure was before sending.
+            diagnostic["reconciliationRequired"]=True
             with transaction(self.db,write=True) as db:
                 db.execute("UPDATE exchange_jobs SET state='UNRESOLVED' WHERE operation_id=? AND state!='ACCEPTED'",(operation,))
+                db.execute("INSERT OR REPLACE INTO exchange_failures VALUES (?,?)",(operation,encoded(diagnostic)))
             raise

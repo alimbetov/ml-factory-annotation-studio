@@ -492,13 +492,19 @@ class ClientWindow(StudioWindow):
         refresh = QPushButton("Обновить историю")
         refresh.clicked.connect(self.refresh_receipts)
         layout.addWidget(refresh)
-        rework = QPushButton("Открыть возвращённую ревизию на доработку")
-        rework.clicked.connect(self.open_rework)
-        layout.addWidget(rework)
+        self.history_notice=QLabel("История ещё не обновлена")
+        self.history_notice.setWordWrap(True)
+        self.history_notice.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.history_notice)
+        self.history_fresh=False
+        self.rework_action = QPushButton("Открыть возвращённую ревизию на доработку")
+        self.rework_action.setEnabled(False)
+        self.rework_action.clicked.connect(self.open_rework)
+        layout.addWidget(self.rework_action)
 
     def open_rework(self):
         item = self.receipt_list.currentItem()
-        if item is None or self._job is not None or not self.confirm_discard():
+        if not self.history_fresh or item is None or self._job is not None or not self.confirm_discard():
             return
         operation = item.data(Qt.ItemDataRole.UserRole)
         if not operation:
@@ -531,7 +537,23 @@ class ClientWindow(StudioWindow):
         self.semantic_export_action.setEnabled(bound_count > 0)
 
     def refresh_receipts(self):
+        self.history_fresh=False
+        self.rework_action.setEnabled(False)
+        try:
+            items=self._history_items()
+        except Exception:
+            # Do not confuse a failed read with an empty history, or keep actionable stale rows.
+            self.receipt_list.clear()
+            self.history_notice.setText("История недоступна. Локальные материалы и очередь сохранены. Повторите обновление.")
+            return
         self.receipt_list.clear()
+        for item in items:self.receipt_list.addItem(item)
+        self.history_fresh=True
+        self.rework_action.setEnabled(True)
+        self.history_notice.setText("MOCK authority: актуальная история · "+str(len(items))+" записей")
+
+    def _history_items(self):
+        items=[]
         rows=mock_history(self.authority,self.session)
         jobs={j["id"]:j for j in self.outbox.jobs()}
         names={a["id"]:a["name"] for a in self.studio.list_assets()}
@@ -551,12 +573,14 @@ class ClientWindow(StudioWindow):
                                  f"rev {receipt['revision']} | {receipt['receiptId']} | local={local_state}"+detail)
             if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
                 item.setData(Qt.ItemDataRole.UserRole,operation)
-            self.receipt_list.addItem(item)
+            items.append(item)
         for receipt in mock_receipts(self.studio):
-            self.receipt_list.addItem(
+            items.append(QListWidgetItem(
                 f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
                 f"images={receipt['includedImages']} | {receipt['receiptId']}"
-            )
+            ))
+
+        return items
 
     def open_page(self, page):
         if self._job is not None:
@@ -1626,9 +1650,18 @@ def main():
         if entry.taxonomy_admin_mode:
             TaxonomyAdminDialog(authority).exec()
             return 0
+        previous=None
         while True:
-            studio = DesktopStudio(workspace_for(root, session))
-            window = ClientWindow(studio, session, authority, entry.profile)
+            try:
+                studio = DesktopStudio(workspace_for(root, session))
+                window = ClientWindow(studio, session, authority, entry.profile)
+            except Exception:
+                if studio is not None:studio.close();studio=None
+                if previous is None:raise
+                QMessageBox.warning(None,"Смена проекта","Не удалось открыть выбранный проект. Возвращаемся к прежнему рабочему пространству.")
+                session,previous=previous,None
+                continue
+            previous=None
             window.show()
             code=app.exec()
             target=window.next_session
@@ -1637,8 +1670,7 @@ def main():
             window.deleteLater()
             if target is None:return code
             # Revalidate before opening a fresh Studio; never retarget the old instance.
-            workspace_for(root,target)
-            session=target
+            previous,session=session,target
     except Exception as exc:
         QMessageBox.critical(None, "Ошибка запуска", str(exc))
         if studio is not None:

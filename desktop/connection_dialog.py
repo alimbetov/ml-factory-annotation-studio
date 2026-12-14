@@ -1,6 +1,6 @@
 """Native connection settings, explicit unauthenticated reachability check only."""
 from PySide6.QtCore import QUrl, QTimer, Qt
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLabel,QLineEdit,QCheckBox,
                                QPushButton,QMessageBox,QHBoxLayout)
 from .connection_profile import ConnectionProfile, save_profile, probe_result
@@ -104,6 +104,7 @@ class ConnectionDialog(QDialog):
         self.reply=self.network.get(request)
         reply=self.reply
         reply.setReadBufferSize(8192)
+        reply.sslErrors.connect(lambda errors: self.tls_failed(reply))
         reply.metaDataChanged.connect(lambda: self.read_status(reply))
         reply.finished.connect(lambda: self.finished(reply))
         self.timer.start(8000)
@@ -118,6 +119,10 @@ class ConnectionDialog(QDialog):
             _,message=probe_result(int(status))
             self.complete(message)
 
+    def tls_failed(self,reply):
+        if reply is self.reply:
+            self.complete("TLS: сертификат сервера не подтверждён. Проверка остановлена.")
+
     def finished(self,reply):
         if reply is not self.reply:
             return
@@ -125,7 +130,13 @@ class ConnectionDialog(QDialog):
         if status is not None:
             _,message=probe_result(int(status))
         else:
-            message="Нет подтверждённого HTTP-ответа. Проверьте DNS, сеть и доверенный TLS-сертификат."
+            code=reply.error()
+            errors=QNetworkReply.NetworkError
+            message={errors.HostNotFoundError:"DNS: имя сервера не найдено.",
+                     errors.ConnectionRefusedError:"Сервер отклонил соединение.",
+                     errors.RemoteHostClosedError:"Сервер разорвал соединение.",
+                     errors.TimeoutError:"Таймаут соединения.",
+                     errors.SslHandshakeFailedError:"TLS: защищённое соединение не подтверждено."}.get(code,"Нет подтверждённого HTTP-ответа. Проверьте сеть и настройки сервера.")
         self.complete(message)
 
     def timeout(self):

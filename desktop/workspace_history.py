@@ -23,6 +23,10 @@ def account(api,expected=None):
 
 class LiveHistoryRepository:
     def __init__(self,api,context):self.api,self.context=api,context
+    def recovery(self):
+        from .connection_recovery import ScopedReadRecovery
+        return ScopedReadRecovery(self.context.scope_key+":"+self.context.version,self.history)
+
     def history(self):
         verify_active(self.api,self.context)
         scope=self.context.scope_fields()
