@@ -37,6 +37,9 @@ def test_all_35_angles_against_independent_oracle(angle):
     data,out,w,h,meta=apply_rotation(png,objects,{"degrees":angle,"photometric":[]})
     assert [o["categoryId"] for o in out]==["class-1","class-2"]
     assert Image.open(io.BytesIO(data)).size==(w,h)
+    if angle%90==0:
+        np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(data))),
+            np.rot90(np.asarray(Image.open(io.BytesIO(png))),angle//90))
     # Independent geometric bounding box, with exact multiples of 90.
     if angle%90==0:assert (w,h)==((96,128) if angle in (90,270) else (128,96))
     else:
@@ -116,3 +119,22 @@ def test_actual_profile_atomic_lifecycle_and_coco(tmp_path):
         studio.save(key,parent["revision"],objects[:1])
         assert all(studio.augmentation_stale_reason(c["id"]) for c in children)
         with pytest.raises(ConflictError):studio.augment_rotation_profile(key,parent["revision"],"LIGHT")
+
+
+def test_read_only_preview_and_qt_dialog(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from desktop.rotation_preview_dialog import RotationPreviewDialog
+    png,objects,_=fixture();src=tmp_path/"source.png";src.write_bytes(png)
+    app=QApplication.instance() or QApplication([])
+    with Studio(tmp_path/"work") as studio:
+        root=studio.import_file(src)
+        d=studio.save(root["id"],0,objects);p=studio.approve_mock(root["id"],d["revision"])
+        count=len(studio.list_assets())
+        sample=studio.preview_rotation_sample(root["id"],p["revision"],"ADVANCED")
+        assert sample["parameters"]["degrees"]==20 and sample["plan"]["newImages"]==17
+        assert sample["image"]!=sample["overlay"] and len(sample["geometryChanges"])==2
+        dialog=RotationPreviewDialog(sample)
+        dialog.show();app.processEvents()
+        assert all(not x.pixmap().isNull() for x in dialog.views)
+        dialog.reject()
+        assert len(studio.list_assets())==count

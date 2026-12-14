@@ -84,11 +84,28 @@ def plan(w,h,object_count,profile,*,step=None,variants=None):
 def _rotate(image,size,inverse,resample):
     return image.transform(size,Image.Transform.AFFINE,inverse,resample=resample,fillcolor=0)
 
-def _component_guard(source,changed,size,inverse):
+def nearest_map(w,h,nw,nh,inverse):
+    """Float64 floor-at-center sampling; row blocks bound scratch memory."""
+    c,s=inverse[0],inverse[3]
+    result=np.empty((nh,nw),np.int32)
+    x=np.arange(nw,dtype=np.float64)[None,:]+.5-nw/2
+    for start in range(0,nh,128):
+        stop=min(start+128,nh)
+        y=np.arange(start,stop,dtype=np.float64)[:,None]+.5-nh/2
+        xx=np.floor(c*x-s*y+w/2).astype(np.int32)
+        yy=np.floor(s*x+c*y+h/2).astype(np.int32)
+        valid=(xx>=0)&(xx<w)&(yy>=0)&(yy<h)
+        result[start:stop]=np.where(valid,yy*w+xx,w*h)
+    return result
+
+def project_nearest(source,mapping):
+    return np.take(np.concatenate((source.ravel(),np.zeros(1,dtype=source.dtype))),mapping)
+
+def _component_guard(source,changed,mapping):
     try:import cv2
     except ImportError as exc:raise ValueError("Affine rotation requires the OpenCV CPU pack for topology QC") from exc
     n,labels,stats,_=cv2.connectedComponentsWithStats(source,connectivity=8)
-    projected=np.asarray(_rotate(Image.fromarray(labels),size,inverse,Image.Resampling.NEAREST))
+    projected=project_nearest(labels,mapping)
     if not np.array_equal(projected>0,changed>0):raise ValueError("Label projection mismatch")
     counts=np.bincount(projected.ravel(),minlength=n)
     if np.any(counts[1:]==0):raise ValueError("Rotation lost a foreground component")
@@ -120,12 +137,13 @@ def apply_rotation(png,objects,params,categories=None):
         if angle%90==0:
             image=original.copy() if angle==0 else original.transpose({90:Image.Transpose.ROTATE_90,180:Image.Transpose.ROTATE_180,270:Image.Transpose.ROTATE_270}[angle])
         else:image=_rotate(original,(nw,nh),inverse,Image.Resampling.BICUBIC)
+    mapping=nearest_map(w,h,nw,nh,inverse)
     result=[];changes=[]
     for obj in objects:
         source=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
-        changed=np.ascontiguousarray(_rotate(Image.fromarray(source),(nw,nh),inverse,Image.Resampling.NEAREST),dtype=np.uint8)
+        changed=project_nearest(source,mapping)
         if not changed.any():raise ValueError("Rotation lost an annotated instance")
-        report=_component_guard(source,changed,(nw,nh),inverse)
+        report=_component_guard(source,changed,mapping)
         result.append({"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,nw,nh)})
         changes.append({"instanceId":obj["id"],**report})
     output=io.BytesIO();image.save(output,format="PNG");data=output.getvalue()
@@ -140,5 +158,22 @@ def apply_rotation(png,objects,params,categories=None):
         "parameters":{"degrees":angle,"photometric":sequence},"inputSha256":digest(png),"outputSha256":digest(data),
         "inputSize":[w,h],"outputSize":[nw,nh],"coordinateConvention":"PIXEL_EDGES_CCW",
         "forwardAffine":list(forward),"inverseAffine":list(inverse),"canvas":"EXPAND","fill":0,
-        "imageInterpolation":"EXACT" if angle%90==0 else "BICUBIC","maskInterpolation":"NEAREST",
+        "imageInterpolation":"EXACT" if angle%90==0 else "BICUBIC","maskInterpolation":"NEAREST_FLOAT64_PIXEL_CENTER_FLOOR",
         "geometryChanges":changes,"photometricSteps":steps,"engine":"Pillow "+PIL_VERSION+" / NumPy "+np.__version__+" / OpenCV "+cv2.__version__}
+
+
+def preview_thumbnails(data,objects,w,h):
+    """Small, read-only RGB and mask overlay of actual rendered pixels."""
+    with Image.open(io.BytesIO(data)) as im:
+        thumb=im.convert("RGB")
+        thumb.thumbnail((480,400),Image.Resampling.LANCZOS)
+    overlay=thumb.copy()
+    palette=((255,110,40),(30,220,160),(110,170,255),(240,100,225),(230,230,70),(80,210,235))
+    colors={key:palette[i%len(palette)] for i,key in enumerate(sorted({o["categoryId"] for o in objects}))}
+    for obj in objects:
+        m=cm.decode(coco_stats(obj,w,h)["rle"])
+        alpha=Image.fromarray(m*110).resize(thumb.size,Image.Resampling.NEAREST)
+        overlay.paste(colors[obj["categoryId"]],(0,0,*thumb.size),alpha)
+    def encode(im):
+        out=io.BytesIO();im.save(out,format="PNG");return out.getvalue()
+    return encode(thumb),encode(overlay)

@@ -1882,20 +1882,23 @@ class StudioWindow(QMainWindow):
         if not ok:return
         variants=options[choice]
         identifier,revision=self.asset["id"],self.asset["revision"]
-        try:
-            plan=self.studio.preview_rotation_profile(identifier,revision,profile,step=step,variants=variants)
-        except Exception as exc:self.show_error(exc);return
-        if QMessageBox.question(self,"План аугментации",
-            f"Шаг: {plan['step']}°, новых черновиков: {plan['newImages']}.\\n"
-            f"Оценка размера до сжатия: {plan['estimatedBytes']/1024**2:.1f} МиБ.\\n"
-            "Все производные из одной ревизии. Любая потеря компонента/топологии отменяет весь пакет. Продолжить?")!=QMessageBox.StandardButton.Yes:return
         def operation(control):
             return self.studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,
                 checkpoint=control.checkpoint,before_commit=control.publish)
         def success(results):
             self.load_asset(results[0]["id"])
             self.status.setText(f"Создано {len(results)} черновиков. Проверьте каждый перед утверждением.")
-        self.start_job("Профиль поворотов…",operation,success)
+        def preview(control):
+            control.checkpoint()
+            sample=self.studio.preview_rotation_sample(identifier,revision,profile,step=step,variants=variants)
+            control.checkpoint()
+            return sample
+        def confirm(sample):
+            from desktop.rotation_preview_dialog import RotationPreviewDialog
+            from PySide6.QtWidgets import QDialog
+            if RotationPreviewDialog(sample,self).exec()!=QDialog.DialogCode.Accepted:return
+            self.start_job("Профиль поворотов…",operation,success)
+        self.start_job("Предпросмотр профиля…",preview,confirm)
 
     def augment_batch(self):
         identifier,revision=self.asset["id"],self.asset["revision"]

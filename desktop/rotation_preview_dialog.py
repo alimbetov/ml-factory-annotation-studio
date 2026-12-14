@@ -1,0 +1,28 @@
+"""Bounded real transformed sample, read-only; final service rechecks revision."""
+from PySide6.QtWidgets import QDialog,QDialogButtonBox,QLabel,QVBoxLayout,QHBoxLayout
+from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt
+
+class RotationPreviewDialog(QDialog):
+    def __init__(self,sample,parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Предпросмотр профиля аугментации")
+        layout=QVBoxLayout(self)
+        p=sample["plan"];a=sample["parameters"]
+        text=QLabel(f"Шаг {p['step']}°, новых черновиков: {p['newImages']}. "
+                    f"Оценка до сжатия: {p['estimatedBytes']/1024**2:.1f} МиБ.\n"
+                    f"Пример: {a['degrees']}°, {sample['size'][0]} × {sample['size'][1]} px. "
+                    f"Фотометрических операций: {len(a['photometric'])}.")
+        text.setWordWrap(True);layout.addWidget(text)
+        images=QHBoxLayout();layout.addLayout(images)
+        self.views=[]
+        for title,key in (("Преобразованное изображение","image"),("Фактические маски (уменьшенный overlay)","overlay")):
+            col=QVBoxLayout();images.addLayout(col);col.addWidget(QLabel(title))
+            label=QLabel();pix=QPixmap()
+            if not pix.loadFromData(sample[key],"PNG"):raise ValueError("Invalid preview PNG")
+            label.setPixmap(pix);label.setAlignment(Qt.AlignmentFlag.AlignCenter);col.addWidget(label);self.views.append(label)
+        note=QLabel("Это один пример, не проверка всех вариантов. Все результаты — черновики. "
+                    "При потере компонента или нарушении QC весь пакет отменяется.")
+        note.setWordWrap(True);layout.addWidget(note)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)

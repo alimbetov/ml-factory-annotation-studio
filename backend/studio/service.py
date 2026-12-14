@@ -608,6 +608,19 @@ class Studio:
             _,_,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
             return plan
 
+    def preview_rotation_sample(self,identifier,expected,profile,*,step=None,variants=None):
+        from .rotation_augmentation import preview_thumbnails
+        with transaction(self.db_path) as db:
+            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            labels=labels_for(db,identifier)
+            png=asset["canonical_blob"]
+        params=next((p for p in plan["entries"] if p["degrees"] and p["photometric"]),
+                    next(p for p in plan["entries"] if p["degrees"]))
+        data,changed,w,h,recipe=apply(png,objects,"ROTATE_AFFINE",params,labels)
+        raw,overlay=preview_thumbnails(data,changed,w,h)
+        return {"plan":plan,"parameters":params,"size":[w,h],"image":raw,"overlay":overlay,
+                "geometryChanges":recipe["geometryChanges"]}
+
     def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None,before_commit=lambda:None):
         from .rotation_augmentation import MAX_ENCODED_BYTES
         from .storage_budget import sqlite_write_budget
