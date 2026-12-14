@@ -1843,10 +1843,12 @@ class StudioWindow(QMainWindow):
         self.start_job("Аугментация…", operation, success, cancellable=False)
 
     def augment_extra(self):
-        name,ok=QInputDialog.getItem(self,"Аугментация","Операция",list(EXTRA_OPERATIONS),0,False)
+        name,ok=QInputDialog.getItem(self,"Аугментация","Операция",["ROTATION_PROFILE",*EXTRA_OPERATIONS],0,False)
         if not ok: return
+        if name=="ROTATION_PROFILE":
+            self.rotation_profile_dialog();return
         w,h=self.asset["width"],self.asset["height"]
-        defaults={"RESIZE":{"width":w,"height":h},"CROP":{"x":0,"y":0,"width":w,"height":h,"minVisibleFraction":0.5},
+        defaults={"ROTATE_AFFINE":{"degrees":20,"photometric":[]},"RESIZE":{"width":w,"height":h},"CROP":{"x":0,"y":0,"width":w,"height":h,"minVisibleFraction":0.5},
                   "GAUSSIAN_NOISE":{"sigma":3,"seed":42},"GAUSSIAN_BLUR":{"factor":1}}
         raw,ok=QInputDialog.getText(self,"Параметры","JSON",text=json.dumps(defaults.get(name,{"factor":1.1})))
         if not ok: return
@@ -1856,6 +1858,44 @@ class StudioWindow(QMainWindow):
         identifier,revision=self.asset["id"],self.asset["revision"]
         self.start_job("Аугментация…",lambda control:self.studio.augment_parameterized(identifier,revision,name,params,before_commit=control.publish),
                        lambda result:self.load_asset(result["id"]))
+
+    def rotation_profile_dialog(self):
+        if not self.extra_aug.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE":
+            return
+        from backend.studio.rotation_augmentation import PROFILES
+        profile,ok=QInputDialog.getItem(self,"Профиль поворотов","Профиль",[*PROFILES,"CUSTOM"],0,False)
+        if not ok:return
+        step=None
+        if profile=="CUSTOM":
+            step,ok=QInputDialog.getInt(self,"Профиль","Шаг (делитель 360)",20,5,180)
+            if not ok:return
+        variants=[
+            [{"operation":"BRIGHTNESS","parameters":{"factor":1.1}}],
+            [{"operation":"CONTRAST","parameters":{"factor":.9}}],
+            [{"operation":"GAMMA","parameters":{"factor":1.1}}],
+            [{"operation":"SATURATION","parameters":{"factor":.9}}],
+            [{"operation":"GAUSSIAN_BLUR","parameters":{"factor":.5}}],
+            [{"operation":"GAUSSIAN_NOISE","parameters":{"sigma":3,"seed":42}}],
+        ]
+        options={"Только повороты":[],"Повороты + яркость":variants[:1],"Повороты + 3 варианта":variants[:3],"Повороты + 6 вариантов":variants}
+        choice,ok=QInputDialog.getItem(self,"Вариации","Фотометрические варианты (независимые)",list(options),0,False)
+        if not ok:return
+        variants=options[choice]
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        try:
+            plan=self.studio.preview_rotation_profile(identifier,revision,profile,step=step,variants=variants)
+        except Exception as exc:self.show_error(exc);return
+        if QMessageBox.question(self,"План аугментации",
+            f"Шаг: {plan['step']}°, новых черновиков: {plan['newImages']}.\\n"
+            f"Оценка размера до сжатия: {plan['estimatedBytes']/1024**2:.1f} МиБ.\\n"
+            "Все производные из одной ревизии. Любая потеря компонента/топологии отменяет весь пакет. Продолжить?")!=QMessageBox.StandardButton.Yes:return
+        def operation(control):
+            return self.studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,
+                checkpoint=control.checkpoint,before_commit=control.publish)
+        def success(results):
+            self.load_asset(results[0]["id"])
+            self.status.setText(f"Создано {len(results)} черновиков. Проверьте каждый перед утверждением.")
+        self.start_job("Профиль поворотов…",operation,success)
 
     def augment_batch(self):
         identifier,revision=self.asset["id"],self.asset["revision"]

@@ -7,7 +7,7 @@ from pycocotools import mask as cm
 from .geometry import coco_stats,mask_from_array,validate_objects
 from .images import MAX_PIXELS,digest
 
-EXTRA_OPERATIONS=("RESIZE","CROP","BRIGHTNESS","CONTRAST","GAMMA","SATURATION","GAUSSIAN_BLUR","GAUSSIAN_NOISE")
+EXTRA_OPERATIONS=("RESIZE","CROP","BRIGHTNESS","CONTRAST","GAMMA","SATURATION","GAUSSIAN_BLUR","GAUSSIAN_NOISE","ROTATE_AFFINE")
 
 def number(value,lo,hi):
     if type(value) not in (int,float) or not math.isfinite(value) or not lo<=value<=hi:
@@ -21,6 +21,9 @@ def integer(value,lo,hi):
 
 def apply(png,objects,operation,params,categories=None):
     if operation not in EXTRA_OPERATIONS or not isinstance(params,dict): raise ValueError("Unknown operation")
+    if operation=="ROTATE_AFFINE":
+        from .rotation_augmentation import apply_rotation
+        return apply_rotation(png,objects,params,categories)
     with Image.open(io.BytesIO(png)) as source:
         if source.format!="PNG" or source.width*source.height>MAX_PIXELS: raise ValueError("Invalid canonical image")
         image=source.copy()

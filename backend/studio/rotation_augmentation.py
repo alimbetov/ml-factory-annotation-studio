@@ -1,0 +1,144 @@
+"""Bounded CCW affine rotation and deterministic sibling augmentation plans.
+
+Coordinates are pixel edges (pixel centers at x+.5,y+.5). The exact same
+inverse affine maps image and label rasters. RLE is authoritative after
+arbitrary rotation. No automatic approval, training admission or recursive
+resampling. OpenCV is needed for topology admission, not image interpolation.
+"""
+import io
+import math
+import json
+import numpy as np
+from PIL import Image,__version__ as PIL_VERSION
+from pycocotools import mask as cm
+from .geometry import coco_stats,mask_from_array,validate_objects
+from .images import digest
+
+PROFILES={"ADVANCED":20,"LIGHT":90,"STANDARD":30,"EXPERT":10}
+PHOTOMETRIC=("BRIGHTNESS","CONTRAST","GAMMA","SATURATION","GAUSSIAN_BLUR","GAUSSIAN_NOISE")
+MAX_PIXELS=12_000_000
+MAX_BATCH_PIXELS=120_000_000
+MAX_MASK_WORK=240_000_000
+MAX_VARIANTS=128
+MAX_ENCODED_BYTES=256*1024**2
+
+def geometry(w,h,degrees):
+    if type(degrees) is not int or not 0<=degrees<360:
+        raise ValueError("Rotation must be an integer CCW angle 0–359")
+    if type(w) is not int or type(h) is not int or min(w,h)<1 or w*h>MAX_PIXELS:
+        raise ValueError("Affine rotation source limit: 12 megapixels")
+    a=math.radians(degrees)
+    c,s=math.cos(a),math.sin(a)
+    if degrees%90==0:c,s={0:(1,0),90:(0,1),180:(-1,0),270:(0,-1)}[degrees]
+    nw=math.ceil(abs(c)*w+abs(s)*h);nh=math.ceil(abs(s)*w+abs(c)*h)
+    if nw>8192 or nh>8192 or nw*nh>MAX_PIXELS:
+        raise ValueError("Expanded affine canvas exceeds 12 megapixels or 8192 px")
+    inverse=(c,-s,w/2-c*nw/2+s*nh/2,s,c,h/2-s*nw/2-c*nh/2)
+    forward=(c,s,nw/2-c*w/2-s*h/2,-s,c,nh/2+s*w/2-c*h/2)
+    return nw,nh,forward,inverse
+
+def photo_sequence(steps):
+    if not isinstance(steps,list) or len(steps)>6:
+        raise ValueError("Expected up to six photometric steps")
+    seen=set();out=[]
+    for item in steps:
+        if not isinstance(item,dict) or set(item)!={"operation","parameters"} or item["operation"] not in PHOTOMETRIC:
+            raise ValueError("Unsupported composable operation")
+        op=item["operation"];p=item["parameters"]
+        if op in seen or not isinstance(p,dict):raise ValueError("Duplicate/invalid photometric step")
+        seen.add(op)
+        def numeric(v,lo,hi):return type(v) in (int,float) and math.isfinite(v) and lo<=v<=hi
+        if op=="GAUSSIAN_NOISE":
+            if set(p)!={"sigma","seed"} or not numeric(p["sigma"],0,30) or type(p["seed"]) is not int or not 0<=p["seed"]<2**32:
+                raise ValueError("Invalid noise parameters")
+        else:
+            lo,hi=(0,10) if op=="GAUSSIAN_BLUR" else (.5,2)
+            if set(p)!={"factor"} or not numeric(p["factor"],lo,hi):raise ValueError("Invalid photometric factor")
+        out.append({"operation":op,"parameters":dict(p)})
+    return out
+
+def plan(w,h,object_count,profile,*,step=None,variants=None):
+    if type(object_count) is not int or not 1<=object_count<=200:raise ValueError("Positive approved annotations required")
+    if profile=="CUSTOM":
+        if type(step) is not int or not 5<=step<=180 or 360%step:raise ValueError("Custom step must divide 360 (5–180 degrees)")
+    else:
+        if profile not in PROFILES or step is not None:raise ValueError("Invalid rotation profile")
+        step=PROFILES[profile]
+    variants=[] if variants is None else variants
+    if not isinstance(variants,list) or len(variants)>6:raise ValueError("Maximum six photometric variants")
+    variants=[photo_sequence(seq) for seq in variants]
+    if any(not seq for seq in variants) or len({json.dumps(seq,sort_keys=True) for seq in variants})!=len(variants):
+        raise ValueError("Empty or duplicate photometric variant")
+    entries=[];pixels=0
+    for angle in range(0,360,step):
+        nw,nh,_,_=geometry(w,h,angle)
+        for seq in ([[]] if angle else [])+variants:
+            entries.append({"degrees":angle,"photometric":seq})
+            pixels+=nw*nh
+    if not entries or len(entries)>MAX_VARIANTS or pixels>MAX_BATCH_PIXELS or pixels*object_count>MAX_MASK_WORK:
+        raise ValueError("Rotation profile exceeds local budget; use fewer variants, a crop, or Training Factory")
+    return {"profile":profile,"step":step,"orientations":360//step,"newImages":len(entries),
+            "outputPixels":pixels,"maskWorkPixels":pixels*object_count,
+            "estimatedBytes":pixels*5+len(entries)*65536,"entries":entries}
+
+def _rotate(image,size,inverse,resample):
+    return image.transform(size,Image.Transform.AFFINE,inverse,resample=resample,fillcolor=0)
+
+def _component_guard(source,changed,size,inverse):
+    try:import cv2
+    except ImportError as exc:raise ValueError("Affine rotation requires the OpenCV CPU pack for topology QC") from exc
+    n,labels,stats,_=cv2.connectedComponentsWithStats(source,connectivity=8)
+    projected=np.asarray(_rotate(Image.fromarray(labels),size,inverse,Image.Resampling.NEAREST))
+    if not np.array_equal(projected>0,changed>0):raise ValueError("Label projection mismatch")
+    counts=np.bincount(projected.ravel(),minlength=n)
+    if np.any(counts[1:]==0):raise ValueError("Rotation lost a foreground component")
+    old=stats[1:,cv2.CC_STAT_AREA]
+    if np.any(counts[1:]<.7*old) or np.any(counts[1:]>1.3*old):raise ValueError("Rotation changed component area beyond 30%")
+    out_n,out_labels=cv2.connectedComponents(changed,connectivity=8)
+    # Every original component maps to exactly one distinct output component.
+    inside=projected>0
+    pairs=np.unique(projected[inside].astype(np.int64)*out_n+out_labels[inside])
+    if out_n!=n or len(pairs)!=n-1 or len(np.unique(pairs//out_n))!=n-1 or len(np.unique(pairs%out_n))!=n-1:
+        raise ValueError("Rotation merged or split foreground components")
+    def holes(m):
+        return cv2.connectedComponents(np.pad(1-m,1,constant_values=1),connectivity=4)[0]-2
+    before_holes=holes(source);after_holes=holes(changed)
+    if before_holes!=after_holes:raise ValueError("Rotation changed hole topology")
+    return {"sourceArea":int(source.sum()),"outputArea":int(changed.sum()),"components":n-1,"holes":before_holes}
+
+def apply_rotation(png,objects,params,categories=None):
+    if not isinstance(params,dict) or set(params)!={"degrees","photometric"}:raise ValueError("Expected degrees and photometric sequence")
+    sequence=photo_sequence(params["photometric"])
+    angle=params["degrees"]
+    if angle==0 and not sequence:raise ValueError("Identity rotation is not a new sample")
+    with Image.open(io.BytesIO(png)) as original:
+        if original.format!="PNG" or original.mode not in ("RGB","RGBA"):raise ValueError("Expected canonical RGB/RGBA PNG")
+        w,h=original.size
+        nw,nh,forward,inverse=geometry(w,h,angle)
+        objects=validate_objects(objects,w,h,categories)
+        if not objects or nw*nh*len(objects)>MAX_MASK_WORK:raise ValueError("Rotation mask work limit or empty annotation")
+        if angle%90==0:
+            image=original.copy() if angle==0 else original.transpose({90:Image.Transpose.ROTATE_90,180:Image.Transpose.ROTATE_180,270:Image.Transpose.ROTATE_270}[angle])
+        else:image=_rotate(original,(nw,nh),inverse,Image.Resampling.BICUBIC)
+    result=[];changes=[]
+    for obj in objects:
+        source=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
+        changed=np.ascontiguousarray(_rotate(Image.fromarray(source),(nw,nh),inverse,Image.Resampling.NEAREST),dtype=np.uint8)
+        if not changed.any():raise ValueError("Rotation lost an annotated instance")
+        report=_component_guard(source,changed,(nw,nh),inverse)
+        result.append({"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,nw,nh)})
+        changes.append({"instanceId":obj["id"],**report})
+    output=io.BytesIO();image.save(output,format="PNG");data=output.getvalue()
+    steps=[]
+    from .augmentation import apply
+    for step in sequence:
+        data,after,aw,ah,recipe=apply(data,result,step["operation"],step["parameters"],categories)
+        if after!=result or (aw,ah)!=(nw,nh):raise ValueError("Photometric transform changed geometry")
+        steps.append(recipe)
+    import cv2
+    return data,validate_objects(result,nw,nh,categories),nw,nh,{"version":1,"operation":"ROTATE_AFFINE",
+        "parameters":{"degrees":angle,"photometric":sequence},"inputSha256":digest(png),"outputSha256":digest(data),
+        "inputSize":[w,h],"outputSize":[nw,nh],"coordinateConvention":"PIXEL_EDGES_CCW",
+        "forwardAffine":list(forward),"inverseAffine":list(inverse),"canvas":"EXPAND","fill":0,
+        "imageInterpolation":"EXACT" if angle%90==0 else "BICUBIC","maskInterpolation":"NEAREST",
+        "geometryChanges":changes,"photometricSteps":steps,"engine":"Pillow "+PIL_VERSION+" / NumPy "+np.__version__+" / OpenCV "+cv2.__version__}

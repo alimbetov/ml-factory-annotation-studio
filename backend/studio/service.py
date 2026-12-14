@@ -570,6 +570,8 @@ class Studio:
             if image_disposition(db,identifier,expected,json.loads(rev["objects_json"])) == "NEGATIVE":
                 raise ValueError("Negative augmentation deferred until dataset split policy")
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
+            if operation=="ROTATE_AFFINE" and asset["kind"]!="CANONICAL_IMAGE":
+                raise ValueError("Affine rotation must start from an approved canonical parent")
             png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
             from .storage_budget import sqlite_write_budget
             sqlite_write_budget(self.workspace,len(png),len(json.dumps(objects).encode("utf-8")))
@@ -585,6 +587,55 @@ class Studio:
             inherit_binding(db, identifier, child)
             self._insert_revision(db,child,1,"DRAFT",objects,"augmentation")
             return self._current(db,self._asset(db,child))
+
+    def _rotation_plan(self,db,identifier,expected,profile,step,variants):
+        from .rotation_augmentation import plan
+        asset=self._asset(db,identifier)
+        require_current(db,asset)
+        self.require_project_binding(db,identifier)
+        rev=self._expect(db,asset,expected)
+        if asset["kind"]!="CANONICAL_IMAGE" or not rev or rev["status"]!="APPROVED":
+            raise ValueError("Approved canonical parent required")
+        objects=json.loads(rev["objects_json"])
+        if image_disposition(db,identifier,expected,objects)!="ANNOTATED":
+            raise ValueError("Positive approved annotation required")
+        if digest(asset["canonical_blob"])!=asset["canonical_sha"]:
+            raise ValueError("Source checksum mismatch")
+        return asset,objects,plan(asset["width"],asset["height"],len(objects),profile,step=step,variants=variants)
+
+    def preview_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None):
+        with transaction(self.db_path) as db:
+            _,_,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            return plan
+
+    def augment_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,checkpoint=lambda:None,before_commit=lambda:None):
+        from .rotation_augmentation import MAX_ENCODED_BYTES
+        from .storage_budget import sqlite_write_budget
+        with transaction(self.db_path,write=True) as db:
+            asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
+            sqlite_write_budget(self.workspace,plan["estimatedBytes"])
+            results=[];used=0;labels=labels_for(db,identifier)
+            for params in plan["entries"]:
+                checkpoint()
+                png,changed,w,h,recipe=apply(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
+                raw=json.dumps(changed,allow_nan=False).encode("utf-8")
+                recipe_raw=json.dumps(recipe,sort_keys=True,allow_nan=False)
+                used+=len(png)+len(raw)+len(recipe_raw.encode("utf-8"))
+                if used>MAX_ENCODED_BYTES:raise ValueError("Encoded rotation batch exceeds 256 MiB")
+                sqlite_write_budget(self.workspace,len(png),len(raw),len(recipe_raw.encode("utf-8")))
+                child=str(uuid.uuid4())
+                db.execute("""INSERT INTO assets
+                    (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                     canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (child,PROJECT_ID,asset["name"][:140]+" · "+str(params["degrees"])+"°","AUGMENTED_IMAGE",asset["source_id"],None,
+                     asset["source_sha"],asset["source_format"],png,digest(png),w,h,asset["group_id"],identifier,expected,"ROTATE_AFFINE",utc_now()))
+                db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,recipe_raw))
+                inherit_binding(db,identifier,child)
+                self._insert_revision(db,child,1,"DRAFT",changed,"augmentation")
+                results.append(self._current(db,self._asset(db,child)))
+            before_commit()
+            return results
 
     def augment(self, identifier, expected, operation):
         return self.augment_batch(identifier,expected,[operation])[0]
