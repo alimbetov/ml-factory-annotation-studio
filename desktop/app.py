@@ -1887,7 +1887,7 @@ class StudioWindow(QMainWindow):
                 checkpoint=control.checkpoint,before_commit=control.publish)
         def success(results):
             self.load_asset(results[0]["id"])
-            self.status.setText(f"Создано {len(results)} черновиков. Проверьте каждый перед утверждением.")
+            self.status.setText(f"Создано {len(results)} уникальных черновиков; дубликаты пропущены. Проверьте каждый перед утверждением.")
         def preview(control):
             control.checkpoint()
             sample=self.studio.preview_rotation_sample(identifier,revision,profile,step=step,variants=variants)
@@ -1907,7 +1907,7 @@ class StudioWindow(QMainWindow):
                 checkpoint=control.checkpoint,before_commit=control.publish)
         def success(results):
             self.load_asset(results[0]["id"])
-            self.status.setText(f"Создано {len(results)} черновиков; требуется проверка каждого.")
+            self.status.setText(f"Создано {len(results)} из {len(OPERATIONS)} уникальных черновиков; дубликаты пропущены.")
         self.start_job("Пакетная аугментация…",operation,success)
 
     def confirm_export(self):

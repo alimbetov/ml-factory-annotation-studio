@@ -24,6 +24,7 @@ from .semantic_binding import (binding, bind_material, rows_for, labels_for,
     inherit_binding, record_revision_binding, revision_binding, classify_material, rebind_material, image_disposition, record_disposition, validate_disposition, snapshot_for)
 from .augmentation import apply
 from .augmentation_lineage import require_current,stale_reason
+from .augmentation_dedup import Family,is_photometric,no_variants
 from . import typed_attributes, ai_provenance
 from .video import CHUNK, VideoError, extract_frames, stage_video
 
@@ -572,7 +573,11 @@ class Studio:
             if digest(asset["canonical_blob"])!=asset["canonical_sha"]: raise ValueError("Source checksum mismatch")
             if operation=="ROTATE_AFFINE" and asset["kind"]!="CANONICAL_IMAGE":
                 raise ValueError("Affine rotation must start from an approved canonical parent")
+            family=Family(db,asset)
             png,objects,w,h,recipe=apply(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
+            key=family.key(objects,w,h)
+            if family.duplicate(key,photometric=is_photometric(operation,params),png=png,w=w,h=h):
+                raise no_variants()
             from .storage_budget import sqlite_write_budget
             sqlite_write_budget(self.workspace,len(png),len(json.dumps(objects).encode("utf-8")))
             child=str(uuid.uuid4())
@@ -627,10 +632,14 @@ class Studio:
         with transaction(self.db_path,write=True) as db:
             asset,objects,plan=self._rotation_plan(db,identifier,expected,profile,step,variants)
             sqlite_write_budget(self.workspace,plan["estimatedBytes"])
+            family=Family(db,asset,checkpoint=checkpoint)
             results=[];used=0;labels=labels_for(db,identifier)
             for params in plan["entries"]:
                 checkpoint()
                 png,changed,w,h,recipe=apply(asset["canonical_blob"],objects,"ROTATE_AFFINE",params,labels)
+                key=family.key(changed,w,h)
+                if family.duplicate(key,photometric=is_photometric("ROTATE_AFFINE",params),png=png,w=w,h=h):
+                    continue
                 raw=json.dumps(changed,allow_nan=False).encode("utf-8")
                 recipe_raw=json.dumps(recipe,sort_keys=True,allow_nan=False)
                 used+=len(png)+len(raw)+len(recipe_raw.encode("utf-8"))
@@ -646,7 +655,9 @@ class Studio:
                 db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,recipe_raw))
                 inherit_binding(db,identifier,child)
                 self._insert_revision(db,child,1,"DRAFT",changed,"augmentation")
+                family.remember(key,child,w,h,digest(png))
                 results.append(self._current(db,self._asset(db,child)))
+            if not results:raise no_variants()
             before_commit()
             return results
 
@@ -672,11 +683,14 @@ class Studio:
                 raise ValueError("Исходное изображение повреждено")
             from .storage_budget import sqlite_write_budget
             sqlite_write_budget(self.workspace,len(operations)*(5*asset["width"]*asset["height"]+65536+len(rev["objects_json"].encode("utf-8"))))
+            family=Family(db,asset,checkpoint=checkpoint)
             results=[]
             for operation in operations:
                 checkpoint()
                 changed, width, height = transform_objects(json.loads(rev["objects_json"]),
                                                            asset["width"], asset["height"], operation, labels_for(db, identifier))
+                key=family.key(changed,width,height)
+                if family.duplicate(key):continue
                 png = transpose_png(asset["canonical_blob"], OPERATIONS[operation][1])
                 sqlite_write_budget(self.workspace,len(png),len(json.dumps(changed).encode("utf-8")))
                 child = str(uuid.uuid4())
@@ -689,7 +703,9 @@ class Studio:
                      width, height, asset["group_id"], identifier, rev["revision"], operation, utc_now()))
                 inherit_binding(db, identifier, child)
                 self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
+                family.remember(key,child,width,height,digest(png))
                 results.append(self._current(db, self._asset(db, child)))
+            if not results:raise no_variants()
             before_commit()
             return results
 

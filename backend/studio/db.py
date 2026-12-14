@@ -79,6 +79,7 @@ def initialize(path: Path) -> None:
             );
             CREATE INDEX IF NOT EXISTS assets_project_created_idx ON assets(project_id,created_at,id);
             CREATE INDEX IF NOT EXISTS assets_project_source_idx ON assets(project_id,source_sha,created_at,id);
+            CREATE INDEX IF NOT EXISTS assets_augmentation_family_idx ON assets(project_id,parent_id,parent_revision,kind);
             CREATE TABLE IF NOT EXISTS annotation_revisions (
                 asset_id TEXT NOT NULL REFERENCES assets(id), revision INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('DRAFT','APPROVED')),
