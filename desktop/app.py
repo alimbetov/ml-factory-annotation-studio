@@ -1741,7 +1741,7 @@ class StudioWindow(QMainWindow):
         self.canvas.remove_object(self.object_list.currentRow())
 
     def update_state(self):
-        if not hasattr(self, "batch_btn") or not hasattr(self,"export_btn"):
+        if not hasattr(self, "augment_btn") or not hasattr(self,"export_btn"):
             return
         active = self.asset is not None
         pending = bool(self.canvas.pending or self.canvas.stroke)
