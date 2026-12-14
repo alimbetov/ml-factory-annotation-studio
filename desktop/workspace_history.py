@@ -60,3 +60,33 @@ def compare_receipt(history_item,receipt):
 
 def remote_projects(api,identity):
     return LiveProjectRepository(api,identity).projects()
+
+
+def mock_history(authority,session):
+    """Simulated server authority, independent of the local workspace/outbox."""
+    import json
+    from backend.studio.db import transaction
+    from backend.studio.mock_catalog import authorize
+    authorize(session)
+    with transaction(authority.db) as db:
+        available=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_mock_receipts'").fetchone()
+        if not available:return ()
+        rows=db.execute("""SELECT r.operation_id,r.receipt,r.manifest_sha,r.archive_sha,
+                d.receipt_id AS decision_receipt,d.manifest_sha AS decision_manifest,d.archive_sha AS decision_archive,
+                d.decision,d.comment,d.reviewer
+                FROM semantic_mock_receipts r LEFT JOIN semantic_review_decisions d
+                ON d.project=r.project AND d.user_id=r.user_id AND d.operation_id=r.operation_id
+                WHERE r.project=? AND r.user_id=?""",(session.project_id,session.user_id))
+        result=[]
+        for row in rows:
+            receipt=json.loads(row["receipt"])
+            require(receipt["mode"]=="MOCK" and receipt["status"]=="MOCK_ACCEPTED"
+                    and receipt["projectId"]==session.project_id and receipt["userId"]==session.user_id
+                    and receipt["operationId"]==row["operation_id"]
+                    and receipt["manifestDigest"]==row["manifest_sha"] and receipt["archiveSha256"]==row["archive_sha"],"MOCK history identity mismatch")
+            if row["decision"]:
+                require(row["decision_receipt"]==receipt["receiptId"] and row["decision_manifest"]==row["manifest_sha"]
+                        and row["decision_archive"]==row["archive_sha"],"MOCK review receipt mismatch")
+            result.append(dict(receipt,reviewStatus=row["decision"] or "PENDING_REVIEW",
+                               reviewComment=row["comment"],reviewer=row["reviewer"]))
+        return tuple(sorted(result,key=lambda r:(r["createdAt"],r["operationId"]),reverse=True))

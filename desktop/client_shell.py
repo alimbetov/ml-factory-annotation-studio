@@ -37,6 +37,7 @@ from desktop.connection_dialog import ConnectionDialog
 from desktop.task_repository import MockTaskRepository
 from desktop.exchange_repositories import MockTaxonomyRepository, MockProjectRepository
 from desktop.dataset_manager import DatasetManagerDialog
+from desktop.workspace_history import mock_history
 from backend.studio.mock_submission import geometry_local
 
 
@@ -151,6 +152,7 @@ class ClientWindow(StudioWindow):
         if studio.workspace != workspace_for(authority.root, session):
             raise PermissionError("MOCK: workspace scope mismatch")
         self.session = session
+        self.next_session = None
         self.authority = authority
         studio.protected_roots.add(authority.root)
         self.task_repository = MockTaskRepository(authority,session)
@@ -177,7 +179,17 @@ class ClientWindow(StudioWindow):
         self.nav_toggle=QPushButton("Разделы")
         self.nav_toggle.setCheckable(True);self.nav_toggle.setChecked(True)
         top.addWidget(self.nav_toggle)
-        top.addWidget(QLabel(f"ML Factory · MOCK | {self.session.user_id} | {PROJECTS[self.session.project_id]}"),1)
+        self.account_label=QLabel(f"ML Factory · MOCK | {self.session.user_id} | ANNOTATOR")
+        self.account_label.setObjectName("workspace_account")
+        self.account_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.account_label.setToolTip("Демо-учётная запись; не серверная авторизация")
+        top.addWidget(self.account_label,1)
+        top.addWidget(QLabel("Активный проект"))
+        self.project_selector=QComboBox()
+        self.project_selector.setObjectName("active_project")
+        self.reload_project_selector()
+        top.addWidget(self.project_selector)
+        self.project_selector.activated.connect(self.request_project_switch)
         layout.addLayout(top)
         self.navigation = QWidget()
         nav = QVBoxLayout(self.navigation)
@@ -228,6 +240,40 @@ class ClientWindow(StudioWindow):
         self.nav_toggle.toggled.connect(self.navigation.setVisible)
         self.pages.currentChanged.connect(lambda _:self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))
         self.pages.setCurrentWidget(self.incoming)
+
+    def reload_project_selector(self):
+        self.project_selector.blockSignals(True)
+        try:
+            self.project_selector.clear()
+            for project in MockProjectRepository(self.session.user_id).projects():
+                self.project_selector.addItem(project.name or project.project_id,project.project_id)
+            self.project_selector.setCurrentIndex(self.project_selector.findData(self.session.project_id))
+            self.project_selector.setToolTip("Текущий проект: "+self.session.project_id)
+        finally:
+            self.project_selector.blockSignals(False)
+
+    def request_project_switch(self,index):
+        target=self.project_selector.itemData(index)
+        # The active indicator must remain bound to the current workspace until it closes.
+        self.reload_project_selector()
+        if target==self.session.project_id or target is None:return
+        if self._job is not None:return
+        if self.dirty or self.canvas.pending or self.canvas.stroke:
+            QMessageBox.information(self,"Смена проекта","Сохраните или отмените несохранённые изменения перед сменой проекта.")
+            return
+        if target not in {p.project_id for p in MockProjectRepository(self.session.user_id).projects()}:
+            self.show_error(PermissionError("MOCK: проект недоступен"));return
+        candidate=MockSession(self.session.user_id,target)
+        try:
+            workspace_for(self.authority.root,candidate)
+            if QMessageBox.question(self,"Смена проекта",
+                "Открыть другой проект? Черновики и очередь останутся в текущем проекте.")!=QMessageBox.StandardButton.Yes:
+                return
+            self.next_session=candidate
+            if not self.close():self.next_session=None
+        except Exception as exc:
+            self.next_session=None
+            self.show_error(exc)
 
     def storage_report(self):
         if self._job is not None:return
@@ -439,8 +485,8 @@ class ClientWindow(StudioWindow):
 
     def _build_history(self):
         layout = QVBoxLayout(self.history)
-        layout.addWidget(self._heading("История локальных MOCK receipts"))
-        layout.addWidget(QLabel("MOCK_ACCEPTED ≠ серверное APPROVED."))
+        layout.addWidget(self._heading("История принятых материалов · MOCK authority"))
+        layout.addWidget(QLabel("MOCK_ACCEPTED ≠ серверное APPROVED. Локальная очередь — отдельный раздел."))
         self.receipt_list = QListWidget()
         layout.addWidget(self.receipt_list)
         refresh = QPushButton("Обновить историю")
@@ -486,21 +532,29 @@ class ClientWindow(StudioWindow):
 
     def refresh_receipts(self):
         self.receipt_list.clear()
-        decisions = {d["operation_id"]: d for d in self.review.own_decisions(self.session)}
-        for job in self.outbox.jobs():
-            if job["state"] == "ACCEPTED" and job["receipt"]:
-                receipt = json.loads(job["receipt"])
-                decision = decisions.get(job["id"])
-                state = decision["decision"] if decision else "PENDING_REVIEW"
-                detail = f" | {decision['reviewer']}: {decision['comment']}" if decision else ""
-                item = QListWidgetItem(f"{receipt['status']} | {state} | "
-                                       f"rev {receipt['revision']} | {receipt['receiptId']}" + detail)
-                if decision and state == "CHANGES_REQUESTED":
-                    item.setData(Qt.ItemDataRole.UserRole, job["id"])
-                self.receipt_list.addItem(item)
+        rows=mock_history(self.authority,self.session)
+        jobs={j["id"]:j for j in self.outbox.jobs()}
+        names={a["id"]:a["name"] for a in self.studio.list_assets()}
+        for receipt in rows:
+            operation=receipt["operationId"];state=receipt["reviewStatus"]
+            detail=f" | {receipt['reviewer']}: {receipt['reviewComment']}" if receipt["reviewer"] else ""
+            job=jobs.get(operation)
+            if job is not None:
+                if (job["manifest_sha"],job["archive_sha"])!=(receipt["manifestDigest"],receipt["archiveSha256"]):
+                    raise ValueError("MOCK history/outbox conflict")
+                if job["receipt"]:
+                    local=json.loads(job["receipt"])
+                    if local["receiptId"]!=receipt["receiptId"]:raise ValueError("MOCK history receipt conflict")
+            local_state=job["state"] if job else "NO_LOCAL_COPY"
+            name=names.get(receipt["assetId"],receipt["assetId"])
+            item=QListWidgetItem(f"{name} | {receipt['createdAt']} | {receipt['status']} | {state} | "
+                                 f"rev {receipt['revision']} | {receipt['receiptId']} | local={local_state}"+detail)
+            if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
+                item.setData(Qt.ItemDataRole.UserRole,operation)
+            self.receipt_list.addItem(item)
         for receipt in mock_receipts(self.studio):
             self.receipt_list.addItem(
-                f"{receipt['status']} | {receipt['createdAt']} | "
+                f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
                 f"images={receipt['includedImages']} | {receipt['receiptId']}"
             )
 
@@ -1285,11 +1339,13 @@ class ClientWindow(StudioWindow):
         if self._job is not None:
             return
         self.navigation.setEnabled(False)
+        self.project_selector.setEnabled(False)
         self.pages.setCurrentWidget(self.editor_page)
         try:
             super().start_job(label, operation, on_success, cancellable=cancellable)
         except Exception:
             self.navigation.setEnabled(True)
+            self.project_selector.setEnabled(True)
             raise
 
     def finish_job(self):
@@ -1297,6 +1353,7 @@ class ClientWindow(StudioWindow):
             super().finish_job()
         finally:
             self.navigation.setEnabled(self._job is None)
+            self.project_selector.setEnabled(self._job is None)
 
 
 class TaxonomyAdminDialog(QDialog):
@@ -1569,10 +1626,19 @@ def main():
         if entry.taxonomy_admin_mode:
             TaxonomyAdminDialog(authority).exec()
             return 0
-        studio = DesktopStudio(workspace_for(root, session))
-        window = ClientWindow(studio, session, authority, entry.profile)
-        window.show()
-        return app.exec()
+        while True:
+            studio = DesktopStudio(workspace_for(root, session))
+            window = ClientWindow(studio, session, authority, entry.profile)
+            window.show()
+            code=app.exec()
+            target=window.next_session
+            studio.close()
+            studio=None
+            window.deleteLater()
+            if target is None:return code
+            # Revalidate before opening a fresh Studio; never retarget the old instance.
+            workspace_for(root,target)
+            session=target
     except Exception as exc:
         QMessageBox.critical(None, "Ошибка запуска", str(exc))
         if studio is not None:
