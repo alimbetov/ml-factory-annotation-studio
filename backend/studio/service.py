@@ -403,6 +403,12 @@ class Studio:
     def _require_prepared_export(self, db):
         pass
 
+    def _require_preparation_target(self, db, identifier, w, h):
+        pass
+
+    def _require_sara_candidate(self, db, identifier, w, h, params):
+        pass
+
     def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
         from .storage_inventory import require_ingest_capacity
         require_ingest_capacity(self.workspace)
@@ -413,6 +419,8 @@ class Studio:
         if identity.revision!=expected or expected!=0:
             raise ConflictError("Подготовка допускается только до первой ревизии разметки")
         data,(w,h),metadata=self._render_preparation(png,recipe)
+        with transaction(self.db_path) as db:
+            self._require_preparation_target(db,identifier,w,h)
         from .storage_budget import sqlite_write_budget
         sqlite_write_budget(self.workspace,len(data))
         if preview_sha is not None and metadata["outputSha256"]!=preview_sha:
@@ -425,6 +433,7 @@ class Studio:
             self._expect(db,parent,expected)
             if parent["canonical_sha"]!=identity.sha256:
                 raise ConflictError("Исходное изображение изменилось")
+            self._require_preparation_target(db,identifier,w,h)
             child=str(uuid.uuid4())
             db.execute("""INSERT INTO assets
                 (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
@@ -455,6 +464,9 @@ class Studio:
             raise ValueError("STANDARDIZATION_QUALITY_GATE: TILE_DIMENSION_PROFILE_MISMATCH")
         if len(tiles)<2:
             raise ValueError("Image fits one tile; use Crop/Preparation")
+        with transaction(self.db_path) as db:
+            for tile in tiles:
+                self._require_preparation_target(db,identifier,tile.width,tile.height)
         # Bound both decoded pixel work and encoded staging memory.
         if sum(t.width*t.height for t in tiles)>60_000_000:
             raise ValueError("Tile pixel budget exceeded")
@@ -479,6 +491,7 @@ class Studio:
                 raise ConflictError("Source image changed")
             children=[]
             for tile,data,w,h,metadata in staged:
+                self._require_preparation_target(db,identifier,w,h)
                 child=str(uuid.uuid4())
                 db.execute("""INSERT INTO assets
                     (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
@@ -616,6 +629,7 @@ class Studio:
             family=Family(db,asset)
             render_candidate=apply
             if operation=="ROTATE_AFFINE" and not legacy_expanded:
+                self._require_sara_candidate(db,identifier,asset["width"],asset["height"],params)
                 from .sara import renderer
                 render_candidate=renderer(db,asset)
             png,objects,w,h,recipe=render_candidate(asset["canonical_blob"],json.loads(rev["objects_json"]),operation,params,labels_for(db, identifier))
@@ -660,6 +674,9 @@ class Studio:
             render_candidate=renderer(db,asset)
         p=plan(asset["width"],asset["height"],len(objects),profile,step=step,variants=variants,fixed_canvas=not legacy_expanded)
         p["mode"]="LEGACY_EXPAND" if legacy_expanded else "SARA"
+        if not legacy_expanded:
+            for params in p["entries"]:
+                self._require_sara_candidate(db,identifier,asset["width"],asset["height"],params)
         return asset,objects,p,render_candidate
 
     def preview_rotation_profile(self,identifier,expected,profile,*,step=None,variants=None,legacy_expanded=False):
@@ -947,6 +964,14 @@ class DesktopStudio(Studio):
     def _render_preparation(self, png, recipe):
         from .standardization import render_strict
         return render_strict(png,recipe)
+
+    def _require_preparation_target(self, db, identifier, w, h):
+        from .project_augmentation_policy import require_target
+        require_target(db,identifier,w,h)
+
+    def _require_sara_candidate(self, db, identifier, w, h, params):
+        from .project_augmentation_policy import require_candidate
+        require_candidate(db,identifier,w,h,params,creation=True)
 
     @staticmethod
     def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):

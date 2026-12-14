@@ -135,7 +135,10 @@ def apply_roi(ctx,source_png,base_png,objects,params,categories=None):
 
 def renderer(db,asset):
     ctx,source=context(db,asset)
+    from .project_augmentation_policy import pinned, check_candidate
+    bound,policy=pinned(db,asset["id"])
     def run(base,objects,operation,params,labels):
         if operation!="ROTATE_AFFINE":raise ValueError("Invalid SARA operation")
+        check_candidate(bound,policy,asset["width"],asset["height"],params)
         return apply_roi(ctx,source,base,objects,params,labels)
     return run

@@ -60,7 +60,7 @@ def parse_snapshot(descriptor, data):
         raise ValueError("Invalid taxonomy JSON") from exc
     if not isinstance(snapshot, dict):
         raise ValueError("Expected taxonomy object")
-    if set(snapshot) - {"annotationGuidelines"} != {"schemaVersion", "projectId", "taxonomyId", "taxonomyVersion",
+    if set(snapshot) - {"annotationGuidelines","augmentationPolicy"} != {"schemaVersion", "projectId", "taxonomyId", "taxonomyVersion",
                          "displayName", "categories", "attributeDefinitions", "materialRules"}:
         raise ValueError("Unsupported or missing taxonomy fields")
     if type(snapshot.get("schemaVersion")) is not int or snapshot["schemaVersion"] != 1:
@@ -70,6 +70,9 @@ def parse_snapshot(descriptor, data):
                           ("taxonomyVersion", descriptor.version)):
         if _id(snapshot.get(key)) != expected:
             raise ValueError("Taxonomy identity mismatch: " + key)
+    if "augmentationPolicy" in snapshot:
+        from .project_augmentation_policy import validate
+        validate(snapshot["augmentationPolicy"])
     name = snapshot.get("displayName")
     if not isinstance(name, str) or not name.strip() or len(name) > 200:
         raise ValueError("Invalid taxonomy name")

@@ -126,6 +126,7 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         "categoryIds": ["PL-DAMAGE"], "type": "ENUM", "required": True,
         "constraints": {"options": ["A", "B"]}, "augmentationPolicy": "INHERIT",
     }]
+    snapshot["augmentationPolicy"]={"version":1,"targetSizes":[[64,48]],"angles":[180],"photometricVariants":[]}
     registry.activate("taxonomy-admin-plants", row["generation"], snapshot_bytes(snapshot))
     descriptor, raw = registry.current(session)
 
@@ -138,6 +139,10 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         studio.bind_project_taxonomy(cache, descriptor, root["id"], ["PL-LEAF"])
         assert root["width"] >= 64 and root["height"] >= 48
         roi = ((root["width"]-64)//2, (root["height"]-48)//2, 64, 48)
+        before={a["id"] for a in studio.list_assets()}
+        with pytest.raises(ValueError,match="TARGET_SIZE_NOT_ALLOWED"):
+            studio.prepare_image(root["id"],0,Recipe(crop=(roi[0],roi[1],32,32)))
+        assert {a["id"] for a in studio.list_assets()}==before
         base = studio.prepare_image(root["id"], 0, Recipe(crop=roi))
         studio.set_material_categories(cache, base["id"], 0, ["PL-LEAF"])
         obj = {"id": "spot", "categoryId": "PL-DAMAGE",
@@ -146,6 +151,15 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         values = {"material": {}, "instances": {"spot": {"severity": 3,"disease":"A"}}}
         edited = studio.set_semantic_attributes(base["id"], draft["revision"], values)
         parent = studio.approve_mock(base["id"], edited["revision"])
+        before={a["id"] for a in studio.list_assets()}
+        with pytest.raises(ValueError,match="ANGLE_NOT_ALLOWED"):
+            studio.inspect_rotation_profile(parent["id"],parent["revision"],"LIGHT")
+        with pytest.raises(ValueError,match="ANGLE_NOT_ALLOWED"):
+            studio.augment_parameterized(parent["id"],parent["revision"],"ROTATE_AFFINE",{"degrees":90,"photometric":[]})
+        with pytest.raises(ValueError,match="PHOTOMETRIC_VARIANT_NOT_ALLOWED"):
+            studio.augment_parameterized(parent["id"],parent["revision"],"ROTATE_AFFINE",
+                {"degrees":180,"photometric":[{"operation":"BRIGHTNESS","parameters":{"factor":1.1}}]})
+        assert {a["id"] for a in studio.list_assets()}==before
         if mode=="single":
             child = studio.augment_parameterized(parent["id"], parent["revision"],
                         "ROTATE_AFFINE", {"degrees": 180, "photometric": []})
@@ -197,3 +211,18 @@ def test_invalid_attribute_inheritance_policy():
     definition.update(augmentationPolicy="INHERIT",scope="MATERIAL",categoryIds=["PL-LEAF"])
     with pytest.raises(ValueError,match="augmentationPolicy"):
         descriptor_from_bytes(snapshot_bytes(snap))
+
+
+def test_project_policy_validation():
+    from backend.studio.project_augmentation_policy import validate,check_candidate
+    policy={"version":1,"targetSizes":[[64,48]],"angles":[180],
+            "photometricVariants":[[{"operation":"BRIGHTNESS","parameters":{"factor":1.1}}]]}
+    validate(policy)
+    check_candidate(True,policy,64,48,{"degrees":180,"photometric":policy["photometricVariants"][0]})
+    with pytest.raises(ValueError,match="PHOTOMETRIC_VARIANT_NOT_ALLOWED"):
+        check_candidate(True,policy,64,48,{"degrees":180,"photometric":[{"operation":"BRIGHTNESS","parameters":{"factor":1.2}}]})
+    with pytest.raises(ValueError,match="PHOTOMETRIC_POLICY_REQUIRED"):
+        check_candidate(True,None,64,48,{"degrees":180,"photometric":policy["photometricVariants"][0]},creation=True)
+    for patch in ({"targetSizes":[[64,48],[64,48]]},{"angles":[True]},{"version":True},{"photometricVariants":[[]]}):
+        with pytest.raises(ValueError,match="PROJECT_AUGMENTATION_POLICY"):
+            validate({**policy,**patch})
