@@ -37,7 +37,7 @@ def verify(db,asset):
         old=json.loads(row[0])
         if old.get("operation")!=op or old.get("inputSha256")!=parent["canonical_sha"] or old.get("outputSha256")!=asset["canonical_sha"]:raise ValueError("Augmentation replay recipe identity mismatch")
         png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
-        if not _historical_matches(old,new):raise ValueError("Augmentation replay recipe mismatch")
+        if not _historical_matches(old,json.loads(json.dumps(new,allow_nan=False))):raise ValueError("Augmentation replay recipe mismatch")
     else:raise ValueError("Unknown augmentation operation")
     if (w,h)!=(asset["width"],asset["height"]) or digest(png)!=asset["canonical_sha"] or changed!=json.loads(initial["objects_json"]):
         raise ValueError("Augmentation replay image or initial geometry mismatch")

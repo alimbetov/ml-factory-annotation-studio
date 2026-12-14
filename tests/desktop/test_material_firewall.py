@@ -20,13 +20,14 @@ def test_visibility_advisory_detects_erased_contrast():
     assert report["status"]=="REVIEW_REQUIRED" and "p:LOCAL_CONTRAST_LOSS" in report["warnings"]
     assert inspect_visibility(image(a),image(a),o,40,32)["status"]=="NO_WARNING"
 
-def root(studio,tmp_path,tiny=False):
+def root(studio,tmp_path,tiny=False,polygon=False):
     a=np.zeros((96,128,3),np.uint8)+40;a[12:42,16:48]=180
     m=np.zeros((96,128),np.uint8);m[12:42,16:48]=1
     if tiny:m[2,2]=1
     p=tmp_path/"source.png";p.write_bytes(image(a))
     x=studio.import_file(p)
-    d=studio.save(x["id"],0,[{"id":"p","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(m,128,96)}])
+    obj={"id":"p","categoryId":"class-1","points":[[16,12],[48,12],[48,42],[16,42]]} if polygon else {"id":"p","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(m,128,96)}
+    d=studio.save(x["id"],0,[obj])
     return studio.approve_mock(x["id"],d["revision"])
 
 def test_preflight_no_writes_and_exact_confirmation(tmp_path):
@@ -62,7 +63,7 @@ def test_unsafe_filtered_only_after_confirmation(tmp_path,monkeypatch):
 
 def test_replay_blocks_tampered_recipe_and_allows_human_edit(tmp_path):
     with Studio(tmp_path/"work") as s:
-        a=root(s,tmp_path);k=a["id"];v=a["revision"]
+        a=root(s,tmp_path,polygon=True);k=a["id"];v=a["revision"]
         c=s.augment_parameterized(k,v,"BRIGHTNESS",{"factor":1.1})
         # An intentional human edit is a new revision, not an altered generation record.
         d=s.save(c["id"],c["revision"],[{"id":"p","categoryId":"class-1","points":[[17,13],[47,13],[47,41],[17,41]]}])
