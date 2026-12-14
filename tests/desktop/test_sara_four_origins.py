@@ -116,7 +116,20 @@ def test_sara_four_origins(tmp_path,origin):
         assert snapshot["trainingEligible"] is False and len(snapshot["items"])==2
         assert {item["split"] for item in snapshot["items"]}=={"TRAIN"}
         archive=build(registry,reviewer,"sara-pilot",1)
+        from scripts.audit_dataset_leakage import audit_archive
+        destination=tmp_path/"sara-dataset.zip";destination.write_bytes(archive)
+        audit=audit_archive(destination)
+        assert audit["status"]=="PASS" and audit["trainingAuthorized"] is False
+        assert audit["independentCoco"]=={"images":2,"instances":2,"status":"PASS"}
+        assert audit["augmentationPublication"]=="SARA_TRAIN_ONLY"
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            from pathlib import Path
+            from jsonschema import Draft202012Validator,FormatChecker
+            schema=Path(__file__).resolve().parents[2]/"docs/contracts/annotation-package-manifest-2.0.0.schema.json"
+            manifest=json.loads(z.read("manifest.json"))
+            Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")),format_checker=FormatChecker()).validate(manifest)
+            derived=[f for f in manifest["files"] if f["kind"]=="AUGMENTED_IMAGE"]
+            assert len(derived)==1 and derived[0]["imageId"]==child["id"] and derived[0]["split"]=="TRAIN"
             coco=COCO();coco.dataset=json.loads(z.read("instances.json"));coco.createIndex()
             assert len(coco.imgs)==len(coco.anns)==2
             assert all(int(coco.annToMask(a).sum())==a["area"]>0 for a in coco.anns.values())

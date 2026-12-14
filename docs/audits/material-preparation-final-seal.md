@@ -24,3 +24,12 @@ domain ground truth. Need authorized real source families, reviewed annotations,
 split policy, independent model consumer and real pilot metrics.
 SEAL.8: feature freeze remains active, production and training admission HOLD.
 No merge or new feature expansion. New SHA requires fresh green CI.
+
+SEAL.4 correction: physical MOCK dataset export now declares SARA images as
+AUGMENTED_IMAGE (TRAIN only). The independent archive audit understands the
+base preparation terminal identity and the SARA derivative edge, checks
+source/group/base receipt identifiers where the base is present, and compares
+COCO rasters, categories, area, bbox, dimensions against exported provenance.
+It is not a replacement for authority replay or a signed review decision.
+SEAL.6 guard: known MOCK/augmentation markers and derived splits are blocked
+by the draft LIVE outbox at staging and retry; no new LIVE wire format activated.

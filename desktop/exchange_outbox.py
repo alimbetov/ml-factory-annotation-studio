@@ -48,6 +48,14 @@ def checked_json(path):
     require(len(raw)<=4*1024*1024,"Metadata too large")
     return strict_object(raw)
 
+def require_base_submission(meta,manifest):
+    """The draft transport has no qualified LIVE SARA admission contract."""
+    require(not str(meta.get("format","")).startswith("MLF_MOCK_")
+            and not any(k in meta for k in ("sara","augmentation","augmentationRun","sourceAware","baseReceiptId"))
+            and meta.get("split")=="UNASSIGNED"
+            and not any(isinstance(f,dict) and f.get("kind")=="AUGMENTED_IMAGE" for f in manifest.get("files",[])),
+            "LIVE_SARA_UNQUALIFIED: only base image submission supported")
+
 class ExchangeOutbox:
     def __init__(self, root, context, api, storage):
         require(frozenset(storage.origins)==context.storage_origins,"Storage policy mismatch")
@@ -102,7 +110,7 @@ class ExchangeOutbox:
                 and manifest.get("taxonomyVersion")==self.context.taxonomy_descriptor.version
                 and ann.get("taxonomyVersion")==self.context.taxonomy_descriptor.version,"Submission context mismatch")
         require(files["taxonomy.json"].read_bytes()==self.context.taxonomy_bytes,"Taxonomy bytes mismatch")
-        require(meta.get("split")=="UNASSIGNED","Only base image submission supported")
+        require_base_submission(meta,manifest)
         refs=manifest.get("imageRefs")
         require(isinstance(refs,list) and len(refs)==1 and refs[0].get("location")=="EMBEDDED"
                 and refs[0].get("path")=="images/canonical.png","Single embedded image required")
@@ -272,6 +280,7 @@ class ExchangeOutbox:
             self.context.require_capability("RAW_REGISTER" if asset else "SUBMISSION_UPLOAD")
             if not asset:
                 # Previously staged transport-only packages are not grandfathered.
+                require_base_submission(checked_json(folder/"metadata.json"),checked_json(folder/"manifest.json"))
                 validate_semantics(self.context,checked_json(folder/"annotation.json"),
                                    checked_json(folder/"instances.coco.json"),checked_json(folder/"qc-report.json"))
             reserve=self.api.register_asset if asset else self.api.reserve_submission

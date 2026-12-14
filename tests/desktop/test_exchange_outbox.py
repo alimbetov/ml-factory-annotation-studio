@@ -152,6 +152,12 @@ def test_submission_file_exchange(tmp_path):
     put("annotation.json",dict(annotation,imageDisposition="UNLABELED",instances=[])); reseal()
     with pytest.raises(ValueError,match="IMAGE_DISPOSITION_BLOCKED"): outbox.stage_submission(folder)
     put("annotation.json",annotation); reseal()
+    base_meta=dict(ctx.scope_fields(),mode="LIVE",split="UNASSIGNED")
+    for extra in ({"sara":{}},{"format":"MLF_MOCK_SEMANTIC_SUBMISSION_8"},{"augmentation":{}},{"split":"TRAIN"}):
+        put("metadata.json",{**base_meta,**extra});reseal()
+        with pytest.raises(ValueError,match="LIVE_SARA_UNQUALIFIED"):
+            outbox.stage_submission(folder)
+    put("metadata.json",base_meta);reseal()
     assert outbox.jobs()==[] and storage.count==api.reserves==0
     op=outbox.stage_submission(folder)
     with pytest.raises(RuntimeError,match="lost response"): outbox.run(op)

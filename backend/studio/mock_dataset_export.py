@@ -43,7 +43,7 @@ def _write_archive(archive,registry,reviewer,dataset_id,version):
         require(path not in inventory,"Duplicate export path")
         total+=len(data)
         require(total<=MAX_EXPORT,"Dataset export size limit")
-        if kind!="CANONICAL_IMAGE":
+        if kind not in ("CANONICAL_IMAGE","AUGMENTED_IMAGE"):
             metadata_total+=len(data)
             require(metadata_total<=64*1024**2,"Dataset metadata budget exceeded")
         inventory[path]=dict(kind=kind,path=path,sizeBytes=len(data),sha256=digest(data),**fields)
@@ -111,7 +111,9 @@ def _write_archive(archive,registry,reviewer,dataset_id,version):
                       provenancePath=provenance,annotationRevision=item["annotationRevision"])
         if item["sourceOrigin"].endswith("VIDEO"):
             fields["sourceVideoSha256"] = item["sourceSha256"]
-        add(path,image,"CANONICAL_IMAGE",**fields)
+        derived=meta.get("format")=="MLF_MOCK_SEMANTIC_SUBMISSION_8"
+        require(not derived or split=="TRAIN","SARA_TRAIN_ONLY")
+        add(path,image,"AUGMENTED_IMAGE" if derived else "CANONICAL_IMAGE",**fields)
         record = dict(src_image,id=idx,file_name=path)
         coco["images"].append(record)
         # Split-specific COCO paths are relative to that split's directory.

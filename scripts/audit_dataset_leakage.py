@@ -93,8 +93,13 @@ def audit_lineage(records,threshold=5):
         if r.get("frameSha") is not None:
             link("FRAME_SHA",sha(r["frameSha"]),r)
         if r.get("augmentation") is not None:
-            # Current MOCK physical exporter has no augmented publication contract.
+            # Unknown legacy augmentation contracts remain unsupported.
             raise ValueError("Augmentation publication unsupported")
+        if r.get("saraBase") is not None:
+            require(split=="TRAIN","SARA_TRAIN_ONLY")
+            base=r["saraBase"]
+            link("ANCESTOR_ID",(token(r["user"]),token(base["id"])),r)
+            link("CANONICAL_SHA",sha(base["sha"]),r)
         require(type(r["dhash"]) is int and 0<=r["dhash"]<2**64,"Invalid perceptual hash")
     candidates=[]
     for idx,a in enumerate(records):
@@ -151,10 +156,16 @@ def audit_archive(path,threshold=5,*,observation_manifest=None):
         require(len(items)==len(snapshot["items"]) and 0<len(items)<=100,"Snapshot items")
         records=[]
         image_paths=set()
+        annotations_by_path={}
+        from pycocotools.coco import COCO
+        from pycocotools import mask as cm
+        import numpy as np
+        taxonomy=strict(read("taxonomy.json"))
+        category_mapping={c["categoryId"]:c["cocoId"] for c in taxonomy["categories"]
+                          if c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH")}
+        require(len(set(category_mapping.values()))==len(category_mapping),"Duplicate taxonomy COCO ID")
         for f in files:
-            if f["kind"]=="AUGMENTED_IMAGE":
-                raise ValueError("Augmentation publication unsupported")
-            if f["kind"]!="CANONICAL_IMAGE":
+            if f["kind"] not in ("CANONICAL_IMAGE","AUGMENTED_IMAGE"):
                 continue
             i=items[f["imageId"]]
             p=strict(read(f["provenancePath"]))
@@ -174,7 +185,17 @@ def audit_archive(path,threshold=5,*,observation_manifest=None):
             r={"id":i["imageId"],"user":i["userId"],"split":i["split"],"group":i["groupId"],
                "source":i["sourceId"],"sourceSha":i["sourceSha256"],"canonicalSha":i["imageSha256"],
                "ancestorIds":[i["imageId"]],"ancestorShas":[],"dhash":dhash(read(f["path"]))}
+            derived=meta.get("format")=="MLF_MOCK_SEMANTIC_SUBMISSION_8"
+            require(derived==(f["kind"]=="AUGMENTED_IMAGE"),"SARA manifest kind mismatch")
+            require(derived==("sara" in meta),"SARA evidence mismatch")
+            if derived:
+                require(r["split"]=="TRAIN","SARA_TRAIN_ONLY")
+            with Image.open(io.BytesIO(read(f["path"]))) as decoded:
+                require(decoded.format=="PNG" and decoded.size==(f["width"],f["height"]),"COCO image dimensions mismatch")
+                decoded.load()
+            annotations_by_path[f["path"]]=(ann, f["width"],f["height"])
             prep=meta.get("preparation")
+            require(not derived or isinstance(prep,dict),"SARA preparation required")
             if prep is not None:
                 previous=token(prep["rootImageId"]); value=sha(prep["rootCanonicalSha256"])
                 ancestors=[previous]; hashes=[value]
@@ -185,7 +206,29 @@ def audit_archive(path,threshold=5,*,observation_manifest=None):
                             md["inputSha256"]==value,"Preparation chain mismatch")
                     previous=child; value=sha(md["outputSha256"])
                     ancestors.append(child); hashes.append(value)
-                require(previous==r["id"] and value==r["canonicalSha"],"Preparation terminal mismatch")
+                if derived:
+                    evidence=meta["sara"]
+                    recipe=evidence["recipe"]
+                    ctx=recipe["sourceAware"]
+                    require(len(prep["chain"])==1 and evidence["coverageConfirmed"] is True
+                            and evidence["baseImageId"]==previous and previous!=r["id"]
+                            and type(evidence["baseRevision"]) is int and evidence["baseRevision"]>0
+                            and recipe["operation"]=="ROTATE_AFFINE" and recipe["canvas"]=="SOURCE_ROI_FIXED"
+                            and ctx["policy"]=="SARA_FIXED_CENTER_1_TO_1_V1"
+                            and ctx["sourceAssetId"]==prep["rootImageId"]
+                            and ctx["sourceCanonicalSha256"]==prep["rootCanonicalSha256"]
+                            and ctx["sourceSha256"]==r["sourceSha"]
+                            and ctx["baseAssetId"]==previous and ctx["baseCanonicalSha256"]==value
+                            and recipe["inputSha256"]==value and recipe["outputSha256"]==r["canonicalSha"]
+                            and recipe["inputSize"]==recipe["outputSize"]==ctx["targetSize"]==[f["width"],f["height"]],
+                            "SARA recipe lineage mismatch")
+                    token(evidence["baseReceiptId"]);token(evidence["baseOperationId"]);sha(evidence["baseArchiveSha256"])
+                    r["saraBase"]={"id":previous,"sha":value,"operation":evidence["baseOperationId"],
+                                   "receipt":evidence["baseReceiptId"],"archive":evidence["baseArchiveSha256"],
+                                   "revision":evidence["baseRevision"]}
+                    ancestors.append(r["id"]);hashes.append(r["canonicalSha"])
+                else:
+                    require(previous==r["id"] and value==r["canonicalSha"],"Preparation terminal mismatch")
                 r.update(ancestorIds=ancestors,ancestorShas=hashes)
             frame=meta.get("videoFrame")
             if i["sourceOrigin"].endswith("VIDEO"):
@@ -202,6 +245,46 @@ def audit_archive(path,threshold=5,*,observation_manifest=None):
         rows=coco["images"]
         require(len(rows)==len(image_paths) and {r["file_name"] for r in rows}==image_paths
                 and len({r["id"] for r in rows})==len(rows),"COCO image coverage")
+        for r in records:
+            if "saraBase" in r:
+                b=r["saraBase"]
+                if b["id"] in items:
+                    base=items[b["id"]]
+                    require(base["operationId"]==b["operation"] and base["receiptId"]==b["receipt"]
+                            and base["archiveSha256"]==b["archive"] and base["annotationRevision"]==b["revision"]
+                            and base["imageSha256"]==b["sha"] and base["userId"]==r["user"]
+                            and base["sourceSha256"]==r["sourceSha"] and base["groupId"]==r["group"]
+                            and base["split"]=="TRAIN","SARA base snapshot mismatch")
+        # Independent COCO raster consumer; no calls to Studio geometry/export.
+        require(len({a["id"] for a in coco["annotations"]})==len(coco["annotations"]),"Duplicate COCO annotation ID")
+        require({a["image_id"] for a in coco["annotations"]}<={r["id"] for r in rows},"Unknown COCO image")
+        require({c["id"] for c in coco["categories"]}==set(category_mapping.values())
+                and len(coco["categories"])==len(category_mapping),"COCO taxonomy mismatch")
+        consumer=COCO();consumer.dataset=coco;consumer.createIndex()
+        instances=0
+        for row in rows:
+            ann,w,h=annotations_by_path[row["file_name"]]
+            require((row["width"],row["height"])==(w,h),"COCO image dimensions mismatch")
+            actual=consumer.loadAnns(consumer.getAnnIds(imgIds=[row["id"]]))
+            expected=ann["instances"]
+            require(len(actual)==len(expected),"COCO instance count mismatch")
+            for obj,wire in zip(actual,expected,strict=True):
+                require(obj["category_id"]==category_mapping[wire["categoryId"]] and obj["iscrowd"]==wire["iscrowd"]==0,
+                        "COCO category mismatch")
+                g=wire["geometry"]
+                if g["type"]=="POLYGON":
+                    rle=cm.merge(cm.frPyObjects([[v for xy in poly for v in xy] for poly in g["components"]],h,w))
+                elif g["type"]=="MASK_RLE":
+                    require(g["size"]==[h,w],"Provenance RLE dimensions mismatch")
+                    rle={"size":g["size"],"counts":g["counts"].encode("ascii")}
+                else:
+                    raise ValueError("Unsupported provenance geometry")
+                expected_mask=cm.decode(rle)
+                mask=consumer.annToMask(obj)
+                require(mask.shape==(h,w) and np.array_equal(mask,expected_mask),"COCO mask mismatch")
+                require(type(obj["area"]) in (int,float) and obj["area"]==int(mask.sum())>0
+                        and obj["bbox"]==[float(v) for v in cm.toBbox(rle)],"COCO area/bbox mismatch")
+                instances+=1
         for split in sorted(SPLITS):
             part=strict(read(split+"/instances.json"))
             expected_rows=[dict(r,file_name=r["file_name"][len(split)+1:]) for r in rows if r["file_name"].startswith(split+"/")]
@@ -211,7 +294,8 @@ def audit_archive(path,threshold=5,*,observation_manifest=None):
         report=audit_lineage(records,threshold)
         report.update(scope="MOCK_EXPORT_LEAKAGE_AUDIT_NOT_TRAINING_ADMISSION",archiveSha256=archive_sha,
                       datasetManifestSha256=digests["dataset-version.json"],datasetId=snapshot["datasetId"],
-                      datasetVersion=snapshot["version"],augmentationPublication="UNSUPPORTED",
+                      datasetVersion=snapshot["version"],augmentationPublication="SARA_TRAIN_ONLY" if any("saraBase" in r for r in records) else "NONE",
+                      independentCoco={"images":len(rows),"instances":instances,"status":"PASS"},
                       domainObservationCoverage="NOT_VERIFIED")
         if observation_manifest is not None:
             from scripts.audit_observation_groups import verify_observations
