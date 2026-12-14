@@ -1,9 +1,9 @@
 name: SARA real photo qualification
 on:
   push:
-    branches: ['audit/sara-r0-r8']
+    branches: ['audit/sara-r0-r8', 'audit/material-preparation-final-r1-r6']
   pull_request:
-    paths: ['backend/studio/sara.py','scripts/qualify_sara_real_photo.py','.github/workflows/sara-real-photo.yml']
+    paths: ['backend/studio/sara.py','scripts/qualify_sara_real_photo.py','tests/desktop/test_local_video.py','tests/desktop/test_sara*.py','.github/workflows/sara-real-photo.yml']
 permissions:
   contents: read
 jobs:
