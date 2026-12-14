@@ -37,6 +37,7 @@ def gate(summary,by_category):
 
 def summarize_precision(models):
     summary=[];complete=True
+    error_inventory={}
     for m in models:
         for mode in MODES:
             rows=[r for r in m["cases"] if r["mode"]==mode]
@@ -49,6 +50,9 @@ def summarize_precision(models):
                         candidates.append({**r,**e["candidate"],"elapsedMs":r["elapsedMs"]+e["refinementMs"]})
                     else:
                         complete=False;candidates.append(dict(r,status="ERROR"))
+                        reason=str(e.get("reason") or "MISSING_OR_INVALID_PRECISION_EVIDENCE")
+                        entry=error_inventory.setdefault(reason,{"count":0,"sample":str(e.get("error",""))[:500]})
+                        entry["count"]+=1
                 else:candidates.append(r)
             if len(candidates)!=18:
                 complete=False;continue
@@ -65,6 +69,7 @@ def summarize_precision(models):
                 "provisionalQualityMet":gate(after,bycat)})
     return {"scope":"DEVELOPMENT_SET_NOT_HOLDOUT","policy":POLICY,
             "executionComplete":complete and len(summary)==12,"combinations":summary,
+            "errorInventory":error_inventory,
             "qualityCandidates":[{"model":s["model"],"mode":s["mode"]} for s in summary if s["provisionalQualityMet"]],
             "deploymentAuthorized":False}
 

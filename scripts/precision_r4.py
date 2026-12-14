@@ -29,7 +29,8 @@ def bijective_overlap(before,after):
 
 def masks_and_locks(mask,points,bounds=None):
     import cv2
-    a=binary(mask).astype(np.uint8)
+    # COCO RLE decoder returns Fortran-order arrays; OpenCV in/out buffers need C order.
+    a=np.ascontiguousarray(binary(mask),dtype=np.uint8)
     h,w=a.shape
     if not a.any() or a.all() or a.size>12_000_000:raise ValueError("Expected bounded foreground and background")
     if not prompt_adherence(a,points)["allMatched"]:raise ValueError("Baseline contradicts prompts")
@@ -68,7 +69,7 @@ def propose(rgb,mask,points,bounds=None):
     a,fg,bg=masks_and_locks(mask,points,bounds)
     if rgb.shape!=(*a.shape,3) or rgb.dtype!=np.uint8:raise ValueError("Canonical RGB required")
     if not fg.any() or not bg.any():return a.copy(),{"status":"RETAINED","reason":"INSUFFICIENT_SEEDS"}
-    seeds=np.where(a,cv2.GC_PR_FGD,cv2.GC_PR_BGD).astype(np.uint8)
+    seeds=np.ascontiguousarray(np.where(a,cv2.GC_PR_FGD,cv2.GC_PR_BGD),dtype=np.uint8)
     seeds[fg]=cv2.GC_FGD;seeds[bg]=cv2.GC_BGD
     cv2.setRNGSeed(1729)
     cv2.grabCut(np.ascontiguousarray(rgb),seeds,None,np.zeros((1,65),np.float64),

@@ -62,3 +62,26 @@ def test_missing_precision_evidence_is_not_a_pass():
     rows=[dict(mode="POINT4",category=c,status="CONSISTENT",iou=.9,dice=.95,boundaryF1=.9,elapsedMs=1) for c in CATEGORIES for _ in range(3)]
     result=summarize_precision([{"model":"test","cases":rows}])
     assert result["executionComplete"] is False and result["qualityCandidates"]==[]
+
+
+def test_actual_coco_rle_fortran_layout_matches_contiguous():
+    from pycocotools import mask as cm
+    rgb,a,points=fixture()
+    decoded=cm.decode(cm.encode(np.asfortranarray(a)))
+    assert decoded.flags.f_contiguous and not decoded.flags.c_contiguous
+    original=decoded.copy()
+    expected,expected_result=propose(rgb,a,points)
+    actual,result=propose(rgb,decoded,points)
+    assert np.array_equal(actual,expected) and result==expected_result
+    assert np.array_equal(decoded,original)
+    assert guard(decoded,actual,points) is None
+
+def test_noncontiguous_mask_layout_matches_contiguous():
+    rgb,a,points=fixture()
+    backing=np.zeros((a.shape[0],a.shape[1]*2),np.uint8)
+    view=backing[:,::2];view[:]=a
+    assert not view.flags.c_contiguous
+    expected,expected_result=propose(rgb,a,points)
+    actual,result=propose(rgb,view,points)
+    assert np.array_equal(actual,expected) and result==expected_result
+    assert np.array_equal(view,a)

@@ -78,8 +78,10 @@ jobs:
         if: always()
         run: python -m scripts.check_visual_qualification ux-evidence/report.json ux-hidpi/report.json visual-qualification.json
       - name: UI-FINAL main screen captures and geometry gate
+        id: ui_final_standard
         run: python -m scripts.qualify_ui_final ui-final-evidence
       - name: UI-FINAL main screen simulated HiDPI
+        if: ${{ !cancelled() && (steps.ui_final_standard.outcome == 'success' || steps.ui_final_standard.outcome == 'failure') }}
         env:
           QT_SCALE_FACTOR: '2'
         run: python -m scripts.qualify_ui_final ui-final-hidpi

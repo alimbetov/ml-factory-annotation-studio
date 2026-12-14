@@ -75,3 +75,26 @@ def test_save_success_allows_transition(ui,monkeypatch):
     def save():ui.dirty=False
     monkeypatch.setattr(ui,"save",save)
     assert ui.resolve_workspace_edits() and not ui.dirty
+
+
+@pytest.mark.parametrize("theme",["dark","light"])
+def test_reviewer_compact_layout(tmp_path,theme):
+    from desktop.client_shell import ReviewDialog
+    from desktop.studio_theme import studio_style
+    from PySide6.QtWidgets import QAbstractButton
+    from PySide6.QtTest import QTest
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path)
+    reviewer=ReviewDialog(authority)
+    try:
+        reviewer.setStyleSheet(studio_style(theme))
+        reviewer.resize(1280,800);reviewer.show();app.processEvents();QTest.qWait(30)
+        assert (reviewer.width(),reviewer.height())==(1280,800)
+        for control in (reviewer.identity,reviewer.queue,reviewer.detail,reviewer.image,
+                        reviewer.review_objects,reviewer.review_overlay,reviewer.comment,*reviewer.buttons):
+            assert control.isVisibleTo(reviewer)
+            assert reviewer.rect().contains(control.mapTo(reviewer,control.rect().topLeft()))
+            assert reviewer.rect().contains(control.mapTo(reviewer,control.rect().bottomRight()))
+        assert reviewer.image.height()>=320
+        assert not any(b.isEnabled() for b in reviewer.buttons)
+    finally:reviewer.close()
