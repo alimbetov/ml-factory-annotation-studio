@@ -53,3 +53,15 @@ def first_at_threshold(sequence,threshold):
         if score>=threshold:
             return n
     return None
+
+
+def prompt_adherence(mask,points):
+    """Same diagnostic for every engine, not a change to candidate selection."""
+    a=binary(mask)
+    matched=0
+    for x,y,label in points:
+        i,j=int(x),int(y)
+        if not 0<=i<a.shape[1] or not 0<=j<a.shape[0] or label not in (0,1):
+            raise ValueError("Invalid prompt")
+        matched+=int(bool(a[j,i])==bool(label))
+    return {"matched":matched,"total":len(points),"allMatched":matched==len(points)}

@@ -21,7 +21,7 @@ from backend.studio.geometry import coco_stats
 from backend.studio.segmentation import Prompts
 from backend.studio.segmentation_registry import ENGINES, create_engine
 from backend.studio.service import Studio
-from scripts.ai_mask_metrics import evaluate, first_at_threshold
+from scripts.ai_mask_metrics import evaluate, first_at_threshold, prompt_adherence
 from backend.studio.images import MAX_BYTES, MAX_PIXELS
 
 
@@ -142,7 +142,10 @@ def summarize(rows):
     final_iou=[c["stages"][5]["iou"] if c["status"]=="PASS" else 0.0 for c in rows]
     embedding=[c["prepareMs"] for c in good]
     # A technical failure never disappears from the threshold denominator.
+    stages=[s for c in rows for s in c["stages"]]
     return {"cases":len(rows),"completed":len(good),
+            "expectedStages":6*len(rows),"scoredStages":len(stages),
+            "allPromptMatchedStages":sum(s.get("promptAdherence",{}).get("allMatched",False) for s in stages),
             "failures":len(rows)-len(good),
             "medianIoUAtClicks":{str(n):statistics.median([c["stages"][n-1]["iou"] for c in good]) if good else None for n in (1,3,5,6)},
             "p10IoUAt6FailureAsZero":float(np.percentile(final_iou,10)) if final_iou else None,
@@ -199,7 +202,7 @@ def main():
                         require(proposal.image==identity and proposal.model_sha256==ENGINES[a.model].weight_sha256,"Proposal identity mismatch")
                         mask=raster(proposal,identity)
                         scores=evaluate(gt,mask)
-                        scores.update(clicks=n,latencyMs=elapsed)
+                        scores.update(clicks=n,latencyMs=elapsed,promptAdherence=prompt_adherence(mask,points[:n]))
                         case["stages"].append(scores)
                         prev=proposal.proposal_id
                     seq=[s["iou"] for s in case["stages"]]

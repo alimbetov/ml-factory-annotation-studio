@@ -3,9 +3,10 @@ name: ML expert external training smoke
 on:
   workflow_dispatch:
   push:
-    branches: [audit/user-journey-r1-dc41218, audit/ml-qa-r1-r7]
+    branches: [audit/user-journey-r1-dc41218, audit/ml-qa-r1-r7, audit/material-preparation-final-r1-r6]
     paths:
       - 'scripts/qualify_external_training.py'
+      - 'scripts/qualify_sara_training.py'
       - 'scripts/audit_dataset_leakage.py'
       - 'backend/**'
       - '.github/workflows/ml-expert-training.yml'
@@ -22,10 +23,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m pip install -r backend/requirements-opencv.txt
       - run: python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip check
       - run: python -m scripts.qualify_external_training reviewed-training-evidence --reviewed-fixture
+      - name: Actual paired SARA Mask R-CNN optimizer smoke
+        run: python -m scripts.qualify_sara_training sara-training-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -33,4 +36,7 @@ jobs:
           path: |
             reviewed-training-evidence/report.json
             reviewed-training-evidence/export.zip
+            sara-training-evidence/report.json
+            sara-training-evidence/observations.json
+            sara-training-evidence/export.zip
           if-no-files-found: warn

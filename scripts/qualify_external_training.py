@@ -28,8 +28,11 @@ def validate_disposition(disposition,annotation_count,negative_allowed):
 
 
 class ExportDataset(torch.utils.data.Dataset):
-    def __init__(self,raw,*,reviewed_fixture=False):
+    def __init__(self,raw,*,reviewed_fixture=False,split='TRAIN',base_only=False):
+        if split not in ('TRAIN','VAL','TEST') or (split!='TRAIN' and not reviewed_fixture):
+            raise ValueError('Invalid consumer split')
         self.reviewed_fixture=reviewed_fixture
+        self.split=split
         self.z=zipfile.ZipFile(io.BytesIO(raw))
         names=self.z.namelist()
         if len(names)!=len(set(names)): raise ValueError("Duplicate archive paths")
@@ -44,7 +47,8 @@ class ExportDataset(torch.utils.data.Dataset):
         self.files={r["path"]:r for r in self.manifest["files"]}
         self.taxonomy=json.loads(self.z.read("taxonomy.json")) if reviewed_fixture else None
         all_ids=sorted(self.api.getImgIds())
-        self.ids=[i for i in all_ids if self.files[self.api.imgs[i]["file_name"]]["split"]=="TRAIN"]
+        self.ids=[i for i in all_ids if self.files[self.api.imgs[i]["file_name"]]["split"]==split
+                  and (not base_only or self.files[self.api.imgs[i]["file_name"]]["kind"]!="AUGMENTED_IMAGE")]
         self.excludedIds=[i for i in all_ids if i not in self.ids]
         if not reviewed_fixture and self.excludedIds:
             raise ValueError("Unexpected non-TRAIN images in legacy smoke")
@@ -58,9 +62,10 @@ class ExportDataset(torch.utils.data.Dataset):
         row=self.api.loadImgs([key])[0]
         raw=self.z.read(row["file_name"])
         entry=self.files[row["file_name"]]
-        assert sha(raw)==entry["sha256"] and entry["split"]=="TRAIN"
+        assert sha(raw)==entry["sha256"] and entry["split"]==self.split
         with Image.open(io.BytesIO(raw)) as image:
             assert image.size==(row["width"],row["height"])
+            if self.reviewed_fixture and image.mode!="RGB":raise ValueError("Explicit RGB input policy required")
             rgb=np.array(image.convert("RGB"))
         anns=self.api.loadAnns(self.api.getAnnIds(imgIds=[key]))
         masks=[];boxes=[];labels=[];areas=[]
@@ -80,7 +85,7 @@ class ExportDataset(torch.utils.data.Dataset):
                 raise ValueError("Provenance checksum mismatch")
             p=json.loads(payload);ann=p["annotation"];item=p["datasetItem"]
             if (ann["image"]["sha256"]!=entry["sha256"] or item["imageId"]!=entry["imageId"]
-                    or ann["image"]["imageId"]!=entry["imageId"] or item["split"]!="TRAIN"
+                    or ann["image"]["imageId"]!=entry["imageId"] or item["split"]!=self.split
                     or ann["revision"]!=entry["annotationRevision"] or len(ann["instances"])!=len(anns)):
                 raise ValueError("Provenance identity mismatch")
             validate_disposition(ann["imageDisposition"],len(anns),self.taxonomy["materialRules"].get("negativeAllowed"))
@@ -95,7 +100,7 @@ class ExportDataset(torch.utils.data.Dataset):
             "image_id":torch.tensor(key,dtype=torch.int64)}
 
 
-def build_reviewed_fixture(root):
+def build_reviewed_fixture(root,*,sara=False):
     """Real application output, synthetic geometry; not domain evidence."""
     from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
     from backend.studio.mock_intake import MockIntake
@@ -111,7 +116,9 @@ def build_reviewed_fixture(root):
     reviewer="reviewer-plants"
     registry=MockDatasetRegistry(authority)
     refs=[]; splits={}
-    with Studio(workspace_for(authority.root,session)) as studio:
+    from backend.studio.service import DesktopStudio
+    from backend.studio.preparation import Recipe
+    with (DesktopStudio if sara else Studio)(workspace_for(authority.root,session)) as studio:
         MockIntake(studio,session,authority)
         cache=TaxonomyCache(studio,session,authority)
         taxonomy=TaxonomyAuthority(authority)
@@ -129,9 +136,14 @@ def build_reviewed_fixture(root):
             draw=ImageDraw.Draw(image)
             if i!=1:draw.rectangle((16,16,63,63),fill=(180,100+i*30,40))
             draw.line((0,i*16,95,95-i*8),fill=(220,180,50),width=3)
-            image.save(source_path)
+            if sara:
+                original=Image.new("RGB",(144,144),(20+i*15,95,120));original.paste(image,(24,24));original.save(source_path)
+            else:image.save(source_path)
             asset=studio.import_file(source_path); key=asset["id"]
             studio.bind_project_taxonomy(cache,descriptor,key,["PL-LEAF"])
+            if sara:
+                asset=studio.prepare_image(key,0,Recipe(crop=(24,24,96,96)));key=asset["id"]
+                studio.set_material_categories(cache,key,0,["PL-LEAF"])
             draft=studio.mark_negative(key,0) if i==1 else studio.save(key,0,[{"id":"spot","categoryId":"PL-DAMAGE",
                               "points":[[16,16],[64,16],[64,64],[16,64]]}])
             approved=studio.approve_mock(key,draft["revision"])
@@ -143,6 +155,14 @@ def build_reviewed_fixture(root):
             MockReview(authority).decide(reviewer,session.user_id,job["id"],receipt["receiptId"],"APPROVED","")
             refs.append((session.user_id,job["id"]))
             splits[group_for(authority,session,source)]=split
+            if sara and i==0:
+                for angle in (90,180):
+                    child=studio.augment_parameterized(key,approved["revision"],"ROTATE_AFFINE",{"degrees":angle,"photometric":[]})
+                    child=studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+                    child=studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
+                    job=outbox.stage(child["id"],child["revision"]);receipt=outbox.send(job["id"])
+                    MockReview(authority).decide(reviewer,session.user_id,job["id"],receipt["receiptId"],"APPROVED","")
+                    refs.append((session.user_id,job["id"]))
     registry.create(reviewer,"training-smoke",0,refs,splits)
     return build(registry,reviewer,"training-smoke",1)
 
