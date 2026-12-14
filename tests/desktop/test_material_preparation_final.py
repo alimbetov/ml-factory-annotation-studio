@@ -107,7 +107,8 @@ def qt_app_for_standardization():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
 
-def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_atomic(tmp_path):
+@pytest.mark.parametrize("mode",["single","profile"])
+def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_atomic(tmp_path,mode):
     """Current safe behavior; not proof of inheritance policy or SARA delivery."""
     import cv2  # mandatory dependency in the three-OS desktop CI
     authority = MockCatalog(tmp_path)
@@ -120,6 +121,10 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         "attributeId": "severity", "name": "severity", "scope": "INSTANCE",
         "categoryIds": ["PL-DAMAGE"], "type": "INT", "required": True,
         "constraints": {"min": 1, "max": 5},
+    },{
+        "attributeId": "disease", "name": "disease", "scope": "INSTANCE",
+        "categoryIds": ["PL-DAMAGE"], "type": "ENUM", "required": True,
+        "constraints": {"options": ["A", "B"]}, "augmentationPolicy": "INHERIT",
     }]
     registry.activate("taxonomy-admin-plants", row["generation"], snapshot_bytes(snapshot))
     descriptor, raw = registry.current(session)
@@ -138,21 +143,31 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         obj = {"id": "spot", "categoryId": "PL-DAMAGE",
                "points": [[8, 9], [22, 9], [22, 20], [8, 20]]}
         draft = studio.save(base["id"], 0, [obj])
-        values = {"material": {}, "instances": {"spot": {"severity": 3}}}
+        values = {"material": {}, "instances": {"spot": {"severity": 3,"disease":"A"}}}
         edited = studio.set_semantic_attributes(base["id"], draft["revision"], values)
         parent = studio.approve_mock(base["id"], edited["revision"])
-        child = studio.augment_parameterized(parent["id"], parent["revision"],
-                    "ROTATE_AFFINE", {"degrees": 180, "photometric": []})
+        if mode=="single":
+            child = studio.augment_parameterized(parent["id"], parent["revision"],
+                        "ROTATE_AFFINE", {"degrees": 180, "photometric": []})
+        else:
+            plan=studio.inspect_rotation_profile(parent["id"],parent["revision"],"CUSTOM",step=180)
+            assert plan["report"]["admitted"]==1
+            child,=studio.augment_rotation_profile(parent["id"],parent["revision"],"CUSTOM",step=180,
+                                                      confirmation_token=plan["confirmationToken"])
         assert child["status"] == "DRAFT"
         assert [(x["id"], x["categoryId"]) for x in child["objects"]] == [("spot", "PL-DAMAGE")]
         assert child["groupId"] == root["groupId"]
         assert studio.semantic_attributes(parent["id"])["values"] == values
-        assert "severity" not in studio.semantic_attributes(child["id"])["values"]["instances"].get("spot", {})
+        assert studio.semantic_attributes(child["id"])["values"]=={"material":{},"instances":{"spot":{"disease":"A"}}}
+        with pytest.raises(ValueError, match="MATERIAL_CLASSIFICATION_REQUIRED"):
+            studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
+        child=studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+        assert studio.semantic_attributes(child["id"])["values"]["instances"]["spot"]=={"disease":"A"}
         with pytest.raises(ValueError, match="REQUIRED_ATTRIBUTE"):
             studio.approve_mock(child["id"], child["revision"], coverage_confirmed=True)
         assert studio.get_asset(child["id"])["revision"] == child["revision"]
         reviewed = studio.set_semantic_attributes(child["id"], child["revision"],
-                    {"material": {}, "instances": {"spot": {"severity": 4}}})
+                    {"material": {}, "instances": {"spot": {"severity": 4,"disease":"A"}}})
         with pytest.raises(ValueError, match="SARA_COVERAGE_REVIEW_REQUIRED"):
             studio.approve_mock(child["id"], reviewed["revision"])
         approved = studio.approve_mock(child["id"], reviewed["revision"], coverage_confirmed=True)
@@ -166,3 +181,19 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         with transaction(authority.db) as db:
             assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0] == 0
         assert studio.get_asset(approved["id"])["status"] == "APPROVED"
+
+
+def test_invalid_attribute_inheritance_policy():
+    from backend.studio.project_taxonomy import fixture_snapshot, descriptor_from_bytes
+    _, raw=fixture_snapshot(MockSession("annotator-a","plants"))
+    snap=json.loads(raw)
+    definition={"attributeId":"v","name":"v","scope":"INSTANCE","categoryIds":["PL-DAMAGE"],
+                "type":"BOOL","required":False,"constraints":{},"augmentationPolicy":"INHERIT"}
+    snap["attributeDefinitions"]=[definition]
+    descriptor_from_bytes(snapshot_bytes(snap))
+    definition["augmentationPolicy"]="COPY_EVERYTHING"
+    with pytest.raises(ValueError,match="augmentationPolicy"):
+        descriptor_from_bytes(snapshot_bytes(snap))
+    definition.update(augmentationPolicy="INHERIT",scope="MATERIAL",categoryIds=["PL-LEAF"])
+    with pytest.raises(ValueError,match="augmentationPolicy"):
+        descriptor_from_bytes(snapshot_bytes(snap))

@@ -636,7 +636,8 @@ class Studio:
                  asset["source_sha"],asset["source_format"],png,digest(png),w,h,asset["group_id"],identifier,expected,operation,utc_now()))
             db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,json.dumps(recipe,sort_keys=True,allow_nan=False)))
             inherit_binding(db, identifier, child)
-            self._insert_revision(db,child,1,"DRAFT",objects,"augmentation")
+            attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,objects) if "sourceAware" in recipe else None
+            self._insert_revision(db,child,1,"DRAFT",objects,"augmentation",attributes=attributes)
             return self._current(db,self._asset(db,child))
 
     def _rotation_plan(self,db,identifier,expected,profile,step,variants,legacy_expanded=False):
@@ -722,7 +723,8 @@ class Studio:
                      asset["source_sha"],asset["source_format"],png,digest(png),w,h,asset["group_id"],identifier,expected,"ROTATE_AFFINE",utc_now()))
                 db.execute("INSERT INTO augmentation_recipes VALUES (?,?)",(child,recipe_raw))
                 inherit_binding(db,identifier,child)
-                self._insert_revision(db,child,1,"DRAFT",changed,"augmentation")
+                attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,changed) if "sourceAware" in recipe else None
+                self._insert_revision(db,child,1,"DRAFT",changed,"augmentation",attributes=attributes)
                 family.remember(key,child,w,h,digest(png))
                 results.append(self._current(db,self._asset(db,child)))
             if not results:raise no_variants()

@@ -20,8 +20,12 @@ def check_definitions(snapshot):
     classes = {c["categoryId"]:c for c in snapshot["categories"]}
     seen = set()
     for d in items:
-        if not isinstance(d,dict) or set(d) != {"attributeId","name","scope","categoryIds","type","required","constraints"}:
+        required_fields={"attributeId","name","scope","categoryIds","type","required","constraints"}
+        if not isinstance(d,dict) or not required_fields<=set(d) or set(d)-required_fields-{"augmentationPolicy"}:
             raise ValueError("Invalid attribute definition fields")
+        policy=d.get("augmentationPolicy","REVIEW")
+        if policy not in ("REVIEW","INHERIT") or (policy=="INHERIT" and d["scope"]!="INSTANCE"):
+            raise ValueError("Invalid attribute augmentationPolicy: only instance invariants may be inherited")
         key = d["attributeId"]
         if not isinstance(key,str) or not ID.fullmatch(key) or key in seen:
             raise ValueError("Invalid or duplicate attribute ID")
@@ -134,3 +138,41 @@ def record(db, identifier, revision, objects, supplied=None):
                    json.dumps(payload,ensure_ascii=False,sort_keys=True,allow_nan=False)))
     elif payload != EMPTY:
         raise ValueError("No attribute definitions")
+
+
+def sara_inheritance(db, parent_id, parent_revision, child_id, objects):
+    """Copy only explicitly declared invariant instance attributes by exact ID/category.
+
+    Material categories remain unresolved; material and other attributes require review.
+    The original revision and its pinned taxonomy remain immutable.
+    """
+    from .semantic_binding import binding, revision_binding, snapshot_for
+    parent=binding(db,parent_id)
+    child=binding(db,child_id)
+    if parent is None and child is None:
+        return None
+    pinned=revision_binding(db,parent_id,parent_revision)
+    if parent is None or child is None or pinned is None or any(
+            pinned[k]!=child[k] for k in ("project_id","taxonomy_id","version","sha")):
+        raise ValueError("SARA_ATTRIBUTE_TAXONOMY_MISMATCH")
+    snap=snapshot_for(db,pinned)
+    if not definitions(snap):
+        return None
+    previous=read(db,parent_id,parent_revision,required_record=True)
+    row=db.execute("SELECT objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                   (parent_id,parent_revision)).fetchone()
+    if row is None:
+        raise ValueError("SARA_ATTRIBUTE_PARENT_REVISION_MISSING")
+    before={o["id"]:o["categoryId"] for o in json.loads(row[0])}
+    values={}
+    for obj in objects:
+        key,category=obj["id"],obj["categoryId"]
+        if before.get(key)!=category:
+            continue
+        old=previous["instances"].get(key,{})
+        copied={d["attributeId"]:old[d["attributeId"]]
+                for d in applicable(snap,"INSTANCE",[category])
+                if d.get("augmentationPolicy","REVIEW")=="INHERIT" and d["attributeId"] in old}
+        if copied:
+            values[key]=copied
+    return check_payload(snap,json.loads(child["material_json"]),objects,{"material":{},"instances":values})
