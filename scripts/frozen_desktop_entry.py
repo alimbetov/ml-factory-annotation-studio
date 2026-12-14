@@ -24,7 +24,7 @@ def main():
         return launch()
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
-    from backend.studio.service import Studio
+    from backend.studio.service import DesktopStudio
     from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
     from desktop.client_shell import ClientWindow
     app=QApplication([])
@@ -34,7 +34,7 @@ def main():
         QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(root/"settings"))
         authority=MockCatalog(root)
         session=MockSession("annotator-a","plants")
-        with Studio(workspace_for(root,session)) as studio:
+        with DesktopStudio(workspace_for(root,session)) as studio:
             window=ClientWindow(studio,session,authority)
             window.show()
             app.processEvents()

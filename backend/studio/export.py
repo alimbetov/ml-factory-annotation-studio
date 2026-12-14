@@ -174,7 +174,7 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
                               edit_review=edit_review,taxonomy_version=revision_version(db,asset["id"],revision["revision"])), {"revision":revision["revision"]}, objects))
     if not approved:
         raise ValueError("Нет локально подтверждённых изображений для экспорта")
-    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects)), digest(json_bytes(a.get("edit_review")))]
+    fingerprint = digest(json_bytes({"included": [[a["id"], r["revision"], a["canonical_sha"], digest(json_bytes(objects))] + ([digest(json_bytes(a["edit_review"]))] if a.get("edit_review") is not None else [])
                                                   for a, r, objects in approved], "skipped": skipped,"taxonomy":catalog(db)}))
     if stale_excluded:
         fingerprint=digest(json_bytes({"snapshot":fingerprint,"staleExcluded":sorted(stale_excluded)}))

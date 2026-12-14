@@ -18,7 +18,7 @@ def main():
     p.add_argument("--qualification-input",type=Path,help="Approved local model packs and same-SHA Linux baseline")
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     os_name=platform.system()
-    if os_name not in ("Darwin","Windows"): p.error("Build on native macOS or Windows")
+    if os_name not in ("Darwin","Windows","Linux"): p.error("Build on native macOS, Windows or Linux")
     if sys.version_info[:2]!=(3,12): p.error("Python 3.12 required")
     name="MLFactoryStudioONNX" if a.onnx else "MLFactoryStudio"
     report={"scope":"UNSIGNED_BASE_RUNTIME_BUNDLE_NOT_INSTALLER","os":os_name,
@@ -45,7 +45,8 @@ def main():
         subprocess.run(args,cwd=ROOT,check=True,
                        env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(cache)))
         target=out/"dist"/(name+".app" if os_name=="Darwin" else name)
-        exe=target/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
+        relative_exe=("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe" if os_name=="Windows" else name)
+        exe=target/relative_exe
         smoke=out/"frozen-smoke.json"
         cmd=[str(exe),"--self-test",str(smoke),*(["--onnx"] if a.onnx else [])]
         if a.qualification_input:
@@ -63,8 +64,11 @@ def main():
         if os_name=="Darwin":
             archive=out/(name+"-macOS.zip")
             subprocess.run(["ditto","-c","-k","--sequesterRsrc","--keepParent",str(target),str(archive)],check=True)
-        else:
+        elif os_name=="Windows":
             archive=Path(shutil.make_archive(str(out/(name+"-Windows")),"zip",target.parent,target.name))
+        else:
+            # Preserve the executable bit and PyInstaller symlinks on Linux.
+            archive=Path(shutil.make_archive(str(out/(name+"-Linux")),"gztar",target.parent,target.name))
         with archive.open("rb") as f: checksum=hashlib.file_digest(f,"sha256").hexdigest()
         (out/"SHA256SUMS").write_text(f"{checksum}  {archive.name}\n",encoding="utf-8")
         # Reopen the archive as an ordinary user would, on the same runner.
@@ -73,10 +77,14 @@ def main():
         extracted.mkdir()
         if os_name=="Darwin":
             subprocess.run(["ditto","-x","-k",str(archive),str(extracted)],check=True)
-        else:
+        elif os_name=="Windows":
             shutil.unpack_archive(str(archive),str(extracted))
+        else:
+            import tarfile
+            with tarfile.open(archive,"r:gz") as package:
+                package.extractall(extracted,filter="data")
         installed=extracted/target.name
-        installed_exe=installed/("Contents/MacOS/"+name if os_name=="Darwin" else name+".exe")
+        installed_exe=installed/relative_exe
         extracted_smoke=out/"extracted-smoke.json"
         extracted_cmd=[str(installed_exe),"--self-test",str(extracted_smoke),*(["--onnx"] if a.onnx else [])]
         subprocess.run(extracted_cmd,cwd=extracted,env=dict(os.environ,QT_QPA_PLATFORM="offscreen"),
