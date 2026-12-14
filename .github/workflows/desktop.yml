@@ -97,7 +97,9 @@ jobs:
             ux-evidence/screenshots/
             ux-hidpi/report.json
             ux-hidpi/screenshots/
-            ui-final-evidence/
-            ui-final-hidpi/
+            ui-final-evidence/*.png
+            ui-final-evidence/report.json
+            ui-final-hidpi/*.png
+            ui-final-hidpi/report.json
           if-no-files-found: warn
           retention-days: 14

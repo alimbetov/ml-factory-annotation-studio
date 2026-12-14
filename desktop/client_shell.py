@@ -587,6 +587,7 @@ class ClientWindow(StudioWindow):
     def refresh_receipts(self):
         self.history_fresh=False
         self.rework_action.setEnabled(False)
+        self.history_detail.clear()
         try:
             items=self._history_items()
         except Exception:

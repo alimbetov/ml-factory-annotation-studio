@@ -134,8 +134,9 @@ def test_hybrid_user_journey_four_origins(tmp_path,monkeypatch,origin):
             assert "PENDING_REVIEW" in window.receipt_list.item(0).text()
             window.open_page(window.outbox_page)
             window.outbox_items.setCurrentRow(0)
-            click(window.outbox_page,"Отправить / сверить квитанцию")
-            finish(app,window)
+            assert not window.outbox_actions["send_staged"].isEnabled()
+            # Accepted rows no longer expose resend. Retain direct replay proof.
+            assert window.outbox.send(job["id"])==receipt
             assert not warnings, warnings
             assert json.loads(window.outbox.jobs()[0]["receipt"])==receipt
             review=MockReview(authority)

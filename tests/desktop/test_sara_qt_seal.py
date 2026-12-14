@@ -190,8 +190,8 @@ def test_qt_sara_four_origins(tmp_path,monkeypatch,origin):
             assert studio.get_image(root["id"])==root_bytes
             window.open_page(window.outbox_page)
             select(window.outbox_items,job["id"])
-            click(window.outbox_page,"Отправить / сверить квитанцию")
-            wait(app,window,warnings,lambda:window.pages.currentWidget() is window.history)
+            assert not window.outbox_actions["send_staged"].isEnabled()
+            assert window.outbox.send(job["id"])==receipt
             assert json.loads(next(j for j in window.outbox.jobs() if j["id"]==job["id"])["receipt"])==receipt
         finally:
             if window._job is not None:

@@ -51,3 +51,27 @@ def test_explicit_logout_returns_to_login(tmp_path):
             return 0
     assert run_mock_workspaces(Events(),tmp_path,session,authority,ConnectionProfile(),window_factory=factory)==RETURN_TO_LOGIN
     with DesktopStudio(workspace_for(tmp_path,session)):pass
+
+
+def test_unfinished_geometry_cannot_be_saved(ui,monkeypatch):
+    ui.canvas.pending=[[1,1],[2,2]]
+    def choose(*args):
+        assert not (args[3] & QMessageBox.StandardButton.Save)
+        return QMessageBox.StandardButton.Cancel
+    monkeypatch.setattr(QMessageBox,"question",choose)
+    assert not ui.resolve_workspace_edits()
+    assert ui.canvas.pending==[[1,1],[2,2]]
+
+def test_save_failure_prevents_project_transition(ui,monkeypatch):
+    ui.dirty=True
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Save)
+    monkeypatch.setattr(ui,"save",lambda:None)
+    assert not ui.resolve_workspace_edits()
+    assert ui.dirty and ui.next_session is None
+
+def test_save_success_allows_transition(ui,monkeypatch):
+    ui.dirty=True
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Save)
+    def save():ui.dirty=False
+    monkeypatch.setattr(ui,"save",save)
+    assert ui.resolve_workspace_edits() and not ui.dirty
