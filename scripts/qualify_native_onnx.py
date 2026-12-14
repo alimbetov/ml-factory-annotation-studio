@@ -45,6 +45,8 @@ def qualify(root,expected_sha):
         require(baseline["status"]=="PASS" and baseline["sha"]==expected_sha and
                 baseline["variant"]==variant and baseline["runtime"]=="onnx",
                 "Baseline evidence SHA/variant mismatch")
+        require(baseline.get("positiveMaskQualification","PASS")=="PASS",
+                "Native positive-mask gate remains OPEN: Linux baseline includes a safe refusal")
         worker=SamProcess()
         try:
             for name in ("coffee.png","chelsea.png"):

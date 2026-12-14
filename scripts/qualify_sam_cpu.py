@@ -17,7 +17,8 @@ from backend.studio.geometry import OPERATIONS, coco_stats
 from backend.studio.service import Studio, ConflictError
 from backend.studio.augmentation_dedup import DuplicateAugmentation
 from backend.studio.sam_cpu import MODELS, SamCpu, SAM_CODE_COMMIT
-from backend.studio.segmentation import Prompts
+from backend.studio.segmentation import Prompts, NoConsistentCandidate, require_consistent_proposal
+from scripts.sam_smoke_outcomes import require_reset, require_exploratory_refinement
 
 
 def raster(obj, image):
@@ -116,11 +117,38 @@ def main():
                     assert studio.get_asset(asset["id"])["revision"]==0
                     points=first.points+tuple(pt(p,0) for p in (negatives or [[.05,.05]]))
                     start=time.perf_counter()
-                    refined=engine.predict(identity,"class-1",Prompts(points),refine=proposal.proposal_id)
-                    case["refinement_ms"]=(time.perf_counter()-start)*1000
-                    case["predicted_score"]=refined.score
+                    requested=Prompts(points)
                     case["points"]=points
-                    result=studio.accept_proposal(refined,prompts=Prompts(points))
+                    try:
+                        refined=engine.predict(identity,"class-1",requested,refine=proposal.proposal_id)
+                    except NoConsistentCandidate as exc:
+                        # Exploratory fixtures have no authored target. Preserve
+                        # the actual refusal and independently verify safety.
+                        require_exploratory_refinement(record)
+                        case.update(refinementStatus="SAFE_REJECTION",refinementError=str(exc),
+                                    refinement_ms=(time.perf_counter()-start)*1000)
+                        require_reset(engine)
+                        assert studio.get_asset(asset["id"])["revision"]==0
+                        assert studio.ai_provenance(asset["id"],0)==[]
+                        try:
+                            engine.predict(identity,"class-1",requested,refine=proposal.proposal_id)
+                        except ValueError as stale:
+                            assert str(stale)=="Stale refinement"
+                        else:
+                            raise AssertionError("Rejected refinement retained usable state")
+                        # New explicit cold request using the original first
+                        # prompt; never reuse the rejected/stale proposal.
+                        refined=engine.predict(identity,"class-1",first)
+                        assert refined.proposal_id!=proposal.proposal_id
+                        accepted_prompts=first
+                        case["recovery"]="FRESH_ORIGINAL_POINT"
+                    else:
+                        case.update(refinementStatus="PASS",refinement_ms=(time.perf_counter()-start)*1000)
+                        accepted_prompts=requested
+                    require_consistent_proposal(refined,accepted_prompts)
+                    case["predicted_score"]=refined.score
+                    case["acceptedPoints"]=accepted_prompts.points
+                    result=studio.accept_proposal(refined,prompts=accepted_prompts)
                     assert result["status"]=="DRAFT"
                     try:
                         studio.accept_proposal(refined)
@@ -150,6 +178,9 @@ def main():
                 print(record["id"],"FAIL",str(exc),flush=True)
             else:
                 print(record["id"],"PASS",flush=True)
+        report["positiveRefinementCount"]=sum(c.get("refinementStatus")=="PASS" for c in report["cases"])
+        report["safeRefinementRejections"]=sum(c.get("refinementStatus")=="SAFE_REJECTION" for c in report["cases"])
+        report["positiveRefinementQualification"]="PASS" if report["positiveRefinementCount"]==10 else "INCOMPLETE"
         if len(report["cases"])==10 and all(c["status"]=="PASS" for c in report["cases"]):
             report["status"]="PASS"
         for key in ("embedding_ms","first_prompt_ms","refinement_ms"):

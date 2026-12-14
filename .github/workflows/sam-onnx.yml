@@ -22,6 +22,7 @@ on:
       - 'scripts/frozen_desktop_entry.py'
       - 'scripts/export_sam21_onnx.py'
       - 'scripts/qualify_sam21_onnx.py'
+      - 'scripts/sam_smoke_outcomes.py'
       - 'scripts/benchmark_onnx_profiles.py'
       - 'scripts/qualify_model_pack.py'
       - '.github/workflows/sam-onnx.yml'

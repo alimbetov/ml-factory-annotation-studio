@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as cm
 from backend.studio.images import import_image,digest
-from backend.studio.segmentation import ImageIdentity,Prompts
+from backend.studio.segmentation import ImageIdentity,Prompts,NoConsistentCandidate,require_consistent_proposal
+from scripts.sam_smoke_outcomes import require_reset, paired_outcome, summarize_parity
 from backend.studio.sam_cpu import SamCpu
 from backend.studio.sam_onnx_cpu import SamOnnxCpu,file_sha
 
@@ -50,6 +51,12 @@ def main():
         report["rssAfterLoadBytes"]=proc.memory_info().rss
         report["modelBytes"]=sum(p.stat().st_size for p in a.model.iterdir()) if a.mode=="onnx" else a.model.stat().st_size
         records=json.loads((a.dataset/"manifest.json").read_text())["images"]
+        baseline=None
+        if a.mode=="onnx":
+            baseline=json.loads((a.baseline/"report.json").read_text())
+            assert baseline["status"]=="PASS" and baseline["sha"]==report["sha"] and baseline["variant"]==a.variant and baseline["runtime"]=="torch"
+            assert baseline["protocol"]=="PROMPT_OUTCOME_PARITY_V2"
+        report["protocol"]="PROMPT_OUTCOME_PARITY_V2"
         for name in ("coffee.png","chelsea.png"):
             rec=next(x for x in records if x["file"]==name)
             raw=(a.dataset/"images"/name).read_bytes()
@@ -66,34 +73,44 @@ def main():
             case={"image":name,"canonicalSha256":identity.sha256,"encoderMs":encoder,
                   "rssAfterEncoderBytes":proc.memory_info().rss,"stages":[]}
             report["cases"].append(case);previous=None
+            baseline_case=None if baseline is None else next(x for x in baseline["cases"] if x["image"]==name)
+            if baseline_case is not None: assert baseline_case["canonicalSha256"]==identity.sha256
             for label,prompts,refine in seq:
                 start=time.perf_counter()
-                stage={"stage":label};case["stages"].append(stage)
+                stage={"stage":label,"points":prompts.points,"box":prompts.box,"refine":refine};case["stages"].append(stage)
+                filename=name+"-"+label+".npy"
                 try:
                     result=engine.predict(identity,"class-1",prompts,refine=previous.proposal_id if refine else None)
+                except NoConsistentCandidate as exc:
+                    # Only terminal combined prompts can be safely declined in
+                    # this unreviewed smoke. Point, refine and box remain required.
+                    require_reset(engine)
+                    stage.update(status="SAFE_REJECTION" if label=="box_point" else "FAIL",
+                                 error=str(exc),errorType=type(exc).__name__,safeReset=True,
+                                 elapsedMs=(time.perf_counter()-start)*1000,rssBytes=proc.memory_info().rss)
+                    previous=None
+                except Exception as exc:
+                    stage.update(status="FAIL",error=str(exc),errorType=type(exc).__name__)
+                    previous=None
+                else:
+                    assert result.image==identity
+                    require_consistent_proposal(result,prompts)
                     raster=mask(result);previous=result
-                    np.save(a.output/(name+"-"+label+".npy"),raster,allow_pickle=False)
+                    np.save(a.output/filename,raster,allow_pickle=False)
                     stage.update(status="PASS",elapsedMs=(time.perf_counter()-start)*1000,score=result.score,
                                  rssBytes=proc.memory_info().rss)
-                    if a.mode=="onnx":
-                        before=np.load(a.baseline/(name+"-"+label+".npy"),allow_pickle=False)
-                        assert before.shape==raster.shape
-                        stage["iou"]=float(np.count_nonzero(before&raster)/np.count_nonzero(before|raster))
-                except Exception as exc:
-                    stage.update(status="FAIL",error=str(exc));previous=None
+                if baseline_case is not None:
+                    expected=next(s for s in baseline_case["stages"] if s["stage"]==label)
+                    before_path=a.baseline/filename
+                    after_path=a.output/filename
+                    paired_outcome(expected,stage,before_path,after_path)
             if a.mode=="onnx": assert engine.encoder_runs==len(report["cases"])
-        if a.mode=="onnx":
-            baseline=json.loads((a.baseline/"report.json").read_text())
-            assert baseline["status"]=="PASS" and baseline["sha"]==report["sha"] and baseline["variant"]==a.variant
+        if baseline is not None:
             assert [x["canonicalSha256"] for x in baseline["cases"]]==[x["canonicalSha256"] for x in report["cases"]]
-        stages=[s for case in report["cases"] for s in case["stages"]]
-        assert len(stages)==8 and all(s["status"]=="PASS" for s in stages)
-        if a.mode=="onnx":
-            values=[s["iou"] for s in stages]
-            report.update(minIoU=min(values),medianIoU=float(np.median(values)),encoderRuns=engine.encoder_runs)
-            assert min(values)>=.98 and report["medianIoU"]>=.99,"Smoke parity threshold not met"
+        report.update(summarize_parity(report["cases"],paired=a.mode=="onnx"))
+        if a.mode=="onnx":report["encoderRuns"]=engine.encoder_runs
         report["sampledPeakRssBytes"]=max([report["rssBeforeModelBytes"],report["rssAfterLoadBytes"]]+
-            [c["rssAfterEncoderBytes"] for c in report["cases"]]+[s["rssBytes"] for s in stages])
+            [c["rssAfterEncoderBytes"] for c in report["cases"]]+[s["rssBytes"] for c in report["cases"] for s in c["stages"]])
         report["status"]="PASS"
     finally:
         (a.output/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
