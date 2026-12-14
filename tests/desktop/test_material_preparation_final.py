@@ -108,8 +108,8 @@ def qt_app_for_standardization():
     return QApplication.instance() or QApplication([])
 
 @pytest.mark.parametrize("mode",["single","profile"])
-def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_atomic(tmp_path,mode):
-    """Current safe behavior; not proof of inheritance policy or SARA delivery."""
+def test_project_sara_requires_attribute_recheck_and_receipt_replay(tmp_path,mode):
+    """MOCK authority only; base receipt, independent replay, and derivative idempotency."""
     import cv2  # mandatory dependency in the three-OS desktop CI
     authority = MockCatalog(tmp_path)
     session = MockSession("annotator-a", "plants")
@@ -188,13 +188,41 @@ def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_ato
         assert studio.semantic_attributes(parent["id"])["values"] == values
         assert studio.semantic_attributes(approved["id"])["values"]["instances"]["spot"]["severity"] == 4
         outbox = MockOutbox(studio, session, authority)
-        # R6 is not delivered. Do not mistake a blocked stage for a server receipt.
-        with pytest.raises(ValueError, match="Only PREPARE canonical descendants supported"):
-            outbox.stage(approved["id"], approved["revision"])
-        assert outbox.jobs() == []
+        with pytest.raises(ValueError,match="SARA_BASE_RECEIPT_REQUIRED"):
+            outbox.stage(approved["id"],approved["revision"])
+        assert outbox.jobs()==[]
+        base_job=outbox.stage(parent["id"],parent["revision"])
+        base_receipt=outbox.send(base_job["id"])
+        job=outbox.stage(approved["id"],approved["revision"])
+        preview=outbox.preview(job["id"])
+        meta=preview["documents"]["metadata.json"]
+        assert meta["format"]=="MLF_MOCK_SEMANTIC_SUBMISSION_8"
+        assert meta["sara"]["baseReceiptId"]==base_receipt["receiptId"]
+        assert meta["sara"]["baseImageId"]==parent["id"]
+        assert meta["split"]=="UNASSIGNED"
+        assert preview["image"]==studio.get_image(approved["id"])
+        from backend.studio.mock_submission import validate
+        from test_prepared_submission import archive_bytes, rehash
+        raw=archive_bytes(studio,job)
+        for tamper in (
+            lambda m:m["sara"].update(baseReceiptId="foreign"),
+            lambda m:m["sara"]["recipe"]["parameters"].update(degrees=90),
+            lambda m:m["sara"].update(generatedInstances=[]),
+            lambda m:m["sara"].update(coverageConfirmed=False),
+        ):
+            with pytest.raises(ValueError):
+                validate(rehash(raw,tamper),session,authority)
         with transaction(authority.db) as db:
-            assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0] == 0
-        assert studio.get_asset(approved["id"])["status"] == "APPROVED"
+            assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==1
+        receipt=outbox.send(job["id"])
+        assert receipt["status"]=="MOCK_ACCEPTED" and receipt["reviewStatus"]=="PENDING_REVIEW"
+        assert outbox.send(job["id"])==receipt
+        assert outbox.stage(approved["id"],approved["revision"])["id"]==job["id"]
+        from backend.studio.mock_review import MockReview
+        assert MockReview(authority).preview("reviewer-plants",session.user_id,job["id"])[0]==receipt
+        with transaction(authority.db) as db:
+            assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==2
+        assert studio.get_asset(approved["id"])["status"]=="APPROVED"
 
 
 def test_invalid_attribute_inheritance_policy():

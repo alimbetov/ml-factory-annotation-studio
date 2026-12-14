@@ -1100,7 +1100,7 @@ class ClientWindow(StudioWindow):
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
         layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
-        note = QLabel("SERVER_IMAGE / SERVER_VIDEO / зарегистрированные LOCAL_IMAGE / LOCAL_VIDEO: оригинал, кадр или проверенная PREPARE-цепочка. Пакет фиксируется до отправки. "
+        note = QLabel("SERVER_IMAGE / SERVER_VIDEO / зарегистрированные LOCAL_IMAGE / LOCAL_VIDEO: оригинал, кадр, проверенная PREPARE-цепочка или SARA (сначала отправьте базовую ROI). Пакет фиксируется до отправки. "
                       "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
         note.setWordWrap(True)
         layout.addWidget(note)

@@ -23,6 +23,7 @@ from .semantic_binding import binding, revision_binding, snapshot_for, instance_
 from .project_taxonomy import TaxonomyAuthority, parse_snapshot, _unique, _invalid_constant
 from .mock_catalog import workspace_for, _fixtures
 from .source_preparation import collect, replay
+from .sara_exchange import FORMAT as SARA_FORMAT, ORIGIN_FORMAT, collect_exchange, validate_exchange
 from .source_video import resolve as resolve_video, replay_frame
 from .source_groups import group_for
 from .source_local import resolve as resolve_local, is_local, raw_bytes as registered_raw
@@ -93,7 +94,7 @@ def build(studio, session, authority, identifier, revision):
         rev = latest_revision(db, identifier)
         require(rev is not None and rev["revision"] == revision and rev["status"] == "APPROVED",
                 "Select exact locally approved revision")
-        root, preparation = collect(db, asset)
+        root, preparation, sara = collect_exchange(db,asset,strict=studio.strict_standardization)
         video = root["source_format"] == "VIDEO_FRAME"
         frame = None
         if video:
@@ -164,8 +165,11 @@ def build(studio, session, authority, identifier, revision):
         if not video and not is_local(remote.id):
             meta.update(format="MLF_MOCK_SEMANTIC_SUBMISSION_7", preparation=preparation,
                         groupId=group_for(authority, session, remote))
-        # Fail closed before creating a ZIP; authority repeats this independently.
-        replay(original, preparation, image, asset["canonical_blob"])
+        # Base submissions replay directly. SARA uses independently accepted base receipt.
+        if sara is None:
+            replay(original, preparation, image, asset["canonical_blob"])
+        else:
+            meta.update(format=SARA_FORMAT,sara=sara)
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
@@ -221,6 +225,15 @@ def validate(raw, session, authority):
     rows = instance_rows(snap)
     a = strict_json(payload["annotation.json"])
     meta = strict_json(payload["metadata.json"])
+    wire_format=meta.get("format")
+    sara=None
+    if wire_format==SARA_FORMAT:
+        require(meta.get("sourceOrigin") in ORIGIN_FORMAT,"Invalid SARA source origin")
+        sara=meta.get("sara")
+        require(isinstance(sara,dict),"SARA provenance required")
+        meta=dict(meta)
+        del meta["sara"]
+        meta["format"]=ORIGIN_FORMAT[meta["sourceOrigin"]]
     image = a["image"]
     require(set(a) == {"schemaVersion","annotationId","revision","projectId","image","taxonomyVersion",
                        "environment","reviewStatus","imageDisposition","instances"}
@@ -291,9 +304,15 @@ def validate(raw, session, authority):
     require(digest(original) == remote.sha256, "Authority source checksum mismatch")
     if video:
         original = replay_frame(original, remote, frame)
-    replay(original, preparation, image, payload["images/canonical.png"])
+    if sara is None:
+        replay(original, preparation, image, payload["images/canonical.png"])
     objects = validate_objects([geometry_local(o) for o in a["instances"]], image["width"], image["height"],
                                {c["id"]:c["name"] for c in rows})
+    if sara is not None:
+        require(a["imageDisposition"]=="ANNOTATED","SARA must retain positive annotation")
+        validate_exchange(sara,session=session,authority=authority,original=original,preparation=preparation,
+                          image=image,meta=meta,pixels=payload["images/canonical.png"],objects=objects,
+                          snapshot=snap,labels={c["id"]:c["name"] for c in rows})
     attributes = meta.get("attributes",{"material":{},"instances":{}})
     typed_attributes.check_payload(snap,meta["materialCategoryIds"],objects,attributes,complete=True)
     validate_disposition(snap,a["imageDisposition"],objects)
@@ -321,7 +340,7 @@ def validate(raw, session, authority):
             "assetId":image["imageId"],"revision":a["revision"],"taskId":remote.task_id,
             "sourceId":remote.id,"sourceVersion":remote.version,"taxonomySha256":descriptor.sha256,
             "imageSha256":image["sha256"], "groupId":meta["groupId"], "preparation":preparation,
-            "sourceOrigin":meta["sourceOrigin"], "videoFrame":frame, "metadataFormat":meta["format"],
+            "sourceOrigin":meta["sourceOrigin"], "videoFrame":frame, "metadataFormat":wire_format, "sara":sara,
             "sourceSha256":remote.sha256,
             "materialCategoryIds":meta["materialCategoryIds"],
             "instances":a["instances"], "imageDisposition":a["imageDisposition"], "attributes":attributes}

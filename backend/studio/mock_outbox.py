@@ -18,6 +18,7 @@ from .project_taxonomy import TaxonomyAuthority
 from .semantic_binding import revision_binding, labels_for, image_disposition
 from .geometry import validate_objects
 from .source_preparation import collect, same_json
+from .sara_exchange import FORMAT as SARA_FORMAT, collect_exchange
 from .source_video import resolve as resolve_video
 from .source_groups import group_for
 from .source_local import resolve as resolve_local, is_local
@@ -204,7 +205,7 @@ class MockOutbox:
                         and asset["canonical_sha"] == info["imageSha256"]
                         and digest(asset["canonical_blob"]) == info["imageSha256"],
                         "Frozen material changed")
-                root, preparation = collect(db, asset)
+                root, preparation, sara = collect_exchange(db,asset,strict=self.studio.strict_standardization)
                 if root["source_format"] == "VIDEO_FRAME":
                     source, frame, _ = resolve_video(db, root, self.session)
                     expected_group = group_for(self.authority, self.session,
@@ -216,7 +217,7 @@ class MockOutbox:
                     if source is None:
                         source = resolve_local(db, root, self.session)
                     frame, expected_group, origin = None, asset["group_id"], "SERVER_IMAGE"
-                    if source is not None and info["metadataFormat"] == "MLF_MOCK_SEMANTIC_SUBMISSION_7":
+                    if source is not None and info["metadataFormat"] in ("MLF_MOCK_SEMANTIC_SUBMISSION_7",SARA_FORMAT):
                         expected_group = group_for(self.authority, self.session,
                             self.authority._source(self.session, source["source_id"], source["version"]))
                     if source is not None and is_local(source["source_id"]):
@@ -228,7 +229,8 @@ class MockOutbox:
                         and source["sha"] == root["source_sha"]
                         and expected_group == info["groupId"] and origin == info["sourceOrigin"]
                         and same_json(frame, info["videoFrame"])
-                        and same_json(preparation, info["preparation"]),
+                        and same_json(preparation, info["preparation"])
+                        and same_json(sara,info["sara"]),
                         "Frozen source lineage changed")
                 objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
                                            labels_for(db, row["asset_id"]))
