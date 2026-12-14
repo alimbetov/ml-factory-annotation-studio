@@ -33,3 +33,11 @@ COCO rasters, categories, area, bbox, dimensions against exported provenance.
 It is not a replacement for authority replay or a signed review decision.
 SEAL.6 guard: known MOCK/augmentation markers and derived splits are blocked
 by the draft LIVE outbox at staging and retry; no new LIVE wire format activated.
+
+SEAL.7 engineering pilot: the pinned public CC-BY-4.0 photo (existing DOI and
+exact source SHA) now also traverses DesktopStudio strict preparation, one
+demonstration polygon, three SARA rotations (10/20/90), registration, four MOCK
+receipts, simulated review, TRAIN-only snapshot and independent physical COCO
+audit. The temporary archive is discarded; only the report is retained. No
+domain ground truth, actual user/reviewer or training admission is asserted.
+Actual domain pilot is still open.
