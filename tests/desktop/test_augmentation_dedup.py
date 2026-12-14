@@ -34,7 +34,7 @@ def test_repeated_and_composed_orthogonal_duplicates(tmp_path):
         half=studio.augment(key,rev,"ROTATE_180")
         with pytest.raises(DuplicateAugmentation):studio.augment(first["id"],first["revision"],"VFLIP")
         with pytest.raises(DuplicateAugmentation):studio.augment(first["id"],first["revision"],"HFLIP")
-        assert len(studio.list_assets())==3
+        assert {a['id'] for a in studio.list_assets()}=={'demo-image',key,first['id'],half['id']}
         remaining=studio.augment_batch(key,rev,["HFLIP","ROTATE_180","VFLIP"])
         assert len(remaining)==1 and remaining[0]["operation"]=="VFLIP"
         with pytest.raises(DuplicateAugmentation):studio.augment_batch(key,rev,["HFLIP","ROTATE_180","VFLIP"])
@@ -43,7 +43,7 @@ def test_symmetric_mask_blocks_same_geometry_even_if_pixels_differ(tmp_path):
     with Studio(tmp_path/"work") as studio:
         root=source(studio,tmp_path,symmetric=True);key=root["id"]
         with pytest.raises(DuplicateAugmentation):studio.augment(key,root["revision"],"HFLIP")
-        assert len(studio.list_assets())==1
+        assert {a['id'] for a in studio.list_assets()}=={'demo-image',key}
 
 def test_photometric_different_pixels_allowed_noop_and_repeat_rejected(tmp_path):
     with Studio(tmp_path/"work") as studio:

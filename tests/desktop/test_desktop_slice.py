@@ -284,14 +284,24 @@ def test_four_rotations_keep_irregular_polygon_mask_and_image(tmp_path):
         original = studio.get_image(asset["id"])
         original_pixels = np.array(Image.open(io.BytesIO(original)))
         original_mask = coco_mask.decode(coco_stats(asset["objects"][0], 120, 80)["rle"])
-        for _ in range(4):
+        from backend.studio.augmentation_dedup import DuplicateAugmentation
+        from backend.studio.geometry import transform_objects,OPERATIONS
+        from backend.studio.images import transpose_png
+        for _ in range(3):
             asset = studio.augment(asset["id"], asset["revision"], "ROTATE_90_CW")
             asset = studio.approve_mock(asset["id"], asset["revision"])
-        final_pixels = np.array(Image.open(io.BytesIO(studio.get_image(asset["id"]))))
-        final_mask = coco_mask.decode(coco_stats(asset["objects"][0], 120, 80)["rle"])
+        # Fourth rotation remains a mathematical regression, but must not
+        # publish a duplicate in the workspace.
+        final, w, h = transform_objects(asset["objects"],asset["width"],asset["height"],"ROTATE_90_CW")
+        final_pixels = np.array(Image.open(io.BytesIO(transpose_png(studio.get_image(asset["id"]),OPERATIONS["ROTATE_90_CW"][1]))))
+        final_mask = coco_mask.decode(coco_stats(final[0],w,h)["rle"])
         assert np.array_equal(final_pixels, original_pixels)
         assert np.array_equal(final_mask, original_mask)
-        assert np.allclose(asset["objects"][0]["points"], obj["points"])
+        assert np.allclose(final[0]["points"], obj["points"])
+        before={a["id"] for a in studio.list_assets()}
+        with pytest.raises(DuplicateAugmentation):
+            studio.augment(asset["id"],asset["revision"],"ROTATE_90_CW")
+        assert {a["id"] for a in studio.list_assets()}==before
 
 
 def test_workspace_is_exclusive_and_reopens(tmp_path):
