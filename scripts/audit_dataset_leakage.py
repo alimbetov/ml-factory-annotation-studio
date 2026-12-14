@@ -115,7 +115,8 @@ def audit_lineage(records,threshold=5):
             "trainingAuthorized":False}
 
 
-def audit_archive(path,threshold=5,*,observation_manifest=None):
+def audit_archive(path,threshold=5,*,observation_manifest=None,require_observations=False):
+    require(not require_observations or observation_manifest is not None,"Reviewed observation manifest required")
     path=Path(path)
     require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=MAX_BYTES,"Archive size/type")
     with path.open("rb") as stream:
@@ -312,6 +313,7 @@ def main():
     p.add_argument("report",type=Path)
     p.add_argument("--threshold",type=int,default=5)
     p.add_argument("--observations",type=Path,help="Reviewed source-to-observation manifest bound to exact archive")
+    p.add_argument("--require-observations",action="store_true",help="Fail closed without a complete observation manifest")
     a=p.parse_args()
     if a.report.exists():
         p.error("Report already exists")
@@ -320,7 +322,7 @@ def main():
         if a.observations is not None:
             require(a.observations.is_file() and not a.observations.is_symlink() and a.observations.stat().st_size<=1024*1024,"Observation manifest size/type")
             observations=strict(a.observations.read_bytes())
-        result=audit_archive(a.archive,a.threshold,observation_manifest=observations)
+        result=audit_archive(a.archive,a.threshold,observation_manifest=observations,require_observations=a.require_observations)
     except Exception as exc:
         result={"status":"FAIL","error":str(exc),"trainingAuthorized":False}
     result["sha"]=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()

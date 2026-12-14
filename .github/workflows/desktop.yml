@@ -54,7 +54,7 @@ jobs:
       - name: Mandatory strict preparation and semantic policy
         run: python -m pytest -q -rs tests/desktop/test_material_preparation_final.py
       - name: Mandatory independent SARA defect regressions
-        run: python -m pytest -q -rs tests/desktop/test_augmentation_dedup.py tests/desktop/test_sara_review_integrity.py
+        run: python -m pytest -q -rs tests/desktop/test_augmentation_dedup.py tests/desktop/test_sara_review_integrity.py tests/desktop/test_model_input_qc.py
       - name: Four-origin SARA MOCK dataset qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_four_origins.py
       - name: Four-origin Qt SARA qualification

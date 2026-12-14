@@ -42,6 +42,8 @@ def test_physical_export(tmp_path):
     result = write(registry,REVIEWER,"dataset",1,destination)
     assert result["sha256"] == digest(raw) and destination.read_bytes() == raw
     from scripts.audit_dataset_leakage import audit_archive
+    with pytest.raises(ValueError,match="Reviewed observation manifest required"):
+        audit_archive(destination,require_observations=True)
     audit=audit_archive(destination)
     assert audit["status"]=="REVIEW_REQUIRED"  # flat images share a dHash
     assert audit["counts"]=={"TRAIN":1,"VAL":1,"TEST":1}

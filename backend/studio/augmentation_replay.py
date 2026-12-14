@@ -46,7 +46,10 @@ def verify(db,asset):
             latest=latest_revision(db,asset["id"])
             if latest["status"]=="APPROVED":
                 if latest["actor"]!="mock-local-reviewer-sara-coverage":raise ValueError("SARA coverage approval missing")
-                require_inherited_instances(db,asset,json.loads(latest["objects_json"]))
+                final=json.loads(latest["objects_json"])
+                require_inherited_instances(db,asset,final)
+                from .sara_review import local_report,read,validate_evidence
+                validate_evidence(local_report(db,asset,latest["revision"],final),read(db,asset["id"],latest["revision"]))
         else:
             png,changed,w,h,new=apply(parent["canonical_blob"],objects,op,old["parameters"],labels)
         normalized=json.loads(json.dumps(new,allow_nan=False))

@@ -36,6 +36,7 @@ def test_significant_edit_reason_required_revision_bound(tmp_path):
             evidence=read(db,d["id"],approved["revision"])
             assert evidence["report"]==report
             assert evidence["reason"]=="Reviewed contour correction"
+        assert s.export_bytes()
         validate_evidence(report,evidence)
         with pytest.raises(ValueError,match="SARA_EDIT_REVIEW_MISMATCH"):
             validate_evidence(report,{"report":{"policy":"fake","changes":[]},"reason":"fake"})
