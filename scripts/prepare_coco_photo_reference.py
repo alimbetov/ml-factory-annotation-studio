@@ -52,7 +52,7 @@ def select(data):
 
 def fetch_image(name):
     require(len(name)==16 and name[:12].isdigit() and name.endswith(".jpg"),"Unsafe image filename")
-    url="https://images.cocodataset.org/val2017/"+name
+    url="https://s3.amazonaws.com/images.cocodataset.org/val2017/"+name
     req=urllib.request.Request(url,headers={"User-Agent":"MLF-public-reference/1.0"})
     with urllib.request.urlopen(req,timeout=45) as response:
         require(response.geturl()==url,"Unexpected image redirect")

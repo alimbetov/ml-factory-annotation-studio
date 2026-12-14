@@ -3,6 +3,13 @@ on:
   workflow_dispatch:
   push:
     branches: [research/real-photo-quality-r1]
+    paths:
+      - 'scripts/prepare_psnc_reference.py'
+      - 'scripts/qualify_ai_reference.py'
+      - 'scripts/qualify_ai_suite.py'
+      - 'scripts/ai_mask_metrics.py'
+      - 'backend/studio/**'
+      - '.github/workflows/ml-public-reference.yml'
 permissions:
   contents: read
 jobs:
