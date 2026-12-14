@@ -13,6 +13,7 @@ from backend.studio.service import Studio
 from backend.studio.segmentation_registry import ENGINES,create_engine
 from scripts.qualify_ai_reference import MODELS,checked_path,reference,require,sha
 from scripts.qualify_assisted_annotation import MODES,measure
+from scripts.precision_r4 import experiment,POLICY
 from scripts.prepare_coco_photo_reference import ARCHIVE_SHA,IMAGE_ARCHIVE_SHA,MIRROR_REVISION,CATEGORIES,BANDS,LICENSES,VERSION,ABSOLUTE,RELATIVE,absolute_band
 
 def metrics(rows):
@@ -34,8 +35,41 @@ def gate(summary,by_category):
       and summary["medianBoundaryF1FailureAsZero"]>=.80
       and all(x["medianIoUFailureAsZero"]>=.75 for x in by_category.values()))
 
+def summarize_precision(models):
+    summary=[];complete=True
+    for m in models:
+        for mode in MODES:
+            rows=[r for r in m["cases"] if r["mode"]==mode]
+            candidates=[];evidence=[]
+            for r in rows:
+                e=r.get("precision",{})
+                if r["status"]=="CONSISTENT":
+                    evidence.append(e)
+                    if e.get("status") in ("PROPOSED","RETAINED") and e.get("candidatePromptConsistent") is True:
+                        candidates.append({**r,**e["candidate"],"elapsedMs":r["elapsedMs"]+e["refinementMs"]})
+                    else:
+                        complete=False;candidates.append(dict(r,status="ERROR"))
+                else:candidates.append(r)
+            if len(candidates)!=18:
+                complete=False;continue
+            bycat={c:metrics([r for r in candidates if r["category"]==c]) for c in CATEGORIES}
+            base=metrics(rows);after=metrics(candidates)
+            summary.append({"model":m["model"],"mode":mode,"baseline":base,"candidate":after,
+                "byCategory":bycat,"proposed":sum(e.get("status")=="PROPOSED" for e in evidence),
+                "retained":sum(e.get("status")=="RETAINED" for e in evidence),
+                "errors":sum(e.get("status") not in ("PROPOSED","RETAINED") for e in evidence),
+                "regressedIoU":sum(e.get("deltaIoU",0)<-1e-12 for e in evidence),
+                "regressedBoundaryF1":sum(e.get("deltaBoundaryF1",0)<-1e-12 for e in evidence),
+                "medianIoUDelta":after["medianIoUFailureAsZero"]-base["medianIoUFailureAsZero"],
+                "medianBoundaryF1Delta":after["medianBoundaryF1FailureAsZero"]-base["medianBoundaryF1FailureAsZero"],
+                "provisionalQualityMet":gate(after,bycat)})
+    return {"scope":"DEVELOPMENT_SET_NOT_HOLDOUT","policy":POLICY,
+            "executionComplete":complete and len(summary)==12,"combinations":summary,
+            "qualityCandidates":[{"model":s["model"],"mode":s["mode"]} for s in summary if s["provisionalQualityMet"]],
+            "deploymentAuthorized":False}
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path);p.add_argument("--precision",action="store_true");a=p.parse_args()
     out=a.output;out.mkdir(parents=True,exist_ok=False)
     report={"scope":"PUBLIC_COCO_ORACLE_NOT_GOLDEN_OR_PRODUCTIVITY","sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"platform":platform.platform(),"threads":4,"status":"FAIL","models":[]}
     try:
@@ -55,6 +89,9 @@ def main():
             else:
                 bounds=selection["relativeBounds"][r["category"]+"/"+r["sizeBand"]]
                 require(bounds["minFraction"]<=r["maskFraction"]<=bounds["maxFraction"],"Relative stratum mismatch")
+        if a.precision:
+            require(report["manifestSha256"]=="7fb57107e0d71826d02f6416ad432ef9ec1e6a80205f1f5efc2e50ebc17fe716","R4 baseline manifest changed")
+            report["precisionPolicy"]=POLICY
         for model in MODELS:
             spec=ENGINES[model];result={"model":model,"weightsSha256":spec.weight_sha256,"cases":[]};report["models"].append(result)
             engine=create_engine(model,a.weights/spec.weight_name,threads=4)
@@ -66,7 +103,11 @@ def main():
                         require(identity.sha256==r["canonicalSha256"]==sha(png) and (identity.width,identity.height)==(r["width"],r["height"]),"Canonical mismatch")
                         gt,points=reference(a.dataset,r,identity);require(abs(float(gt.mean())-r["maskFraction"])<1e-12,"Mask area changed")
                         for mode in MODES:
-                            row=measure(engine,spec,identity,png,gt,points[:4],mode)
+                            diagnostic=None
+                            if a.precision:
+                                target=out/"diagnostics"/model/r["id"]/mode
+                                diagnostic=lambda *args:experiment(*args,target)
+                            row=measure(engine,spec,identity,png,gt,points[:4],mode,diagnose=diagnostic)
                             row.update(id=r["id"],category=r["category"],sizeBand=r["sizeBand"],absoluteSizeBand=r["absoluteSizeBand"],maskFraction=r["maskFraction"])
                             result["cases"].append(row)
                     print(model,r["id"],[x["status"] for x in result["cases"][-3:]],flush=True)
@@ -83,7 +124,10 @@ def main():
         report["expectedRequests"]=216;report["actualRequests"]=len(all_rows)
         report["technicalIntegrityMet"]=len(all_rows)==216 and all(r["status"] in ("CONSISTENT","NO_CANDIDATE") for r in all_rows)
         report["qualityCandidates"]=[{"model":m["model"],"mode":mode} for m in report["models"] for mode,s in m["byMode"].items() if s["provisionalQualityMet"]]
-        report["status"]="PASS" if report["technicalIntegrityMet"] and report["qualityCandidates"] else "FAIL"
+        if a.precision:
+            report["precision"]=summarize_precision(report["models"])
+        precision_ok=not a.precision or report["precision"]["executionComplete"]
+        report["status"]="PASS" if report["technicalIntegrityMet"] and report["qualityCandidates"] and precision_ok else "FAIL"
     except Exception as exc:report["error"]=str(exc)
     finally:
         (out/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")

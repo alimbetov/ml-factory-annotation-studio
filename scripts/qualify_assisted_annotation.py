@@ -85,7 +85,7 @@ def restore(mask,identity,roi):
     return out
 
 
-def measure(engine,spec,identity,png,gt,points,mode):
+def measure(engine,spec,identity,png,gt,points,mode,*,diagnose=None):
     row={"mode":mode,"status":"ERROR","iou":0.0,"dice":0.0,"boundaryF1":0.0,
          "pointCount":len(points),"matchedPoints":0,"allPointsMatch":False}
     start=time.perf_counter()
@@ -115,6 +115,9 @@ def measure(engine,spec,identity,png,gt,points,mode):
     except Exception as exc:
         row.update(status="ERROR",error=str(exc),errorType=type(exc).__name__)
     row["elapsedMs"]=(time.perf_counter()-start)*1000
+    if diagnose is not None and row["status"]=="CONSISTENT":
+        try:row["precision"]=diagnose(identity,png,gt,mask,points,row)
+        except Exception as exc:row["precision"]={"status":"ERROR","reason":type(exc).__name__,"error":str(exc)}
     return row
 
 
