@@ -138,3 +138,79 @@ def test_read_only_preview_and_qt_dialog(tmp_path):
         assert all(not x.pixmap().isNull() for x in dialog.views)
         dialog.reject()
         assert len(studio.list_assets())==count
+
+
+def test_clipping_risk_rejected_before_image_render(monkeypatch):
+    import backend.studio.rotation_augmentation as rotation
+    png,obj,_=fixture()
+    real=rotation.geometry
+    def clipped(w,h,angle):
+        nw,nh,f,i=real(w,h,angle)
+        return nw-1,nh,f,i
+    monkeypatch.setattr(rotation,"geometry",clipped)
+    monkeypatch.setattr(rotation,"_rotate",lambda *args:pytest.fail("Rendered a clipped image"))
+    with pytest.raises(ValueError,match="clipping risk"):
+        rotation.apply_rotation(png,obj,{"degrees":20,"photometric":[]})
+
+def test_small_component_partial_loss_detected():
+    from backend.studio.rotation_augmentation import nearest_map,project_nearest,_component_guard
+    # A sampled two-pixel component loses one source pixel but duplicates the
+    # other: area/count checks alone can miss it. Synthetic mapping isolates QC.
+    source=np.zeros((4,5),np.uint8);source[1,1:3]=1
+    mapping=np.arange(20,dtype=np.int32).reshape(4,5)
+    mapping[1,2]=6
+    changed=project_nearest(source,mapping)
+    sampled=np.zeros(21,dtype=bool);sampled[mapping.ravel()]=True
+    assert changed.sum()==source.sum()
+    with pytest.raises(ValueError,match="small foreground component"):
+        _component_guard(source,changed,mapping,sampled[:20].reshape(4,5))
+
+def test_small_hole_partial_loss_detected():
+    from backend.studio.rotation_augmentation import project_nearest,_component_guard
+    source=np.ones((8,8),np.uint8);source[3,3:5]=0
+    mapping=np.arange(64,dtype=np.int32).reshape(8,8);mapping[3,4]=27
+    changed=project_nearest(source,mapping)
+    sampled=np.zeros(65,dtype=bool);sampled[mapping.ravel()]=True
+    np.testing.assert_array_equal(source,changed)
+    with pytest.raises(ValueError,match="small hole"):
+        _component_guard(source,changed,mapping,sampled[:64].reshape(8,8))
+
+@pytest.mark.parametrize("angle",[10,20,45,70,90,135,180,225,270,290,359])
+def test_canvas_preserves_border_objects(angle):
+    from backend.studio.rotation_augmentation import require_full_canvas
+    w,h=31,19
+    nw,nh,f,_=geometry(w,h,angle)
+    corners=require_full_canvas(w,h,nw,nh,f)
+    assert all(-1e-9<=x<=nw+1e-9 and -1e-9<=y<=nh+1e-9 for x,y in corners)
+    # Edge objects may be rejected for sampled loss, never silently clipped.
+    if angle%90==0:
+        rgb=np.full((h,w,3),90,np.uint8)
+        out=io.BytesIO();Image.fromarray(rgb).save(out,format="PNG")
+        mask=np.zeros((h,w),np.uint8);mask[0:3,0:3]=1;mask[-1,-1]=1
+        _,objs,x,y,meta=apply_rotation(out.getvalue(),[{"id":"edge","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(mask,w,h)}],{"degrees":angle,"photometric":[]})
+        from pycocotools import mask as cm
+        np.testing.assert_array_equal(cm.decode({"size":[y,x],"counts":objs[0]["maskRle"]["counts"].encode("ascii")}),np.rot90(mask,angle//90))
+        assert meta["qualityGate"]["status"]=="PASS"
+
+def test_unsafe_angle_rolls_back_entire_profile(tmp_path):
+    png,_,masks=fixture();src=tmp_path/"source.png";src.write_bytes(png)
+    w,h,_,_=geometry(128,96,20)
+    tiny=None
+    for y in range(1,10):
+        for x in range(1,10):
+            a=np.zeros((96,128),np.uint8);a[y,x]=1
+            if not oracle(a,20,w,h).any():tiny=a;break
+        if tiny is not None:break
+    assert tiny is not None
+    objects=[{"id":"large","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(masks[0],128,96)},
+             {"id":"tiny","categoryId":"class-2","geometryType":"MASK","maskRle":mask_from_array(tiny,128,96)}]
+    with Studio(tmp_path/"work") as studio:
+        root=studio.import_file(src);d=studio.save(root["id"],0,objects);p=studio.approve_mock(root["id"],d["revision"])
+        count=len(studio.list_assets())
+        # CUSTOM 10°: a later unsafe angle must not leave earlier siblings.
+        with pytest.raises(ValueError,match="Rotation"):
+            studio.augment_rotation_profile(root["id"],p["revision"],"EXPERT")
+        assert len(studio.list_assets())==count
+        assert studio.get_image(root["id"])==png
+        assert studio.get_asset(root["id"])["revision"]==p["revision"]
+        assert len(studio.augment_rotation_profile(root["id"],p["revision"],"LIGHT"))==3

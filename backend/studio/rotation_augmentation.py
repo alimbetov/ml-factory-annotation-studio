@@ -21,6 +21,8 @@ MAX_BATCH_PIXELS=120_000_000
 MAX_MASK_WORK=240_000_000
 MAX_VARIANTS=128
 MAX_ENCODED_BYTES=256*1024**2
+SMALL_COMPONENT_PIXELS=64
+QUALITY_POLICY="NO_CLIP_SMALL_COMPONENT_V1"
 
 def geometry(w,h,degrees):
     if type(degrees) is not int or not 0<=degrees<360:
@@ -81,6 +83,19 @@ def plan(w,h,object_count,profile,*,step=None,variants=None):
             "outputPixels":pixels,"maskWorkPixels":pixels*object_count,
             "estimatedBytes":pixels*5+len(entries)*65536,"entries":entries}
 
+def require_full_canvas(w,h,nw,nh,forward):
+    # Continuous pixel-edge domain: a rotated rectangle is convex, so all
+    # four corners inside the output imply the complete source field fits.
+    a,b,c,d,e,f=forward
+    corners=[(a*x+b*y+c,d*x+e*y+f) for x,y in ((0,0),(w,0),(0,h),(w,h))]
+    if any(not math.isfinite(v) for p in corners for v in p):
+        raise ValueError("Rotation clipping risk: nonfinite canvas geometry")
+    # Only roundoff at exact boundaries is tolerated, not a pixel of clipping.
+    eps=1e-9
+    if any(x< -eps or y< -eps or x>nw+eps or y>nh+eps for x,y in corners):
+        raise ValueError("Rotation clipping risk: source field exceeds canvas")
+    return corners
+
 def _rotate(image,size,inverse,resample):
     return image.transform(size,Image.Transform.AFFINE,inverse,resample=resample,fillcolor=0)
 
@@ -101,7 +116,45 @@ def nearest_map(w,h,nw,nh,inverse):
 def project_nearest(source,mapping):
     return np.take(np.concatenate((source.ravel(),np.zeros(1,dtype=source.dtype))),mapping)
 
-def _component_guard(source,changed,mapping):
+def _guard_small_regions(labels,stats,sampled,indices,kind):
+    """Fail if any pixel of a small labeled region has no output sample."""
+    small=np.zeros(len(stats),dtype=bool)
+    for i in indices:
+        small[i]=stats[i,4]<=SMALL_COMPONENT_PIXELS
+    if not small.any():return 0
+    selected=small[labels]
+    if np.any(selected & ~sampled):
+        raise ValueError("Rotation risks losing pixels of a small "+kind)
+    return int(small.sum())
+
+def _guard_holes(source,changed,mapping,sampled):
+    import cv2
+    # Explicitly identify exterior via padded background. Match each interior
+    # hole independently: equal counts alone could hide loss and creation.
+    def regions(mask):
+        n,labels,stats,_=cv2.connectedComponentsWithStats(
+            np.pad(1-mask,1,constant_values=1),connectivity=4)
+        ext=int(labels[0,0])
+        return n,np.ascontiguousarray(labels[1:-1,1:-1]),stats,ext
+    n,labels,stats,ext=regions(source)
+    out_n,out_labels,_,out_ext=regions(changed)
+    holes=[i for i in range(1,n) if i!=ext]
+    out_holes={i for i in range(1,out_n) if i!=out_ext}
+    if len(holes)!=len(out_holes):raise ValueError("Rotation changed hole topology")
+    if not holes:return 0,0
+    small=_guard_small_regions(labels,stats,sampled,holes,"hole")
+    projected=project_nearest(labels,mapping)
+    is_hole=(projected!=0)&(projected!=ext)
+    pairs=np.unique(projected[is_hole].astype(np.int64)*out_n+out_labels[is_hole])
+    if (len(pairs)!=len(holes) or set((pairs//out_n).tolist())!=set(holes)
+            or set((pairs%out_n).tolist())!=out_holes):
+        raise ValueError("Rotation lost, merged or replaced an individual hole")
+    counts=np.bincount(projected.ravel(),minlength=n)
+    if any(not .7*stats[i,4]<=counts[i]<=1.3*stats[i,4] for i in holes):
+        raise ValueError("Rotation changed individual hole area beyond 30%")
+    return len(holes),small
+
+def _component_guard(source,changed,mapping,sampled):
     try:import cv2
     except ImportError as exc:raise ValueError("Affine rotation requires the OpenCV CPU pack for topology QC") from exc
     n,labels,stats,_=cv2.connectedComponentsWithStats(source,connectivity=8)
@@ -110,6 +163,7 @@ def _component_guard(source,changed,mapping):
     counts=np.bincount(projected.ravel(),minlength=n)
     if np.any(counts[1:]==0):raise ValueError("Rotation lost a foreground component")
     old=stats[1:,cv2.CC_STAT_AREA]
+    small=_guard_small_regions(labels,stats,sampled,range(1,n),"foreground component")
     if np.any(counts[1:]<.7*old) or np.any(counts[1:]>1.3*old):raise ValueError("Rotation changed component area beyond 30%")
     out_n,out_labels=cv2.connectedComponents(changed,connectivity=8)
     # Every original component maps to exactly one distinct output component.
@@ -117,11 +171,9 @@ def _component_guard(source,changed,mapping):
     pairs=np.unique(projected[inside].astype(np.int64)*out_n+out_labels[inside])
     if out_n!=n or len(pairs)!=n-1 or len(np.unique(pairs//out_n))!=n-1 or len(np.unique(pairs%out_n))!=n-1:
         raise ValueError("Rotation merged or split foreground components")
-    def holes(m):
-        return cv2.connectedComponents(np.pad(1-m,1,constant_values=1),connectivity=4)[0]-2
-    before_holes=holes(source);after_holes=holes(changed)
-    if before_holes!=after_holes:raise ValueError("Rotation changed hole topology")
-    return {"sourceArea":int(source.sum()),"outputArea":int(changed.sum()),"components":n-1,"holes":before_holes}
+    before_holes,small_holes=_guard_holes(source,changed,mapping,sampled)
+    return {"sourceArea":int(source.sum()),"outputArea":int(changed.sum()),"components":n-1,
+            "holes":before_holes,"protectedSmallComponents":small,"protectedSmallHoles":small_holes}
 
 def apply_rotation(png,objects,params,categories=None):
     if not isinstance(params,dict) or set(params)!={"degrees","photometric"}:raise ValueError("Expected degrees and photometric sequence")
@@ -132,20 +184,25 @@ def apply_rotation(png,objects,params,categories=None):
         if original.format!="PNG" or original.mode not in ("RGB","RGBA"):raise ValueError("Expected canonical RGB/RGBA PNG")
         w,h=original.size
         nw,nh,forward,inverse=geometry(w,h,angle)
+        corners=require_full_canvas(w,h,nw,nh,forward)
         objects=validate_objects(objects,w,h,categories)
         if not objects or nw*nh*len(objects)>MAX_MASK_WORK:raise ValueError("Rotation mask work limit or empty annotation")
+        # Validate label geometry before rendering the image.
+        mapping=nearest_map(w,h,nw,nh,inverse)
+        sampled=np.zeros(w*h+1,dtype=bool)
+        sampled[mapping.ravel()]=True
+        sampled=sampled[:w*h].reshape(h,w)
+        result=[];changes=[]
+        for obj in objects:
+            source=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
+            changed=project_nearest(source,mapping)
+            if not changed.any():raise ValueError("Rotation lost an annotated instance")
+            report=_component_guard(source,changed,mapping,sampled)
+            result.append({"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,nw,nh)})
+            changes.append({"instanceId":obj["id"],**report})
         if angle%90==0:
             image=original.copy() if angle==0 else original.transpose({90:Image.Transpose.ROTATE_90,180:Image.Transpose.ROTATE_180,270:Image.Transpose.ROTATE_270}[angle])
         else:image=_rotate(original,(nw,nh),inverse,Image.Resampling.BICUBIC)
-    mapping=nearest_map(w,h,nw,nh,inverse)
-    result=[];changes=[]
-    for obj in objects:
-        source=np.ascontiguousarray(cm.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
-        changed=project_nearest(source,mapping)
-        if not changed.any():raise ValueError("Rotation lost an annotated instance")
-        report=_component_guard(source,changed,mapping)
-        result.append({"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,nw,nh)})
-        changes.append({"instanceId":obj["id"],**report})
     output=io.BytesIO();image.save(output,format="PNG");data=output.getvalue()
     steps=[]
     from .augmentation import apply
@@ -159,6 +216,8 @@ def apply_rotation(png,objects,params,categories=None):
         "inputSize":[w,h],"outputSize":[nw,nh],"coordinateConvention":"PIXEL_EDGES_CCW",
         "forwardAffine":list(forward),"inverseAffine":list(inverse),"canvas":"EXPAND","fill":0,
         "imageInterpolation":"EXACT" if angle%90==0 else "BICUBIC","maskInterpolation":"NEAREST_FLOAT64_PIXEL_CENTER_FLOOR",
+        "qualityGate":{"policy":QUALITY_POLICY,"status":"PASS","sourceCorners":corners,
+                       "smallRegionMaxPixels":SMALL_COMPONENT_PIXELS,"componentAreaRatio":[.7,1.3]},
         "geometryChanges":changes,"photometricSteps":steps,"engine":"Pillow "+PIL_VERSION+" / NumPy "+np.__version__+" / OpenCV "+cv2.__version__}
 
 
