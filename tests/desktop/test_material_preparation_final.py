@@ -1,8 +1,4 @@
-"""Material preparation R3/R4/R6: executable current controls and explicit open gate.
-
-The strict XFAIL is a missing product requirement, not acceptance evidence.
-No LIVE endpoint, domain policy or new exchange wire format is simulated here.
-"""
+"""R3 strict preparation admission and current R4/R6 negative controls."""
 import io
 import json
 
@@ -27,58 +23,89 @@ def source(studio, tmp_path):
     return studio.import_file(path)
 
 
-@pytest.mark.parametrize("recipe", [
-    Recipe(rotation=15, crop=(0, 0, 96, 64)),
-    Recipe(crop=(40, 40, 96, 64), output=(96, 96), fit="LETTERBOX"),
-], ids=["expanded-rotation", "letterbox-padding"])
-def test_unsafe_standardization_cannot_seed_sara(tmp_path, recipe):
+@pytest.mark.parametrize("recipe, reason", [
+    (Recipe(rotation=15, crop=(0, 0, 96, 64)), "ROTATION_NOT_ALLOWED"),
+    (Recipe(crop=(40, 40, 96, 64), output=(96, 96), fit="LETTERBOX"), "NO_RESAMPLING"),
+    (Recipe(crop=(40, 40, 96, 64), output=(192, 128)), "NO_RESAMPLING"),
+    (Recipe(crop=(40, 40, 96, 64), output=(48, 32)), "NO_RESAMPLING"),
+    (Recipe(crop=(220, 140, 96, 64)), "SOURCE_PIXEL_COVERAGE"),
+    (Recipe(crop=(40, 40, 96, 64), brightness=1.1), "ENHANCEMENT_NOT_ALLOWED"),
+    (Recipe(), "EXPLICIT_ROI_REQUIRED"),
+], ids=["rotation", "letterbox", "upscale", "downscale", "bounds", "enhancement", "missing-roi"])
+def test_standardization_gate_rejects_before_annotation(tmp_path, recipe, reason):
     with DesktopStudio(tmp_path / "work") as studio:
-        root = source(studio, tmp_path)
-        original = studio.get_image(root["id"])
-        try:
-            base = studio.prepare_image(root["id"], 0, recipe)
-        except ValueError as exc:
-            # The future earlier gate may reject before any canonical child exists.
-            assert "STANDARDIZATION_QUALITY_GATE" in str(exc)
-            assert studio.get_image(root["id"]) == original
-            return
-        pixels = np.asarray(Image.open(io.BytesIO(studio.get_image(base["id"]))))
-        assert (pixels[:, :, :3] == 0).all(axis=2).any()
-        draft = studio.save(base["id"], 0, [{
-            "id": "spot", "categoryId": "class-1",
-            "points": [[30, 28], [45, 28], [45, 40], [30, 40]],
-        }])
-        approved = studio.approve_mock(base["id"], draft["revision"])
-        before = {a["id"] for a in studio.list_assets()}
-        with pytest.raises(ValueError, match="SARA requires a direct 1:1 crop"):
-            studio.inspect_rotation_profile(base["id"], approved["revision"], "LIGHT")
-        assert {a["id"] for a in studio.list_assets()} == before
-        assert studio.get_image(root["id"]) == original
+        root=source(studio,tmp_path)
+        before={a["id"] for a in studio.list_assets()}
+        original=studio.get_image(root["id"])
+        with pytest.raises(ValueError,match="STANDARDIZATION_QUALITY_GATE: "+reason):
+            studio.prepare_image(root["id"],0,recipe)
+        assert {a["id"] for a in studio.list_assets()}==before
+        assert studio.get_image(root["id"])==original
+        with transaction(studio.db_path) as db:
+            assert db.execute("SELECT count(*) FROM preparation_recipes").fetchone()[0]==0
 
+def test_natural_black_pixels_and_preview_commit_parity(tmp_path):
+    from backend.studio.standardization import render_strict
+    from backend.studio.service import ConflictError
+    path=tmp_path/"black.png"
+    image=Image.new("RGB",(200,120),(0,0,0))
+    image.paste((100,30,70),(50,40,65,55));image.save(path)
+    with DesktopStudio(tmp_path/"work") as studio:
+        root=studio.import_file(path)
+        original=studio.get_image(root["id"])
+        recipe=Recipe(crop=(40,20,96,64),output=(96,64))
+        preview,size,meta=render_strict(original,recipe)
+        before={a["id"] for a in studio.list_assets()}
+        with pytest.raises(ConflictError):
+            studio.prepare_image(root["id"],0,recipe,preview_sha="bad")
+        assert {a["id"] for a in studio.list_assets()}==before
+        child=studio.prepare_image(root["id"],0,recipe,preview_sha=meta["outputSha256"])
+        assert size==(96,64)
+        assert studio.get_image(child["id"])==preview
+        np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(preview))),np.asarray(image.crop((40,20,136,84))))
+        assert studio.get_image(root["id"])==original
+        with pytest.raises(ValueError,match="DIRECT_ORIGINAL_REQUIRED"):
+            studio.prepare_image(child["id"],0,Recipe(crop=(0,0,32,32)))
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="R3 OPEN: synthetic source padding is still admitted before annotation")
-@pytest.mark.parametrize("recipe", [
-    Recipe(rotation=15, crop=(0, 0, 96, 64)),
-    Recipe(crop=(40, 40, 96, 64), output=(96, 96), fit="LETTERBOX"),
-], ids=["expanded-rotation", "letterbox-padding"])
-def test_standardization_gate_rejects_synthetic_pixels_before_annotation(tmp_path, recipe):
-    with DesktopStudio(tmp_path / "work") as studio:
-        root = source(studio, tmp_path)
-        before = {a["id"] for a in studio.list_assets()}
-        original = studio.get_image(root["id"])
-        rejected = False
-        try:
-            studio.prepare_image(root["id"], 0, recipe)
-        except ValueError as exc:
-            if "STANDARDIZATION_QUALITY_GATE" not in str(exc):
-                raise
-            rejected = True
-        # An XPASS requires explicitly removing the XFAIL and qualifying the gate.
-        assert rejected, "R3 gate must reject artificial pixel regions before persistence"
-        assert {a["id"] for a in studio.list_assets()} == before
-        assert studio.get_image(root["id"]) == original
+def test_historical_unsafe_preparation_cannot_be_reapproved_or_exported(tmp_path):
+    from backend.studio.service import Studio
+    work=tmp_path/"work"
+    with Studio(work) as studio:
+        root=source(studio,tmp_path)
+        child=studio.prepare_image(root["id"],0,Recipe(crop=(40,40,96,64),output=(96,96),fit="LETTERBOX"))
+        obj={"id":"spot","categoryId":"class-1","points":[[30,30],[45,30],[45,45],[30,45]]}
+        draft=studio.save(child["id"],0,[obj])
+        approved=studio.approve_mock(child["id"],draft["revision"])
+    with DesktopStudio(work) as studio:
+        with pytest.raises(ValueError,match="STANDARDIZATION_QUALITY_GATE"):
+            studio.save(child["id"],approved["revision"],[obj])
+        with pytest.raises(ValueError,match="STANDARDIZATION_QUALITY_GATE"):
+            studio.export_bytes()
+        assert studio.get_asset(child["id"])["revision"]==approved["revision"]
 
+def test_strict_qt_preview_matches_gate(qt_app_for_standardization):
+    from backend.studio.db import demo_png
+    from desktop.preparation_dialog import PreparationDialog
+    from PySide6.QtWidgets import QDialogButtonBox
+    dialog=PreparationDialog(demo_png(),strict=True)
+    try:
+        dialog.output_profile.setCurrentText("512")
+        dialog.render_preview()
+        ok=dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok.isEnabled() and dialog.recipe.crop[2:]==(512,512)
+        dialog.w.setValue(511)
+        dialog.render_preview()
+        assert not ok.isEnabled() and dialog.preview_sha is None
+        dialog.output_profile.setCurrentText("1024")
+        dialog.render_preview()
+        assert not ok.isEnabled()
+    finally:
+        dialog.close()
+
+@pytest.fixture
+def qt_app_for_standardization():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
 
 def test_project_sara_requires_attribute_recheck_and_unsupported_exchange_is_atomic(tmp_path):
     """Current safe behavior; not proof of inheritance policy or SARA delivery."""

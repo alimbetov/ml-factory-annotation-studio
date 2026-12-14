@@ -391,15 +391,28 @@ class Studio:
             self._asset(db,identifier)
             return evidence(db,identifier,revision)
 
+    # Compatibility fixtures retain historical rendering; Desktop overrides these hooks.
+    strict_standardization = False
+
+    def _require_preparation_source(self, db, identifier):
+        pass
+
+    def _render_preparation(self, png, recipe):
+        return render(png, recipe)
+
+    def _require_prepared_export(self, db):
+        pass
+
     def prepare_image(self, identifier, expected, recipe, *, before_commit=lambda: None, preview_sha=None):
         from .storage_inventory import require_ingest_capacity
         require_ingest_capacity(self.workspace)
         with transaction(self.db_path) as db:
             self.require_project_binding(db, identifier)
+            self._require_preparation_source(db, identifier)
         identity,png=self.segmentation_input(identifier)
         if identity.revision!=expected or expected!=0:
             raise ConflictError("Подготовка допускается только до первой ревизии разметки")
-        data,(w,h),metadata=render(png,recipe)
+        data,(w,h),metadata=self._render_preparation(png,recipe)
         from .storage_budget import sqlite_write_budget
         sqlite_write_budget(self.workspace,len(data))
         if preview_sha is not None and metadata["outputSha256"]!=preview_sha:
@@ -408,6 +421,7 @@ class Studio:
         with transaction(self.db_path,write=True) as db:
             parent=self._asset(db,identifier)
             self.require_project_binding(db, identifier)
+            self._require_preparation_source(db, identifier)
             self._expect(db,parent,expected)
             if parent["canonical_sha"]!=identity.sha256:
                 raise ConflictError("Исходное изображение изменилось")
@@ -432,10 +446,13 @@ class Studio:
         from .storage_budget import sqlite_write_budget
         with transaction(self.db_path) as db:
             self.require_project_binding(db, identifier)
+            self._require_preparation_source(db, identifier)
         identity,png=self.segmentation_input(identifier)
         if expected!=0 or identity.revision!=expected:
             raise ConflictError("Tiling is available only before annotation")
         tiles=plan_tiles(identity.width,identity.height,size,overlap)
+        if self.strict_standardization and any((tile.width,tile.height)!=(size,size) for tile in tiles):
+            raise ValueError("STANDARDIZATION_QUALITY_GATE: TILE_DIMENSION_PROFILE_MISMATCH")
         if len(tiles)<2:
             raise ValueError("Image fits one tile; use Crop/Preparation")
         # Bound both decoded pixel work and encoded staging memory.
@@ -446,7 +463,7 @@ class Studio:
         for i,tile in enumerate(tiles,1):
             checkpoint()
             progress(f"Tiling {i}/{len(tiles)}")
-            data,(w,h),metadata=render(png,Recipe(crop=tile.crop))
+            data,(w,h),metadata=self._render_preparation(png,Recipe(crop=tile.crop))
             total+=len(data)
             if total>128*1024**2:
                 raise ValueError("Tile staging limit exceeded (128 MiB)")
@@ -776,6 +793,7 @@ class Studio:
     def export_bytes(self):
         with transaction(self.db_path) as db:
             self.require_legacy_workflow(db)
+            self._require_prepared_export(db)
             stale=[]
             approved, skipped, _ = collect_snapshot(db, PROJECT_ID,stale_excluded=stale)
             return build_dataset(PROJECT_ID, approved, skipped, catalog(db),stale_count=len(stale))
@@ -786,6 +804,7 @@ class Studio:
         path=Path(path)
         with transaction(self.db_path) as db:
             self.require_legacy_workflow(db)
+            self._require_prepared_export(db)
             stale=[]
             approved,skipped,_=collect_snapshot(db,PROJECT_ID,metadata_only=True,checkpoint=checkpoint,stale_excluded=stale)
             require_ingest_capacity(path.parent,estimated_bytes=sum(a["canonical_size"] for a,_,_ in approved)+128*1024**2)
@@ -812,6 +831,7 @@ class Studio:
             raise ValueError("Некорректный ключ операции")
         with transaction(self.db_path, write=True) as db:
             self.require_legacy_workflow(db)
+            self._require_prepared_export(db)
             stale=[]
             approved, skipped, fingerprint = collect_snapshot(db, PROJECT_ID,metadata_only=True,stale_excluded=stale)
             # A repeated UI submit of the same immutable snapshot reuses its receipt.
@@ -916,6 +936,28 @@ class DesktopStudio(Studio):
     Historical recipes remain readable/replayable without generating new
     legacy material in the desktop product.
     """
+    strict_standardization = True
+
+    def _require_preparation_source(self, db, identifier):
+        from .standardization import require_original
+        require_original(db,self._asset(db,identifier))
+
+    def _render_preparation(self, png, recipe):
+        from .standardization import render_strict
+        return render_strict(png,recipe)
+
+    @staticmethod
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
+        from .standardization import require_prepared
+        require_prepared(db,Studio._asset(db,asset_id))
+        return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,attributes=attributes)
+
+    def _require_prepared_export(self, db):
+        from .standardization import require_prepared
+        for row in db.execute("""SELECT id FROM assets WHERE project_id=? AND operation='PREPARE'
+                AND (SELECT status FROM annotation_revisions WHERE asset_id=assets.id ORDER BY revision DESC LIMIT 1)='APPROVED'""",(PROJECT_ID,)):
+            require_prepared(db,self._asset(db,row["id"]))
+
     @staticmethod
     def _require_sara(operation="ROTATE_AFFINE",legacy_expanded=False):
         if operation!="ROTATE_AFFINE" or legacy_expanded:

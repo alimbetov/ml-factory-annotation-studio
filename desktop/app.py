@@ -1230,7 +1230,7 @@ class StudioWindow(QMainWindow):
             return
         identifier,revision=self.asset["id"],self.asset["revision"]
         try:
-            dialog=PreparationDialog(self.studio.get_image(identifier),self)
+            dialog=PreparationDialog(self.studio.get_image(identifier),self,strict=self.studio.strict_standardization)
             if not dialog.exec() or dialog.recipe is None:
                 return
             recipe,sha=dialog.recipe,dialog.preview_sha

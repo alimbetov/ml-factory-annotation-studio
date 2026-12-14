@@ -82,8 +82,9 @@ class CropCanvas(QWidget):
 
 
 class PreparationDialog(QDialog):
-    def __init__(self,png,parent=None):
+    def __init__(self,png,parent=None,*,strict=False):
         super().__init__(parent)
+        self.strict=strict
         self.png=png
         self.recipe=None
         self.preview_sha=None
@@ -104,13 +105,13 @@ class PreparationDialog(QDialog):
         self.crop.toggled.connect(self.invalidate)
         self.x=integer("Crop X",0,60000,0);self.y=integer("Crop Y",0,60000,0)
         self.w=integer("Crop ширина",1,60000,256);self.h=integer("Crop высота",1,60000,256)
-        self.preset=QComboBox();self.preset.addItems(["Custom","256","512","640","1024"]);form.addRow("Crop preset",self.preset)
+        self.preset=QComboBox();self.preset.addItems(["Custom","256","512","640","1024","2048"]);form.addRow("Crop preset",self.preset)
         self.preset.currentTextChanged.connect(self.apply_preset)
         self.brightness=factor("Яркость");self.contrast=factor("Контраст");self.gamma=factor("Gamma")
         self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
-        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*PROFILES]);form.addRow("Output profile v1 (Letterbox)",self.output_profile)
+        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*PROFILES]);form.addRow("ROI profile 1:1" if strict else "Output profile v1 (Letterbox)",self.output_profile)
         self.output_profile.currentTextChanged.connect(self.apply_output_profile)
         self.crop_canvas=CropCanvas();layout.addWidget(self.crop_canvas)
         self.crop_canvas.selected.connect(self.select_crop)
@@ -121,6 +122,12 @@ class PreparationDialog(QDialog):
         button=QPushButton("Предпросмотр");button.clicked.connect(self.render_preview);layout.addWidget(button)
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept);self.buttons.rejected.connect(self.reject);layout.addWidget(self.buttons)
+        if strict:
+            self.crop.setChecked(True)
+            self.crop.setEnabled(False)
+            for widget in (self.rotation,self.brightness,self.contrast,self.gamma,self.resize,self.ow,self.oh,self.fit):
+                widget.setEnabled(False)
+            self.info.setText("SARA: выберите прямую ROI из оригинала, масштаб 1:1.")
         self.refresh_crop()
         self.invalidate()
 
@@ -160,7 +167,12 @@ class PreparationDialog(QDialog):
 
     def apply_output_profile(self,value):
         if value in PROFILES:
-            w,h=PROFILES[value];self.resize.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
+            w,h=PROFILES[value]
+            if self.strict:
+                self.preset.setCurrentText(value)
+                self.w.setValue(w);self.h.setValue(h);self.crop.setChecked(True)
+            else:
+                self.resize.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
         self.invalidate()
 
     def render_preview(self):
@@ -169,7 +181,13 @@ class PreparationDialog(QDialog):
             recipe=Recipe(self.rotation.value(),(self.x.value(),self.y.value(),self.w.value(),self.h.value()) if self.crop.isChecked() else None,
                           self.brightness.value(),self.contrast.value(),self.gamma.value(),
                           (self.ow.value(),self.oh.value()) if self.resize.isChecked() else None,self.fit.currentText())
-            data,size,meta=render(self.png,recipe)
+            if self.strict:
+                from backend.studio.standardization import render_strict
+                data,size,meta=render_strict(self.png,recipe)
+                if self.output_profile.currentText() in PROFILES and size!=PROFILES[self.output_profile.currentText()]:
+                    raise ValueError("STANDARDIZATION_QUALITY_GATE: TARGET_DIMENSION_PROFILE_MISMATCH")
+            else:
+                data,size,meta=render(self.png,recipe)
             pix=QPixmap();pix.loadFromData(data)
             if pix.isNull(): raise ValueError("Preview decode failed")
             self.preview.setPixmap(pix.scaled(420,280,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
