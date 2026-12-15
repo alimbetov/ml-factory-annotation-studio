@@ -91,7 +91,9 @@ class TaskFactsDialog(QDialog):
 
     def update_selection(self):
         names=[p["taskProfile"]+" · "+p["domain"] for sha,p in self.policies if sha in self._selected]
-        self.selection_summary.setText(f"Выбрано {len(names)} / {MAX_POLICIES}: "+", ".join(names))
+        visible=", ".join(names[:3])+(" …" if len(names)>3 else "")
+        self.selection_summary.setText(f"Выбрано {len(names)} / {MAX_POLICIES}: "+visible)
+        self.selection_summary.setToolTip("\n".join(names))
         self.ok.setEnabled(1<=len(names)<=MAX_POLICIES)
 
     def claims(self):

@@ -1698,6 +1698,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def category_changed(self):
+        self.category.setToolTip(self.category_display.get(self.category.currentData(),"Выберите класс"))
         self.clear_ai()
         self.canvas.category = self.category.currentData()
         self.canvas.update()
