@@ -167,6 +167,8 @@ class ClientWindow(StudioWindow):
         self.intake = MockIntake(studio, session, authority)
         self.taxonomy_cache = TaxonomyCache(studio, session, authority)
         self.outbox = MockOutbox(studio, session, authority)
+        from backend.studio.source_family_submission import SourceFamilySubmission
+        self.source_family=SourceFamilySubmission(self.outbox)
         self.review = MockReview(authority)
         self.project_taxonomy = None
         self.taxonomy_descriptor = None
@@ -177,6 +179,11 @@ class ClientWindow(StudioWindow):
         # Canvas-first normal workspace: inspector opens explicitly from header.
         # Materials and all common editing actions remain available.
         self.inspector_btn.setChecked(False)
+        self.family_editor_btn=QPushButton("На отправку · группа")
+        self.family_editor_btn.setObjectName("source_family_editor")
+        self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
+        self.family_editor_btn.clicked.connect(self.open_editor_family)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.family_editor_btn)
         editor = self.takeCentralWidget()
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -590,6 +597,10 @@ class ClientWindow(StudioWindow):
         layout.addWidget(self.outgoing_counts)
         self.outgoing_items = QListWidget()
         layout.addWidget(self.outgoing_items)
+        family=QPushButton("На отправку · оригинал и производные")
+        family.setObjectName("source_family_outgoing")
+        family.clicked.connect(self.open_outgoing_family)
+        layout.addWidget(family)
         self.export_action = QPushButton("Экспортировать COCO ZIP")
         self.export_action.clicked.connect(self.export_from_page)
         layout.addWidget(self.export_action)
@@ -816,18 +827,61 @@ class ClientWindow(StudioWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def refresh_assets(self,selected_id=None):
+        super().refresh_assets(selected_id)
+        marks=self.source_family.marks()
+        if not marks:return
+        for i in range(self.asset_list.count()):
+            row=self.asset_list.item(i)
+            key=row.data(Qt.ItemDataRole.UserRole)
+            if key in marks:
+                asset=self.studio.get_asset(key)
+                prefix="[На отправку] " if marks[key]==asset["revision"] else "[Старая отметка] "
+                row.setText(prefix+row.text())
+
+    def open_editor_family(self):
+        if self.asset is not None:self.open_source_family(self.asset["id"])
+
+    def open_outgoing_family(self):
+        item=self.outgoing_items.currentItem()
+        if item is not None:self.open_source_family(item.data(Qt.ItemDataRole.UserRole)[0])
+
+    def open_source_family(self,identifier):
+        if self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+            return
+        from desktop.source_family_dialog import SourceFamilyDialog
+        try:
+            dialog=SourceFamilyDialog(self.source_family,identifier,self)
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            self.refresh_assets()
+            self.refresh_outgoing()
+            if dialog.send_requested:
+                root=dialog.root;selection=dict(dialog.selection)
+                def operation(control):
+                    control.publish()
+                    return self.source_family.send_marked(root,selection,progress=control.progress)
+                def success(results):
+                    self.refresh_assets()
+                    self.open_page(self.outgoing)
+                    QMessageBox.information(self,"Source Family · MOCK",
+                        "\n".join(f"{row['status']} | {row['name']} | {row.get('reason',row.get('receiptId',''))}" for row in results))
+                self.start_job("Source family MOCK…",operation,success,cancellable=False)
+        except Exception as exc:self.show_error(exc)
+
     def refresh_outgoing(self):
         approved, drafts = self.studio.export_counts()
         self.outgoing_counts.setText(f"В наборе: {approved} | Исключено черновиков: {drafts}")
         self.outgoing_items.clear()
         bound_count = 0
+        marks=self.source_family.marks()
         for item in self.studio.list_assets():
             if item["status"] == "APPROVED":
                 bound = self.studio.material_binding(item["id"])
                 if bound is None:
                     continue  # legacy revisions are not eligible in project mode
                 bound_count += 1
-                row = QListWidgetItem(f"{item['name']} | revision {item['revision']} | "
+                prefix="[На отправку] " if marks.get(item["id"])==item["revision"] else ""
+                row = QListWidgetItem(prefix+f"{item['name']} | revision {item['revision']} | "
                                       f"{'PROJECT BOUND' if bound else 'LEGACY'}")
                 row.setData(Qt.ItemDataRole.UserRole, (item["id"], item["revision"]))
                 self.outgoing_items.addItem(row)

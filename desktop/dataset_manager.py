@@ -53,6 +53,7 @@ class DatasetManagerDialog(QDialog):
         layout.addWidget(self.status)
         self.controls = [self.dataset_id,self.version,self.receipts,self.groups]
         for title,action in (("Загрузить утверждённые пакеты",self.load_receipts),
+                ("Выбрать все утверждённые из группы текущей строки",self.select_source_group),
                 ("Создать следующую версию",self.create_version),
                 ("Показать выбранную версию",self.load_version),
                 ("Экспортировать версию в ZIP",self.export_version)):
@@ -131,6 +132,19 @@ class DatasetManagerDialog(QDialog):
             self.refresh_groups()
         self.run_task(operation,success)
 
+    def select_source_group(self):
+        current=self.receipts.currentItem()
+        ref=current.data(Qt.ItemDataRole.UserRole) if current else None
+        if not ref:return
+        self.receipts.blockSignals(True)
+        try:
+            for i in range(self.receipts.count()):
+                item=self.receipts.item(i)
+                data=item.data(Qt.ItemDataRole.UserRole)
+                item.setSelected(bool(data and data[2]==ref[2]))
+        finally:self.receipts.blockSignals(False)
+        self.refresh_groups()
+
     def refresh_groups(self):
         previous = {g:c.currentText() for g,c in self.group_controls.items()}
         selected = [i.data(Qt.ItemDataRole.UserRole) for i in self.receipts.selectedItems()]
@@ -176,7 +190,7 @@ class DatasetManagerDialog(QDialog):
 
     def export_version(self):
         dataset,version = self.dataset_id.text().strip(),self.version.value()
-        destination,_ = QFileDialog.getSaveFileName(self,"Физический COCO dataset","","ZIP (*.zip)")
+        destination,_ = QFileDialog.getSaveFileName(self,"Физический COCO dataset","dataset.zip","ZIP (*.zip)")
         if not destination:
             return
         def operation(control):
