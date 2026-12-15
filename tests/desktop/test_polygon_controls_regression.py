@@ -179,3 +179,65 @@ def test_close_on_first_vertex_and_right_drag(tmp_path, focus_mode, monkeypatch)
             window.close()
             window.deleteLater()
             app.processEvents()
+
+
+
+def test_list_double_click_polygon_edit(tmp_path):
+    import copy
+    import numpy as np
+    app = QApplication.instance() or QApplication([])
+    authority = MockCatalog(tmp_path)
+    session = MockSession("annotator-a", "plants")
+    with Studio(workspace_for(tmp_path, session)) as studio:
+        window = ClientWindow(studio, session, authority)
+        try:
+            descriptor, raw = fixture_snapshot(session)
+            window._accept_taxonomy(descriptor, window.taxonomy_cache.store(descriptor, raw))
+            studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, "demo-image", ["PL-LEAF"])
+            window.resize(1400, 850)
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset("demo-image")
+            window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
+            app.processEvents()
+            canvas = window.canvas
+            for points in [[(160,160),(420,160),(420,360),(160,360)],
+                           [(550,150),(780,150),(780,350),(550,350)]]:
+                QTest.mouseClick(window.tool_buttons["DRAW"], Qt.MouseButton.LeftButton)
+                for point in points:
+                    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas.map_point(point).toPoint())
+                QTest.mouseClick(window.finish, Qt.MouseButton.LeftButton)
+            original = copy.deepcopy(canvas.objects)
+            assert len(original) == 2
+            listing = window.object_list
+            def row_click(row, double=False):
+                point = listing.visualItemRect(listing.item(row)).center()
+                action = QTest.mouseDClick if double else QTest.mouseClick
+                action(listing.viewport(), Qt.MouseButton.LeftButton, pos=point)
+                app.processEvents()
+            row_click(0)
+            assert canvas.selected_index == 0 and canvas.list_polygon_edit is False
+            assert canvas.objects == original
+            row_click(0, True)
+            assert canvas.list_polygon_edit is True and canvas.tool_mode == "MOVE"
+            start = canvas.map_point(original[0]["points"][0]).toPoint()
+            end = canvas.map_point((130,130)).toPoint()
+            expected = canvas.canonical_point(end)
+            QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(canvas, end, 20)
+            QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=end)
+            assert np.allclose(canvas.objects[0]["points"][0], expected)
+            assert canvas.objects[1] == original[1]
+            row_click(1, True)
+            assert canvas.selected_index == 1 and canvas.list_polygon_edit is True
+            QTest.keyClick(canvas, Qt.Key.Key_Escape)
+            assert canvas.list_polygon_edit is False
+            canvas.edit_block_reason = "Read only"
+            row_click(0, True)
+            assert canvas.list_polygon_edit is False
+        finally:
+            window.dirty = False
+            window.canvas.cancel_pending()
+            window.close()
+            window.deleteLater()
+            app.processEvents()

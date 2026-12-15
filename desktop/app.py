@@ -112,6 +112,8 @@ class Canvas(QWidget):
         self._pan_start = None
         self.overlay_mode = "POLYGON"
         self.tool_mode = "DRAW"
+        # None preserves explicit toolbar tools; False/True are list selection/edit.
+        self.list_polygon_edit = None
         self.brush_radius = 8
         self.stroke = []
         self.ai_points=[]
@@ -150,6 +152,7 @@ class Canvas(QWidget):
         self._undo.clear()
         self._redo.clear()
         self.mask_operation=None
+        self.list_polygon_edit = None
         self.selected_index = -1
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
@@ -167,6 +170,8 @@ class Canvas(QWidget):
             raise ValueError("Неизвестный режим отображения")
         self.overlay_mode = mode
         if self.selected_index != selected_index:
+            if self.list_polygon_edit is not None:
+                self.list_polygon_edit = False
             self.vertex_index = -1
             self._vertex_drag = self._drag_preview = None
         self.selected_index = selected_index
@@ -241,6 +246,7 @@ class Canvas(QWidget):
         if self.tool_mode != mode:
             self._pending_redo.clear()
         self.tool_mode = mode
+        self.list_polygon_edit = None
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
         self.pendingChanged.emit()
@@ -463,14 +469,15 @@ class Canvas(QWidget):
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
             fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else round(70*self.overlay_strength/100))
-            painter.setPen(QPen(color, 2.5))
+            painter.setPen(QPen(color, 3.5 if index == self.selected_index and self.list_polygon_edit is not None else 2.5))
             painter.setBrush(fill)
             points = obj["points"]
             if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
                 points = list(points)
                 points[self.vertex_index] = self._drag_preview
             painter.drawPolygon(QPolygonF([self.map_point(point) for point in points]))
-            if index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"} and "maskRle" not in obj:
+            if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
+                    and self.list_polygon_edit is not False and not self.edit_block_reason and "maskRle" not in obj):
                 for i, point in enumerate(points):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
@@ -615,7 +622,11 @@ class Canvas(QWidget):
     def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
         candidates = []
+        if self.list_polygon_edit is False:
+            return False
         for index, obj in enumerate(self.objects):
+            if self.list_polygon_edit is True and index != self.selected_index:
+                continue
             if "maskRle" in obj or obj.get("geometryType") == "MASK":
                 continue
             for vertex, p in enumerate(obj["points"]):
@@ -664,6 +675,8 @@ class Canvas(QWidget):
             return
         if self.tool_mode in {"DRAW", "BOX", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
+            return
+        if self.list_polygon_edit is False:
             return
         canonical = self.canonical_point(point)
         try:
@@ -1104,6 +1117,8 @@ class StudioWindow(QMainWindow):
         self.object_list.setObjectName("object_list")
         self.object_list.setMaximumHeight(120)
         self.object_list.currentRowChanged.connect(self.refresh_overlay)
+        self.object_list.itemClicked.connect(self.select_list_polygon)
+        self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)
         self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
         history = QHBoxLayout()
@@ -1300,7 +1315,11 @@ class StudioWindow(QMainWindow):
 
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled():
-            self.tool.setCurrentIndex(self.tool.findData(code))
+            index = self.tool.findData(code)
+            if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
+                self.change_tool()
+            else:
+                self.tool.setCurrentIndex(index)
         self.sync_tools()
         if self.canvas.isVisible(): self.canvas.setFocus()
 
@@ -1368,6 +1387,8 @@ class StudioWindow(QMainWindow):
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def cancel_editor_action(self):
+        if self.canvas.list_polygon_edit is True:
+            self.canvas.list_polygon_edit = False
         self.canvas.cancel_pending()
         self.clear_ai()
 
@@ -1778,6 +1799,31 @@ class StudioWindow(QMainWindow):
         self.dirty = self.asset is not None and self.canvas.objects != self.asset["objects"]
         self.refresh_object_list()
         self.update_state()
+
+    def select_list_polygon(self, item):
+        if self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+            return
+        self.canvas.list_polygon_edit = False
+        self.canvas.vertex_index = -1
+        self.canvas.update()
+
+    def edit_list_polygon(self, item):
+        row = self.object_list.row(item)
+        if (self.asset is None or self._job is not None or not self.tool.isEnabled()
+                or not self.canvas.isEnabled() or self.canvas.edit_block_reason
+                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None
+                or not 0 <= row < len(self.canvas.objects)):
+            return
+        obj = self.canvas.objects[row]
+        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+            return
+        self.object_list.setCurrentRow(row)
+        self.select_tool("MOVE")
+        self.canvas.list_polygon_edit = True
+        self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
+        self.refresh_overlay()
+        self.canvas.setFocus()
+        self.canvas.update()
 
     def refresh_object_list(self):
         previous = self.object_list.currentRow()
