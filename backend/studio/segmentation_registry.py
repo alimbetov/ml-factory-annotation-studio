@@ -103,3 +103,26 @@ def create_engine(engine_id: str, checkpoint=None, *, threads=4) -> Segmentation
         return MobileCpu(spec, path, threads=threads)
     from .sam_cpu import SamCpu
     return SamCpu(engine_id.removeprefix("sam21-"), path, threads=threads)
+
+
+# Concept engines share the registry module but not the legacy single-mask
+# create_engine contract or automatic model-manager downloads.
+@dataclass(frozen=True)
+class ConceptEngineSpec:
+    id: str
+    runtime: str
+    code_revision: str
+    license_url: str
+    text: bool
+    visual_box: bool
+    multi_instance: bool
+    commercial_admitted: bool = False
+
+from .concept_segmentation import SAM3_MODEL,SAM3_CODE_REVISION
+CONCEPT_ENGINES={SAM3_MODEL:ConceptEngineSpec(SAM3_MODEL,"torch-cuda",SAM3_CODE_REVISION,
+    "https://github.com/facebookresearch/sam3/blob/"+SAM3_CODE_REVISION+"/LICENSE",True,True,True)}
+
+def create_concept_engine(engine_id,*,source,checkpoint,expected_sha,license_ack):
+    if engine_id not in CONCEPT_ENGINES:raise ValueError("Unknown concept engine")
+    from .sam3_concept import Sam3Concept
+    return Sam3Concept(source,checkpoint,expected_sha,license_ack)

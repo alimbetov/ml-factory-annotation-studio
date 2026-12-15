@@ -25,7 +25,7 @@ from desktop.studio_icons import icon_button, refresh_icons
 from desktop.taxonomy_picker import CategoryPicker, category_label
 from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
-from desktop import smart_contour_ui
+from desktop import smart_contour_ui, concept_ui
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
 from backend.studio.segmentation_registry import ENGINES, verify_weights
@@ -1166,6 +1166,8 @@ class StudioWindow(QMainWindow):
         local_note.setObjectName("muted")
         right_l.addWidget(local_note)
         right_l.addStretch()
+        if concept_ui.enabled():
+            concept_ui.install(self,inspector_page("Concept"))
         right_l = inspector_page("AUG")
         right_l.addWidget(self._heading("Source-Aware ROI Augmentation"))
         self.augment_btn = QPushButton("Source-Aware ROI Augmentation")
@@ -1439,6 +1441,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def load_asset(self, identifier):
+        concept_ui.reset(self)
         smart_contour_ui.reset(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
@@ -1744,6 +1747,7 @@ class StudioWindow(QMainWindow):
         self.refresh_overlay()
 
     def clear_ai(self,*_):
+        concept_ui.reset(self)
         smart_contour_ui.reset(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
@@ -1759,6 +1763,7 @@ class StudioWindow(QMainWindow):
             self.status.setText("Smart Click включён: укажите объект; принятие маски вручную.")
 
     def ai_prompt_changed(self):
+        concept_ui.reset(self)
         smart_contour_ui.manual_prompt_changed(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
@@ -1855,6 +1860,7 @@ class StudioWindow(QMainWindow):
             return
         self.update_state()
         if not self.ai_run.isEnabled() or not self.ai_prompt_ready():return
+        concept_ui.reset(self)
         epoch=self._ai_epoch
         revision=self.asset["revision"]
         model=self.ai_model.currentData()
@@ -2204,6 +2210,7 @@ class StudioWindow(QMainWindow):
             self.ai_remove.setEnabled(weights_present(spec,target))
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         smart_contour_ui.update(self)
+        concept_ui.update(self)
         self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects))
         self.separate_btn.setEnabled(self.postprocess_btn.isEnabled())
         self.mask_history_btn.setEnabled(active and self._job is None)
