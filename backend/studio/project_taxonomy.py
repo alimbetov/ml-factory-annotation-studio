@@ -385,12 +385,12 @@ class TaxonomyAuthority:
             return row,self._verified(db,project,row["sha"])
 
     @staticmethod
-    def _validate_transition(previous, candidate, history):
+    def _validate_transition(previous, candidate, history, *, material_only=False):
         # Retired IDs must remain reserved; no recycling codes/COCO IDs.
         current = {c["categoryId"]: c for c in candidate["categories"]}
         if not any(c["active"] and c["assignable"] and c["scope"] in ("MATERIAL","BOTH") for c in current.values()):
             raise ValueError("At least one assignable material category required")
-        if not any(c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH") for c in current.values()):
+        if not material_only and not any(c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH") for c in current.values()):
             raise ValueError("At least one assignable instance category required")
         for old in history:
             for c in old["categories"]:
@@ -409,13 +409,19 @@ class TaxonomyAuthority:
                     raise ValueError("Historical attribute identity cannot change type or scope")
         return category_diff(previous,candidate)
 
-    def activate(self, administrator, expected_generation, raw):
+    def activate(self, administrator, expected_generation, raw, *, material_only=False):
         project = TAXONOMY_ADMINS.get(administrator)
         if project is None:
             raise PermissionError("MOCK taxonomy administrator required")
         d,candidate = descriptor_from_bytes(raw)
         if d.project_id != project:
             raise PermissionError("Foreign project taxonomy")
+        if material_only:
+            from .mlh915 import ACTIVE,mock_profile
+            if mock_profile(d.project_id,d.taxonomy_id)!=ACTIVE or any(
+                    c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH")
+                    for c in candidate["categories"]):
+                raise ValueError("Explicit material-only H9 taxonomy required")
         with transaction(self.authority.db,write=True) as db:
             row = self.current_row(db,project)
             if type(expected_generation) is not int or row["generation"] != expected_generation:
@@ -430,7 +436,7 @@ class TaxonomyAuthority:
                 raise ValueError("Immutable taxonomy version conflict; use a new version")
             history = [parse_snapshot(Descriptor(project,v["taxonomy_id"],v["version"],v["sha"],len(v["payload"])),
                                       v["payload"]) for v in versions]
-            self._validate_transition(parse_snapshot(previous_d,previous_raw),candidate,history)
+            self._validate_transition(parse_snapshot(previous_d,previous_raw),candidate,history,material_only=material_only)
             db.execute("INSERT INTO authority_taxonomy_versions VALUES (?,?,?,?,?)",
                        (project,d.taxonomy_id,d.version,d.sha256,raw))
             db.execute("""UPDATE authority_taxonomy_current SET version=?,sha=?,generation=generation+1,

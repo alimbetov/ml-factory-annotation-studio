@@ -13,7 +13,9 @@ from . import typed_attributes
 from .db import transaction, utc_now, latest_revision
 from .images import digest
 from .mock_catalog import authorize, workspace_for
-from .mock_submission import build, validate, require, geometry_wire
+from .mock_submission import build, require, geometry_wire
+from . import cv2d_submission
+from .cv2d_submission import validate_any as validate
 from .project_taxonomy import TaxonomyAuthority
 from .semantic_binding import revision_binding, labels_for, image_disposition
 from .geometry import validate_objects
@@ -88,14 +90,22 @@ class MockOutbox:
     def _summary(self, operation_id):
         return next(r for r in self.jobs() if r["id"] == operation_id)
 
+    def stage_cv2d(self,identifier,revision):
+        """Explicit developer-only v3 staging via existing durable outbox."""
+        return self._stage(identifier,revision,cv2d=True)
+
     def stage(self, identifier, revision):
+        return self._stage(identifier,revision,cv2d=False)
+
+    def _stage(self,identifier,revision,*,cv2d):
         self.authority.check_member(self.session)
         with transaction(self.studio.db_path) as db:
             existing = db.execute("SELECT id FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
         if existing:
             return self._summary(existing["id"])
-        raw = build(self.studio, self.session, self.authority, identifier, revision)
+        raw = (cv2d_submission.build if cv2d else build)(
+            self.studio,self.session,self.authority,identifier,revision)
         info = validate(raw, self.session, self.authority)
         if info["sara"] is not None:
             with transaction(self.studio.db_path) as db:
@@ -108,7 +118,7 @@ class MockOutbox:
                 operation = existing["id"]
             else:
                 latest = latest_revision(db, identifier)
-                require(latest is not None and latest["revision"] == revision and latest["status"] == "APPROVED",
+                require(latest is not None and latest["revision"] == revision and latest["status"] == ("DRAFT" if cv2d else "APPROVED"),
                         "Revision changed before freeze")
                 now = utc_now()
                 db.execute("INSERT INTO semantic_outbox VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -124,9 +134,9 @@ class MockOutbox:
         info = validate(raw, self.session, self.authority)
         require(info["manifestDigest"] == row["manifest_sha"], "Frozen manifest corrupted")
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            documents = {name: json.loads(archive.read(name)) for name in (
-                "manifest.json", "annotation.json", "instances.coco.json", "metadata.json",
-                "taxonomy.json", "qc-report.json")}
+            names=("manifest.json","annotation.json","instances.coco.json","metadata.json","taxonomy.json")
+            names+=("task-policies.json","task-evidence.json") if info.get("cv2d") else ("qc-report.json",)
+            documents={name:json.loads(archive.read(name)) for name in names}
             return {"documents": documents, "checksums": archive.read("checksums.sha256").decode("utf-8"),
                     "image": archive.read("images/canonical.png"), "archiveSha256": row["archive_sha"]}
 
@@ -146,7 +156,8 @@ class MockOutbox:
             require(row["state"] == "CANCELLED", "Only cancelled operations can reopen")
             latest = latest_revision(db, row["asset_id"])
             require(latest is not None and latest["revision"] == row["revision"]
-                    and latest["status"] == "APPROVED", "Stale revision; do not reopen")
+                    and latest["status"] == ("DRAFT" if cv2d_submission.is_v3(row["archive"]) else "APPROVED"),
+                    "Stale revision; do not reopen")
             require(digest(row["archive"]) == row["archive_sha"], "Frozen archive corrupted")
             db.execute("UPDATE semantic_outbox SET state='STAGED',updated_at=? WHERE id=?",
                        (utc_now(),operation_id))
@@ -241,56 +252,70 @@ class MockOutbox:
                 current = self._row(db, operation_id)
                 require(current["state"] == "COMMIT_UNKNOWN", "Operation state changed; retry reconciliation")
                 latest = latest_revision(db, row["asset_id"])
-                if latest is None or latest["revision"] != row["revision"] or latest["status"] != "APPROVED":
+                if latest is None or latest["revision"] != row["revision"] or latest["status"] != ("DRAFT" if info.get("cv2d") else "APPROVED"):
                     raise CommitBlocked("STALE_REVISION", "Stale revision; do not publish")
-                asset = self.studio._asset(db, row["asset_id"])
-                bound = revision_binding(db, row["asset_id"], row["revision"])
-                require(bound is not None and bound["sha"] == info["taxonomySha256"]
-                        and json.loads(bound["material_json"]) == info["materialCategoryIds"]
-                        and asset["canonical_sha"] == info["imageSha256"]
-                        and digest(asset["canonical_blob"]) == info["imageSha256"],
-                        "Frozen material changed")
-                root, preparation, sara = collect_exchange(db,asset,strict=self.studio.strict_standardization)
-                if root["source_format"] == "VIDEO_FRAME":
-                    source, frame, _ = resolve_video(db, root, self.session)
-                    expected_group = group_for(self.authority, self.session,
-                        self.authority._source(self.session, source["source_id"], source["version"]))
-                    origin = "LOCAL_VIDEO" if is_local_video(source["source_id"]) else "SERVER_VIDEO"
+                sara=None
+                if info.get("cv2d"):
+                    d,t=TaxonomyAuthority(self.authority).current(self.session)
+                    try:
+                        require(cv2d_submission.build_from_db(self.studio,db,self.session,self.authority,
+                            row["asset_id"],row["revision"],d,t)==row["archive"],
+                            "Frozen Universal2D revision changed")
+                    except (ValueError,PermissionError) as exc:
+                        raise CommitBlocked("CV2D_CONTEXT_CHANGED",str(exc)) from exc
                 else:
-                    source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
-                                        (root["id"], self.session.project_id, self.session.user_id)).fetchone()
-                    if source is None:
-                        source = resolve_local(db, root, self.session)
-                    frame, expected_group, origin = None, asset["group_id"], "SERVER_IMAGE"
-                    if source is not None and info["metadataFormat"] in ("MLF_MOCK_SEMANTIC_SUBMISSION_7",SARA_FORMAT):
+                    asset = self.studio._asset(db, row["asset_id"])
+                    bound = revision_binding(db, row["asset_id"], row["revision"])
+                    require(bound is not None and bound["sha"] == info["taxonomySha256"]
+                            and json.loads(bound["material_json"]) == info["materialCategoryIds"]
+                            and asset["canonical_sha"] == info["imageSha256"]
+                            and digest(asset["canonical_blob"]) == info["imageSha256"],
+                            "Frozen material changed")
+                    root, preparation, sara = collect_exchange(db,asset,strict=self.studio.strict_standardization)
+                    if root["source_format"] == "VIDEO_FRAME":
+                        source, frame, _ = resolve_video(db, root, self.session)
                         expected_group = group_for(self.authority, self.session,
                             self.authority._source(self.session, source["source_id"], source["version"]))
-                    if source is not None and is_local(source["source_id"]):
-                        origin = "LOCAL_IMAGE"
-                        expected_group = group_for(self.authority, self.session,
-                            self.authority._source(self.session, source["source_id"], source["version"]))
-                require(source is not None and source["source_id"] == info["sourceId"]
-                        and source["version"] == info["sourceVersion"]
-                        and source["sha"] == root["source_sha"]
-                        and expected_group == info["groupId"] and origin == info["sourceOrigin"]
-                        and same_json(frame, info["videoFrame"])
-                        and same_json(preparation, info["preparation"])
-                        and same_json(sara,info["sara"]),
-                        "Frozen source lineage changed")
-                objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
-                                           labels_for(db, row["asset_id"]))
-                require(info["attributes"] == typed_attributes.read(db,row["asset_id"],row["revision"]),
-                        "Frozen semantic attributes changed")
-                require(info["imageDisposition"] == image_disposition(db,row["asset_id"],row["revision"],objects),
-                        "Frozen disposition changed")
-                require(info["instances"] == [{"instanceId":o["id"],"categoryId":o["categoryId"],
-                                                "iscrowd":0,"geometry":geometry_wire(o)} for o in objects],
-                        "Frozen annotation changed")
+                        origin = "LOCAL_VIDEO" if is_local_video(source["source_id"]) else "SERVER_VIDEO"
+                    else:
+                        source = db.execute("""SELECT * FROM mock_source_mapping WHERE asset_id=? AND project=? AND user_id=?""",
+                                            (root["id"], self.session.project_id, self.session.user_id)).fetchone()
+                        if source is None:
+                            source = resolve_local(db, root, self.session)
+                        frame, expected_group, origin = None, asset["group_id"], "SERVER_IMAGE"
+                        if source is not None and info["metadataFormat"] in ("MLF_MOCK_SEMANTIC_SUBMISSION_7",SARA_FORMAT):
+                            expected_group = group_for(self.authority, self.session,
+                                self.authority._source(self.session, source["source_id"], source["version"]))
+                        if source is not None and is_local(source["source_id"]):
+                            origin = "LOCAL_IMAGE"
+                            expected_group = group_for(self.authority, self.session,
+                                self.authority._source(self.session, source["source_id"], source["version"]))
+                    require(source is not None and source["source_id"] == info["sourceId"]
+                            and source["version"] == info["sourceVersion"]
+                            and source["sha"] == root["source_sha"]
+                            and expected_group == info["groupId"] and origin == info["sourceOrigin"]
+                            and same_json(frame, info["videoFrame"])
+                            and same_json(preparation, info["preparation"])
+                            and same_json(sara,info["sara"]),
+                            "Frozen source lineage changed")
+                    objects = validate_objects(json.loads(latest["objects_json"]), asset["width"], asset["height"],
+                                               labels_for(db, row["asset_id"]))
+                    require(info["attributes"] == typed_attributes.read(db,row["asset_id"],row["revision"]),
+                            "Frozen semantic attributes changed")
+                    require(info["imageDisposition"] == image_disposition(db,row["asset_id"],row["revision"],objects),
+                            "Frozen disposition changed")
+                    require(info["instances"] == [{"instanceId":o["id"],"categoryId":o["categoryId"],
+                                                    "iscrowd":0,"geometry":geometry_wire(o)} for o in objects],
+                            "Frozen annotation changed")
                 with transaction(self.authority.db, write=True) as remote:
                     receipt = self._existing(remote, row)
                     if receipt is None:
                         try:self.authority._check_task_access(remote,self.session,info["taskId"])
                         except PermissionError as exc:raise CommitBlocked("TASK_ACCESS_REVOKED",str(exc)) from exc
+                        if info.get("cv2d"):
+                            try:cv2d_submission.assert_current(remote,self.authority,self.session,info)
+                            except (ValueError,PermissionError) as exc:
+                                raise CommitBlocked("CV2D_POLICY_AUTHORITY_CHANGED",str(exc)) from exc
                         if sara is not None and review_workflow.profile_requires_review(db,self.session,row["asset_id"],row["revision"]):
                             try:
                                 expected=review_workflow.local_base_evidence(db,sara["baseImageId"],sara["baseRevision"])

@@ -124,8 +124,8 @@ class Studio:
                 "status": rev["status"] if rev else "DRAFT", "objects": objects,
                 "parentId": asset["parent_id"], "operation": asset["operation"], "groupId": asset["group_id"]}
 
-    def bind_project_taxonomy(self, cache, descriptor, identifier, material_categories):
-        return bind_material(self, cache, descriptor, identifier, material_categories)
+    def bind_project_taxonomy(self, cache, descriptor, identifier, material_categories, *, material_only=False):
+        return bind_material(self, cache, descriptor, identifier, material_categories,material_only=material_only)
 
     def set_material_categories(self, cache, identifier, expected, categories):
         return classify_material(self, cache, identifier, expected, categories)

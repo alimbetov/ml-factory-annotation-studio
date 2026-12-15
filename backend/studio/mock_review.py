@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 from .db import transaction, utc_now
 from .mock_catalog import MockSession, authorize, workspace_for
-from .mock_submission import validate, require
+from .mock_submission import require
+from . import cv2d_submission
+from .cv2d_submission import validate_any as validate
 from .images import digest
 
 REVIEWERS = {"reviewer-plants": "plants", "reviewer-industrial": "industrial"}
@@ -67,11 +69,12 @@ class MockReview:
                 and digest(row["archive"]) == row["archive_sha"], "Receipt identity mismatch")
         return row, receipt
 
-    def preview(self, reviewer, user, operation):
+    def preview(self, reviewer, user, operation, *, cv2d=False):
         project = self._project(reviewer)
         with transaction(self.authority.db) as db:
             row, receipt = self._verified(db, project, user, operation)
             raw = row["archive"]
+        require(cv2d_submission.is_v3(raw)==cv2d,"Explicit Universal2D reviewer required")
         info = validate(raw, self.authority.replay_session(user,project), self.authority)
         require(info["manifestDigest"] == receipt["manifestDigest"] and info["revision"] == receipt["revision"]
                 and info["assetId"] == receipt["assetId"], "Accepted revision mismatch")
@@ -85,15 +88,17 @@ class MockReview:
             (project,user,receipt["assetId"],receipt["revision"])).fetchone()
         require(newer is None,"Superseded annotation receipt")
 
-    def claim(self,reviewer,user,operation,expected_receipt):
+    def claim(self,reviewer,user,operation,expected_receipt,*,cv2d=False):
         project=self._project(reviewer)
         require(reviewer!=user,"Self review forbidden")
-        receipt,_=self.preview(reviewer,user,operation)
+        receipt,raw=self.preview(reviewer,user,operation,cv2d=cv2d)
+        info=validate(raw,self.authority.replay_session(user,project),self.authority) if cv2d else None
         require(receipt["receiptId"]==expected_receipt,"Review receipt conflict")
         with transaction(self.authority.db,write=True) as db:
             _,current=self._verified(db,project,user,operation)
             require(current==receipt,"Review receipt changed")
             self._require_current(db,project,user,receipt)
+            if cv2d:cv2d_submission.assert_current(db,self.authority,MockSession(user,project),info)
             require(db.execute("""SELECT 1 FROM semantic_review_decisions
                 WHERE project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone() is None,
                 "Review already decided")
@@ -104,14 +109,15 @@ class MockReview:
             require((row["receipt_id"],row["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
             return dict(row)
 
-    def decide(self, reviewer, user, operation, expected_receipt, decision, comment):
+    def decide(self, reviewer, user, operation, expected_receipt, decision, comment, *, cv2d=False):
         project = self._project(reviewer)
         require(reviewer != user, "Self review forbidden")
         require(decision in ("APPROVED","CHANGES_REQUESTED"), "Invalid review decision")
         require(isinstance(comment,str) and len(comment) <= 2000, "Invalid review comment")
         comment = comment.strip()
         require(decision != "CHANGES_REQUESTED" or bool(comment), "Rework comment required")
-        receipt, _ = self.preview(reviewer, user, operation)
+        receipt,raw=self.preview(reviewer,user,operation,cv2d=cv2d)
+        info=validate(raw,self.authority.replay_session(user,project),self.authority) if cv2d else None
         require(receipt["receiptId"] == expected_receipt, "Review receipt conflict")
         with transaction(self.authority.db, write=True) as db:
             row, latest = self._verified(db, project, user, operation)
@@ -126,6 +132,9 @@ class MockReview:
             claim=db.execute("""SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?""",
                              (project,user,operation)).fetchone()
             require(claim is None or (claim["receipt_id"],claim["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
+            if cv2d:
+                require(claim is not None,"Explicit Universal2D review claim required")
+                cv2d_submission.assert_current(db,self.authority,MockSession(user,project),info)
             db.execute("INSERT INTO semantic_review_decisions VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (project,user,operation,receipt["receiptId"],row["manifest_sha"],row["archive_sha"],
                         reviewer,decision,comment,utc_now()))
