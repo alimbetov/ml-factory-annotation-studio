@@ -98,6 +98,7 @@ def test_actual_qt_flow_with_historical_rotation_fixture_and_coco(tmp_path, qt_a
     source_id = window.asset["id"]
 
     def draw(points):
+        QTest.mouseClick(window.tool_buttons["DRAW"], Qt.MouseButton.LeftButton)
         for point in points:
             p = window.canvas.map_point(point)
             QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(round(p.x()), round(p.y())))

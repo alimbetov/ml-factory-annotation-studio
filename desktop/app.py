@@ -39,6 +39,8 @@ class Canvas(QWidget):
     pendingChanged = Signal()
     promptChanged = Signal()
     editBlocked = Signal(str)
+    polygonFinished = Signal()
+    objectSelected = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -71,6 +73,8 @@ class Canvas(QWidget):
         self.ai_preview=QImage()
         self.show_coordinates=False
         self.vertex_index = -1
+        self._right_drag = None
+        self._drag_preview = None
         self.editFailed = None
         self.selected_index = -1
         self.mask_preview = QImage()
@@ -99,6 +103,7 @@ class Canvas(QWidget):
         self.mask_operation=None
         self.selected_index = -1
         self.vertex_index = -1
+        self._right_drag = self._drag_preview = None
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
@@ -114,6 +119,7 @@ class Canvas(QWidget):
         self.overlay_mode = mode
         if self.selected_index != selected_index:
             self.vertex_index = -1
+            self._right_drag = self._drag_preview = None
         self.selected_index = selected_index
         self.mask_preview = QImage()
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
@@ -187,6 +193,7 @@ class Canvas(QWidget):
             self._pending_redo.clear()
         self.tool_mode = mode
         self.vertex_index = -1
+        self._right_drag = self._drag_preview = None
         self.pendingChanged.emit()
         self.update()
 
@@ -379,9 +386,13 @@ class Canvas(QWidget):
             fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else round(70*self.overlay_strength/100))
             painter.setPen(QPen(color, 2.5))
             painter.setBrush(fill)
-            painter.drawPolygon(QPolygonF([self.map_point(point) for point in obj["points"]]))
+            points = obj["points"]
+            if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
+                points = list(points)
+                points[self.vertex_index] = self._drag_preview
+            painter.drawPolygon(QPolygonF([self.map_point(point) for point in points]))
             if index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"} and "maskRle" not in obj:
-                for i, point in enumerate(obj["points"]):
+                for i, point in enumerate(points):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
                     if self.show_coordinates:
@@ -459,10 +470,17 @@ class Canvas(QWidget):
         self._space_down=False
         self._pan_start=None
         self._pan_button=None
+        self._right_drag = self._drag_preview = None
+        self.update()
         self.unsetCursor()
         super().focusOutEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._right_drag is not None and event.buttons() & Qt.MouseButton.RightButton:
+            self._drag_preview = self.canonical_point(event.position())
+            self.update()
+            event.accept()
+            return
         if self._pan_start is not None:
             self.pan += event.position() - self._pan_start
             self._pan_start = event.position()
@@ -473,6 +491,19 @@ class Canvas(QWidget):
                 self.update()
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton and self._right_drag is not None:
+            start, original_id, vertex = self._right_drag
+            self._right_drag = self._drag_preview = None
+            try:
+                if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
+                    self.move_vertex(vertex, self.canonical_point(event.position()))
+            except Exception as exc:
+                if self.editFailed is not None:
+                    self.editFailed(exc)
+            finally:
+                self.update()
+                event.accept()
+            return
         if self._pan_start is not None and event.button()==self._pan_button:
             self._pan_start=None
             self._pan_button=None
@@ -493,7 +524,38 @@ class Canvas(QWidget):
                 self.pendingChanged.emit()
                 self.update()
 
+    def select_vertex_for_drag(self, point):
+        # Screen-space hit test; canonical coordinates remain the source of truth.
+        candidates = []
+        for index, obj in enumerate(self.objects):
+            if "maskRle" in obj or obj.get("geometryType") == "MASK":
+                continue
+            for vertex, p in enumerate(obj["points"]):
+                delta = self.map_point(p) - point
+                distance = delta.x()**2 + delta.y()**2
+                if distance <= 12**2:
+                    candidates.append((distance, index != self.selected_index, index, vertex))
+        if not candidates:
+            self.vertex_index = -1
+            self.update()
+            return
+        _, _, index, vertex = min(candidates)
+        self.objectSelected.emit(index)
+        if self.selected_index != index:
+            self.set_overlay(self.overlay_mode, index)
+        self.vertex_index = vertex
+        self._right_drag = (QPointF(point), self.objects[index]["id"], vertex)
+        self.update()
+
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
+            if (not self.edit_block_reason and not self.pending and not self.stroke
+                    and self.tool_mode == "MOVE" and self.image_rect().contains(event.position())):
+                self.select_vertex_for_drag(event.position())
+            event.accept()
+            return
+        if self._right_drag is not None:
+            return
         if (event.button()==Qt.MouseButton.MiddleButton or
                 (self._space_down and event.button()==Qt.MouseButton.LeftButton)) and not self.image.isNull() and not self.stroke:
             self._pan_start = event.position()
@@ -561,6 +623,15 @@ class Canvas(QWidget):
                         self.pending = [[x0, y0]]
                         raise
             else:
+                # Clicking the starting handle closes the ring without duplicating it.
+                if self.pending:
+                    delta = self.map_point(self.pending[0]) - point
+                    if delta.x()**2 + delta.y()**2 <= 8**2 and len(self.pending) >= 3:
+                        self.finish_polygon()
+                        return
+                    if canonical in self.pending:
+                        self.editBlocked.emit("Эта вершина уже существует")
+                        return
                 self._pending_redo.clear()
                 self.pending.append(canonical)
             self.pendingChanged.emit()
@@ -581,9 +652,12 @@ class Canvas(QWidget):
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
+        if self.tool_mode == "DRAW":
+            self.polygonFinished.emit()
         self.update()
 
     def cancel_pending(self):
+        self._right_drag = self._drag_preview = None
         self.vertex_index = -1
         self.pending = []
         self._pending_redo.clear()
@@ -755,6 +829,7 @@ class StudioWindow(QMainWindow):
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
         self.canvas.promptChanged.connect(self.ai_prompt_changed)
+        self.canvas.polygonFinished.connect(self.on_polygon_finished)
         canvas_row=QHBoxLayout()
         self.editor_canvas_row=canvas_row
         canvas_row.setSpacing(4)
@@ -812,7 +887,7 @@ class StudioWindow(QMainWindow):
         actions.addLayout(self.ai_actions)
         actions.addLayout(self.edit_actions)
         center_l.addLayout(actions)
-        hint = QLabel("Колесо — масштаб · Space + мышь — перемещение · Enter — принять · Esc — отмена")
+        hint = QLabel("Колесо — масштаб · Space + мышь — панорама · Enter — принять · Esc — отмена · ПКМ в режиме вершин — перетащить · P — полигон")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         self.editor_hint=hint
@@ -863,7 +938,7 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(add_category)
         self.tool = QComboBox()
         self.tool.setObjectName("geometry_tool")
-        for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика)", "MOVE"),
+        for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика или ПКМ)", "MOVE"),
                             ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
                             ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
@@ -907,6 +982,7 @@ class StudioWindow(QMainWindow):
         self.object_list.setObjectName("object_list")
         self.object_list.setMaximumHeight(120)
         self.object_list.currentRowChanged.connect(self.refresh_overlay)
+        self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
         history = QHBoxLayout()
         self.undo_btn = QPushButton("Undo")
@@ -1528,6 +1604,12 @@ class StudioWindow(QMainWindow):
         finally:
             if self.canvas.isVisible():
                 self.canvas.setFocus()
+
+    def on_polygon_finished(self):
+        # A completed contour is no longer a drawing session. Start the next
+        # contour explicitly via Polygon/P; preserve existing selected object.
+        self.select_tool("MOVE")
+        self.status.setText("Полигон завершён. ПКМ: выбрать/перетащить вершину. P: новый полигон.")
 
     def history_action(self, action):
         if self._job is None:

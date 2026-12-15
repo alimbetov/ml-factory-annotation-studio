@@ -69,6 +69,7 @@ def test_polygon_button_history_and_project_admission(tmp_path, focus_mode):
             click(window.finish)
             assert len(canvas.objects) == 1 and not canvas.pending and window.dirty
             assert canvas.objects[0]["categoryId"] == "PL-HEALTHY"
+            assert canvas.tool_mode == "MOVE" and window.tool_buttons["MOVE"].isChecked()
             click(window.undo_btn)
             assert not canvas.objects and not window.dirty
             click(window.redo_btn)
@@ -76,6 +77,7 @@ def test_polygon_button_history_and_project_admission(tmp_path, focus_mode):
             click(window.save_btn)
             assert len(studio.get_asset("demo-image")["objects"]) == 1 and not window.dirty
 
+            click(window.tool_buttons["DRAW"])
             vertex(100, 100)
             vertex(300, 100)
             click(window.undo_btn)
@@ -90,6 +92,87 @@ def test_polygon_button_history_and_project_admission(tmp_path, focus_mode):
             canvas.setFocus()
             QTest.keyClick(canvas, Qt.Key.Key_Return)
             assert len(canvas.objects) == 2 and not canvas.pending and window.dirty
+        finally:
+            window.dirty = False
+            window.canvas.cancel_pending()
+            window.close()
+            window.deleteLater()
+            app.processEvents()
+
+@pytest.mark.parametrize("focus_mode", [False, True])
+def test_close_on_first_vertex_and_right_drag(tmp_path, focus_mode, monkeypatch):
+    import copy
+    import numpy as np
+    app = QApplication.instance() or QApplication([])
+    authority = MockCatalog(tmp_path)
+    session = MockSession("annotator-a", "plants")
+    with Studio(workspace_for(tmp_path, session)) as studio:
+        window = ClientWindow(studio, session, authority)
+        errors = []
+        monkeypatch.setattr(window, "show_error", lambda exc: errors.append(str(exc)))
+        window.canvas.editFailed = lambda exc: errors.append(str(exc))
+        try:
+            descriptor, raw = fixture_snapshot(session)
+            window._accept_taxonomy(descriptor, window.taxonomy_cache.store(descriptor, raw))
+            studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, "demo-image", ["PL-LEAF"])
+            window.resize(1400, 850)
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset("demo-image")
+            window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
+            window.focus_btn.setChecked(focus_mode)
+            app.processEvents()
+            canvas = window.canvas
+
+            def pos(p):
+                result = canvas.map_point(p).toPoint()
+                assert canvas.rect().contains(result)
+                return result
+
+            def click(p, button=Qt.MouseButton.LeftButton):
+                QTest.mouseClick(canvas, button, pos=pos(p))
+                app.processEvents()
+
+            def draw(points):
+                QTest.mouseClick(window.tool_buttons["DRAW"], Qt.MouseButton.LeftButton)
+                for p in points:
+                    click(p)
+                click(points[0])
+
+            draw([(160,160),(420,160),(420,360),(160,360)])
+            assert len(canvas.objects) == 1 and len(canvas.objects[0]["points"]) == 4
+            assert not canvas.pending and canvas.tool_mode == "MOVE"
+            original = copy.deepcopy(canvas.objects)
+            # A click on empty image cannot start a new polygon.
+            click((650,450))
+            assert not canvas.pending and canvas.objects == original
+            errors.clear()
+            # Actual right-button click selects a vertex without changing geometry.
+            start = original[0]["points"][0]
+            click(start, Qt.MouseButton.RightButton)
+            assert canvas.vertex_index == 0 and canvas.objects == original
+            destination = pos((130,130))
+            expected = canvas.canonical_point(destination)
+            QTest.mousePress(canvas, Qt.MouseButton.RightButton, pos=pos(start))
+            QTest.mouseMove(canvas, destination, 20)
+            assert canvas.objects == original  # preview is not authoritative
+            QTest.mouseRelease(canvas, Qt.MouseButton.RightButton, pos=destination)
+            app.processEvents()
+            assert np.allclose(canvas.objects[0]["points"][0], expected)
+            moved = copy.deepcopy(canvas.objects)
+            assert moved != original and not canvas.pending
+            QTest.mouseClick(window.undo_btn, Qt.MouseButton.LeftButton)
+            assert canvas.objects == original
+            QTest.mouseClick(window.redo_btn, Qt.MouseButton.LeftButton)
+            assert canvas.objects == moved
+            # Explicit new polygon; right-click on another object's vertex selects it.
+            draw([(550,150),(780,150),(780,350),(550,350)])
+            assert len(canvas.objects) == 2 and canvas.tool_mode == "MOVE"
+            click(canvas.objects[1]["points"][0], Qt.MouseButton.RightButton)
+            assert window.object_list.currentRow() == 1 and canvas.vertex_index == 0
+            assert not canvas.pending and not errors
+            QTest.mouseClick(window.save_btn, Qt.MouseButton.LeftButton)
+            assert studio.get_asset("demo-image")["objects"] == canvas.objects
         finally:
             window.dirty = False
             window.canvas.cancel_pending()
