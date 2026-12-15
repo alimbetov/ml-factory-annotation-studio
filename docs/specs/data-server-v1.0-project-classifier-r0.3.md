@@ -31,3 +31,7 @@ Golden fixture includes MATERIAL/INSTANCE/BOTH/group/retired categories, all fiv
 ## CI admission
 
 Existing connection-contract workflow explicitly executes the consumer taxonomy tests on Ubuntu, Windows and macOS and the baseline byte-lock verifier on Linux. The full Desktop suite also discovers tests/contracts. Five taxonomy-specific source paths are pinned separately without changing original 48-file baseline. No CI PASS until actual jobs complete; no Java/Vaadin/DB claim.
+
+## Category code consumer decision (R0.3-MAT-CODE)
+
+[Category code contract](data-server-v1.0-category-code-contract.md) defines stable technical `category_code` as the target Studio annotation wire identifier, scoped to the exact project taxonomy; COCO `category_id` remains numeric. Existing v1 taxonomy snapshot, annotation schema, pinned consumer and runtime remain unchanged until explicit versioned migration. MAT must qualify materialCategoryCodes, instance code resolution, typed attributes and independent COCO parity. No new API or table.

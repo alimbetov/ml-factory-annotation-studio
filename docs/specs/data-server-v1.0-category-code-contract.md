@@ -1,0 +1,38 @@
+# MLF-DS-GAZ-DESIGN-R0.3-MAT-CODE — Consumer category code decision
+
+Date: 2026-12-15. Parent fcdb8eb4304ffe9cdf642d9307204e41effbe634. Owner direction: use technical category_code instead of category_id for Annotation Studio. Status: TARGET DESIGN DECISION / VERSIONED WIRE MIGRATION OPEN. Not deployed. Applies only to ML Factory.
+
+## Identity separation
+
+- Semantic consumer identity: immutable, case-sensitive technical category code (existing snapshot v1 field code). Exact ASCII stable ID pattern [A-Za-z0-9][A-Za-z0-9_.:-]{0,127}. Unique within project taxonomy family; never recycled, renamed or reactivated after retirement. Do not use localized display names or case folding. Resolve with authenticated project, taxonomyId, taxonomyVersion and exact taxonomy SHA-256; never globally by code.
+- Existing categoryId is the stable taxonomy identity (not necessarily a database UUID). Internal DB row UUID is distinct. Retain both in existing taxonomy snapshot v1 and historical revisions. Existing parser already verifies ID/code uniqueness and forbids historical code/COCO/scope changes; do not assume categoryId == code just because demonstration fixtures currently do.
+- COCO category_id and categories[].id remain positive integer, exactly the assigned cocoId from pinned taxonomy. Never replace COCO category_id with a string or category_code. Dataset adapters maintain explicit code/COCO mapping.
+
+## Target Studio package contract (to be authored in MAT)
+
+Use exact field name category_code in the new version of annotation instance wire DTO, instead of categoryId. Use materialCategoryCodes for material classification and categoryCodes for any new consumer-facing attribute applicability projection if needed. Keep attributes.material and attributes.instances keyed by stable attribute and instance IDs, not category code. No dual category identifiers in new annotation instance; reject unknown fields and ambiguous aliases. New annotation schema requires incompatible version bump (proposed 2.0.0); corresponding metadata schema, negotiated package/profile capability and adapter migration to be defined together. Existing annotation-revision-1.0.0 schema, manifest v2, taxonomy snapshot v1, 27-operation fixture contract, Python runtime and pinned source baseline remain unchanged. No silent downgrade or mutation of historic package bytes.
+
+Illustrative mapping, deliberately using distinct identifiers:
+```json
+{"categoryId":"internal-class-0042","code":"PL-DAMAGE","cocoId":1,"name":"Damage"}
+```
+New semantic annotation instance (partial, geometry omitted):
+```json
+{"instanceId":"obj-001","category_code":"PL-DAMAGE","iscrowd":0}
+```
+Metadata classification excerpt:
+```json
+{"materialCategoryCodes":["PL-LEAF"],"attributes":{"material":{"material-quality":"GOOD"},"instances":{"obj-001":{"instance-visible":true}}}}
+```
+COCO annotation excerpt:
+```json
+{"id":1,"image_id":1,"category_id":1}
+```
+
+## Receive and submit
+
+Studio receives exact existing v1 taxonomy bytes containing code, categoryId and nullable cocoId; UI selects/displays semantic class and stable code. Adapter can translate code to current internal categoryId for geometry/cache/typed attributes without changing the underlying engine. Parent/attribute category references in the v1 snapshot stay ID-based; resolve through the verified snapshot. A future code-only snapshot is not required by this decision. The target submission carries code, server resolves it against the exact pinned snapshot and stores stable internal category identity, independently verifies scope, assignable/active, material cardinality, required typed values and COCO equality. MATERIAL-only codes need not have COCO IDs; INSTANCE/BOTH assignable classes require COCO ID; grouping/retired categories prohibited for new assignment. Historic packages remain verified against historical snapshots. No cross-project fallback or automatic relabel; on stale context preserve draft and follow explicit migration/re-review policy. SARA retains pinned category identity and rechecks code/COCO correspondence and object preservation; no change to augmentation scope.
+
+## Admission tests
+
+MAT must include deliberately different categoryId/code/COCO values; same code in two project scopes; unknown, case-changed, foreign, inactive, nonassignable and wrong-scope code rejection; exact historical version lookup; no code reuse; mismatched COCO category_id; material code with null cocoId; multi-label classification and typed attribute applicability; SARA parent/child code and identity agreement; strict v1/v2 negotiation and rejection; complete eight-file golden package with real hashes, Java/Python wire and independent COCO qualification. No new API or table needed. All 79 platform API and 31 candidate Desktop subset retained. Actual tests and implementation OPEN.
