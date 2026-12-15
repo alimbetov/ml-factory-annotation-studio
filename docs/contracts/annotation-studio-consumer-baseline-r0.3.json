@@ -1,0 +1,1930 @@
+{
+  "schemaVersion": "1.0.0",
+  "status": "CONSUMER_BASELINE_PINNED_TARGET_CONTRACT_NOT_FROZEN",
+  "sourceRepository": "alimbetov/ml-factory-annotation-studio",
+  "sourceRevision": "f64feb2e0125126e25a52f28391f5597f451ecc2",
+  "scope": "Actual Annotation Studio consumer source and fixture contracts, not deployed server admission",
+  "counts": {
+    "baselineOperations": 27,
+    "baselinePaths": 24,
+    "baselineSchemas": 42,
+    "fixture": 14,
+    "proposed": 13,
+    "platformCandidates": 79,
+    "targetSubset": 31,
+    "targetSchemas": 68,
+    "shared": 22,
+    "missingFromTarget": 5,
+    "targetOnly": 9,
+    "union": 36,
+    "requestChanged": 10,
+    "response200Changed": 22,
+    "successStatusChanged": 3,
+    "parametersChanged": 22,
+    "pinnedFiles": 48
+  },
+  "sourceFiles": [
+    {
+      "path": "docs/contracts/openapi-v1.json",
+      "gitBlobSha": "cb473daf0ac5f65dd2d889221fb1818a7c2128ec",
+      "bytes": 81246
+    },
+    {
+      "path": "desktop/api_contract.py",
+      "gitBlobSha": "4fd24018483bbccc04c8a76a675ec987ad365d6c",
+      "bytes": 51865
+    },
+    {
+      "path": "desktop/live_api.py",
+      "gitBlobSha": "b3c9c700e303995e35be6f50d473ba691db39c8c",
+      "bytes": 4850
+    },
+    {
+      "path": "desktop/rest_transport.py",
+      "gitBlobSha": "5064e7a30829d61ded16d0078ac56b349f5584af",
+      "bytes": 7717
+    },
+    {
+      "path": "desktop/connection_profile.py",
+      "gitBlobSha": "66a5d016954d4e7ca6ef066e0e440cb31787554e",
+      "bytes": 5278
+    },
+    {
+      "path": "desktop/session_coordinator.py",
+      "gitBlobSha": "671fb519556c6015b77b053d473b9219909b6948",
+      "bytes": 2752
+    },
+    {
+      "path": "desktop/exchange_context.py",
+      "gitBlobSha": "bb327b8122173915b172f0b0c019c0145f6e414f",
+      "bytes": 5915
+    },
+    {
+      "path": "desktop/exchange_download.py",
+      "gitBlobSha": "b624ec91c93c348637303220631c2f75a9626c9b",
+      "bytes": 8213
+    },
+    {
+      "path": "desktop/exchange_outbox.py",
+      "gitBlobSha": "61c6523ec090ec7c7a0fe272d3b15a4e0c62160d",
+      "bytes": 21287
+    },
+    {
+      "path": "desktop/exchange_repositories.py",
+      "gitBlobSha": "ec7399637c4c9673f33e92f01251fa8fa20a899c",
+      "bytes": 7428
+    },
+    {
+      "path": "desktop/exchange_semantics.py",
+      "gitBlobSha": "a1b7f850ff79c152a92f972fc72f19146f690030",
+      "bytes": 3391
+    },
+    {
+      "path": "desktop/task_repository.py",
+      "gitBlobSha": "816c7662aa1af2d63ae16900de4c9b9dbc16f7a2",
+      "bytes": 3982
+    },
+    {
+      "path": "desktop/signed_storage.py",
+      "gitBlobSha": "f3242f69553be54a05faf427f106a6fb6bc76d22",
+      "bytes": 7122
+    },
+    {
+      "path": "desktop/live_intake.py",
+      "gitBlobSha": "15ac0e2d5a069f753fdc11b5f445499338871a3f",
+      "bytes": 4752
+    },
+    {
+      "path": "desktop/live_workspace.py",
+      "gitBlobSha": "ce2cb284a31e50c05b5180807433600191542a63",
+      "bytes": 1656
+    },
+    {
+      "path": "desktop/connection_recovery.py",
+      "gitBlobSha": "ee1fac2b2c55109a1e1cd8ac207ccb1de14411f9",
+      "bytes": 4485
+    },
+    {
+      "path": "backend/studio/images.py",
+      "gitBlobSha": "fd798cb35123628be002f782e881c6567fd31f12",
+      "bytes": 3592
+    },
+    {
+      "path": "backend/studio/material_contract.py",
+      "gitBlobSha": "e4f6b87ab8892cd9d16ec14501c7a285048742ce",
+      "bytes": 2855
+    },
+    {
+      "path": "backend/studio/project_taxonomy.py",
+      "gitBlobSha": "4c4091f447b0c8417a22a8cb52768e45b4624733",
+      "bytes": 23042
+    },
+    {
+      "path": "backend/studio/sara_exchange.py",
+      "gitBlobSha": "010334143414d1bd9f7e2005e0c834afb8f7e9c0",
+      "bytes": 9746
+    },
+    {
+      "path": "docs/contracts/annotation-package-manifest-1.0.0.schema.json",
+      "gitBlobSha": "4b1cfdfd98964e7c9ae8f08220b1d9fbbb0c53d7",
+      "bytes": 11673
+    },
+    {
+      "path": "docs/contracts/annotation-package-manifest-2.0.0.schema.json",
+      "gitBlobSha": "c3bea3655c4b292f5e906e47f19badad040bb61d",
+      "bytes": 15327
+    },
+    {
+      "path": "docs/contracts/annotation-revision-1.0.0.schema.json",
+      "gitBlobSha": "6466bcaedbc3736af5aafe02f483f88b76d5db1c",
+      "bytes": 6552
+    },
+    {
+      "path": "docs/contracts/augmentation-recipe-1.0.0.schema.json",
+      "gitBlobSha": "261a6667c613f9d701b7ad1124002892543dee9c",
+      "bytes": 4802
+    },
+    {
+      "path": "docs/contracts/package-semantic-contract-v2.md",
+      "gitBlobSha": "5d051724d3c62fc9932420a3f3d3fd80126874bb",
+      "bytes": 14848
+    },
+    {
+      "path": "docs/contracts/live-exchange-contract-v1.6.md",
+      "gitBlobSha": "0e00f5c17c18d2be58eddb0218cb6f5d40e16244",
+      "bytes": 19527
+    },
+    {
+      "path": "docs/contracts/live-canonical-identity-r3d-proposal.md",
+      "gitBlobSha": "10a9895aa4e5f85361e5b8f18d269f0d59bf159d",
+      "bytes": 3468
+    },
+    {
+      "path": "docs/contracts/live-sara-admission-proposal.md",
+      "gitBlobSha": "3ad29335d7aed39d2221a2564767b3612b1cccfe",
+      "bytes": 2706
+    },
+    {
+      "path": "docs/contracts/exchange-fixture-dto-v1.md",
+      "gitBlobSha": "cd05694566126809e3b3a7bac6d123d5884b6e2d",
+      "bytes": 1962
+    },
+    {
+      "path": "scripts/generate_api_contract.py",
+      "gitBlobSha": "5f84253402c1251b6727595798dcec68186e496e",
+      "bytes": 1228
+    },
+    {
+      "path": "tests/desktop/test_connection_r3_contract.py",
+      "gitBlobSha": "37932981af2461e2a6d257dd33862aa64bd6da91",
+      "bytes": 5640
+    },
+    {
+      "path": "tests/desktop/test_exchange_download.py",
+      "gitBlobSha": "bea1447be5dc6d89ac7c75b69dd23b501b8eeb26",
+      "bytes": 4286
+    },
+    {
+      "path": "tests/desktop/test_exchange_outbox.py",
+      "gitBlobSha": "69e87d57c87fc574d7e0adc1c7623d033550f914",
+      "bytes": 12196
+    },
+    {
+      "path": "tests/desktop/test_sara_contract.py",
+      "gitBlobSha": "0399872d47108b9f4b48b49d730e8112365a4d53",
+      "bytes": 6122
+    },
+    {
+      "path": "tests/contracts/test_annotation_schema.py",
+      "gitBlobSha": "14d6e812e695d5f22ffc9ebe89387684e9fac4be",
+      "bytes": 3417
+    },
+    {
+      "path": "tests/contracts/test_manifest_schema.py",
+      "gitBlobSha": "f17d0bc2bf4a0d296d6a1ace4925fc9c06026062",
+      "bytes": 6556
+    },
+    {
+      "path": "tests/contracts/test_package_checksums.py",
+      "gitBlobSha": "b7415f0778d21fbdebb0ec85a3615b627a7754d9",
+      "bytes": 3454
+    },
+    {
+      "path": "tests/contracts/test_recipe_example.py",
+      "gitBlobSha": "95d2826c635bdeb65807a54e0fde48650e6fe040",
+      "bytes": 3587
+    },
+    {
+      "path": "docs/contracts/examples/annotation-revision-example.json",
+      "gitBlobSha": "3074151ac2a69b2b39e4e3bccffeabdfde7da1e3",
+      "bytes": 916
+    },
+    {
+      "path": "docs/contracts/examples/augmentation-geometry-golden.json",
+      "gitBlobSha": "6ff5f18c39ea3f721f90a49c5565cc8e1aa30765",
+      "bytes": 2104
+    },
+    {
+      "path": "docs/contracts/examples/augmentation-recipe-example.json",
+      "gitBlobSha": "d9b80dfa8c864fb599842e443fdb123cc5748ac0",
+      "bytes": 1389
+    },
+    {
+      "path": "docs/contracts/examples/manifest-example.json",
+      "gitBlobSha": "6681685718e1e27940366298d9ad14a659589d7a",
+      "bytes": 2021
+    },
+    {
+      "path": "docs/contracts/examples/manifest-v2-example.json",
+      "gitBlobSha": "1e5ade9af7871f8d9c2ddd8eb10851c746982179",
+      "bytes": 1377
+    },
+    {
+      "path": "docs/contracts/examples/minimal-submission/annotation.json",
+      "gitBlobSha": "f642c99361d136dc47aa293b304b0a2926dd0a99",
+      "bytes": 371
+    },
+    {
+      "path": "docs/contracts/examples/minimal-submission/checksums.sha256",
+      "gitBlobSha": "1c9300d1044c84458090ce7b11c57d7468113548",
+      "bytes": 328
+    },
+    {
+      "path": "docs/contracts/examples/minimal-submission/instances.coco.json",
+      "gitBlobSha": "bbfc25d541a70da67e7aa2a5426f37c74cabd977",
+      "bytes": 133
+    },
+    {
+      "path": "docs/contracts/examples/minimal-submission/manifest.json",
+      "gitBlobSha": "b42665ec909b60d08a906c8fc2542b89fd8a159f",
+      "bytes": 1177
+    },
+    {
+      "path": "docs/contracts/examples/minimal-submission/metadata.json",
+      "gitBlobSha": "eacdf4b61fa5ad3693a7f30395e994d0ae26af3d",
+      "bytes": 101
+    }
+  ],
+  "canonicalConsumerOpenApi": "docs/contracts/openapi-v1.json",
+  "embeddedPythonContract": "desktop/api_contract.py",
+  "targetCandidate": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
+  "platformCandidate": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
+  "targetReferenceBlobs": [
+    {
+      "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
+      "gitBlobSha": "9d1ea67fb0aa37a455787bb977b6fbb3dbb959d6"
+    },
+    {
+      "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
+      "gitBlobSha": "afae3b05acbf76a53f285669aa64a7e3fe9524b7"
+    }
+  ],
+  "dtoNames": [
+    "AnnotationPage",
+    "AnnotationRef",
+    "Asset",
+    "AssetPage",
+    "AssetReceipt",
+    "AssetStatus",
+    "CompleteAsset",
+    "CompleteSubmission",
+    "Context",
+    "Dataset",
+    "DatasetCreate",
+    "DatasetPage",
+    "DatasetValidate",
+    "DatasetVersion",
+    "DownloadGrant",
+    "DownloadRequest",
+    "Error",
+    "FileDescriptor",
+    "GrantedFile",
+    "Identifier",
+    "Lease",
+    "LeaseRequest",
+    "Project",
+    "ProjectPage",
+    "RegisterAsset",
+    "Reservation",
+    "ReserveSubmission",
+    "ReviewRequest",
+    "ReviewResult",
+    "Session",
+    "Sha256",
+    "StagedStatus",
+    "SubmissionHistoryItem",
+    "SubmissionHistoryPage",
+    "SubmissionReceipt",
+    "SubmissionStatus",
+    "Task",
+    "TaskPage",
+    "Taxonomy",
+    "UploadGrants",
+    "UploadRequest",
+    "VerifiedFile"
+  ],
+  "targetDtoNames": [
+    "Ack",
+    "AnnotationRef",
+    "AnnotationRefPage",
+    "Asset",
+    "AssetPage",
+    "AssetReceipt",
+    "AssetReservation",
+    "AssetStatus",
+    "CanonicalReservation",
+    "CanonicalReserve",
+    "Claim",
+    "CompleteAsset",
+    "CompleteSubmission",
+    "Context",
+    "DesktopGrant",
+    "DownloadGrant",
+    "DownloadRequest",
+    "Empty",
+    "Error",
+    "FileDescriptor",
+    "Frame",
+    "GrantedFile",
+    "GrantedPart",
+    "HttpsUrl",
+    "Id",
+    "ImageRef",
+    "Int64Decimal",
+    "Lease",
+    "LeaseMutation",
+    "Limits",
+    "Login",
+    "MediaType",
+    "MultipartAbort",
+    "MultipartComplete",
+    "MultipartSession",
+    "MultipartStart",
+    "PartDescriptor",
+    "PasswordChange",
+    "Permission",
+    "Profile",
+    "ProfileRef",
+    "Project",
+    "ProjectPage",
+    "RegisterAsset",
+    "ReserveSubmission",
+    "ReviewStatus",
+    "Revision",
+    "SaraReserve",
+    "Session",
+    "SessionItem",
+    "SessionItemPage",
+    "Sha256",
+    "SignedHeader",
+    "SourceRef",
+    "SubmissionReceipt",
+    "SubmissionReservation",
+    "SubmissionStatus",
+    "SubmissionStatusPage",
+    "Task",
+    "TaskPage",
+    "Taxonomy",
+    "Transform",
+    "UploadGrants",
+    "UploadRequest",
+    "UtcTime",
+    "ValidationPending",
+    "VerifiedFile",
+    "VersionError"
+  ],
+  "operations": [
+    {
+      "operationId": "session",
+      "method": "GET",
+      "path": "/v1/session",
+      "pythonMethod": "LiveApi.session",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "Session",
+      "parameters": [
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-01",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Session"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "projects",
+      "method": "GET",
+      "path": "/v1/projects",
+      "pythonMethod": "LiveApi.projects",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "ProjectPage",
+      "parameters": [
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-02",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "ProjectPage"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "context",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/context",
+      "pythonMethod": "LiveApi.context",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "Context",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-03",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Context"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "tasks",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/tasks",
+      "pythonMethod": "LiveApi.tasks",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "TaskPage",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-04",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "TaskPage"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "task",
+      "method": "GET",
+      "path": "/v1/tasks/{taskId}",
+      "pythonMethod": "LiveApi.task",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "Task",
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-05",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Task"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "claim",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/claim",
+      "pythonMethod": "LiveApi.lease",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "LeaseRequest",
+      "responseDto200": "Task",
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "If-Match",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^\"[A-Za-z0-9._:-]+\"$",
+            "maxLength": 256
+          }
+        }
+      ],
+      "platformApiId": "API-06",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "Claim",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Task"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "renew",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/renew",
+      "pythonMethod": "LiveApi.lease",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "LeaseRequest",
+      "responseDto200": "Task",
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "If-Match",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^\"[A-Za-z0-9._:-]+\"$",
+            "maxLength": 256
+          }
+        }
+      ],
+      "platformApiId": "API-07",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "LeaseMutation",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Task"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "release",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/release",
+      "pythonMethod": "LiveApi.lease",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "LeaseRequest",
+      "responseDto200": "Task",
+      "parameters": [
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "If-Match",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^\"[A-Za-z0-9._:-]+\"$",
+            "maxLength": 256
+          }
+        }
+      ],
+      "platformApiId": "API-08",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "LeaseMutation",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Task"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "assets",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/assets",
+      "pythonMethod": "LiveApi.assets",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "AssetPage",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-09",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "AssetPage"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "registerAsset",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/assets",
+      "pythonMethod": "LiveApi.register_asset",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "RegisterAsset",
+      "responseDto200": "Reservation",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-10",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "RegisterAsset",
+      "targetSuccessResponses": [
+        {
+          "status": "201",
+          "schema": "AssetReservation"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": true,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "asset",
+      "method": "GET",
+      "path": "/v1/assets/{assetId}",
+      "pythonMethod": "LiveApi.asset",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "Asset",
+      "parameters": [
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "version",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      ],
+      "platformApiId": "API-11",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "Asset"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "downloadUrl",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/download-url",
+      "pythonMethod": "LiveApi.download_url",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "DownloadRequest",
+      "responseDto200": "DownloadGrant",
+      "parameters": [
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-12",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "DownloadRequest",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "DownloadGrant"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "assetUploadUrls",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/upload-urls",
+      "pythonMethod": "LiveApi.asset_upload_urls",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "UploadRequest",
+      "responseDto200": "UploadGrants",
+      "parameters": [
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-13",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "UploadRequest",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "UploadGrants"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "assetUploadStatus",
+      "method": "GET",
+      "path": "/v1/assets/{assetId}/upload-status",
+      "pythonMethod": "LiveApi.asset_upload_status",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "AssetStatus",
+      "parameters": [
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-14",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "AssetStatus"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "completeAsset",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/complete",
+      "pythonMethod": "LiveApi.complete_asset",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "CompleteAsset",
+      "responseDto200": "Reservation",
+      "parameters": [
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-15",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "CompleteAsset",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "AssetReceipt"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "annotations",
+      "method": "GET",
+      "path": "/v1/images/{imageId}/annotations",
+      "pythonMethod": "LiveApi.annotations",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "AnnotationPage",
+      "parameters": [
+        {
+          "name": "imageId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-16",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "AnnotationRefPage"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "reserveSubmission",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/submissions",
+      "pythonMethod": "LiveApi.reserve_submission",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "ReserveSubmission",
+      "responseDto200": "Reservation",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-17",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "ReserveSubmission",
+      "targetSuccessResponses": [
+        {
+          "status": "201",
+          "schema": "SubmissionReservation"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": true,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "submissionHistory",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/submissions",
+      "pythonMethod": "LiveApi.submission_history",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "SubmissionHistoryPage",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-18",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "SubmissionStatusPage"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "submissionUploadUrls",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/upload-urls",
+      "pythonMethod": "LiveApi.submission_upload_urls",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "UploadRequest",
+      "responseDto200": "UploadGrants",
+      "parameters": [
+        {
+          "name": "submissionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-19",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "UploadRequest",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "UploadGrants"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "submissionUploadStatus",
+      "method": "GET",
+      "path": "/v1/submissions/{submissionId}/upload-status",
+      "pythonMethod": "LiveApi.submission_upload_status",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "SubmissionStatus",
+      "parameters": [
+        {
+          "name": "submissionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-20",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "SubmissionStatus"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "completeSubmission",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/complete",
+      "pythonMethod": "LiveApi.complete_submission",
+      "baselineClassification": "FIXTURE",
+      "requestDto": "CompleteSubmission",
+      "responseDto200": "Reservation",
+      "parameters": [
+        {
+          "name": "submissionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-21",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": "CompleteSubmission",
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "SubmissionReceipt"
+        },
+        {
+          "status": "202",
+          "schema": "ValidationPending"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": true,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": true,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "submission",
+      "method": "GET",
+      "path": "/v1/submissions/{submissionId}",
+      "pythonMethod": "LiveApi.submission",
+      "baselineClassification": "FIXTURE",
+      "requestDto": null,
+      "responseDto200": "SubmissionStatus",
+      "parameters": [
+        {
+          "name": "submissionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-22",
+      "targetSubset": "PRESENT_CANDIDATE",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [
+        {
+          "status": "200",
+          "schema": "SubmissionStatus"
+        }
+      ],
+      "changes": {
+        "requestSchemaChanged": false,
+        "response200SchemaChanged": true,
+        "successStatusesChanged": false,
+        "parametersChanged": true
+      },
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "review",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review",
+      "pythonMethod": "LiveApi.review",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "ReviewRequest",
+      "responseDto200": "ReviewResult",
+      "parameters": [
+        {
+          "name": "submissionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "If-Match",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^\"[A-Za-z0-9._:-]+\"$",
+            "maxLength": 256
+          }
+        }
+      ],
+      "platformApiId": "API-23",
+      "targetSubset": "ABSENT_RETAINED_PLATFORM_REVIEW_REQUIRED",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [],
+      "changes": null,
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "datasets",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/datasets",
+      "pythonMethod": "LiveApi.datasets",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "DatasetPage",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "platformApiId": "API-24",
+      "targetSubset": "ABSENT_RETAINED_PLATFORM_REVIEW_REQUIRED",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [],
+      "changes": null,
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "createDataset",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/datasets",
+      "pythonMethod": "LiveApi.create_dataset",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "DatasetCreate",
+      "responseDto200": "Dataset",
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-25",
+      "targetSubset": "ABSENT_RETAINED_PLATFORM_REVIEW_REQUIRED",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [],
+      "changes": null,
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "datasetVersion",
+      "method": "GET",
+      "path": "/v1/datasets/{datasetId}/versions/{version}",
+      "pythonMethod": "LiveApi.dataset_version",
+      "baselineClassification": "PROPOSED",
+      "requestDto": null,
+      "responseDto200": "DatasetVersion",
+      "parameters": [
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-26",
+      "targetSubset": "ABSENT_RETAINED_PLATFORM_REVIEW_REQUIRED",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [],
+      "changes": null,
+      "qualification": "OPEN_ACTUAL_WIRE"
+    },
+    {
+      "operationId": "validateDataset",
+      "method": "POST",
+      "path": "/v1/datasets/{datasetId}/validate",
+      "pythonMethod": "LiveApi.validate_dataset",
+      "baselineClassification": "PROPOSED",
+      "requestDto": "DatasetValidate",
+      "responseDto200": "DatasetVersion",
+      "parameters": [
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "X-Request-ID",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "platformApiId": "API-27",
+      "targetSubset": "ABSENT_RETAINED_PLATFORM_REVIEW_REQUIRED",
+      "targetRequestDto": null,
+      "targetSuccessResponses": [],
+      "changes": null,
+      "qualification": "OPEN_ACTUAL_WIRE"
+    }
+  ],
+  "targetOnlyOperations": [
+    {
+      "operationId": "post_auth_login",
+      "platformApiId": "API-28",
+      "method": "POST",
+      "path": "/v1/auth/login",
+      "phase": "A",
+      "requestDto": "Login",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "DesktopGrant"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_auth_logout",
+      "platformApiId": "API-31",
+      "method": "POST",
+      "path": "/v1/auth/logout",
+      "phase": "A",
+      "requestDto": "Empty",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "Ack"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_auth_password_change",
+      "platformApiId": "API-32",
+      "method": "POST",
+      "path": "/v1/auth/password/change",
+      "phase": "A",
+      "requestDto": "PasswordChange",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "Ack"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "get_auth_sessions",
+      "platformApiId": "API-33",
+      "method": "GET",
+      "path": "/v1/auth/sessions",
+      "phase": "A",
+      "requestDto": null,
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "SessionItemPage"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_assets_assetId_canonical_reservations",
+      "platformApiId": "API-35",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/canonical-reservations",
+      "phase": "A",
+      "requestDto": "CanonicalReserve",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "CanonicalReservation"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_assets_assetId_sara_reservations",
+      "platformApiId": "API-64",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/sara-reservations",
+      "phase": "B",
+      "requestDto": "SaraReserve",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "CanonicalReservation"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_assets_assetId_multipart_start",
+      "platformApiId": "API-68",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/start",
+      "phase": "B",
+      "requestDto": "MultipartStart",
+      "successResponses": [
+        {
+          "status": "201",
+          "schema": "MultipartSession"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_assets_assetId_multipart_complete",
+      "platformApiId": "API-69",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/complete",
+      "phase": "B",
+      "requestDto": "MultipartComplete",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "AssetStatus"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    },
+    {
+      "operationId": "post_assets_assetId_multipart_abort",
+      "platformApiId": "API-70",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/abort",
+      "phase": "B",
+      "requestDto": "MultipartAbort",
+      "successResponses": [
+        {
+          "status": "200",
+          "schema": "Ack"
+        }
+      ],
+      "status": "DESIGN_ONLY_NO_CURRENT_LIVEAPI_METHOD"
+    }
+  ],
+  "capabilities": {
+    "currentCodes": [
+      "SOURCE_DOWNLOAD",
+      "RAW_REGISTER",
+      "SUBMISSION_UPLOAD"
+    ],
+    "missingInTargetPermissionEnum": [
+      "SOURCE_DOWNLOAD",
+      "RAW_REGISTER",
+      "SUBMISSION_UPLOAD"
+    ],
+    "rule": "Keep distinct capability vs permission concepts; server derives capabilities from actual resource/action predicates, no blanket permission aliases."
+  },
+  "checks": {
+    "embeddedOpenApiEqual": true,
+    "all27PreservedInPlatform": true,
+    "uniqueOperations": true,
+    "actualRuntimeExecuted": false
+  },
+  "notes": [
+    "Pinned files include source, schema, contract docs and existing test/fixture references; pinning is not test execution.",
+    "Structural comparisons expand component references and ignore descriptions/examples/readOnly/writeOnly; differences are not a complete semantic compatibility proof.",
+    "No requirement to deploy historical fixture DTOs unchanged; new LIVE contract requires paired migration and no silent fallback.",
+    "Five current adapter operations absent from target subset remain in platform and require explicit disposition, particularly datasetVersion with actual repository consumer.",
+    "Do not change runtime, generated fixture OpenAPI or package schemas in this design package."
+  ]
+}

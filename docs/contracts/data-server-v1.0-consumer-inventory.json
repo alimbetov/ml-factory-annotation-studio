@@ -47,7 +47,24 @@
         "API-68",
         "API-69",
         "API-70"
-      ]
+      ],
+      "baseline": {
+        "revision": "f64feb2e0125126e25a52f28391f5597f451ecc2",
+        "lock": "docs/contracts/annotation-studio-consumer-baseline-r0.3.json",
+        "existingOperations": 27,
+        "existingSchemas": 42,
+        "sharedWithCandidate": 22,
+        "existingOutsideCandidate": [
+          "API-23",
+          "API-24",
+          "API-25",
+          "API-26",
+          "API-27"
+        ],
+        "newCandidateOperations": 9,
+        "actualLive": "OPEN",
+        "targetDisposition": "OPEN"
+      }
     },
     {
       "id": "C-VAADIN",

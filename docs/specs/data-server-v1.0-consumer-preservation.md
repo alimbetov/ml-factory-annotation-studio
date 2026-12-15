@@ -17,3 +17,7 @@ Consumer inventory per operation: consumer ID/repository, exact commit/version, 
 FAS/GAZ evidence per applicable consumer, exact producer/consumer SHA and actual wire tests. Independent validator protocol and training interface separately qualify. No assumption that worker uses public HTTP if it does not require it. No change to existing Desktop runtime/fixture, schema DDL, 44 policies or 28 GAZ. Design Freeze remains OPEN.
 
 [Machine-readable consumer inventory](../contracts/data-server-v1.0-consumer-inventory.json) · [Full platform OpenAPI](../contracts/data-server-v1.0-openapi-r0.2.json) · [Desktop subset](../contracts/data-server-v1.0-desktop-openapi-r0.2.json).
+
+## Annotation Studio consumer baseline R0.3 (2026-12-15)
+
+[Exact consumer lock](../contracts/annotation-studio-consumer-baseline-r0.3.json) and [audit](../reviews/data-server-v1.0-annotation-consumer-r0.3.md) pin actual 27 adapter operations / 42 schemas at f64feb2e0125126e25a52f28391f5597f451ecc2. The 31-operation / 68-schema target has 22 shared operations, 5 existing operations outside subset (retained in 79 platform candidates) and 9 new candidate operations. No silent removal or claim of compatibility. CC-01..16 must be resolved before target LIVE freeze; explicit per-operation consumer disposition, one canonical platform contract + generated channel projection, Java/Jackson/Python paired fixtures and actual wire evidence. Current fixture OpenAPI, Python runtime and package schemas unchanged.

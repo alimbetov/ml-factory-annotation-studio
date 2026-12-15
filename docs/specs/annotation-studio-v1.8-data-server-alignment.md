@@ -59,3 +59,7 @@ Desktop does not manage SERVER_* imports: manager Web SOURCE_IMPORT registers ve
 ## 8. Vaadin alignment
 
 Vaadin replaces React per owner decision. External Desktop REST candidate [31 operations](../contracts/data-server-v1.0-desktop-openapi-r0.2.json), 27 A and 4 B, is a subset of the retained 79-operation platform contract. Desktop REST adapter accepts Desktop Bearer only except public login. Other consumers require separate contract and authorization mapping. Vaadin manager source imports through Java services; same source/lease/receipt authority. Existing Desktop UI, transport, fixture OpenAPI and package schemas unchanged. Java/Python wire parity and actual Vaadin E2E; other client parity determined by actual inventory.
+
+## Annotation Studio consumer baseline R0.3 (2026-12-15)
+
+[Exact consumer lock](../contracts/annotation-studio-consumer-baseline-r0.3.json) and [audit](../reviews/data-server-v1.0-annotation-consumer-r0.3.md) pin actual 27 adapter operations / 42 schemas at f64feb2e0125126e25a52f28391f5597f451ecc2. The 31-operation / 68-schema target has 22 shared operations, 5 existing operations outside subset (retained in 79 platform candidates) and 9 new candidate operations. No silent removal or claim of compatibility. CC-01..16 must be resolved before target LIVE freeze; explicit per-operation consumer disposition, one canonical platform contract + generated channel projection, Java/Jackson/Python paired fixtures and actual wire evidence. Current fixture OpenAPI, Python runtime and package schemas unchanged.
