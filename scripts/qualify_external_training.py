@@ -118,7 +118,7 @@ class ExportDataset(torch.utils.data.Dataset):
             "image_id":torch.tensor(key,dtype=torch.int64)}
 
 
-def build_reviewed_fixture(root,*,sara=False):
+def build_reviewed_fixture(root,*,sara=False,size=96):
     """Real application output, synthetic geometry; not domain evidence."""
     from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
     from backend.studio.mock_intake import MockIntake
@@ -129,6 +129,12 @@ def build_reviewed_fixture(root,*,sara=False):
     from backend.studio.project_taxonomy import TaxonomyCache, TaxonomyAuthority, snapshot_bytes
     from backend.studio.source_local import register
     from backend.studio.source_groups import group_for
+    if type(size) is not int or size not in (96,256,384,512,640,768,1024,2048):
+        raise ValueError("Unsupported fixture dimension")
+    # Preserve the historical 96px fixture exactly. Larger profiles use an
+    # asymmetric rectangle so orthogonal rotations have distinct geometry.
+    x1,y1,x2,y2=(16,16,64,64) if size==96 else (size//8,size//4,size//2,3*size//8)
+    margin=size//4
     authority=MockCatalog(root/"authority")
     session=MockSession("annotator-a","plants")
     reviewer="reviewer-plants"
@@ -150,20 +156,20 @@ def build_reviewed_fixture(root,*,sara=False):
         cache.store(descriptor,tax)
         for i,split in enumerate(("TRAIN","TRAIN","VAL","TEST")):
             source_path=root/f"reviewed-{i}.png"
-            image=Image.new("RGB",(96,96),(30+i*20,60,90))
+            image=Image.new("RGB",(size,size),(30+i*20,60,90))
             draw=ImageDraw.Draw(image)
-            if i!=1:draw.rectangle((16,16,63,63),fill=(180,100+i*30,40))
-            draw.line((0,i*16,95,95-i*8),fill=(220,180,50),width=3)
+            if i!=1:draw.rectangle((x1,y1,x2-1,y2-1),fill=(180,100+i*30,40))
+            draw.line((0,i*size//6,size-1,size-1-i*size//12),fill=(220,180,50),width=3)
             if sara:
-                original=Image.new("RGB",(144,144),(20+i*15,95,120));original.paste(image,(24,24));original.save(source_path)
+                original=Image.new("RGB",(size+2*margin,size+2*margin),(20+i*15,95,120));original.paste(image,(margin,margin));original.save(source_path)
             else:image.save(source_path)
             asset=studio.import_file(source_path); key=asset["id"]
             studio.bind_project_taxonomy(cache,descriptor,key,["PL-LEAF"])
             if sara:
-                asset=studio.prepare_image(key,0,Recipe(crop=(24,24,96,96)));key=asset["id"]
+                asset=studio.prepare_image(key,0,Recipe(crop=(margin,margin,size,size)));key=asset["id"]
                 studio.set_material_categories(cache,key,0,["PL-LEAF"])
             draft=studio.mark_negative(key,0) if i==1 else studio.save(key,0,[{"id":"spot","categoryId":"PL-DAMAGE",
-                              "points":[[16,16],[64,16],[64,64],[16,64]]}])
+                              "points":[[x1,y1],[x2,y1],[x2,y2],[x1,y2]]}])
             approved=studio.approve_mock(key,draft["revision"])
             source=register(studio,session,authority,key,confirmed=True)
             authority.change_lease(session,source.task_id,0,"claim")

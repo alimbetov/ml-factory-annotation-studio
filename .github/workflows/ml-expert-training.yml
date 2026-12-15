@@ -23,6 +23,8 @@ jobs:
       - run: python -m scripts.qualify_external_training reviewed-training-evidence --reviewed-fixture
       - name: Actual paired SARA Mask R-CNN optimizer smoke
         run: python -m scripts.qualify_sara_training sara-training-evidence
+      - name: Seven-profile actual dataset coordinate assurance
+        run: python -m scripts.qualify_dataset_coordinates coordinate-training-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -35,4 +37,8 @@ jobs:
             sara-training-evidence/observations.json
             sara-training-evidence/export.zip
             sara-training-evidence/class_mapping.json
+            coordinate-training-evidence/report.json
+            coordinate-training-evidence/*/export.zip
+            coordinate-training-evidence/*/class_mapping.json
+            coordinate-training-evidence/*/yolo-projection.json
           if-no-files-found: warn

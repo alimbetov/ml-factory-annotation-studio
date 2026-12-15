@@ -115,6 +115,17 @@ def audit_lineage(records,threshold=5):
             "trainingAuthorized":False}
 
 
+def check_polygon_coordinates(components,width,height):
+    """Reject out-of-bounds vertices before COCO rasterization can clip them."""
+    import math
+    require(isinstance(components,list) and bool(components),"Empty polygon components")
+    for flat in components:
+        require(isinstance(flat,list) and len(flat)>=6 and len(flat)%2==0,
+                "Invalid polygon coordinate count")
+        require(all(type(v) in (int,float) and math.isfinite(v) and 0<=v<=(width if i%2==0 else height)
+                    for i,v in enumerate(flat)), "Polygon coordinate outside image")
+
+
 def audit_archive(path,threshold=5,*,observation_manifest=None,require_observations=False):
     require(not require_observations or observation_manifest is not None,"Reviewed observation manifest required")
     path=Path(path)
@@ -277,13 +288,21 @@ def audit_archive(path,threshold=5,*,observation_manifest=None,require_observati
                         "COCO category mismatch")
                 g=wire["geometry"]
                 if g["type"]=="POLYGON":
-                    rle=cm.merge(cm.frPyObjects([[v for xy in poly for v in xy] for poly in g["components"]],h,w))
+                    components=[[v for xy in poly for v in xy] for poly in g["components"]]
+                    check_polygon_coordinates(components,w,h)
+                    rle=cm.merge(cm.frPyObjects(components,h,w))
                 elif g["type"]=="MASK_RLE":
                     require(g["size"]==[h,w],"Provenance RLE dimensions mismatch")
                     rle={"size":g["size"],"counts":g["counts"].encode("ascii")}
                 else:
                     raise ValueError("Unsupported provenance geometry")
                 expected_mask=cm.decode(rle)
+                segmentation=obj["segmentation"]
+                if isinstance(segmentation,list):
+                    check_polygon_coordinates(segmentation,w,h)
+                else:
+                    require(isinstance(segmentation,dict) and segmentation.get("size")==[h,w],
+                            "COCO RLE dimensions mismatch")
                 mask=consumer.annToMask(obj)
                 require(mask.shape==(h,w) and np.array_equal(mask,expected_mask),"COCO mask mismatch")
                 require(type(obj["area"]) in (int,float) and obj["area"]==int(mask.sum())>0
