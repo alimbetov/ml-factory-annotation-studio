@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      MLF_REQUIRE_FFMPEG: '1'
+      QT_QPA_PLATFORM: offscreen
       OMP_NUM_THREADS: '4'
       MKL_NUM_THREADS: '4'
     steps:
@@ -27,6 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
       - run: python -m pytest -q tests/desktop/test_sam21_temporal_bank.py tests/desktop/test_universal2d_video_preview.py
       - name: Acquire verified video pack

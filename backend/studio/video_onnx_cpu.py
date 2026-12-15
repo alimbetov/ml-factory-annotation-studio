@@ -78,8 +78,14 @@ class Bank:
         if index!=previous.index+1:raise ValueError("Temporal gap requires reseed")
         selected=[(self.anchor,6)]+[(m,index-m.index-1) for m in self.spatial]
         if any(not 0<=slot<=6 for _,slot in selected):raise ValueError("Invalid temporal offset")
-        memory=np.concatenate([m.tokens for m,_ in selected],axis=0)
-        positions=np.concatenate([m.pos+tpos[slot].reshape(1,1,64) for m,slot in selected],axis=0)
+        # Allocate exactly two final buffers; avoid a temporary positional array
+        # per spatial memory followed by a second concatenate allocation.
+        memory=np.empty((len(selected)*4096,1,64),np.float32)
+        positions=np.empty_like(memory)
+        for i,(m,slot) in enumerate(selected):
+            sl=slice(i*4096,(i+1)*4096)
+            memory[sl]=m.tokens
+            np.add(m.pos,tpos[slot].reshape(1,1,64),out=positions[sl])
         pairs=[(self.anchor.index,self.anchor.pointer)]+list(reversed(self.pointers))
         limit=min(frame_count,POINTER_SLOTS)
         pairs=pairs[:limit]
@@ -181,18 +187,39 @@ class ForwardSession:
     def __init__(self,engine,source_sha,frame_count,seeds):
         if not re.fullmatch("[0-9a-f]{64}",source_sha) or type(frame_count) is not int or not 2<=frame_count<=MAX_FRAMES:
             raise ValueError("Invalid source session")
-        if not 1<=len(seeds)<=MAX_TRACKS:raise ValueError("Track count")
+        if not isinstance(seeds,dict) or not 1<=len(seeds)<=MAX_TRACKS:raise ValueError("Track count")
+        for key,value in seeds.items():
+            if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}",key):
+                raise ValueError("Invalid track identity")
+            if not isinstance(value,(tuple,list)) or len(value)!=2 or not isinstance(value[0],str) or not 0<len(value[0])<=128 or not isinstance(value[1],Prompts):
+                raise ValueError("Invalid track seed")
         self.engine=engine;self.source_sha=source_sha;self.frame_count=frame_count;self.index=0
-        self.seeds=dict(seeds);self.banks={k:Bank() for k in seeds};self.lost=set();self.size=None
+        self.seeds={k:(category,Prompts(tuple(tuple(p) for p in prompt.points),tuple(prompt.box) if prompt.box is not None else None))
+                    for k,(category,prompt) in seeds.items()}
+        self.banks={k:Bank() for k in seeds};self.lost=set();self.size=None;self.seen_assets=set()
         self.previous_pts=None;self.failed=False
     def predict_frame(self,source_sha,pts,identity,png):
         if self.failed or source_sha!=self.source_sha or self.index>=self.frame_count or type(pts) is not int or (self.previous_pts is not None and pts<=self.previous_pts):
             raise ValueError("Stale source, time or failed session")
+        if not isinstance(identity,ImageIdentity) or not identity.asset_id or identity.asset_id in self.seen_assets or type(identity.revision) is not int or identity.revision<0:
+            raise ValueError("Invalid or repeated frame identity")
         size=(identity.width,identity.height)
         if self.size is not None and size!=self.size:raise ValueError("Frame dimensions changed")
+        if self.index==0:
+            for _,prompt in self.seeds.values():prompt.arrays(identity)
         self.size=size
         result={}
         try:
+            # A lost track cannot silently reappear or switch to a distractor.
+            # When every track is lost, validate frame identity but skip inference.
+            if len(self.lost)==len(self.seeds):
+                if hashlib.sha256(png).hexdigest()!=identity.sha256:raise ValueError("Canonical frame digest")
+                with Image.open(io.BytesIO(png)) as im:
+                    if im.size!=size or im.format!="PNG":raise ValueError("Canonical frame size/format")
+                    im.verify()
+                self.seen_assets.add(identity.asset_id)
+                self.previous_pts=pts;self.index+=1
+                return dict.fromkeys(self.seeds)
             features=self.engine.encode(identity,png)
             for track,(category,prompt) in self.seeds.items():
                 if track in self.lost:
@@ -202,6 +229,7 @@ class ForwardSession:
                     result[track]=Proposal.from_mask(identity,category,mask,MODEL,self.engine.fingerprint,score)
                 except NoConsistentCandidate:
                     self.lost.add(track);result[track]=None
+            self.seen_assets.add(identity.asset_id)
             self.previous_pts=pts;self.index+=1
             return result
         except BaseException:

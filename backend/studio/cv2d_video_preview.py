@@ -8,6 +8,7 @@ from .db import transaction
 from .images import digest
 from .segmentation import ImageIdentity
 from .semantic_binding import binding,labels_for
+from .project_taxonomy import TaxonomyAuthority
 from .cv2d_source_provenance import collect_extended
 from .mock_catalog import workspace_for
 from .video_onnx_cpu import MAX_FRAMES,ForwardSession
@@ -41,6 +42,9 @@ def read_frame(studio,session,authority,identifier):
         bound=binding(db,identifier)
         if bound is None or bound["project_id"]!=session.project_id:
             raise ValueError("VIDEO_TAXONOMY_REQUIRED")
+        descriptor,_=TaxonomyAuthority(authority).current(session)
+        if (bound["project_id"],bound["taxonomy_id"],bound["version"],bound["sha"])!=(descriptor.project_id,descriptor.taxonomy_id,descriptor.version,descriptor.sha256):
+            raise ValueError("VIDEO_TAXONOMY_NOT_CURRENT")
         remote,source=collect_extended(db,asset,session,authority)
         frame=source["videoFrame"]
         if frame is None or source["sourceOrigin"] not in ("LOCAL_VIDEO","SERVER_VIDEO"):
