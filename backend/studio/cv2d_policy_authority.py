@@ -1,0 +1,68 @@
+"""MOCK task policy authority: existing taxonomy administrator, immutable versions."""
+from .db import transaction,utc_now
+from .project_taxonomy import TaxonomyAuthority,TAXONOMY_ADMINS
+from .training_class_mapping import canonical,digest,json_object,require
+from .cv2d_task_policy import verify_policy,MAX_POLICIES,MAX_SET_BYTES
+
+
+def _ensure(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS cv2d_policy_versions(
+        project TEXT NOT NULL, sha TEXT NOT NULL, profile TEXT NOT NULL, domain TEXT NOT NULL,
+        taxonomy_sha TEXT NOT NULL, payload BLOB NOT NULL, actor TEXT NOT NULL,
+        approved_at TEXT NOT NULL, PRIMARY KEY(project,sha))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS cv2d_policy_current(
+        project TEXT NOT NULL, profile TEXT NOT NULL, domain TEXT NOT NULL, sha TEXT NOT NULL,
+        PRIMARY KEY(project,profile,domain),
+        FOREIGN KEY(project,sha) REFERENCES cv2d_policy_versions(project,sha))""")
+    for action in ("UPDATE","DELETE"):
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS cv2d_policy_versions_no_{action.lower()}
+            BEFORE {action} ON cv2d_policy_versions BEGIN SELECT RAISE(ABORT,'Immutable task policy'); END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS cv2d_policy_versions_no_replace
+        BEFORE INSERT ON cv2d_policy_versions WHEN EXISTS(
+        SELECT 1 FROM cv2d_policy_versions WHERE project=NEW.project AND sha=NEW.sha)
+        BEGIN SELECT RAISE(ABORT,'Immutable task policy'); END""")
+
+
+def publish(authority,administrator,raw,expected_sha=None):
+    project=TAXONOMY_ADMINS.get(administrator)
+    if project is None:raise PermissionError("MOCK taxonomy administrator required")
+    TaxonomyAuthority(authority)
+    with transaction(authority.db,write=True) as db:
+        _ensure(db)
+        active=TaxonomyAuthority.current_row(db,project)
+        d,t=TaxonomyAuthority._verified(db,project,active["sha"])
+        sha=digest(raw);p=verify_policy(raw,sha,d,t)
+        key=(project,p["taskProfile"],p["domain"])
+        row=db.execute("SELECT sha FROM cv2d_policy_current WHERE project=? AND profile=? AND domain=?",key).fetchone()
+        previous=row["sha"] if row else None
+        require(previous==expected_sha,"CV2D_POLICY_VERSION_CONFLICT")
+        if previous==sha:return sha
+        require(db.execute("SELECT 1 FROM cv2d_policy_versions WHERE project=? AND sha=?",(project,sha)).fetchone() is None,
+                "CV2D_POLICY_VERSION_ALREADY_RETIRED")
+        db.execute("INSERT INTO cv2d_policy_versions VALUES (?,?,?,?,?,?,?,?)",
+                   (project,sha,p["taskProfile"],p["domain"],d.sha256,raw,administrator,utc_now()))
+        db.execute("""INSERT INTO cv2d_policy_current VALUES (?,?,?,?)
+            ON CONFLICT(project,profile,domain) DO UPDATE SET sha=excluded.sha""",(*key,sha))
+        return sha
+
+
+def verify_pins(db,project,taxonomy_sha,bundle,*,current):
+    require(isinstance(bundle,bytes) and 0<len(bundle)<=MAX_SET_BYTES,"CV2D_POLICY_BUNDLE_SIZE")
+    values=json_object(bundle)
+    require(canonical(values)==bundle and 1<=len(values)<=MAX_POLICIES,"CV2D_POLICY_BUNDLE")
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_versions'").fetchone()
+            is not None,"CV2D_POLICY_NOT_APPROVED")
+    if current:
+        require(TaxonomyAuthority.current_row(db,project)["sha"]==taxonomy_sha,"CV2D_TAXONOMY_NOT_CURRENT")
+    pins={}
+    for sha,value in values.items():
+        raw=canonical(value)
+        row=db.execute("SELECT * FROM cv2d_policy_versions WHERE project=? AND sha=?",(project,sha)).fetchone()
+        require(row is not None and row["payload"]==raw and digest(raw)==sha
+                and row["taxonomy_sha"]==taxonomy_sha,"CV2D_POLICY_NOT_APPROVED")
+        if current:
+            active=db.execute("SELECT sha FROM cv2d_policy_current WHERE project=? AND profile=? AND domain=?",
+                              (project,row["profile"],row["domain"])).fetchone()
+            require(active is not None and active["sha"]==sha,"CV2D_POLICY_NOT_CURRENT")
+        pins[sha]=raw
+    return pins
