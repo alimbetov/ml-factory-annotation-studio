@@ -86,3 +86,46 @@ def test_actual_mouse_edge_delete_and_translation(canvas):
         assert b[1]-a[1] == pytest.approx(20, abs=2)
     canvas.undo()
     assert canvas.objects == original
+
+
+def test_selection_identity_and_hidden_history(canvas):
+    canvas.set_overlay("POLYGON", 0)
+    canvas.list_polygon_edit = True
+    other = {"id":"other","categoryId":"class-1","points":[[350.,100.],[450.,100.],[450.,200.]]}
+    canvas.objects.insert(0, other)
+    canvas.set_overlay("POLYGON", 0)
+    assert canvas.selected_object_id == "other"
+    assert canvas.list_polygon_edit is False
+    canvas.set_overlay("POLYGON", 1)
+    canvas.move_vertex(0,[90,90])
+    canvas.hidden_objects.add("p")
+    assert not canvas.can_undo()
+    canvas.hidden_objects.clear()
+    assert canvas.can_undo()
+
+
+def test_noop_and_gesture_mutation_guards(canvas):
+    original = copy.deepcopy(canvas.objects)
+    canvas.edit_vertices(copy.deepcopy(original[0]["points"]))
+    assert not canvas.can_undo()
+    canvas.translation = ([200,150], "p", copy.deepcopy(original[0]["points"]))
+    assert not canvas.can_undo()
+    with pytest.raises(ValueError):
+        canvas.delete_vertex(0)
+    canvas.remove_object(0)
+    assert canvas.objects == original
+    canvas.zoom = 2
+    canvas.reset_view()
+    assert canvas.zoom == 2
+    canvas.cancel_pending()
+    assert not canvas.geometry_gesture_active()
+    canvas.reset_view()
+    assert canvas.zoom == 1
+
+
+def test_nonpolygon_overlay_leaves_edit_mode(canvas):
+    canvas.set_overlay("POLYGON", 0)
+    canvas.list_polygon_edit = True
+    canvas.set_overlay("MASK", 0)
+    assert canvas.list_polygon_edit is False
+    assert canvas.mask_preview.isNull() is False

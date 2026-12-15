@@ -114,6 +114,7 @@ class Canvas(QWidget):
         self.tool_mode = "DRAW"
         # None preserves explicit toolbar tools; False/True are list selection/edit.
         self.list_polygon_edit = None
+        self.selected_object_id = None
         self.hidden_objects = set()
         self.locked_objects = set()
         self.edge_hint = None
@@ -167,13 +168,19 @@ class Canvas(QWidget):
         self.preview_error = ""
         self.cursor_point = None
         self.selected_index = -1
+        self.selected_object_id = None
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
 
+    def geometry_gesture_active(self):
+        return self._vertex_drag is not None or self.translation is not None
+
     def reset_view(self):
+        if self.geometry_gesture_active():
+            return
         self.zoom = 1.0
         self.pan = QPointF()
         self.update()
@@ -182,7 +189,8 @@ class Canvas(QWidget):
         if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
             raise ValueError("Неизвестный режим отображения")
         self.overlay_mode = mode
-        if self.selected_index != selected_index:
+        identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
+        if self.selected_index != selected_index or self.selected_object_id != identifier:
             if self.list_polygon_edit is not None:
                 self.list_polygon_edit = False
             self.vertex_index = -1
@@ -190,6 +198,13 @@ class Canvas(QWidget):
             self.edge_hint = self.translation = self.translation_preview = None
             self.preview_error = ""
         self.selected_index = selected_index
+        self.selected_object_id = identifier
+        if mode in {"MASK", "DIFF", "ALL_MASKS"} and self.list_polygon_edit is True:
+            self.list_polygon_edit = False
+            self.vertex_index = -1
+            self.edge_hint = self.translation = self.translation_preview = None
+            self._vertex_drag = self._drag_preview = None
+            self.preview_error = ""
         self.mask_preview = QImage()
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
             w,h = self.image.width(),self.image.height()
@@ -261,7 +276,7 @@ class Canvas(QWidget):
     def set_tool(self, mode):
         if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}:
             raise ValueError("Неизвестный инструмент")
-        if self.pending or self.stroke:
+        if self.pending or self.stroke or self.geometry_gesture_active():
             raise ValueError("Завершите или отмените текущую разметку")
         if self.tool_mode != mode:
             self._pending_redo.clear()
@@ -282,9 +297,9 @@ class Canvas(QWidget):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
         obj = self.objects[self.selected_index]
-        if self.edit_block_reason or self.object_protected(self.selected_index):
+        if self.edit_block_reason or self.object_protected(self.selected_index) or self.geometry_gesture_active():
             raise ValueError("Объект недоступен для редактирования")
-        if "maskRle" in obj:
+        if "maskRle" in obj or obj.get("geometryType") == "MASK":
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
         return obj
 
@@ -292,6 +307,8 @@ class Canvas(QWidget):
         obj = self.editable_object()
         updated = dict(obj, points=points)
         checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
+        if checked == obj:
+            return
         self._remember()
         self.objects[self.selected_index] = checked
         self.edge_hint = None
@@ -301,11 +318,15 @@ class Canvas(QWidget):
 
     def move_vertex(self, index, point):
         points = copy.deepcopy(self.editable_object()["points"])
+        if not 0 <= index < len(points):
+            raise ValueError("Некорректная вершина")
         points[index] = point
         self.edit_vertices(points)
 
     def insert_vertex(self, after, point):
         points = copy.deepcopy(self.editable_object()["points"])
+        if not 0 <= after < len(points):
+            raise ValueError("Некорректное ребро")
         points.insert(after + 1, point)
         self.edit_vertices(points)
 
@@ -341,6 +362,8 @@ class Canvas(QWidget):
 
     def delete_vertex(self, index):
         points = copy.deepcopy(self.editable_object()["points"])
+        if not 0 <= index < len(points):
+            raise ValueError("Некорректная вершина")
         points.pop(index)
         self.edit_vertices(points)
 
@@ -393,7 +416,7 @@ class Canvas(QWidget):
         return [[x+dx, y+dy] for x,y in points]
 
     def focus_object(self):
-        if not 0 <= self.selected_index < len(self.objects) or self.image.isNull():
+        if self.geometry_gesture_active() or not 0 <= self.selected_index < len(self.objects) or self.image.isNull():
             return
         x,y,w,h = coco_stats(self.objects[self.selected_index], self.image.width(), self.image.height())["bbox"]
         self.reset_view()
@@ -422,7 +445,7 @@ class Canvas(QWidget):
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
-        if self.edit_block_reason or (selected and self.object_protected(self.selected_index)):
+        if self.edit_block_reason or self.geometry_gesture_active() or (selected and self.object_protected(self.selected_index)):
             raise ValueError("Объект недоступен для редактирования")
         if selected:
             obj = self.objects[self.selected_index]
@@ -464,8 +487,8 @@ class Canvas(QWidget):
     def history_preserves_locks(self, history):
         if not history:
             return True
-        before = {o["id"]: o for o in self.objects if o["id"] in self.locked_objects}
-        after = {o["id"]: o for o in history[-1][0] if o["id"] in self.locked_objects}
+        before = {o["id"]: o for o in self.objects if o["id"] in (self.locked_objects | self.hidden_objects)}
+        after = {o["id"]: o for o in history[-1][0] if o["id"] in (self.locked_objects | self.hidden_objects)}
         return before == after
 
     def can_undo(self):
@@ -505,7 +528,7 @@ class Canvas(QWidget):
         self.update()
 
     def remove_object(self, index):
-        if not self.edit_block_reason and not self.pending and not self.stroke and 0 <= index < len(self.objects) and not self.object_protected(index):
+        if not self.edit_block_reason and not self.pending and not self.stroke and not self.geometry_gesture_active() and 0 <= index < len(self.objects) and not self.object_protected(index):
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -573,7 +596,7 @@ class Canvas(QWidget):
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
                     if self.show_coordinates:
                         painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
-        if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible:
+        if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible and not self.edit_block_reason and not self.object_protected(self.selected_index):
             painter.setPen(QPen(QColor("#ffcf55"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(self.map_point(self.edge_hint[1]), 6, 6)
@@ -649,6 +672,9 @@ class Canvas(QWidget):
         super().leaveEvent(event)
 
     def wheelEvent(self, event):
+        if self.geometry_gesture_active():
+            event.accept()
+            return
         delta=event.angleDelta().y() or event.pixelDelta().y()
         if self.image.isNull() or not delta:
             return
@@ -671,6 +697,9 @@ class Canvas(QWidget):
             event.accept()
             return
         if event.key() == Qt.Key.Key_Delete and self.list_polygon_edit is True and self.vertex_index >= 0:
+            if self.geometry_gesture_active() or event.isAutoRepeat():
+                event.accept()
+                return
             try:
                 self.delete_vertex(self.vertex_index)
             except Exception as exc:
@@ -711,7 +740,7 @@ class Canvas(QWidget):
             return
         if self._vertex_drag is not None and event.buttons() & self._vertex_drag[3]:
             self._drag_preview = self.canonical_point(event.position())
-            if self.list_polygon_edit is True:
+            if self.list_polygon_edit is True and 0 <= self.selected_index < len(self.objects):
                 points = copy.deepcopy(self.objects[self.selected_index]["points"])
                 points[self.vertex_index] = self._drag_preview
                 self.preview_error = self.preview_geometry(points)
@@ -727,7 +756,7 @@ class Canvas(QWidget):
                 self.stroke.append(self.canonical_point(event.position()))
                 self.update()
 
-        elif self.list_polygon_edit is True and not event.buttons() and not self.edit_block_reason:
+        elif self.list_polygon_edit is True and self.overlays_visible and not event.buttons() and not self.edit_block_reason:
             self.edge_hint = self.edge_projection(event.position())
             self.update()
         elif self.magnifier:
@@ -787,7 +816,7 @@ class Canvas(QWidget):
     def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
         candidates = []
-        if self.list_polygon_edit is False:
+        if self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
             return False
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
@@ -841,7 +870,9 @@ class Canvas(QWidget):
         if self.tool_mode in {"DRAW", "BOX", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
-        if self.list_polygon_edit is False:
+        if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
+            return
+        if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}):
             return
         if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
             self.editBlocked.emit("Объект скрыт или заблокирован")
@@ -1500,7 +1531,7 @@ class StudioWindow(QMainWindow):
         if persist: self._ui_settings.setValue("editor/theme",theme)
 
     def select_tool(self,code):
-        if self._job is None and self.tool.isEnabled():
+        if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():
             index = self.tool.findData(code)
             if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
                 self.change_tool()
@@ -1645,6 +1676,8 @@ class StudioWindow(QMainWindow):
         QMessageBox.warning(self, "Не удалось выполнить операцию", str(error))
 
     def confirm_discard(self):
+        if self.canvas.geometry_gesture_active():
+            return False
         if not self.dirty and not self.canvas.pending and not self.canvas.stroke:
             return True
         return QMessageBox.question(self, "Несохранённая разметка", "Есть несохранённые изменения. Отменить их?") == QMessageBox.StandardButton.Yes
@@ -2051,6 +2084,7 @@ class StudioWindow(QMainWindow):
 
     def refresh_object_list(self):
         previous = self.object_list.currentRow()
+        selected_id = self.canvas.selected_object_id
         self.object_list.blockSignals(True)
         try:
             self.object_list.clear()
@@ -2059,7 +2093,9 @@ class StudioWindow(QMainWindow):
                 flags = (" · скрыт" if obj["id"] in self.canvas.hidden_objects else "") + (" · замок" if obj["id"] in self.canvas.locked_objects else "")
                 self.object_list.addItem(f"{index}. {self.category_display.get(obj['categoryId'], self.canvas.categories[obj['categoryId']])} · {geometry}{flags}")
             if self.canvas.objects:
-                self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
+                row = next((i for i, obj in enumerate(self.canvas.objects) if obj["id"] == selected_id),
+                           max(0, min(previous, len(self.canvas.objects)-1)))
+                self.object_list.setCurrentRow(row)
         finally:
             self.object_list.blockSignals(False)
         self.refresh_overlay()
@@ -2423,7 +2459,7 @@ class StudioWindow(QMainWindow):
     def reclassify_object(self):
         index = self.object_list.currentRow()
         category = self.category.currentData()
-        if self._job is not None or self.canvas.pending or self.canvas.stroke:
+        if self._job is not None or self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active():
             return
         if self.canvas.edit_block_reason or self.canvas.object_protected(index) or not 0 <= index < len(self.canvas.objects) or category not in self.canvas.categories:
             return
@@ -2601,6 +2637,8 @@ class StudioWindow(QMainWindow):
             self.image_meta.setToolTip(self.image_meta.text())
 
     def save(self):
+        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active():
+            return
         try:
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
             self.load_asset(result["id"])
