@@ -167,13 +167,18 @@ def test_qt_video_import_roi_sara_coco_backup_and_reopen(tmp_path, ffmpeg, qt_ap
         assert (window.asset["width"], window.asset["height"]) == (64, 48)
         assert not window.augment_btn.isEnabled()
 
-        for points in ([[8, 7], [26, 9], [25, 23], [8, 21]],
-                       [[37, 25], [54, 25], [54, 38], [37, 38]]):
+        for index, points in enumerate(([[8, 7], [26, 9], [25, 23], [8, 21]],
+                       [[37, 25], [54, 25], [54, 38], [37, 38]])):
+            # Finishing a polygon now exits DRAW. Start each contour explicitly.
+            QTest.mouseClick(window.tool_buttons["DRAW"], Qt.MouseButton.LeftButton)
+            assert window.canvas.tool_mode == "DRAW"
             for point in points:
                 p = window.canvas.map_point(point)
                 QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton,
                                  pos=QPoint(round(p.x()), round(p.y())))
             QTest.mouseClick(window.finish, Qt.MouseButton.LeftButton)
+            assert window.canvas.tool_mode == "MOVE" and not window.canvas.pending
+            assert len(window.canvas.objects) == index + 1
             window.category.setCurrentIndex(1)
         QTest.mouseClick(window.save_btn, Qt.MouseButton.LeftButton)
         assert not window.augment_btn.isEnabled()

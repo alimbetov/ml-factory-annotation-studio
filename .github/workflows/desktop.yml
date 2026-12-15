@@ -59,14 +59,14 @@ jobs:
         run: python -m pytest -q -rs tests/contracts/test_project_taxonomy_consumer_r03.py tests/desktop/test_numeric_mock_wire.py tests/desktop/test_collaborative_final_rq.py
       - name: Mandatory material work registry and manual status refresh
         run: python -m pytest -q -rs tests/contracts/test_history_paging.py tests/desktop/test_history_paging_ui.py tests/desktop/test_manual_registry_actual.py
+      - name: Mandatory SARA manual fixture qualification
+        run: python -m pytest -q -rs tests/desktop/test_sara_manual_fixture.py
       - name: Mandatory video ROI SARA regression
         run: python -m pytest -q -rs tests/desktop/test_local_video.py::test_qt_video_import_roi_sara_coco_backup_and_reopen
       - name: Mandatory strict preparation and semantic policy
         run: python -m pytest -q -rs tests/desktop/test_material_preparation_final.py
       - name: Mandatory independent SARA defect regressions
         run: python -m pytest -q -rs tests/desktop/test_augmentation_dedup.py tests/desktop/test_sara_review_integrity.py tests/desktop/test_model_input_qc.py tests/desktop/test_expert_prompt_adherence.py tests/desktop/test_annotation_agreement.py
-      - name: Mandatory SARA manual fixture qualification
-        run: python -m pytest -q -rs tests/desktop/test_sara_manual_fixture.py
       - name: Four-origin SARA MOCK dataset qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_four_origins.py
       - name: Four-origin Qt SARA qualification
