@@ -159,7 +159,11 @@ def decode_label(mapping, index):
 
 # Universal2D candidate mapping is deliberately separate from historical
 # build_mapping/ADAPTERS; legacy v1/v2 exact bytes must remain unchanged.
-CV2D_ADAPTERS = {
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+CV2D_ADAPTERS = MappingProxyType({
     "CLASSIFICATION_SINGLE":("CLASSIFICATION","SINGLE_LABEL",0),
     "CLASSIFICATION_MULTI":("CLASSIFICATION","MULTI_LABEL",0),
     "YOLO_DETECTION":("OBJECT_DETECTION",None,0),
@@ -170,7 +174,27 @@ CV2D_ADAPTERS = {
     "SEMANTIC_MASK":("SEMANTIC_SEGMENTATION",None,1),
     "YOLO_OBB":("ORIENTED_BOUNDING_BOX",None,0),
     "ANOMALY_CONDITION":("ANOMALY_DETECTION",None,0),
-}
+})
+
+CV2D_MAPPING_VERSION="CV2D_MAPPING_CANDIDATE_2"
+
+
+@dataclass(frozen=True)
+class VerifiedCandidateMapping(Mapping):
+    """Immutable verified bytes; nested reads are detached copies.
+
+    Not a capability or an authentication boundary. Construct via verifier.
+    """
+    raw: bytes
+
+    def __getitem__(self,key):
+        return json_object(self.raw)[key]
+
+    def __iter__(self):
+        return iter(json_object(self.raw))
+
+    def __len__(self):
+        return len(json_object(self.raw))
 
 
 def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
@@ -191,6 +215,8 @@ def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
             ds.get("projectId")==descriptor.project_id and ds.get("taxonomySha256")==descriptor.sha256
             and isinstance(ds.get("datasetId"),str) and bool(ds["datasetId"]) and
             type(ds.get("version")) is int and ds["version"]>0,"CV2D_DATASET_IDENTITY")
+    from .cv2d_dataset_contract import validate_snapshot_inventory
+    validate_snapshot_inventory(ds)
     snap=parse_snapshot(descriptor,taxonomy_raw)
     by_code={c["code"]:c for c in snap["categories"]}
     rows=[]
@@ -200,7 +226,7 @@ def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
                          coco_category_id=None if c["scope"]=="MATERIAL" else c["cocoId"],
                          training_class_index=None if profile=="ANOMALY_DETECTION" else rank+offset))
     count=len(rows)
-    return canonical({"schema_version":"CV2D_MAPPING_CANDIDATE_1",
+    return canonical({"schema_version":CV2D_MAPPING_VERSION,
         "project_id":descriptor.project_id,"taxonomy_id":descriptor.taxonomy_id,
         "classifier_version":descriptor.version,"taxonomy_sha256":descriptor.sha256,
         "code_profile":policy["categoryCodeProfile"],"dataset_id":ds["datasetId"],
@@ -219,12 +245,12 @@ def verify_cv2d_mapping(raw,sha,descriptor,taxonomy_raw,dataset_raw,dataset_sha2
     expected=build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
                                 policy_raw,policy_sha,adapter)
     require(raw==expected,"CV2D_MAPPING_SEMANTIC_MISMATCH")
-    return json_object(raw)
+    return VerifiedCandidateMapping(raw)
 
 
 def cv2d_encode(mapping,code):
-    require(mapping.get("schema_version")=="CV2D_MAPPING_CANDIDATE_1"
-            and isinstance(code,str),"CV2D_MAPPING_REQUIRED")
+    require(isinstance(mapping,VerifiedCandidateMapping)
+            and mapping.get("schema_version")==CV2D_MAPPING_VERSION and isinstance(code,str),"CV2D_MAPPING_REQUIRED")
     for c in mapping["classes"]:
         if c["category_code"]==code and c["training_class_index"] is not None:
             return c["training_class_index"]
@@ -232,7 +258,8 @@ def cv2d_encode(mapping,code):
 
 
 def cv2d_decode(mapping,index):
-    require(mapping.get("schema_version")=="CV2D_MAPPING_CANDIDATE_1" and type(index) is int,
+    require(isinstance(mapping,VerifiedCandidateMapping)
+            and mapping.get("schema_version")==CV2D_MAPPING_VERSION and type(index) is int,
             "CV2D_MAPPING_REQUIRED")
     for c in mapping["classes"]:
         if c["training_class_index"]==index:
@@ -242,7 +269,8 @@ def cv2d_decode(mapping,index):
 
 def cv2d_classification_target(mapping,states):
     """Only for a verified mapping and independently admitted evidence downstream."""
-    require(mapping.get("schema_version")=="CV2D_MAPPING_CANDIDATE_1" and
+    require(isinstance(mapping,VerifiedCandidateMapping) and
+            mapping.get("schema_version")==CV2D_MAPPING_VERSION and
             mapping.get("task_profile")=="CLASSIFICATION","CV2D_CLASSIFICATION_MAPPING")
     codes=[c["category_code"] for c in mapping["classes"]]
     require(isinstance(states,dict) and set(states)==set(codes) and

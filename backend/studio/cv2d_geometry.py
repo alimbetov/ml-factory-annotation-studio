@@ -41,6 +41,13 @@ def aabb_views(obj, width, height, categories=None):
             "pixelArea":stats["area"],"polygonExtremaXYXY":extrema}
 
 
+class SemanticConflictError(GeometryError):
+    """Deterministic first conflicting pair; report is not a full conflict census."""
+    def __init__(self, report):
+        super().__init__("CV2D_CROSS_CLASS_OVERLAP")
+        self.report=report
+
+
 def semantic_mask(objects, width, height, class_indices, *, background_confirmed=False):
     """Generate candidate indexed class mask. Unconfirmed outside pixels IGNORE.
 
@@ -64,13 +71,27 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
     ignore = int(np.iinfo(dtype).max)
     initial = 0 if background_confirmed else ignore
     output = np.full((height,width),initial,dtype=dtype)
-    for obj in objects:
+    previous=[]
+    for obj in sorted(objects,key=lambda o:o["id"]):
         index = class_indices[obj["categoryId"]]
-        support = coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
+        rle=coco_stats(obj,width,height)["rle"]
+        support = coco_mask.decode(rle).astype(bool)
         occupied = output[support]
         if np.any((occupied != initial) & (occupied != index)):
-            raise GeometryError("CV2D_CROSS_CLASS_OVERLAP")
+            for prior,prior_rle in previous:
+                if prior["categoryId"]==obj["categoryId"]:continue
+                intersection=coco_mask.merge([prior_rle,rle],intersect=True)
+                pixels=int(coco_mask.area(intersection))
+                if pixels:
+                    raise SemanticConflictError({"scope":"FIRST_CONFLICTING_PAIR",
+                        "objectIds":[prior["id"],obj["id"]],
+                        "categoryIds":[prior["categoryId"],obj["categoryId"]],
+                        "pixelCount":pixels,
+                        "bboxXYWH":[float(x) for x in coco_mask.toBbox(intersection)],
+                        "maskRle":{"size":[height,width],"counts":intersection["counts"].decode("ascii")}})
+            raise GeometryError("CV2D_CONFLICT_DIAGNOSTIC_INVARIANT")
         output[support] = index
+        previous.append((obj,rle))
     # Bound temporary integer conversion memory for large uint16 labelmaps.
     counts = np.zeros(ignore+1,dtype=np.int64)
     flat = output.ravel()
@@ -122,22 +143,24 @@ def oriented_box(obj, width, height, categories=None):
         raise GeometryError("CV2D_DEGENERATE_OBB")
     xy = np.asarray(hull.exterior.coords[:-1],dtype=np.float64)
     edges = np.roll(xy,-1,axis=0)-xy
-    angles = sorted({math.atan2(float(y),float(x)) % (math.pi/2)
-                     for x,y in edges if x or y})
-    best = None
+    def axis_angle(x,y):
+        a=math.atan2(float(y),float(x)) % (math.pi/2)
+        return 0.0 if math.isclose(a,math.pi/2,abs_tol=1e-12,rel_tol=0) else a
+    angles = sorted({axis_angle(x,y) for x,y in edges if x or y})
+    candidates=[]
     for a in angles:
-        # Prefer zero over an equivalent direction caused by FP modulo.
-        if math.isclose(a,math.pi/2,abs_tol=1e-12,rel_tol=0):
-            a = 0.0
         u = np.array([math.cos(a),math.sin(a)])
         v = np.array([-math.sin(a),math.cos(a)])
         p,q = xy@u,xy@v
         lo,hi,bot,top = float(p.min()),float(p.max()),float(q.min()),float(q.max())
         area = (hi-lo)*(top-bot)
-        if best is None or (area < best[0] and not math.isclose(area,best[0],rel_tol=1e-10,abs_tol=0)) or (
-                math.isclose(area,best[0],rel_tol=1e-10,abs_tol=0) and a < best[1]):
-            best = (area,a,u,v,lo,hi,bot,top)
-    area,a,u,v,lo,hi,bot,top = best
+        candidates.append((area,a,lo,hi,bot,top))
+    minimum=min(c[0] for c in candidates)
+    # Compare every tie to the global minimum, not a chain of near-ties.
+    area,a,lo,hi,bot,top=min((c for c in candidates if
+        math.isclose(c[0],minimum,rel_tol=1e-10,abs_tol=0)),key=lambda c:c[1])
+    u=np.array([math.cos(a),math.sin(a)])
+    v=np.array([-math.sin(a),math.cos(a)])
     if not math.isfinite(area) or area<=0:
         raise GeometryError("CV2D_DEGENERATE_OBB")
     corners = [list(map(float,p*u+q*v)) for p,q in

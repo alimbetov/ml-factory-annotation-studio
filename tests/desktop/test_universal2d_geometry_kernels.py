@@ -162,3 +162,30 @@ def test_semantic_chunked_counts():
     actual,stats=semantic_mask([raster("a","class-1",mask)],1025,1025,{"class-1":1})
     assert stats["classPixels"]=={"class-1":2050}
     assert stats["ignorePixels"]==actual.size-2050
+
+
+def test_semantic_conflict_report_first_pair_exact_and_order_independent():
+    from backend.studio.cv2d_geometry import SemanticConflictError
+    from pycocotools import mask as coco_mask
+    objects=[rect("b","class-2",3,3,8,8),rect("a","class-1",1,1,6,6)]
+    reports=[]
+    for order in (objects,list(reversed(objects))):
+        with pytest.raises(SemanticConflictError) as err:
+            semantic_mask(order,10,10,{"class-1":1,"class-2":2})
+        reports.append(err.value.report)
+    assert reports[0]==reports[1]
+    report=reports[0]
+    assert report["objectIds"]==["a","b"] and report["pixelCount"]==9
+    assert report["bboxXYWH"]==[3,3,3,3]
+    expected=np.zeros((10,10),np.uint8);expected[3:6,3:6]=1
+    np.testing.assert_array_equal(coco_mask.decode(report["maskRle"]),expected)
+
+
+def test_obb_cyclic_permutation_equivalence():
+    points=[[20,20],[28,26],[25,30],[17,24]]
+    obj={"id":"a","categoryId":"class-1","points":points}
+    first=oriented_box(obj,64,64)
+    for i in range(4):
+        actual=oriented_box(dict(obj,points=points[i:]+points[:i]),64,64)
+        np.testing.assert_allclose(actual["cornersXY"],first["cornersXY"],atol=1e-9)
+        assert actual["area"]==pytest.approx(first["area"])

@@ -10,13 +10,15 @@ from .project_taxonomy import parse_snapshot, ID
 from .mlh915 import ACTIVE, mock_profile, validate_categories
 from .training_class_mapping import canonical, digest, json_object, require, SHA
 from .geometry import validate_objects
-from .cv2d_geometry import semantic_mask, oriented_box
+from .cv2d_geometry import semantic_mask, oriented_box, SemanticConflictError
+from .semantic_binding import validate_material, validate_disposition
+from .typed_attributes import check_payload
 
 PROFILES = ("CLASSIFICATION","OBJECT_DETECTION","INSTANCE_SEGMENTATION",
             "SEMANTIC_SEGMENTATION","ANOMALY_DETECTION","ORIENTED_BOUNDING_BOX")
 OBJECT_PROFILES = ("OBJECT_DETECTION","INSTANCE_SEGMENTATION","ORIENTED_BOUNDING_BOX")
-POLICY_VERSION = "CV2D_TASK_POLICY_CANDIDATE_1"
-EVIDENCE_VERSION = "CV2D_TASK_EVIDENCE_CANDIDATE_1"
+POLICY_VERSION = "CV2D_TASK_POLICY_CANDIDATE_2"
+EVIDENCE_VERSION = "CV2D_TASK_EVIDENCE_CANDIDATE_2"
 MAX_BYTES = 2*1024*1024
 
 
@@ -63,7 +65,8 @@ def _eligible(snapshot,scope,selection_mode,category_code):
 
 
 def build_policy(descriptor,taxonomy_raw,profile,*,domain,selection_mode="ALL",
-                 category_code=None,classification_mode=None):
+                 category_code=None,classification_mode=None,
+                 guideline_version, guideline_text, classification_projection="STRICT"):
     """Compile one explicit task domain; NONE only for image-level anomaly."""
     snapshot=_snapshot(descriptor,taxonomy_raw)
     require(isinstance(profile,str) and profile in PROFILES,"CV2D_UNKNOWN_PROFILE")
@@ -77,12 +80,22 @@ def build_policy(descriptor,taxonomy_raw,profile,*,domain,selection_mode="ALL",
                 "CV2D_CLASSIFICATION_MODE_REQUIRED")
     else:
         require(classification_mode is None,"CV2D_CLASSIFICATION_MODE_FORBIDDEN")
+    require(isinstance(guideline_version,str) and ID.fullmatch(guideline_version)
+            and isinstance(guideline_text,str) and 0<len(guideline_text.strip())<=8000
+            and len(guideline_text)<=8000,"CV2D_GUIDELINE_REQUIRED")
+    require(classification_projection in ("STRICT","PRESERVE_OUTSIDE_SCOPE")
+            and (profile=="CLASSIFICATION" or classification_projection=="STRICT"),
+            "CV2D_CLASS_PROJECTION_POLICY")
     scope="MATERIAL" if profile=="CLASSIFICATION" else "INSTANCE"
     rows=_eligible(snapshot,scope,selection_mode,category_code)
+    if classification_mode=="SINGLE_LABEL":
+        require(len(rows)>=2,"CV2D_SINGLE_LABEL_REQUIRES_TWO_CLASSES")
     result={"schemaVersion":POLICY_VERSION,"projectId":descriptor.project_id,
             "taxonomyId":descriptor.taxonomy_id,"taxonomyVersion":descriptor.version,
             "taxonomySha256":descriptor.sha256,"categoryCodeProfile":ACTIVE,
             "taskProfile":profile,"domain":domain,"classificationMode":classification_mode,
+            "guidelineVersion":guideline_version,"guidelineText":guideline_text,
+            "classificationProjection":classification_projection,
             "selectionMode":selection_mode,"scopeCategoryCode":category_code,
             "classes":[{"category_code":c["code"],"category_title":c["name"]}
                        for c in rows],
@@ -98,7 +111,9 @@ def verify_policy(raw,sha,descriptor,taxonomy_raw):
         expected=build_policy(descriptor,taxonomy_raw,value["taskProfile"],
                               domain=value["domain"],selection_mode=value["selectionMode"],
                               category_code=value["scopeCategoryCode"],
-                              classification_mode=value["classificationMode"])
+                              classification_mode=value["classificationMode"],
+                              guideline_version=value["guidelineVersion"],guideline_text=value["guidelineText"],
+                              classification_projection=value["classificationProjection"])
     except KeyError as exc:
         raise ValueError("CV2D_POLICY_FIELDS") from exc
     require(expected==raw,"CV2D_POLICY_SEMANTIC_MISMATCH")
@@ -108,16 +123,21 @@ def verify_policy(raw,sha,descriptor,taxonomy_raw):
 def _revision(descriptor,taxonomy_raw,revision):
     snapshot=_snapshot(descriptor,taxonomy_raw)
     keys={"projectId","userId","imageId","annotationRevision","imageSha256",
-          "taxonomySha256","width","height","materialCategoryIds","objects"}
+          "taxonomySha256","width","height","materialCategoryIds","objects",
+          "attributes","imageDisposition","sourceSha256","groupId","provenanceSha256","saraProvenanceSha256"}
     require(isinstance(revision,dict) and set(revision)==keys,"CV2D_REVISION_FIELDS")
     require(revision["projectId"]==descriptor.project_id and
             revision["taxonomySha256"]==descriptor.sha256,"CV2D_REVISION_SCOPE")
-    for key in ("userId","imageId"):
+    for key in ("userId","imageId","groupId"):
         require(isinstance(revision[key],str) and ID.fullmatch(revision[key]),"CV2D_REVISION_ID")
     require(type(revision["annotationRevision"]) is int and revision["annotationRevision"]>0,
             "CV2D_REVISION_NUMBER")
-    require(isinstance(revision["imageSha256"],str) and SHA.fullmatch(revision["imageSha256"]),
-            "CV2D_IMAGE_DIGEST")
+    for key in ("imageSha256","sourceSha256","provenanceSha256"):
+        require(isinstance(revision[key],str) and SHA.fullmatch(revision[key]),
+                "CV2D_REVISION_DIGEST")
+    sara=revision["saraProvenanceSha256"]
+    require(sara is None or (isinstance(sara,str) and SHA.fullmatch(sara)),
+            "CV2D_SARA_DIGEST")
     w,h=revision["width"],revision["height"]
     require(type(w) is int and type(h) is int and min(w,h)>0 and w*h<=60_000_000,
             "CV2D_REVISION_DIMENSIONS")
@@ -126,15 +146,21 @@ def _revision(descriptor,taxonomy_raw,revision):
     instance={c["categoryId"]:c for c in snapshot["categories"] if
               c["active"] and c["assignable"] and c["scope"] in ("INSTANCE","BOTH")}
     labels=revision["materialCategoryIds"]
-    require(isinstance(labels,list) and all(isinstance(x,str) and x in material for x in labels)
-            and len(set(labels))==len(labels),"CV2D_MATERIAL_LABELS")
+    validate_material(snapshot,labels,complete=False)
     require(isinstance(revision["objects"],list) and all(isinstance(x,dict) for x in revision["objects"]),
             "CV2D_OBJECTS")
     objects=validate_objects(revision["objects"],w,h,instance)
     # Hash the exact candidate revision payload, not a mutable latest revision.
     # Geometry validation must not silently strip arbitrary object fields.
     require(objects==revision["objects"],"CV2D_NONCANONICAL_GEOMETRY")
-    return material,instance,objects,digest(canonical(revision))
+    check_payload(snapshot,labels,objects,revision["attributes"],complete=True)
+    disposition=revision["imageDisposition"]
+    require(disposition in ("ANNOTATED","NEGATIVE","UNLABELED")
+            and (disposition=="ANNOTATED")==bool(objects),"CV2D_DISPOSITION_MISMATCH")
+    if disposition=="NEGATIVE":
+        validate_disposition(snapshot,disposition,objects)
+    missing_material=len(labels)<snapshot["materialRules"].get("minCategories",1)
+    return material,instance,objects,digest(canonical(revision)),missing_material
 
 
 def _facts(policy,material,instance,objects,revision,facts):
@@ -153,7 +179,9 @@ def _facts(policy,material,instance,objects,revision,facts):
                 all(v in ("POSITIVE","NEGATIVE","UNKNOWN") for v in states.values()),
                 "CV2D_CLASS_STATES")
         positives={k for k,v in states.items() if v=="POSITIVE"}
-        require(positives==material_codes,"CV2D_MATERIAL_POSITIVES_MISMATCH")
+        projected=material_codes & selected
+        require(positives==projected and (policy["classificationProjection"]=="PRESERVE_OUTSIDE_SCOPE"
+                or material_codes==projected),"CV2D_MATERIAL_POSITIVES_MISMATCH")
         require(not facts["domainComplete"] or "UNKNOWN" not in states.values(),
                 "CV2D_FALSE_COMPLETENESS")
         if policy["classificationMode"]=="SINGLE_LABEL":
@@ -161,7 +189,8 @@ def _facts(policy,material,instance,objects,revision,facts):
                 reasons.append("SINGLE_LABEL_REQUIRES_ONE_COMPLETE_POSITIVE")
         elif all(v=="UNKNOWN" for v in states.values()):
             reasons.append("ALL_LABELS_UNKNOWN")
-        details={"positiveCount":len(positives),"unknownCount":sum(v=="UNKNOWN" for v in states.values())}
+        details={"positiveCount":len(positives),"unknownCount":sum(v=="UNKNOWN" for v in states.values()),
+                 "outsideScopeMaterialCodes":sorted(material_codes-selected)}
     elif profile in OBJECT_PROFILES:
         require(set(facts)=={"objectCoverage","negativeConfirmed"} and
                 facts["objectCoverage"] in ("COMPLETE","PARTIAL","UNKNOWN") and
@@ -170,7 +199,8 @@ def _facts(policy,material,instance,objects,revision,facts):
         require(not facts["negativeConfirmed"] or (not objects and facts["objectCoverage"]=="COMPLETE"),
                 "CV2D_FALSE_NEGATIVE")
         if facts["objectCoverage"]!="COMPLETE":reasons.append("OBJECT_COVERAGE_INCOMPLETE")
-        if not objects and not (facts["negativeConfirmed"] and policy["negativeAllowed"]):
+        if not objects and not (facts["negativeConfirmed"] and policy["negativeAllowed"]
+                                and revision["imageDisposition"]=="NEGATIVE"):
             reasons.append("NEGATIVE_NOT_CONFIRMED_OR_ALLOWED")
         if profile=="ORIENTED_BOUNDING_BOX":
             for o in objects:
@@ -183,35 +213,43 @@ def _facts(policy,material,instance,objects,revision,facts):
                 "CV2D_PIXEL_FACTS")
         require(not object_codes-selected,"CV2D_OBJECT_OUTSIDE_SCOPE")
         if facts["pixelCoverage"]=="UNKNOWN":reasons.append("PIXEL_COVERAGE_UNKNOWN")
+        elif not objects and facts["pixelCoverage"]=="WHOLE_DOMAIN" and (
+                not policy["negativeAllowed"] or revision["imageDisposition"]!="NEGATIVE"):
+            reasons.append("SEMANTIC_BACKGROUND_NEGATIVE_NOT_ADMITTED")
         else:
             indices={c["categoryId"]:i+1 for i,c in enumerate(sorted(
                 (c for c in instance.values() if c["code"] in selected),key=lambda c:c["code"]))}
-            from .geometry import GeometryError
             try:
                 _,stats=semantic_mask(objects,revision["width"],revision["height"],indices,
                     background_confirmed=facts["pixelCoverage"]=="WHOLE_DOMAIN")
-            except GeometryError as exc:
-                if str(exc)!="CV2D_CROSS_CLASS_OVERLAP":raise
+            except SemanticConflictError as exc:
                 reasons.append("SEMANTIC_CROSS_CLASS_OVERLAP")
+                details={"conflict":dict(exc.report,categoryCodes=[
+                    instance[k]["code"] for k in exc.report["categoryIds"]])}
             else:
                 details=stats
                 if not stats["hasSupervisedPixels"]:reasons.append("ALL_PIXELS_IGNORED")
     else:
         require(set(facts)=={"conditionStatus","pixelTruth"} and
                 facts["conditionStatus"] in ("NORMAL","ANOMALOUS","UNKNOWN") and
-                facts["pixelTruth"] in ("NOT_PROVIDED","VERIFIED_EMPTY","VERIFIED_MASK"),
+                facts["pixelTruth"] in ("NOT_PROVIDED","VERIFIED_EMPTY",
+                                        "VERIFIED_PARTIAL_MASK","VERIFIED_COMPLETE_MASK"),
                 "CV2D_ANOMALY_FACTS")
         condition,truth=facts["conditionStatus"],facts["pixelTruth"]
         defects=[o for o in objects if instance[o["categoryId"]]["code"] in selected]
         require(condition!="NORMAL" or not defects,"CV2D_NORMAL_WITH_DEFECT")
         require(truth!="VERIFIED_EMPTY" or (condition=="NORMAL" and not defects and bool(selected)),
                 "CV2D_FALSE_EMPTY_DEFECT_MASK")
-        require(truth!="VERIFIED_MASK" or (condition=="ANOMALOUS" and bool(defects)),
-                "CV2D_DEFECT_MASK_REQUIRED")
-        require(truth!="NOT_PROVIDED" or not defects,"CV2D_DEFECT_MASK_STATE_MISMATCH")
+        require(truth not in ("VERIFIED_PARTIAL_MASK","VERIFIED_COMPLETE_MASK") or
+                (condition=="ANOMALOUS" and bool(defects)),"CV2D_DEFECT_MASK_REQUIRED")
+        # Existing defect objects may coexist with UNKNOWN or a not-provided
+        # pixel-truth claim. Do not silently treat them as reviewed pixel truth.
+        require(truth!="NOT_PROVIDED" or condition!="ANOMALOUS" or not defects,
+                "CV2D_DEFECT_MASK_STATE_MISMATCH")
         if condition=="UNKNOWN":reasons.append("CONDITION_UNKNOWN")
         details={"conditionStatus":condition,"pixelTruth":truth,"defectObjectCount":len(defects),
-                 "normalFitCandidate":condition=="NORMAL"}
+                 "normalFitCandidate":condition=="NORMAL",
+                 "pixelEvaluationCandidate":truth in ("VERIFIED_EMPTY","VERIFIED_COMPLETE_MASK")}
     geometry_status="PRESENT" if objects else ("NOT_APPLICABLE" if profile in
                     ("CLASSIFICATION","ANOMALY_DETECTION") else "EMPTY")
     return {"status":"CANDIDATE_READY" if not reasons else "BLOCKED",
@@ -221,14 +259,19 @@ def _facts(policy,material,instance,objects,revision,facts):
 
 def build_evidence(descriptor,taxonomy_raw,policy_raw,policy_sha,revision,facts):
     policy=verify_policy(policy_raw,policy_sha,descriptor,taxonomy_raw)
-    material,instance,objects,revision_sha=_revision(descriptor,taxonomy_raw,revision)
+    material,instance,objects,revision_sha,missing_material=_revision(descriptor,taxonomy_raw,revision)
     result=_facts(policy,material,instance,objects,revision,facts)
+    if missing_material:
+        result["status"]="BLOCKED"
+        result["reasons"].append("MATERIAL_CLASSIFICATION_REQUIRED")
     evidence={"schemaVersion":EVIDENCE_VERSION,"policySha256":policy_sha,
               "projectId":revision["projectId"],"userId":revision["userId"],
               "imageId":revision["imageId"],"imageSha256":revision["imageSha256"],
               "annotationRevision":revision["annotationRevision"],"taxonomySha256":descriptor.sha256,
               "revisionContentSha256":revision_sha,"facts":facts}
-    return canonical(evidence),result
+    raw=canonical(evidence)
+    require(len(raw)<=MAX_BYTES,"CV2D_EVIDENCE_SIZE")
+    return raw,result
 
 
 def verify_evidence(raw,sha,descriptor,taxonomy_raw,policy_raw,policy_sha,revision):

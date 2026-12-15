@@ -30,7 +30,11 @@ def revision(d,labels=None,objects=None):
     return dict(projectId=d.project_id,userId="annotator-a",imageId="asset1",annotationRevision=1,
                 imageSha256="a"*64,taxonomySha256=d.sha256,width=32,height=32,
                 materialCategoryIds=["a"] if labels is None else labels,
-                objects=[] if objects is None else objects)
+                objects=[] if objects is None else objects,
+                attributes={"material":{},"instances":{}},
+                imageDisposition="ANNOTATED" if objects else "UNLABELED",
+                sourceSha256="c"*64,groupId="group1",provenanceSha256="d"*64,
+                saraProvenanceSha256=None)
 
 
 def rect(key,cat,x=1):
@@ -38,7 +42,8 @@ def rect(key,cat,x=1):
 
 
 def policy(d,t,profile,**kw):
-    return build_policy(d,t,profile,domain="fixture",**kw)
+    return build_policy(d,t,profile,domain="fixture",guideline_version="1.0.0",
+                        guideline_text="Fixture: review task domain and full label semantics.",**kw)
 
 
 def evaluate(d,t,p,rev,facts):
@@ -49,8 +54,15 @@ def evaluate(d,t,p,rev,facts):
 
 
 def dataset(d):
+    item=dict(userId="annotator-a",operationId="op1",receiptId="receipt1",
+        archiveSha256="1"*64,manifestDigest="2"*64,imageId="asset1",imageSha256="a"*64,
+        annotationRevision=1,sourceId="source1",sourceVersion=1,sourceSha256="c"*64,
+        sourceOrigin="LOCAL_IMAGE",groupId="group1",split="TRAIN",reviewer="reviewer-a",
+        reviewedAt="2026-12-15T00:00:00Z")
     return canonical(dict(schemaVersion="MOCK_DATASET_SNAPSHOT_1",mode="MOCK",
-        trainingEligible=False,projectId=d.project_id,datasetId="ds",version=1,taxonomySha256=d.sha256))
+        trainingEligible=False,qualification="PREPARATION_ONLY",
+        splitPolicy="EXPLICIT_PROJECT_SOURCE_SHA256_V1",groupCounts={"TRAIN":1,"VAL":0,"TEST":0},
+        items=[item],projectId=d.project_id,datasetId="ds",version=1,taxonomySha256=d.sha256))
 
 
 def mapping(d,t,p,adapter):
@@ -103,7 +115,8 @@ def test_object_coverage_and_negative(profile):
         _,result=evaluate(d,t,p,revision(d,objects=[rect("o","d")]),
                           {"objectCoverage":coverage,"negativeConfirmed":False})
         assert result["status"]==expected
-    _,result=evaluate(d,t,p,revision(d),{"objectCoverage":"COMPLETE","negativeConfirmed":True})
+    _,result=evaluate(d,t,p,dict(revision(d),imageDisposition="NEGATIVE"),
+                      {"objectCoverage":"COMPLETE","negativeConfirmed":True})
     assert result["status"]=="CANDIDATE_READY" and result["geometryStatus"]=="EMPTY"
     with pytest.raises(ValueError):evaluate(d,t,p,revision(d,objects=[rect("o","d")]),
                                             {"objectCoverage":"COMPLETE","negativeConfirmed":True})
@@ -128,7 +141,7 @@ def test_anomaly_scope_distinguishes_nondefect_and_unknown():
         {"conditionStatus":"NORMAL","pixelTruth":"VERIFIED_EMPTY"})
     assert result["status"]=="CANDIDATE_READY" and result["details"]["normalFitCandidate"]
     _,result=evaluate(d,t,p,revision(d,objects=[rect("o","d")]),
-        {"conditionStatus":"ANOMALOUS","pixelTruth":"VERIFIED_MASK"})
+        {"conditionStatus":"ANOMALOUS","pixelTruth":"VERIFIED_COMPLETE_MASK"})
     assert result["status"]=="CANDIDATE_READY" and not result["details"]["normalFitCandidate"]
     _,result=evaluate(d,t,p,revision(d),{"conditionStatus":"UNKNOWN","pixelTruth":"NOT_PROVIDED"})
     assert result["status"]=="BLOCKED"
@@ -153,6 +166,7 @@ def test_image_only_anomaly_on_material_taxonomy():
     ("OBJECT_DETECTION","TORCHVISION_FASTER_RCNN",1,None),
     ("INSTANCE_SEGMENTATION","TORCHVISION_MASK_RCNN",1,None),
     ("INSTANCE_SEGMENTATION","YOLO_SEGMENTATION",0,None),
+    ("INSTANCE_SEGMENTATION","DETECTRON2_INSTANCE_SEGMENTATION",0,None),
     ("SEMANTIC_SEGMENTATION","SEMANTIC_MASK",1,255),
     ("ORIENTED_BOUNDING_BOX","YOLO_OBB",0,None),
 ])
@@ -174,7 +188,9 @@ def test_policy_mapping_and_evidence_tamper_stale_revision():
     rev=revision(d,objects=[rect("o","d")])
     raw,_=evaluate(d,t,p,rev,{"objectCoverage":"COMPLETE","negativeConfirmed":False})
     for change in ({"annotationRevision":2},{"imageSha256":"b"*64},{"objects":[rect("o","d",3)]},
-                   {"userId":"annotator-b"},{"materialCategoryIds":["b"]}):
+                   {"userId":"annotator-b"},{"materialCategoryIds":["b"]},
+                   {"sourceSha256":"e"*64},{"groupId":"group2"},{"provenanceSha256":"e"*64},
+                   {"saraProvenanceSha256":"e"*64}):
         with pytest.raises(ValueError):verify_evidence(raw,digest(raw),d,t,p,digest(p),dict(rev,**change))
     altered=json.loads(p);altered["classes"][0]["category_title"]="false"
     forged=canonical(altered)
@@ -193,3 +209,101 @@ def test_scope_and_reserved_profile_fail_closed():
     with pytest.raises(ValueError):policy(d,t,"OBJECT_DETECTION",selection_mode="NONE")
     with pytest.raises(ValueError):policy(d,t,"CLASSIFICATION",classification_mode="SINGLE_LABEL",
                                          selection_mode="EXACT",category_code="002001000")
+
+
+def retax(d,raw,**updates):
+    snap=json.loads(raw);snap.update(updates);raw=canonical(snap)
+    return Descriptor(d.project_id,d.taxonomy_id,d.version,digest(raw),len(raw)),raw
+
+
+def test_material_rules_and_attributes_parity():
+    d,t=tax()
+    d,t=retax(d,t,materialRules={"minCategories":1,"maxCategories":1,"negativeAllowed":True},
+        attributeDefinitions=[dict(attributeId="confirmed",name="Checked",scope="MATERIAL",
+          categoryIds=["a"],type="BOOL",required=True,constraints={})])
+    p=policy(d,t,"OBJECT_DETECTION")
+    facts={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+    rev=revision(d,objects=[rect("o","d")])
+    with pytest.raises(ValueError,match="REQUIRED_ATTRIBUTE"):
+        evaluate(d,t,p,rev,facts)
+    rev["attributes"]["material"]["confirmed"]=True
+    raw,result=evaluate(d,t,p,rev,facts)
+    assert result["status"]=="CANDIDATE_READY"
+    changed=copy.deepcopy(rev);changed["attributes"]["material"]["confirmed"]=False
+    with pytest.raises(ValueError,match="STALE"):
+        verify_evidence(raw,digest(raw),d,t,p,digest(p),changed)
+    with pytest.raises(ValueError,match="CARDINALITY"):
+        evaluate(d,t,p,dict(rev,materialCategoryIds=["a","b"]),facts)
+    _,result=evaluate(d,t,p,dict(rev,materialCategoryIds=[],attributes={"material":{},"instances":{}}),facts)
+    assert "MATERIAL_CLASSIFICATION_REQUIRED" in result["reasons"]
+
+
+def test_semantic_background_requires_negative_disposition_and_permission():
+    d,t=tax();p=policy(d,t,"SEMANTIC_SEGMENTATION")
+    facts={"pixelCoverage":"WHOLE_DOMAIN"}
+    _,result=evaluate(d,t,p,revision(d),facts)
+    assert result["reasons"]==["SEMANTIC_BACKGROUND_NEGATIVE_NOT_ADMITTED"]
+    _,result=evaluate(d,t,p,dict(revision(d),imageDisposition="NEGATIVE"),facts)
+    assert result["status"]=="CANDIDATE_READY"
+    d,t=retax(d,t,materialRules={"negativeAllowed":False})
+    p=policy(d,t,"SEMANTIC_SEGMENTATION")
+    _,result=evaluate(d,t,p,revision(d),facts)
+    assert result["status"]=="BLOCKED"
+    with pytest.raises(ValueError):
+        evaluate(d,t,p,dict(revision(d),imageDisposition="NEGATIVE"),facts)
+
+
+def test_domain_guideline_projection_and_single_label():
+    d,t=tax()
+    with pytest.raises(ValueError,match="TWO_CLASSES"):
+        policy(d,t,"CLASSIFICATION",classification_mode="SINGLE_LABEL",
+               selection_mode="EXACT",category_code="001001000")
+    p=policy(d,t,"CLASSIFICATION",classification_mode="MULTI_LABEL",
+             selection_mode="EXACT",category_code="001001000",
+             classification_projection="PRESERVE_OUTSIDE_SCOPE")
+    rev=revision(d,labels=["a","b"]);facts={"classStates":{"001001000":"POSITIVE"},"domainComplete":True}
+    _,result=evaluate(d,t,p,rev,facts)
+    assert result["details"]["outsideScopeMaterialCodes"]==["001002000"]
+    strict=policy(d,t,"CLASSIFICATION",classification_mode="MULTI_LABEL",
+                  selection_mode="EXACT",category_code="001001000")
+    with pytest.raises(ValueError):evaluate(d,t,strict,rev,facts)
+    changed=build_policy(d,t,"CLASSIFICATION",domain="fixture",guideline_version="1.0.1",
+        guideline_text="New semantics",classification_mode="MULTI_LABEL",
+        selection_mode="EXACT",category_code="001001000",classification_projection="PRESERVE_OUTSIDE_SCOPE")
+    assert digest(p)!=digest(changed)
+    raw,_=evaluate(d,t,p,rev,facts)
+    with pytest.raises(ValueError):verify_evidence(raw,digest(raw),d,t,changed,digest(changed),rev)
+
+
+def test_anomaly_partial_pixel_truth_and_split():
+    from backend.studio.cv2d_dataset_contract import anomaly_candidate_use
+    d,t=tax();p=policy(d,t,"ANOMALY_DETECTION",selection_mode="EXACT",category_code="002001000")
+    for truth,expected in [("VERIFIED_PARTIAL_MASK",False),("VERIFIED_COMPLETE_MASK",True)]:
+        _,result=evaluate(d,t,p,revision(d,objects=[rect("o","d")]),
+                          {"conditionStatus":"ANOMALOUS","pixelTruth":truth})
+        assert result["details"]["pixelEvaluationCandidate"] is expected
+        assert anomaly_candidate_use("TRAIN",result)=="EXCLUDED"
+        assert anomaly_candidate_use("TEST",result)=="EVALUATION_CANDIDATE"
+    _,result=evaluate(d,t,p,revision(d),{"conditionStatus":"NORMAL","pixelTruth":"NOT_PROVIDED"})
+    assert anomaly_candidate_use("TRAIN",result)=="NORMAL_FIT_CANDIDATE"
+    with pytest.raises(ValueError):evaluate(d,t,p,revision(d,objects=[rect("o","d")]),
+                          {"conditionStatus":"ANOMALOUS","pixelTruth":"VERIFIED_MASK"})
+
+
+def test_mapping_immutable_and_snapshot_inventory():
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION")
+    raw,m=mapping(d,t,p,"YOLO_DETECTION")
+    rows=m["classes"];rows[0]["training_class_index"]=999
+    assert cv2d_encode(m,"002001000")==0
+    with pytest.raises(ValueError):cv2d_encode(json.loads(raw),"002001000")
+    ds=json.loads(dataset(d))
+    for bad in (dict(ds,items=[]),dict(ds,groupCounts={"TRAIN":2,"VAL":0,"TEST":0}),
+                dict(ds,items=ds["items"]*2)):
+        b=canonical(bad)
+        with pytest.raises(ValueError):build_cv2d_mapping(d,t,b,digest(b),p,digest(p),"YOLO_DETECTION")
+    bad=copy.deepcopy(ds)
+    bad["items"].append(dict(bad["items"][0],imageId="asset2",operationId="op2",
+                            receiptId="receipt2",split="VAL"))
+    b=canonical(bad)
+    with pytest.raises(ValueError,match="SPLIT_CONFLICT"):
+        build_cv2d_mapping(d,t,b,digest(b),p,digest(p),"YOLO_DETECTION")
