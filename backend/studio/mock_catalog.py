@@ -63,7 +63,9 @@ def _fixtures(project):
 
 class MockCatalog:
     """Shared durable lease authority, deterministic image fixtures, no networking."""
-    def __init__(self, root, *, clock=time.time, numeric_taxonomy=False):
+    def __init__(self, root, *, clock=time.time, numeric_taxonomy=False, mlh915=False):
+        if numeric_taxonomy and mlh915:
+            raise ValueError("Choose exactly one numeric MOCK profile")
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / "mock-authority.sqlite3"
@@ -86,9 +88,9 @@ class MockCatalog:
                 PRIMARY KEY(project,user_id,source_id),
                 UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
 
-        if numeric_taxonomy:
+        if numeric_taxonomy or mlh915:
             from .numeric_mock import bootstrap
-            bootstrap(self)
+            bootstrap(self,mlh915=mlh915)
 
     def list_sources(self, session, query="", media="ALL", *, offset=0, limit=20):
         authorize(session)

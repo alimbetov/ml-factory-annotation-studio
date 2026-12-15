@@ -1,7 +1,7 @@
 """Opt-in candidate category-code adapter. No LIVE capability or package negotiation.
 
 The caller supplies an authenticated, pinned descriptor and exact snapshot bytes.
-Never rewrite stored v1 revisions or derive COCO IDs from numeric code.
+Historic snapshots retain assigned IDs; explicit mlH915 validates derived IDs.
 """
 from copy import deepcopy
 import re
@@ -10,6 +10,7 @@ from .project_taxonomy import parse_snapshot
 from .semantic_binding import validate_material, instance_rows
 from .typed_attributes import check_payload
 from .geometry import validate_objects
+from .mlh915 import ACTIVE, decompose, mock_profile, validate_categories
 
 CODE = re.compile(r"(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})\Z")
 
@@ -20,9 +21,7 @@ def require(condition, message):
 
 
 def parent_code(code):
-    require(isinstance(code, str) and CODE.fullmatch(code), "Invalid numeric category code")
-    return None if code[3:] == "000000" else (
-        code[:3] + "000000" if code[-3:] == "000" else code[:6] + "000")
+    return decompose(code, ACTIVE).parent
 
 
 def same_json(a, b):
@@ -36,14 +35,23 @@ def same_json(a, b):
 
 
 class CategoryCodeAdapter:
-    def __init__(self, descriptor, raw):
+    def __init__(self, descriptor, raw, *, profile_code=None):
         self.descriptor = descriptor
         self._snapshot = parse_snapshot(descriptor, raw)
         self._by_id = {c["categoryId"]: c for c in self._snapshot["categories"]}
         self._by_code = {c["code"]: c for c in self._by_id.values()}
+        bound = mock_profile(descriptor.project_id, descriptor.taxonomy_id)
+        require(bound is None or profile_code in (None, bound), "mlH915 profile binding mismatch")
+        self.profile_code = bound if profile_code is None else profile_code
+        if self.profile_code is not None:
+            validate_categories(self._snapshot["categories"], self.profile_code)
         for c in self._by_id.values():
             parent = self._by_id[c["parentId"]]["code"] if c["parentId"] else None
             require(parent_code(c["code"]) == parent, "Numeric taxonomy parent mismatch")
+
+    def decompose(self, code):
+        """Inspect hierarchy without treating a group as an assignable class."""
+        return decompose(code, self.profile_code or ACTIVE)
 
     def _eligible(self, c, scope):
         require(scope in ("MATERIAL", "INSTANCE"), "Invalid category scope")

@@ -18,11 +18,12 @@ from scripts.category_wire_independent import instance_category
 from test_prepared_submission import archive_bytes
 
 
-def test_numeric_mock_full_base_exchange(tmp_path):
-    authority=MockCatalog(tmp_path/"authority",numeric_taxonomy=True)
+@pytest.mark.parametrize("mlh915",[False,True])
+def test_numeric_mock_full_base_exchange(tmp_path,mlh915):
+    authority=MockCatalog(tmp_path/"authority",numeric_taxonomy=not mlh915,mlh915=mlh915)
     session=MockSession("annotator-a","plants")
     descriptor,raw=TaxonomyAuthority(authority).current(session)
-    assert descriptor.taxonomy_id=="plants-numeric-taxonomy"
+    assert descriptor.taxonomy_id==("plants-mlh915-h9-333-taxonomy" if mlh915 else "plants-numeric-taxonomy")
     path=tmp_path/"image.png"
     Image.new("RGB",(64,64),(42,101,180)).save(path)
     with Studio(workspace_for(authority.root,session)) as studio:
@@ -47,7 +48,14 @@ def test_numeric_mock_full_base_exchange(tmp_path):
         assert "categoryId" not in item and "category_id" not in item
         assert "materialCategoryIds" not in meta
         assert meta["materialCategoryReferences"]==[{"category_code":"001001000","category_title":"Лист"}]
-        assert instance_category(ann,item,json.loads(raw))==coco["annotations"][0]["category_id"]==2
+        assert instance_category(ann,item,json.loads(raw))==coco["annotations"][0]["category_id"]==(2002000 if mlh915 else 2)
+        if mlh915:
+            assert meta["categoryCodeProfile"]=="H9_333_V1"
+            for profile in (None,"H12_3333_V1","H9_2223_V1"):
+                changed=copy.deepcopy(meta)
+                changed["categoryCodeProfile"]=profile
+                with pytest.raises(ValueError,match="profile"):
+                    decode_package(descriptor,raw,ann,changed)
         assert validate(package,session,authority)["instances"][0]["categoryId"]=="PL-DAMAGE"
         for key,value in [("categoryId","PL-DAMAGE"),("category_id",2),("category_title","wrong"),
                           ("category_code",2002000),("category_code","002001000")]:
@@ -63,7 +71,9 @@ def test_numeric_mock_full_base_exchange(tmp_path):
         receipt=outbox.send(job["id"])
         assert outbox.send(job["id"])==receipt
         assert MockReview(authority).preview("reviewer-plants",session.user_id,job["id"])[0]==receipt
-    assert TaxonomyAuthority(MockCatalog(authority.root,numeric_taxonomy=True)).current(session)==(descriptor,raw)
+    assert TaxonomyAuthority(MockCatalog(authority.root,numeric_taxonomy=not mlh915,mlh915=mlh915)).current(session)==(descriptor,raw)
+    with pytest.raises(ValueError,match="separate fresh"):
+        MockCatalog(authority.root,numeric_taxonomy=mlh915,mlh915=not mlh915)
 
 
 def test_existing_legacy_registry_not_rewritten(tmp_path):

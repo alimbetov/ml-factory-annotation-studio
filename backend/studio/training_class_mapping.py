@@ -10,6 +10,7 @@ import json
 import re
 
 from .project_taxonomy import Descriptor, parse_snapshot, _unique, _invalid_constant
+from .mlh915 import mock_profile, rank_codes, validate_categories
 
 ADAPTERS = {
     "YOLO_DETECTION": 0,
@@ -56,6 +57,9 @@ def build_mapping(descriptor: Descriptor, taxonomy_raw, dataset_raw, dataset_sha
             and SHA.fullmatch(dataset_sha256) and digest(dataset_raw) == dataset_sha256,
             "Dataset manifest SHA-256 mismatch")
     snap = parse_snapshot(descriptor, taxonomy_raw)
+    profile = mock_profile(descriptor.project_id,descriptor.taxonomy_id)
+    if profile is not None:
+        validate_categories(snap["categories"],profile)
     ds = json_object(dataset_raw)
     require(ds.get("projectId") == descriptor.project_id
             and ds.get("taxonomySha256") == descriptor.sha256,
@@ -102,20 +106,30 @@ def build_mapping(descriptor: Descriptor, taxonomy_raw, dataset_raw, dataset_sha
         require(isinstance(row, dict) and type(row.get("category_id")) is int
                 and row["category_id"] in selected, "Annotation outside training scope")
     offset = ADAPTERS[adapter]
+    ranks = rank_codes([c["code"] for c in chosen],profile) if profile else None
     classes = [{"category_code": c["code"], "category_title": c["name"],
                 "coco_category_id": c["cocoId"], "training_class_index": i + offset}
-               for i, c in enumerate(sorted(chosen, key=lambda c: c["cocoId"]))]
+               for i, c in enumerate(sorted(chosen, key=lambda c: c["code"] if profile else c["cocoId"]))]
+    if profile:
+        for row in classes:
+            rank = ranks[row["category_code"]]
+            row.update(class_rank=rank,model_indices={name:rank+off for name,off in ADAPTERS.items()})
     # Sorting by authoritative COCO ID preserves the existing TorchVision smoke
     # order. The sealed mapping, not the sorting rule, is the model contract.
-    return canonical({
-        "schema_version": "1.0.0", "project_id": descriptor.project_id,
+    result = {
+        "schema_version": "2.0.0" if profile else "1.0.0", "project_id": descriptor.project_id,
         "taxonomy_id": descriptor.taxonomy_id, "classifier_version": descriptor.version,
         "taxonomy_sha256": descriptor.sha256, "dataset_id": ds["datasetId"],
         "dataset_version": ds["version"], "dataset_manifest_sha256": dataset_sha256,
         "model_adapter": adapter, "selection_mode": selection_mode, "scope_category_code": category_code,
         "num_classes": len(classes), "num_model_outputs": len(classes) + offset,
         "background_index": 0 if offset else None, "classes": classes,
-    })
+    }
+    if profile:
+        result.update(code_profile=profile,index_strategy="CATEGORY_CODE_ASC_V1",label_space_size=len(classes)+offset)
+        # A model-specific head shape is not a universal output-channel count.
+        result.pop("num_model_outputs")
+    return canonical(result)
 
 
 def verify_mapping(raw, expected_sha256, descriptor, taxonomy_raw, dataset_raw,

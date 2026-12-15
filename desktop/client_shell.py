@@ -1768,7 +1768,8 @@ def main():
             QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
             return 1
         try:
-            authority=MockCatalog(root,numeric_taxonomy=os.environ.get("MLF_NUMERIC_MOCK")=="1")
+            authority=MockCatalog(root,numeric_taxonomy=os.environ.get("MLF_NUMERIC_MOCK")=="1",
+                                  mlh915=os.environ.get("MLF_MLH915_MOCK")=="1")
             if entry.review_mode:
                 ReviewDialog(authority).exec()
                 continue
