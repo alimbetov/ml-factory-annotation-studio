@@ -323,7 +323,13 @@ def validate(raw, session, authority):
     typed_attributes.check_payload(snap,meta["materialCategoryIds"],objects,attributes,complete=True)
     validate_disposition(snap,a["imageDisposition"],objects)
     from .category_code_adapter import same_json
-    require(same_json(strict_json(payload["instances.coco.json"]), coco_for(image, rows, objects)), "COCO semantic mismatch")
+    wire_coco = strict_json(payload["instances.coco.json"])
+    require(isinstance(wire_coco,dict) and isinstance(wire_coco.get("categories"),list)
+            and isinstance(wire_coco.get("annotations"),list)
+            and all(isinstance(c,dict) and type(c.get("id")) is int for c in wire_coco["categories"])
+            and all(isinstance(a,dict) and type(a.get("category_id")) is int for a in wire_coco["annotations"]),
+            "COCO category identity requires integer")
+    require(same_json(wire_coco, coco_for(image, rows, objects)), "COCO semantic mismatch")
     report = strict_json(payload["qc-report.json"])
     require(report["assetId"] == image["imageId"] and report["revision"] == a["revision"]
             and report["mode"] == "MOCK" and report["preflightPassed"] is True

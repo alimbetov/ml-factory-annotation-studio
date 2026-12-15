@@ -18,7 +18,7 @@ from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview
 from backend.studio.mock_dataset import MockDatasetRegistry
 from backend.studio.mock_dataset_export import build
-from backend.studio.project_taxonomy import fixture_snapshot,TaxonomyCache
+from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
 from backend.studio.service import DesktopStudio
 from backend.studio.preparation import Recipe
 from backend.studio.source_local import register as register_image
@@ -33,12 +33,13 @@ def mask(preview):
     return result
 
 @pytest.mark.parametrize("origin",["LOCAL_IMAGE","LOCAL_VIDEO","SERVER_IMAGE","SERVER_VIDEO"])
-def test_sara_four_origins(tmp_path,origin):
+@pytest.mark.parametrize("mlh915",[False,True],ids=["legacy","mlH915"])
+def test_sara_four_origins(tmp_path,origin,mlh915):
     import cv2
     local=origin.startswith("LOCAL")
     video=origin.endswith("VIDEO")
     if video:require_ffmpeg()
-    authority=MockCatalog(tmp_path/"authority")
+    authority=MockCatalog(tmp_path/"authority",mlh915=mlh915)
     session=MockSession("annotator-a","plants")
     workspace=workspace_for(authority.root,session)
     reviewer="reviewer-plants"
@@ -59,7 +60,7 @@ def test_sara_four_origins(tmp_path,origin):
             authority.change_lease(session,remote.task_id,0,"claim")
             root=intake.receive(remote)[0]
         root_bytes=studio.get_image(root["id"])
-        descriptor,raw=fixture_snapshot(session)
+        descriptor,raw=TaxonomyAuthority(authority).current(session)
         cache=TaxonomyCache(studio,session,authority);cache.store(descriptor,raw)
         studio.bind_project_taxonomy(cache,descriptor,root["id"],["PL-LEAF"])
         base=studio.prepare_image(root["id"],0,Recipe(crop=roi))
@@ -94,6 +95,18 @@ def test_sara_four_origins(tmp_path,origin):
         assert meta["sourceOrigin"]==base_meta["sourceOrigin"]==origin
         assert meta["groupId"]==base_meta["groupId"] and meta["split"]=="UNASSIGNED"
         assert meta["sara"]["baseReceiptId"]==base_receipt["receiptId"]
+        if mlh915:
+            assert meta["categoryCodeProfile"]==base_meta["categoryCodeProfile"]=="H9_333_V1"
+            for p in (base_preview,preview):
+                ann=p["documents"]["annotation.json"]
+                assert ann["schemaVersion"]=="2.0.0"
+                obj,=ann["instances"]
+                assert obj["category_code"]=="002002000" and obj["category_title"]=="Повреждение"
+                assert "categoryId" not in obj and "category_id" not in obj
+                assert p["documents"]["instances.coco.json"]["annotations"][0]["category_id"]==2002000
+            generated,=meta["sara"]["generatedInstances"]
+            assert generated["category_code"]=="002002000" and generated["category_title"]=="Повреждение"
+            assert "categoryId" not in generated and "category_id" not in generated
         if video:assert meta["videoFrame"]==base_meta["videoFrame"]
         np.testing.assert_array_equal(mask(preview),np.rot90(mask(base_preview),2))
         with Image.open(io.BytesIO(preview["image"])) as a,Image.open(io.BytesIO(base_preview["image"])) as b:
@@ -132,6 +145,7 @@ def test_sara_four_origins(tmp_path,origin):
             assert len(derived)==1 and derived[0]["imageId"]==child["id"] and derived[0]["split"]=="TRAIN"
             coco=COCO();coco.dataset=json.loads(z.read("instances.json"));coco.createIndex()
             assert len(coco.imgs)==len(coco.anns)==2
+            assert {a["category_id"] for a in coco.anns.values()}==({2002000} if mlh915 else {2})
             assert all(int(coco.annToMask(a).sum())==a["area"]>0 for a in coco.anns.values())
             assert not json.loads(z.read("VAL/instances.json"))["images"]
             assert not json.loads(z.read("TEST/instances.json"))["images"]

@@ -9,13 +9,33 @@ from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview
-from backend.studio.mock_submission import validate
+from backend.studio.mock_submission import validate,checksums
+from backend.studio.images import digest
 from backend.studio.project_taxonomy import TaxonomyCache,TaxonomyAuthority
 from backend.studio.service import Studio
 from backend.studio.source_local import register
 from backend.studio.category_wire import decode_package
 from scripts.category_wire_independent import instance_category
 from test_prepared_submission import archive_bytes
+
+
+def rehash_document(package,path,change):
+    """Recompute all outer hashes: must fail semantics, not merely byte integrity."""
+    with zipfile.ZipFile(io.BytesIO(package)) as z:
+        files={name:z.read(name) for name in z.namelist()}
+    value=json.loads(files[path]);change(value)
+    files[path]=json.dumps(value).encode("utf-8")
+    manifest=json.loads(files["manifest.json"])
+    for row in manifest["files"]:
+        if row["path"]==path:
+            row.update(sha256=digest(files[path]),sizeBytes=len(files[path]))
+    files["manifest.json"]=json.dumps(manifest).encode("utf-8")
+    files.pop("checksums.sha256")
+    files["checksums.sha256"]=checksums(files)
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as z:
+        for name,data in sorted(files.items()):z.writestr(name,data)
+    return out.getvalue()
 
 
 @pytest.mark.parametrize("mlh915",[False,True])
@@ -68,6 +88,22 @@ def test_numeric_mock_full_base_exchange(tmp_path,mlh915):
         changed=copy.deepcopy(ann);changed["schemaVersion"]="1.0.0"
         with pytest.raises(ValueError,match="downgrade"):
             decode_package(descriptor,raw,changed,meta)
+        if mlh915:
+            from scripts.inspect_coco_submission import inspect_submission
+            assert inspect_submission(package)["status"]=="PASS"
+            attacks=[
+                ("annotation.json",lambda v:v["instances"][0].update(category_title="Wrong"),"title"),
+                ("annotation.json",lambda v:v["instances"][0].update(categoryId="PL-DAMAGE"),"fields"),
+                ("metadata.json",lambda v:v.pop("categoryCodeProfile"),"profile"),
+                ("metadata.json",lambda v:v.update(categoryCodeProfile="H15_33333_V1"),"profile"),
+                ("instances.coco.json",lambda v:v["annotations"][0].update(category_id=2),"COCO"),
+                ("instances.coco.json",lambda v:v["annotations"][0].update(category_id=2002000.0),"integer"),
+                ("instances.coco.json",lambda v:v["categories"][0].update(id=float(v["categories"][0]["id"])),"integer"),
+            ]
+            for path,change,message in attacks:
+                with pytest.raises(ValueError,match=message):
+                    validate(rehash_document(package,path,change),session,authority)
+            assert archive_bytes(studio,job)==package
         receipt=outbox.send(job["id"])
         assert outbox.send(job["id"])==receipt
         assert MockReview(authority).preview("reviewer-plants",session.user_id,job["id"])[0]==receipt

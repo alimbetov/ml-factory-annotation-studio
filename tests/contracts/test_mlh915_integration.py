@@ -31,3 +31,30 @@ def test_mapping(model):
     newraw=canonical(snap);newd,_=descriptor_from_bytes(newraw)
     with pytest.raises(ValueError,match="mlH915 COCO ID mismatch"):
         CategoryCodeAdapter(newd,newraw)
+
+
+def test_scope_and_mapping_version_stability():
+    d,raw=numeric_fixture(MockSession("annotator-a","plants"),mlh915=True)
+    snapshot=json.loads(raw)
+    def compile_for(desc,payload,*,mode="ALL",code=None,objects=(2002000,)):
+        rows=instance_rows(json.loads(payload))
+        coco={"categories":[{"id":c["coco_id"],"name":c["name"],"supercategory":c["supercategory"]} for c in rows],
+              "annotations":[{"category_id":i} for i in objects]}
+        ds=canonical({"projectId":"plants","datasetId":"ds","version":1,"taxonomySha256":desc.sha256})
+        return build_mapping(desc,payload,ds,digest(ds),coco,"YOLO_SEGMENTATION",selection_mode=mode,category_code=code)
+    old=compile_for(d,raw);old_hash=digest(old)
+    exact=json.loads(compile_for(d,raw,mode="EXACT",code="002002000"))
+    subtree=json.loads(compile_for(d,raw,mode="SUBTREE",code="002000000"))
+    assert encode_label(exact,2002000)==0 and encode_label(subtree,2002000)==1
+    with pytest.raises(ValueError,match="outside"):
+        compile_for(d,raw,mode="EXACT",code="002002000",objects=(2001000,2002000))
+    healthy=next(c for c in snapshot["categories"] if c["code"]=="002001000")
+    added=dict(healthy,categoryId="PL-NEW-TEST",code="002001001",name="New test class",parentId=healthy["categoryId"],cocoId=2001001)
+    snapshot["categories"].append(added)
+    snapshot["taxonomyVersion"]="2.0.0"
+    newraw=canonical(snapshot);newd,_=descriptor_from_bytes(newraw)
+    new=json.loads(compile_for(newd,newraw))
+    assert encode_label(new,2002000)==2
+    assert decode_label(json.loads(old),1)["category_code"]=="002002000"
+    assert decode_label(new,1)["category_code"]=="002001001"
+    assert digest(old)==old_hash and compile_for(d,raw)==old

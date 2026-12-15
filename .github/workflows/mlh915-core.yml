@@ -1,0 +1,36 @@
+name: mlH915 deterministic identity regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/studio/mlh915.py'
+      - 'backend/studio/category_code_adapter.py'
+      - 'backend/studio/category_wire.py'
+      - 'backend/studio/training_class_mapping.py'
+      - 'tests/contracts/test_mlh915*.py'
+      - 'docs/contracts/examples/mlh915-code-v1.psv'
+      - '.github/workflows/mlh915-core.yml'
+  pull_request:
+    paths:
+      - 'backend/studio/**'
+      - 'tests/contracts/test_mlh915*.py'
+      - 'docs/contracts/examples/mlh915-code-v1.psv'
+      - '.github/workflows/mlh915-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mlh915-core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Frozen vectors and independent arithmetic oracle (stdlib only)
+        run: python -m unittest discover -s tests/contracts -p test_mlh915_golden.py -v
