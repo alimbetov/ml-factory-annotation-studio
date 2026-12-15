@@ -1,0 +1,9 @@
+# Справочник ТЗ и архитектурных решений ML Factory
+
+| Код решения | Наименование | Статус | Нормативный источник |
+|---|---|---|---|
+| **mlH915** | ML Factory Hierarchical Category Identity (H9–H15) | OWNER APPROVED / DESIGN FREEZE; runtime OPEN | [mlH915 v1.0](mlH915.md) |
+
+Термин mlH915 применяется во всех новых ТЗ, API/DTO, FAS/GAZ и задачах интеграции, относящихся к иерархическому коду, детерминированному COCO ID и каноническому компилятору ML-индексов. Не является названием отдельной ML-модели или релиза.
+
+Связанные ТЗ: [Annotation Studio v1.8](annotation-studio-v1.8.md), [Project Classification v1.7.1](project-classification-v1.7.1.md), [Data Server v1.0](data-server-v1.0.md), [Category Code Contract](data-server-v1.0-category-code-contract.md), [Training Class Mapping](data-server-v1.0-training-class-mapping.md).

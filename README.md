@@ -43,6 +43,7 @@ py -3.12 scripts/desktop_pilot.py --launch --onnx --client-workspace "$HOME/MLF_
 | Разработка и диагностика | [docs/v1/developer-guide.md](docs/v1/developer-guide.md) |
 | Приёмка и релиз | [docs/v1/release-acceptance.md](docs/v1/release-acceptance.md) |
 | ТЗ v1.6 | [Нормативное ТЗ](docs/specs/annotation-studio-v1.6.md) |
+| Справочник ТЗ / mlH915 | [Архитектурные решения](docs/specs/README.md) · [mlH915](docs/specs/mlH915.md) |
 | Исторические разработки | [README.history.md](README.history.md) |
 
 Документация v1 описывает текущее ограниченное поведение, а не заменяет ТЗ. Исторические описания legacy-режима и непроверенные планы не являются обещанием готовности. Статус CI относится только к фактическому проверенному SHA.

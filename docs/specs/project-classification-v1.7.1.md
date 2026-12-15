@@ -80,3 +80,8 @@ Place TAX-R1A/R1B before final CLIENT-R1B.4, TAX-R2A/R2B before completion of R1
 
 13 TAX P0 gates plus 2 CLS P1 gates. Existing AC-01–76 and CUA-01–30 remain. P0 now includes new CUI-18 route (17 mandatory + Dashboard optional = 18 routes total). No gate PASS by authoring.
 Open decisions: actual project taxonomy schemas, domain-specific class definitions/cardinality/attributes, allowed taxonomy assignment rules, authorized model artifact format/registry and accuracy thresholds, formal metadata schema and server API. Examples not approved domain labels. Implement mock using synthetic classes first; no clinical claims.
+
+
+## mlH915 — owner-approved identity design (2026-12-15)
+
+Normative decision: [mlH915](mlH915.md). New explicitly negotiated H9_333_V1 classifiers derive positive COCO IDs from the full nine-digit code, and class_rank from ascending full codes in the pinned training scope. H9_2223_V1, H12_3333_V1 and H15_33333_V1 are reserved, not admitted. Earlier assigned-COCO-ID examples and existing runtime rules remain historical only; the new decision supersedes them for new mlH915 profiles. No silent recoding of existing snapshots/packages, no API/schema/runtime change or LIVE admission in this documentation revision. Qualification OPEN.

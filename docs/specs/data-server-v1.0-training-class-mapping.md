@@ -15,3 +15,8 @@ Store exact bytes and SHA-256 with job and model version; bind via authenticated
 ## Qualification
 
 R1 canonical identity, R2 hierarchical scope, R3 deterministic mapping, R4 label index and reverse lookup reference implemented; R5 reviewed MOCK TorchVision consumer wired, actual CI pending; R6 authority/model storage, R7 deployed inference and R8 actual training/inference across target models OPEN. No production or LIVE admission. Existing Studio UI, annotation/COCO contracts and P0 server inventory unchanged.
+
+
+## mlH915 — owner-approved identity design (2026-12-15)
+
+Normative decision: [mlH915](mlH915.md). New explicitly negotiated H9_333_V1 classifiers derive positive COCO IDs from the full nine-digit code, and class_rank from ascending full codes in the pinned training scope. H9_2223_V1, H12_3333_V1 and H15_33333_V1 are reserved, not admitted. Earlier assigned-COCO-ID examples and existing runtime rules remain historical only; the new decision supersedes them for new mlH915 profiles. No silent recoding of existing snapshots/packages, no API/schema/runtime change or LIVE admission in this documentation revision. Qualification OPEN.
