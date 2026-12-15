@@ -9,9 +9,13 @@ on:
       - 'backend/studio/training_class_mapping.py'
       - 'tests/contracts/test_mlh915*.py'
       - 'docs/contracts/examples/mlh915-code-v1.psv'
+      - 'tests/cross_runtime/mlh915/**'
+      - 'scripts/category_wire_independent.py'
       - '.github/workflows/mlh915-core.yml'
   pull_request:
     paths:
+      - 'tests/cross_runtime/mlh915/**'
+      - 'scripts/category_wire_independent.py'
       - 'backend/studio/**'
       - 'tests/contracts/test_mlh915*.py'
       - 'docs/contracts/examples/mlh915-code-v1.psv'
@@ -34,3 +38,19 @@ jobs:
           python-version: '3.12'
       - name: Frozen vectors and independent arithmetic oracle (stdlib only)
         run: python -m unittest discover -s tests/contracts -p test_mlh915_golden.py -v
+      - name: Independent MOCK profile controls (stdlib)
+        run: python -m unittest discover -s tests/contracts -p test_mlh915_independent.py -v
+  mlh915-cross-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: java tests/cross_runtime/mlh915/Mlh915Golden.java
+      - run: node tests/cross_runtime/mlh915/golden.mjs

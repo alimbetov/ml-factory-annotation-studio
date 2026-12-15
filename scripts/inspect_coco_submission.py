@@ -96,6 +96,8 @@ def inspect_submission(raw):
         p.load()
     require(a["projectId"]==m["projectId"]==t["projectId"] and a["taxonomyVersion"]==m["taxonomyVersion"]==t["taxonomyVersion"],"Taxonomy context")
     require(q["assetId"]==im["imageId"] and q["revision"]==a["revision"] and q["preflightPassed"] is True,"QC identity")
+    from scripts.category_wire_independent import validate_category_profile
+    validate_category_profile(a,strict(files["metadata.json"]),t)
     cats={v["categoryId"]:v for v in t["categories"] if v["active"] and v["assignable"] and v["scope"] in ("INSTANCE","BOTH")}
     actual=c["categories"]
     require(len(actual)==len(cats) and all(type(v["id"]) is int for v in actual) and

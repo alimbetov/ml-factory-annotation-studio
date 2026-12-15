@@ -15,8 +15,9 @@ import numpy as np
 
 
 @pytest.mark.parametrize("kind",["POLYGON","MASK","NEGATIVE"])
-def test_actual_package_independent_consumer(tmp_path,kind):
-    authority=MockCatalog(tmp_path)
+@pytest.mark.parametrize("mlh915",[False,True],ids=["legacy","mlH915"])
+def test_actual_package_independent_consumer(tmp_path,kind,mlh915):
+    authority=MockCatalog(tmp_path,mlh915=mlh915)
     session=MockSession("annotator-a","plants")
     registry=TaxonomyAuthority(authority)
     admin="taxonomy-admin-plants"
@@ -53,6 +54,12 @@ def test_actual_package_independent_consumer(tmp_path,kind):
         result=inspect_submission(raw)
         assert result["instances"]==(0 if kind=="NEGATIVE" else 1)
         assert result["disposition"]==("NEGATIVE" if kind=="NEGATIVE" else "ANNOTATED")
+        if mlh915:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                ann=json.loads(z.read("annotation.json"));coco=json.loads(z.read("instances.coco.json"))
+            assert ann["schemaVersion"]=="2.0.0"
+            assert {c["id"] for c in coco["categories"]}=={2001000,2002000}
+            assert all(a["category_id"]==2002000 for a in coco["annotations"])
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         files={name:z.read(name) for name in z.namelist()}
     coco=json.loads(files["instances.coco.json"])

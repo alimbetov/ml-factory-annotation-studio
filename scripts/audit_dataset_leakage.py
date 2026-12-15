@@ -171,6 +171,8 @@ def audit_archive(path,threshold=5,*,observation_manifest=None,require_observati
             i=items[f["imageId"]]
             p=strict(read(f["provenancePath"]))
             meta=p["submissionMetadata"]; ann=p["annotation"]; image=ann["image"]
+            from scripts.category_wire_independent import validate_category_profile
+            validate_category_profile(ann,meta,taxonomy)
             require(p["datasetItem"]==i and i["sourceOrigin"] in ORIGINS
                     and f["split"] in SPLITS and f["split"]==i["split"] and
                     f["path"].startswith(f["split"]+"/images/")
