@@ -66,3 +66,20 @@ def verify_pins(db,project,taxonomy_sha,bundle,*,current):
             require(active is not None and active["sha"]==sha,"CV2D_POLICY_NOT_CURRENT")
         pins[sha]=raw
     return pins
+
+
+def list_current(authority,session):
+    """Only current, authorized policies for the current project taxonomy."""
+    authority.check_member(session)
+    TaxonomyAuthority(authority)
+    with transaction(authority.db) as db:
+        authority.check_member(session,db)
+        active=TaxonomyAuthority.current_row(db,session.project_id)
+        d,t=TaxonomyAuthority._verified(db,session.project_id,active["sha"])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_current'").fetchone() is None:
+            return []
+        rows=db.execute("""SELECT v.sha,v.payload FROM cv2d_policy_current c
+            JOIN cv2d_policy_versions v ON v.project=c.project AND v.sha=c.sha
+            WHERE c.project=? AND v.taxonomy_sha=? ORDER BY c.profile,c.domain""",
+            (session.project_id,d.sha256)).fetchall()
+        return [(row["sha"],verify_policy(row["payload"],row["sha"],d,t)) for row in rows]

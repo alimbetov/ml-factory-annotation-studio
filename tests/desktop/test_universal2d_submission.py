@@ -108,3 +108,38 @@ def test_schema_golden_and_strict_envelope():
     for name,schema in SCHEMAS.items():
         Draft202012Validator.check_schema(schema)
         assert json.loads((root/("cv2d-"+name.replace(".json","")+"-3.0.0.schema.json")).read_text(encoding="utf-8"))==schema
+
+
+def test_v3_rework_is_explicit_idempotent_and_does_not_inherit_evidence(tmp_path):
+    from backend.studio.cv2d_policy_authority import list_current
+    from backend.studio.cv2d_revision_draft import read_current_task_draft
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,rev,p,admin=make(tmp_path,studio,session,authority)
+        assert list_current(authority,session)==[]
+        publish(authority,admin,p)
+        assert list_current(authority,session)==[(digest(p),json.loads(p))]
+        assert list_current(authority,MockSession("annotator-a","industrial"))==[]
+        out=MockOutbox(studio,session,authority)
+        job=out.stage_cv2d(identifier,rev);receipt=out.send(job["id"])
+        review=MockReview(authority)
+        review.claim("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],cv2d=True)
+        decision=review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
+                               "CHANGES_REQUESTED","Confirm the label again.",cv2d=True)
+        assert decision["decision"]=="CHANGES_REQUESTED"
+        with pytest.raises(ValueError,match="Explicit Universal2D"):
+            review.rework(studio,session,job["id"])
+        new=review.rework(studio,session,job["id"],cv2d=True)
+        assert new["revision"]==rev+1 and new["status"]=="DRAFT"
+        assert review.rework(studio,session,job["id"],cv2d=True)==new
+        with pytest.raises(ValueError,match="MISSING"):
+            read_current_task_draft(studio,session,authority,identifier,new["revision"])
+        draft=save_task_draft(studio,session,authority,identifier,new["revision"],
+                              [(p,digest(p),{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})])
+        next_job=out.stage_cv2d(identifier,draft["asset"]["revision"])
+        next_receipt=out.send(next_job["id"])
+        review.claim("reviewer-plants",session.user_id,next_job["id"],next_receipt["receiptId"],cv2d=True)
+        assert review.decide("reviewer-plants",session.user_id,next_job["id"],next_receipt["receiptId"],
+                             "APPROVED","",cv2d=True)["decision"]=="APPROVED"
+        assert review.preview("reviewer-plants",session.user_id,job["id"],cv2d=True)[0]==receipt

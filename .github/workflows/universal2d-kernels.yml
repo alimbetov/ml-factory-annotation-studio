@@ -10,6 +10,7 @@ on:
       - 'tests/desktop/test_geometry_tools_r14.py'
       - 'tests/desktop/test_mock_dataset.py'
       - 'tests/desktop/test_cross_origin_dataset.py'
+      - 'tests/desktop/test_mock_review*.py'
       - 'backend/requirements*.txt'
       - 'docs/contracts/cv2d-*.schema.json'
       - 'scripts/qualify_cv2d_resources.py'
