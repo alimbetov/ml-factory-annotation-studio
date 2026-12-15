@@ -116,6 +116,9 @@ class MockDatasetRegistry:
             previous = db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
                                   (project,dataset_id)).fetchone()[0]
             require(previous == expected_version, "Dataset version conflict")
+            if previous:
+                old=db.execute("SELECT manifest FROM mock_dataset_versions WHERE project=? AND dataset_id=? AND version=?",(project,dataset_id,previous)).fetchone()
+                require(json.loads(old["manifest"])["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1","CV2D recipe dataset requires recipe route")
             items = []
             for user,operation,receipt,info,split in sorted(candidates,key=lambda x:(x[0],x[1])):
                 decision = self._assert_current_approved(db,project,user,operation,receipt)
@@ -150,6 +153,18 @@ class MockDatasetRegistry:
             sha = digest(raw)
             db.execute("INSERT INTO mock_dataset_versions VALUES (?,?,?,?,?)",(project,dataset_id,previous+1,raw,sha))
         return {"manifest":manifest,"manifestSha256":sha}
+
+    def recipe_policies(self,reviewer):
+        from .cv2d_dataset_recipe import policies
+        return policies(self,reviewer)
+
+    def preview_recipe(self,reviewer,dataset_id,value,policy_sha,**kwargs):
+        from .cv2d_dataset_recipe import preview
+        return preview(self,reviewer,dataset_id,value,policy_sha,**kwargs)
+
+    def freeze_recipe(self,reviewer,dataset_id,value,policy_sha,expected_plan_sha,**kwargs):
+        from .cv2d_dataset_recipe import freeze
+        return freeze(self,reviewer,dataset_id,value,policy_sha,expected_plan_sha,**kwargs)
 
     def get(self, reviewer, dataset_id, version):
         project = self.review._project(reviewer)

@@ -72,7 +72,7 @@ jobs:
       - name: Mandatory SARA manual fixture qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_manual_fixture.py
       - name: Mandatory CV2D native submission and independent reviewer
-        run: python -m pytest -q -rs tests/desktop/test_cv2d_native_exchange.py tests/desktop/test_cv2d_multi_policy_gui.py
+        run: python -m pytest -q -rs tests/desktop/test_cv2d_native_exchange.py tests/desktop/test_cv2d_multi_policy_gui.py tests/desktop/test_cv2d_dataset_recipe.py
       - name: Mandatory temporal video preview and CV2D lifecycle (injected runtime)
         run: python -m pytest -q -rs tests/desktop/test_video_preview_ui.py tests/desktop/test_universal2d_video_preview.py
       - name: Mandatory video ROI SARA regression

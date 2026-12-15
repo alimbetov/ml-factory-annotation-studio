@@ -8,7 +8,7 @@ import zipfile
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QDialog,QLabel,QLineEdit,QSpinBox,QPushButton,QVBoxLayout,
     QHBoxLayout,QListWidget,QListWidgetItem,QComboBox,QPlainTextEdit,QFileDialog,QMessageBox,
-    QAbstractItemView)
+    QAbstractItemView,QDialogButtonBox,QFormLayout)
 from backend.studio.mock_dataset import MockDatasetRegistry, MAX_ITEMS, FORMATS
 from backend.studio.mock_dataset_export import write
 from backend.studio.mock_submission import strict_json
@@ -24,6 +24,7 @@ class DatasetManagerDialog(QDialog):
         self.delivery=MockDatasetDelivery(self.registry,reviewer)
         self.job = None
         self._success = None
+        self.recipe_plan=None
         self.setWindowTitle("Dataset Manager · MOCK")
         self.resize(920,680)
         layout = QVBoxLayout(self)
@@ -57,6 +58,8 @@ class DatasetManagerDialog(QDialog):
         for title,action in (("Загрузить утверждённые пакеты",self.load_receipts),
                 ("Выбрать все утверждённые из группы текущей строки",self.select_source_group),
                 ("Создать следующую версию",self.create_version),
+                ("CV2D · TRAIN Pool / Split Recipe",self.configure_recipe),
+                ("CV2D · Freeze проверенный рецепт",self.freeze_recipe),
                 ("Показать выбранную версию",self.load_version),
                 ("Экспортировать версию в ZIP",self.export_version),
                 ("Подготовить / просмотреть два файла",self.preview_delivery),
@@ -114,7 +117,7 @@ class DatasetManagerDialog(QDialog):
                 control.progress("Проверка утверждённых пакетов…")
                 try:
                     if self.registry.review.package_is_cv2d(self.reviewer,row["userId"],row["operationId"]):
-                        result.append((row,None,"CV2D · snapshot/export authority not admitted; use existing independent review only"))
+                        result.append((row,None,"CV2D · используйте TRAIN Pool / Split Recipe; legacy export недоступен"))
                         continue
                     receipt,raw = self.registry.review.preview(self.reviewer,row["userId"],row["operationId"])
                     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -191,6 +194,49 @@ class DatasetManagerDialog(QDialog):
             control.publish()
             return self.registry.create(self.reviewer,dataset,version,refs,splits)
         self.run_task(operation,self.show_snapshot)
+
+    def configure_recipe(self):
+        self.recipe_plan=None
+        dataset=self.dataset_id.text().strip()
+        def choose(policies):
+            if not policies:
+                QMessageBox.information(self,"CV2D Recipe","Нет опубликованных политик проекта.");return
+            dialog=QDialog(self);dialog.setWindowTitle("CV2D · Dataset Split Recipe")
+            form=QFormLayout(dialog);selector=QComboBox()
+            for sha,p in policies:selector.addItem(p["taskProfile"]+" · "+p["domain"],sha)
+            form.addRow("Task Policy",selector)
+            train=QSpinBox();train.setRange(1,100);train.setValue(100)
+            val=QSpinBox();val.setRange(0,99);test=QSpinBox();test.setRange(0,99)
+            seed=QSpinBox();seed.setRange(0,2147483647);seed.setValue(42)
+            for label,field in (("TRAIN %",train),("VAL %",val),("TEST %",test),("Seed",seed)):form.addRow(label,field)
+            note=QLabel("100/0/0 — только исходный пул, без фиксации split. Для Freeze задайте рецепт с VAL или TEST. Группы источников и точные дубликаты неделимы.")
+            note.setWordWrap(True);form.addRow(note)
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            from backend.studio.cv2d_dataset_recipe import recipe
+            try:value=recipe(train.value(),val.value(),test.value(),seed.value())
+            except ValueError as exc:QMessageBox.warning(self,"CV2D Recipe",str(exc));return
+            policy_sha=selector.currentData()
+            def success(plan):
+                self.recipe_plan=(dataset,value,policy_sha,plan)
+                self.detail.setPlainText(json.dumps(plan,ensure_ascii=False,indent=2))
+                self.status.setText(f"TRAIN Pool: {plan['poolCount']} · "+str(plan["counts"]))
+            self.run_task(lambda control:self.registry.preview_recipe(self.reviewer,dataset,value,policy_sha,checkpoint=control.checkpoint),success)
+        self.run_task(lambda control:self.registry.recipe_policies(self.reviewer),choose)
+
+    def freeze_recipe(self):
+        if self.recipe_plan is None:
+            QMessageBox.warning(self,"CV2D Recipe","Сначала выполните Preview рецепта.");return
+        dataset,value,policy_sha,plan=self.recipe_plan
+        if dataset!=self.dataset_id.text().strip() or plan["expectedVersion"]!=self.version.value() or plan["collectionOnly"] or not plan["items"] or plan["warnings"]:
+            QMessageBox.warning(self,"CV2D Recipe","Проверьте ID, версию и непустые выборки. Collection Only не фиксируется.");return
+        if QMessageBox.question(self,"CV2D Recipe","Зафиксировать точный план? Split групп неизменяем в следующих версиях.")!=QMessageBox.StandardButton.Yes:return
+        def operation(control):
+            return self.registry.freeze_recipe(self.reviewer,dataset,value,policy_sha,plan["planSha256"],checkpoint=control.checkpoint,before_commit=control.publish)
+        def success(result):
+            self.recipe_plan=None;self.show_snapshot(result)
+        self.run_task(operation,success)
 
     def load_version(self):
         dataset,version = self.dataset_id.text().strip(),self.version.value()

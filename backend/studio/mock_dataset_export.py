@@ -27,6 +27,7 @@ def build(registry: MockDatasetRegistry, reviewer, dataset_id, version, *, outpu
 def _write_archive(archive,registry,reviewer,dataset_id,version,*,package_id=None):
     snapshot = registry.get(reviewer,dataset_id,version)
     frozen = snapshot["manifest"]
+    require(frozen["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1","CV2D recipe export contract not admitted")
     project = frozen["projectId"]
     inventory={}
     total=0
