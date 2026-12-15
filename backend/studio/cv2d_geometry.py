@@ -71,8 +71,11 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
         if np.any((occupied != initial) & (occupied != index)):
             raise GeometryError("CV2D_CROSS_CLASS_OVERLAP")
         output[support] = index
-    # bincount with uint16 input safely handles all representable class IDs.
-    counts = np.bincount(output.ravel(),minlength=ignore+1)
+    # Bound temporary integer conversion memory for large uint16 labelmaps.
+    counts = np.zeros(ignore+1,dtype=np.int64)
+    flat = output.ravel()
+    for start in range(0,flat.size,1_048_576):
+        counts += np.bincount(flat[start:start+1_048_576],minlength=ignore+1)
     return output, {"backgroundIndex":0,"ignoreIndex":ignore,
                     "backgroundPixels":int(counts[0]),"ignorePixels":int(counts[ignore]),
                     "classPixels":{k:int(counts[v]) for k,v in sorted(class_indices.items())},
@@ -85,13 +88,17 @@ def _mask_hull_points(mask):
     O(W*H) scan, at most four corners per extreme cell per row, not a point
     list proportional to all occupied pixels. Include the entire pixel cell.
     """
+    # Scan the smaller axis: a very tall thin image must not allocate
+    # millions of Python point tuples. Argmax avoids a full index vector.
+    transposed = mask.shape[0] > mask.shape[1]
+    if transposed:
+        mask = mask.T
     points = []
     for y,row in enumerate(mask):
-        x = np.flatnonzero(row)
-        if x.size:
-            left,right = int(x[0]),int(x[-1])+1
+        if row.any():
+            left,right = int(row.argmax()),len(row)-int(row[::-1].argmax())
             points.extend(((left,y),(right,y),(right,y+1),(left,y+1)))
-    return points
+    return [(y,x) for x,y in points] if transposed else points
 
 
 def oriented_box(obj, width, height, categories=None):

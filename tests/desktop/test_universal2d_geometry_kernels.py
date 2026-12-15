@@ -148,3 +148,17 @@ def test_dimensions_and_degenerate_geometry():
     for w,h in [(0,10),(True,10),(10000,10000)]:
         with pytest.raises(GeometryError):aabb_views(obj,w,h)
     with pytest.raises(GeometryError):oriented_box(dict(obj,points=[[0,0],[1,1],[2,2]]),10,10)
+
+
+def test_obb_tall_thin_mask_scan_preserves_axes():
+    mask=np.zeros((3000,3),np.uint8);mask[100:2999,1:3]=1
+    box=oriented_box(raster("a","class-1",mask),3,3000)
+    assert box["cornersXY"]==[[1,100],[3,100],[3,2999],[1,2999]]
+    assert box["area"]==pytest.approx(5798)
+
+
+def test_semantic_chunked_counts():
+    mask=np.zeros((1025,1025),np.uint8);mask[:2,:]=1
+    actual,stats=semantic_mask([raster("a","class-1",mask)],1025,1025,{"class-1":1})
+    assert stats["classPixels"]=={"class-1":2050}
+    assert stats["ignorePixels"]==actual.size-2050
