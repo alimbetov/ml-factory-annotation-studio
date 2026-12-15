@@ -51,6 +51,8 @@ jobs:
       - run: python -c "import cv2; print(cv2.__version__)"
       - name: Mandatory Team Lead membership and source assignment
         run: python -m pytest -q -rs tests/desktop/test_team_lead.py
+      - name: Mandatory independent two-role review smoke
+        run: python -m pytest -q -rs tests/desktop/test_two_role_review_smoke.py
       - name: Mandatory material work registry and manual status refresh
         run: python -m pytest -q -rs tests/contracts/test_history_paging.py tests/desktop/test_history_paging_ui.py tests/desktop/test_manual_registry_actual.py
       - name: Mandatory video ROI SARA regression
