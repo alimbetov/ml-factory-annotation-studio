@@ -1671,6 +1671,7 @@ class StudioWindow(QMainWindow):
         self.category.setCurrentIndex(max(0,self.category.findData(previous)))
         self.canvas.category=self.category.currentData()
         self.category.blockSignals(False)
+        self.category.setToolTip(self.category_display.get(self.category.currentData(),"Выберите класс"))
 
     def choose_project_category(self):
         if self.asset is None or self._pinned_taxonomy is None or self._job is not None:

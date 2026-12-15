@@ -15,22 +15,36 @@ from .cv2d_geometry import aabb_views,oriented_box,semantic_mask
 from .training_class_mapping import json_object,require
 
 
-def preview_task(studio,session,authority,identifier,number,claims,*,checkpoint=lambda:None):
+def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint=lambda:None):
     _scope(studio,session,authority)
     checkpoint()
     d,t=TaxonomyAuthority(authority).current(session)
     bundle,frozen=_policy_bundle(claims)
-    require(len(frozen)==1,"CV2D_PREVIEW_SINGLE_POLICY")
     with transaction(authority.db) as db:
         verify_pins(db,session.project_id,d.sha256,bundle,current=True)
     with transaction(studio.db_path) as db:
         asset,rev,_=_context(studio,db,session,authority,identifier,number,d,t)
         checkpoint()
         _,results=build_evidence_set(d,t,rev,frozen,checkpoint=checkpoint)
-        raw,sha,facts=frozen[0]
-        policy=json_object(raw)
-        result=results[sha]
         png=asset["canonical_blob"]
+    reports=[]
+    # All previews derive from one exact read snapshot and one evidence set.
+    for raw,sha,facts in frozen:
+        checkpoint()
+        reports.append(_render(identifier,number,d,t,rev,png,json_object(raw),sha,facts,results[sha],checkpoint))
+    checkpoint()
+    with transaction(authority.db) as db:
+        verify_pins(db,session.project_id,d.sha256,bundle,current=True)
+    require(TaxonomyAuthority(authority).current(session)==(d,t),"CV2D_TAXONOMY_CHANGED_DURING_PREVIEW")
+    return reports
+
+
+def preview_task(studio,session,authority,identifier,number,claims,*,checkpoint=lambda:None):
+    require(len(claims)==1,"CV2D_PREVIEW_SINGLE_POLICY")
+    return preview_tasks(studio,session,authority,identifier,number,claims,checkpoint=checkpoint)[0]
+
+
+def _render(identifier,number,d,t,rev,png,policy,sha,facts,result,checkpoint):
     checkpoint()
     with Image.open(io.BytesIO(png)) as original:
         view=original.convert("RGB")
@@ -79,4 +93,4 @@ def preview_task(studio,session,authority,identifier,number,claims,*,checkpoint=
     out=io.BytesIO();view.save(out,format="PNG")
     checkpoint()
     return {"assetId":identifier,"revision":number,"policySha256":sha,"taskProfile":profile,
-            "result":result,"boxes":boxes,"image":out.getvalue()}
+            "domain":policy["domain"],"result":result,"boxes":boxes,"image":out.getvalue()}

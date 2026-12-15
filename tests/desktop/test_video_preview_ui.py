@@ -28,8 +28,11 @@ def test_native_review_selection_and_lost_mask():
     dialog=ReviewDialog(window,rows)
     try:
         assert dialog.accept_btn.isEnabled() and not dialog.image.pixmap().isNull()
-        dialog.frames.setCurrentIndex(1)
+        dialog.next_btn.click()
+        assert dialog.timeline.value()==1 and not dialog.next_btn.isEnabled()
         assert not dialog.accept_btn.isEnabled() and dialog.selected()[1] is None
-        dialog.frames.setCurrentIndex(0);dialog.accept_btn.click()
+        dialog.timeline.setValue(0)
+        assert dialog.frames.currentIndex()==0 and not dialog.previous_btn.isEnabled()
+        dialog.accept_btn.click()
         assert dialog.result()==QDialog.DialogCode.Accepted and dialog.selected()[0]==rows[0][0]
     finally:dialog.close();window.close()

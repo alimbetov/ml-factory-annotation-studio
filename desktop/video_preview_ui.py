@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage,QColor,QPixmap,QPainter
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QComboBox,QPushButton,QInputDialog,QMessageBox
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QComboBox,QPushButton,QInputDialog,QMessageBox,QHBoxLayout,QSlider
 from pycocotools import mask as cm
 from backend.studio.segmentation import Prompts
 from backend.studio.geometry import coco_stats
@@ -35,7 +35,18 @@ class ReviewDialog(QDialog):
         self.frames=QComboBox();self.image=QLabel();self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for i,(frame,tracks) in enumerate(results):
             self.frames.addItem(f"Кадр {frame.decoded_index} · "+("LOST" if tracks["track1"] is None else "AI proposal"),i)
-        layout.addWidget(self.frames);layout.addWidget(self.image)
+        layout.addWidget(self.frames)
+        navigation=QHBoxLayout()
+        self.previous_btn=QPushButton("←");self.previous_btn.setAccessibleName("Предыдущий кадр")
+        self.next_btn=QPushButton("→");self.next_btn.setAccessibleName("Следующий кадр")
+        self.timeline=QSlider(Qt.Orientation.Horizontal);self.timeline.setObjectName("video_frame_timeline")
+        self.timeline.setRange(0,len(results)-1);self.timeline.setAccessibleName("Позиция кадра")
+        self.frame_info=QLabel();self.frame_info.setWordWrap(True)
+        navigation.addWidget(self.previous_btn);navigation.addWidget(self.timeline,1);navigation.addWidget(self.next_btn)
+        layout.addLayout(navigation);layout.addWidget(self.frame_info);layout.addWidget(self.image,1)
+        self.previous_btn.clicked.connect(lambda:self.frames.setCurrentIndex(max(0,self.frames.currentIndex()-1)))
+        self.next_btn.clicked.connect(lambda:self.frames.setCurrentIndex(min(self.frames.count()-1,self.frames.currentIndex()+1)))
+        self.timeline.valueChanged.connect(self.frames.setCurrentIndex)
         self.accept_btn=QPushButton("Сохранить выбранную маску как DRAFT")
         self.accept_btn.clicked.connect(self.accept);layout.addWidget(self.accept_btn)
         cancel=QPushButton("Закрыть без изменений");cancel.clicked.connect(self.reject);layout.addWidget(cancel)
@@ -45,6 +56,12 @@ class ReviewDialog(QDialog):
         return frame,tracks["track1"]
     def refresh(self,*_):
         frame,proposal=self.selected()
+        i=self.frames.currentIndex()
+        self.timeline.blockSignals(True)
+        try:self.timeline.setValue(i)
+        finally:self.timeline.blockSignals(False)
+        self.previous_btn.setEnabled(i>0);self.next_btn.setEnabled(i+1<self.frames.count())
+        self.frame_info.setText(f"{i+1}/{self.frames.count()} · Frame {frame.decoded_index} · PTS {frame.pts} · "+("LOST" if proposal is None else "AI proposal"))
         raw=self.window.studio.get_image(frame.identity.asset_id)
         import hashlib
         if hashlib.sha256(raw).hexdigest()!=frame.identity.sha256:

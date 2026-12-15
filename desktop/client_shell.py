@@ -184,6 +184,11 @@ class ClientWindow(StudioWindow):
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
         self.family_editor_btn.clicked.connect(self.open_editor_family)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.family_editor_btn)
+        self.editor_task_btn=QPushButton("Задачи · Task Evidence")
+        self.editor_task_btn.setObjectName("editor_task_evidence")
+        self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
+        self.editor_task_btn.clicked.connect(self.open_editor_task)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.editor_task_btn)
         from desktop import video_preview_ui
         self.video_preview_btn=QPushButton("Video AI · Preview (candidate)")
         self.video_preview_btn.setObjectName("video_ai_preview")
@@ -468,6 +473,10 @@ class ClientWindow(StudioWindow):
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
         super().update_state()
+        if hasattr(self,"editor_task_btn"):
+            self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
+                and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
+                and not self.canvas.pending and not self.canvas.stroke and self.canvas._vertex_drag is None))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
@@ -1538,16 +1547,23 @@ class ClientWindow(StudioWindow):
         layout.addWidget(task)
         self.qc_items.currentItemChanged.connect(lambda *_: self.qc_checks.clear())
 
+    def open_editor_task(self):
+        if self.asset is not None and self.editor_task_btn.isEnabled():
+            self.open_task_evidence(self.asset["id"],self.asset["revision"])
+
     def open_cv2d_task(self):
         item=self.qc_items.currentItem()
         if item is None or self._job is not None:return
-        identifier,revision=item.data(Qt.ItemDataRole.UserRole)
-        if self.dirty or self.canvas.pending or self.canvas.stroke:
+        self.open_task_evidence(*item.data(Qt.ItemDataRole.UserRole))
+
+    def open_task_evidence(self,identifier,revision):
+        if self._job is not None:return
+        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
             QMessageBox.warning(self,"Universal2D","Сначала сохраните или завершите текущую операцию редактора.")
             return
         try:
             from backend.studio.cv2d_policy_authority import list_current
-            from backend.studio.cv2d_preview import preview_task
+            from backend.studio.cv2d_preview import preview_tasks
             from backend.studio.cv2d_revision_draft import save_task_draft
             from desktop.cv2d_task_dialog import TaskFactsDialog
             policies=list_current(self.authority,self.session)
@@ -1559,27 +1575,35 @@ class ClientWindow(StudioWindow):
             claims=dialog.claims()
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")
-                return preview_task(self.studio,self.session,self.authority,identifier,revision,claims,
+                return preview_tasks(self.studio,self.session,self.authority,identifier,revision,claims,
                                     checkpoint=control.checkpoint)
-            def success(report):
+            def success(reports):
                 preview=QDialog(self);preview.setWindowTitle("Universal2D · Candidate QC")
+                preview.setObjectName("cv2d_multi_policy_preview")
                 layout=QVBoxLayout(preview)
-                image=QLabel();pixmap=QPixmap()
-                pixmap.loadFromData(report["image"],"PNG")
-                image.setPixmap(pixmap.scaled(700,440,Qt.AspectRatioMode.KeepAspectRatio,
-                                              Qt.TransformationMode.SmoothTransformation))
-                layout.addWidget(image)
-                detail=QPlainTextEdit();detail.setReadOnly(True)
-                detail.setPlainText(json.dumps({k:v for k,v in report.items() if k!="image"},
-                                              ensure_ascii=False,indent=2))
-                layout.addWidget(detail)
+                tabs=QTabWidget();layout.addWidget(tabs,1)
+                for report in reports:
+                    page=QWidget();column=QVBoxLayout(page)
+                    image=QLabel();image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    pixmap=QPixmap()
+                    if not pixmap.loadFromData(report["image"],"PNG"):raise ValueError("Invalid preview PNG")
+                    image.setPixmap(pixmap.scaled(640,360,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+                    column.addWidget(image)
+                    detail=QPlainTextEdit();detail.setReadOnly(True)
+                    detail.setPlainText(json.dumps({k:v for k,v in report.items() if k!="image"},ensure_ascii=False,indent=2))
+                    column.addWidget(detail,1)
+                    tabs.addTab(page,report["taskProfile"]+" · "+report["domain"])
+                ready=all(r["result"]["status"]=="CANDIDATE_READY" for r in reports)
+                note=QLabel(f"Политик: {len(reports)} · "+("CANDIDATE_READY" if ready else "BLOCKED — отправка невозможна до устранения замечаний"))
+                note.setWordWrap(True);layout.addWidget(note)
                 save=QPushButton("Сохранить новый черновик Task Evidence")
                 save.clicked.connect(preview.accept);layout.addWidget(save)
                 close=QPushButton("Закрыть без сохранения")
                 close.clicked.connect(preview.reject);layout.addWidget(close)
+                preview.resize(820,650)
                 if preview.exec()!=QDialog.DialogCode.Accepted:return
-                if QMessageBox.question(self,"Universal2D","Создать новую ревизию с выбранной политикой? "
-                    "Доказательства других политик не переносятся.")!=QMessageBox.StandardButton.Yes:return
+                if QMessageBox.question(self,"Universal2D",f"Создать новую ревизию с {len(reports)} выбранными политиками? "
+                    "Предыдущий набор Evidence не переносится.")!=QMessageBox.StandardButton.Yes:return
                 def persist(control):
                     return save_task_draft(self.studio,self.session,self.authority,identifier,revision,claims,
                                            checkpoint=control.checkpoint,before_commit=control.publish)
