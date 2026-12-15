@@ -32,6 +32,7 @@ from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, T
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import DesktopStudio
 from desktop.app import StudioWindow, Canvas
+from desktop.taxonomy_picker import category_label, category_status, visible_categories
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
 from desktop.task_repository import MockTaskRepository
@@ -718,7 +719,7 @@ class ClientWindow(StudioWindow):
         self.taxonomy_descriptor = descriptor
         self.project_taxonomy = snapshot
         self.taxonomy_state.setText(
-            f"{snapshot['displayName']} | v{descriptor.version} | SHA-256 {descriptor.sha256}")
+            f"Проект: {descriptor.project_id} | {snapshot['displayName']} | v{descriptor.version} | SHA-256 {descriptor.sha256}")
         self.refresh_taxonomy_view()
 
     def download_taxonomy(self):
@@ -752,23 +753,13 @@ class ClientWindow(StudioWindow):
         self.taxonomy_detail.clear()
         if self.project_taxonomy is None:
             return
-        query = self.taxonomy_search.text().strip().casefold()
-        categories = self.project_taxonomy["categories"]
+        categories = visible_categories(self.project_taxonomy, self.taxonomy_search.text())
         by_id = {c["categoryId"]: c for c in categories}
-        visible = set()
-        for c in categories:
-            if not query or query in (c["name"] + " " + c["code"]).casefold():
-                node = c["categoryId"]
-                while node is not None and node not in visible:
-                    visible.add(node)
-                    node = by_id[node]["parentId"]
         items = {}
         for c in categories:
-            if c["categoryId"] not in visible:
-                continue
             item = QTreeWidgetItem([c["name"], c["code"], c["scope"],
                                     str(c["cocoId"]) if c["cocoId"] is not None else "—",
-                                    "ACTIVE" if c["active"] and c["assignable"] else "GROUP / INACTIVE"])
+                                    category_status(c)])
             item.setData(0, Qt.ItemDataRole.UserRole, c)
             items[c["categoryId"]] = item
         for identifier, item in items.items():
@@ -787,7 +778,7 @@ class ClientWindow(StudioWindow):
         key = category["categoryId"]
         guide = self.project_taxonomy.get("annotationGuidelines",{}).get(key)
         attrs = [d for d in self.project_taxonomy["attributeDefinitions"] if key in d["categoryIds"]]
-        detail = f"ID: {key} | {category['description'] or 'Описание не задано'}"
+        detail = f"{category_label(category)} | {category_status(category)} | {category['description'] or 'Описание не задано'}"
         if guide:
             detail += "\\n" + "\\n".join(f"{k}: {v}" for k,v in guide.items())
         if attrs:
@@ -855,7 +846,8 @@ class ClientWindow(StudioWindow):
             if bound["sha"] != active.sha256:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: сначала выполните миграцию")
             targets = [("MATERIAL",None,data["labels"],"Материал целиком")]
-            targets += [("INSTANCE",o["id"],[o["categoryId"]],f"Объект {o['id']} · {o['categoryId']}") for o in data["objects"]]
+            classes = {c["categoryId"]: c for c in snapshot["categories"]}
+            targets += [("INSTANCE",o["id"],[o["categoryId"]],f"Объект {o['id']} · {category_label(classes[o['categoryId']])}") for o in data["objects"]]
             targets = [t for t in targets if typed_attributes.applicable(snapshot,t[0],t[2])]
             if not targets:
                 raise ValueError("Нет применимых атрибутов в сохранённой ревизии")
@@ -1046,25 +1038,35 @@ class ClientWindow(StudioWindow):
             dialog.setWindowTitle("Классификация материала")
             layout = QVBoxLayout(dialog)
             layout.addWidget(QLabel("Выберите метки всего материала; классы отдельных объектов независимы."))
+            search = QLineEdit()
+            search.setPlaceholderText("Поиск по коду или названию")
+            layout.addWidget(search)
             choices = QListWidget()
             for category in self.project_taxonomy["categories"]:
                 if category["active"] and category["assignable"] and category["scope"] in ("MATERIAL", "BOTH"):
-                    row = QListWidgetItem(category["name"])
+                    row = QListWidgetItem(category_label(category))
                     row.setData(Qt.ItemDataRole.UserRole, category["categoryId"])
                     row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                     row.setCheckState(Qt.CheckState.Checked if category["categoryId"] in existing else Qt.CheckState.Unchecked)
                     choices.addItem(row)
             layout.addWidget(choices)
+            def filter_choices(query):
+                for index in range(choices.count()):
+                    row = choices.item(index)
+                    row.setHidden(query.strip().casefold() not in row.text().casefold())
+            search.textChanged.connect(filter_choices)
             selectors = {}
             if migration:
                 layout.addWidget(QLabel("Конфликт версии: явно сопоставьте каждый используемый класс. Будет создан новый черновик."))
+                old_snapshot = self.studio.pinned_taxonomy_for(identifier)
+                old_categories = {c["categoryId"]: c for c in old_snapshot["categories"]}
                 for old_id in sorted({o["categoryId"] for o in asset["objects"]}):
-                    layout.addWidget(QLabel("Старый класс: " + old_id))
+                    layout.addWidget(QLabel("Старый класс: " + category_label(old_categories[old_id])))
                     selector = QComboBox()
                     selector.addItem("Выберите новый класс", None)
                     for category in self.project_taxonomy["categories"]:
                         if category["active"] and category["assignable"] and category["scope"] in ("INSTANCE", "BOTH"):
-                            selector.addItem(category["name"] + " · " + category["categoryId"], category["categoryId"])
+                            selector.addItem(category_label(category), category["categoryId"])
                     layout.addWidget(selector)
                     selectors[old_id] = selector
             apply = QPushButton("Подтвердить (пустой выбор = не классифицирован)")
@@ -1669,7 +1671,7 @@ class ReviewDialog(QDialog):
                 self.image.set_asset(z.read("images/canonical.png"),objects)
                 self.review_objects.blockSignals(True)
                 for obj in objects:
-                    row_item = QListWidgetItem(f"{self.image.categories[obj['categoryId']]} | {obj['id']}")
+                    row_item = QListWidgetItem(f"{category_label(classes[obj['categoryId']])} | {obj['id']}")
                     row_item.setForeground(self.image.colors[obj["categoryId"]])
                     self.review_objects.addItem(row_item)
                 self.review_objects.setCurrentRow(0)

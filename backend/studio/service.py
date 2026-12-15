@@ -145,6 +145,13 @@ class Studio:
             self._asset(db, identifier)
             return rows_for(db, identifier)
 
+    def pinned_taxonomy_for(self, identifier):
+        """Verified asset-bound snapshot for presentation; no current-taxonomy fallback."""
+        with transaction(self.db_path) as db:
+            self._asset(db, identifier)
+            bound = binding(db, identifier)
+            return snapshot_for(db, bound) if bound is not None else None
+
     def taxonomy(self):
         with transaction(self.db_path) as db:
             return catalog(db)

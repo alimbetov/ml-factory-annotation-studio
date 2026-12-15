@@ -143,6 +143,9 @@ def test_project_palette_reclassifies_only_selected_object(tmp_path):
             window.load_asset(identifier)
             assert window.category.findData("class-1") == -1
             assert window.category.findData("PL-DAMAGE") >= 0
+            assert window.category.itemText(window.category.findData("PL-DAMAGE")) == "PL-DAMAGE · Повреждение"
+            assert window.object_list.item(1).text().startswith("2. PL-DAMAGE · Повреждение")
+            assert window.project_category_picker.isEnabled()
             window.object_list.setCurrentRow(0)
             window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
             window.reclassify_object()

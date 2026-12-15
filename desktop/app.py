@@ -21,6 +21,7 @@ from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, ma
 from backend.studio.service import DesktopStudio, Studio
 from desktop.jobs import StudioJob
 from desktop.studio_theme import studio_style
+from desktop.taxonomy_picker import CategoryPicker, category_label
 from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
@@ -799,6 +800,10 @@ class StudioWindow(QMainWindow):
         self.refresh_categories()
         self.category.currentIndexChanged.connect(self.category_changed)
         common.addWidget(self.category,1)
+        self.project_category_picker = QPushButton("Найти класс в классификаторе")
+        self.project_category_picker.clicked.connect(self.choose_project_category)
+        self.project_category_picker.setEnabled(self.asset is not None and self._pinned_taxonomy is not None)
+        right_l.addWidget(self.project_category_picker)
         add_category=QPushButton("Добавить класс")
         add_category.clicked.connect(self.add_category)
         right_l.addWidget(add_category)
@@ -1407,14 +1412,30 @@ class StudioWindow(QMainWindow):
     def refresh_categories(self):
         previous=self.category.currentData()
         rows=self.studio.taxonomy_for(self.asset["id"]) if self.asset else self.studio.taxonomy()
+        self._pinned_taxonomy = self.studio.pinned_taxonomy_for(self.asset["id"]) if self.asset else None
+        pinned = {c["categoryId"]: c for c in self._pinned_taxonomy["categories"]} if self._pinned_taxonomy else {}
+        self.category_display = {row["id"]: category_label(pinned[row["id"]]) if row["id"] in pinned else row["name"] for row in rows}
         self.canvas.categories={row["id"]:row["name"] for row in rows}
+        if hasattr(self, "project_category_picker"):
+            self.project_category_picker.setEnabled(self._pinned_taxonomy is not None)
         self.canvas.colors={row["id"]:COLORS.get(row["id"],QColor.fromHsv((row["coco_id"]*137)%360,180,225)) for row in rows}
         self.category.blockSignals(True)
         self.category.clear()
-        for row in rows: self.category.addItem(row["name"],row["id"])
+        for row in rows:
+            self.category.addItem(self.category_display[row["id"]],row["id"])
+            self.category.setItemData(self.category.count()-1, self.category_display[row["id"]], Qt.ItemDataRole.ToolTipRole)
         self.category.setCurrentIndex(max(0,self.category.findData(previous)))
         self.canvas.category=self.category.currentData()
         self.category.blockSignals(False)
+
+    def choose_project_category(self):
+        if self.asset is None or self._pinned_taxonomy is None or self._job is not None:
+            return
+        dialog = CategoryPicker(self._pinned_taxonomy, self.category.currentData(), self)
+        if dialog.exec():
+            index = self.category.findData(dialog.selected_id)
+            if index >= 0:
+                self.category.setCurrentIndex(index)
 
     def add_category(self):
         if self.asset and self.studio.material_binding(self.asset["id"]) is not None:
@@ -1455,7 +1476,7 @@ class StudioWindow(QMainWindow):
             self.object_list.clear()
             for index, obj in enumerate(self.canvas.objects, 1):
                 geometry = "маска RLE" if obj.get("geometryType") == "MASK" else f"{len(obj['points'])} точек"
-                self.object_list.addItem(f"{index}. {self.canvas.categories[obj['categoryId']]} · {geometry}")
+                self.object_list.addItem(f"{index}. {self.category_display.get(obj['categoryId'], self.canvas.categories[obj['categoryId']])} · {geometry}")
             if self.canvas.objects:
                 self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
         finally:
