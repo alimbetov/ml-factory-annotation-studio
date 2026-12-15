@@ -35,3 +35,7 @@ Existing connection-contract workflow explicitly executes the consumer taxonomy 
 ## Category code consumer decision (R0.3-MAT-CODE)
 
 [Category code contract](data-server-v1.0-category-code-contract.md) defines stable technical `category_code` as the target Studio annotation wire identifier, scoped to the exact project taxonomy; COCO `category_id` remains numeric. Existing v1 taxonomy snapshot, annotation schema, pinned consumer and runtime remain unchanged until explicit versioned migration. MAT must qualify materialCategoryCodes, instance code resolution, typed attributes and independent COCO parity. No new API or table.
+
+## Numeric category code/title amendment
+
+[Category Code Contract](data-server-v1.0-category-code-contract.md) fixes new nine-digit codes (3+3+3), exact parent prefix and required category_title in target Studio v2. Existing v1 code/name and COCO integer IDs remain unchanged. Full v2 and runtime qualification OPEN.

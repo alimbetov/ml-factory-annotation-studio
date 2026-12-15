@@ -4,7 +4,7 @@ Date: 2026-12-15. Parent fcdb8eb4304ffe9cdf642d9307204e41effbe634. Owner directi
 
 ## Identity separation
 
-- Semantic consumer identity: immutable, case-sensitive technical category code (existing snapshot v1 field code). Exact ASCII stable ID pattern [A-Za-z0-9][A-Za-z0-9_.:-]{0,127}. Unique within project taxonomy family; never recycled, renamed or reactivated after retirement. Do not use localized display names or case folding. Resolve with authenticated project, taxonomyId, taxonomyVersion and exact taxonomy SHA-256; never globally by code.
+- Semantic consumer identity: immutable, case-sensitive technical category code (existing snapshot v1 field code). New classifiers follow the numeric profile below; historical v1 codes retain original format. Unique within project taxonomy family; never recycled, renamed or reactivated after retirement. Do not use localized display names or case folding. Resolve with authenticated project, taxonomyId, taxonomyVersion and exact taxonomy SHA-256; never globally by code.
 - Existing categoryId is the stable taxonomy identity (not necessarily a database UUID). Internal DB row UUID is distinct. Retain both in existing taxonomy snapshot v1 and historical revisions. Existing parser already verifies ID/code uniqueness and forbids historical code/COCO/scope changes; do not assume categoryId == code just because demonstration fixtures currently do.
 - COCO category_id and categories[].id remain positive integer, exactly the assigned cocoId from pinned taxonomy. Never replace COCO category_id with a string or category_code. Dataset adapters maintain explicit code/COCO mapping.
 
@@ -14,15 +14,15 @@ Use exact field name category_code in the new version of annotation instance wir
 
 Illustrative mapping, deliberately using distinct identifiers:
 ```json
-{"categoryId":"internal-class-0042","code":"PL-DAMAGE","cocoId":1,"name":"Damage"}
+{"categoryId":"internal-class-0042","code":"001001002","cocoId":1,"name":"Damage"}
 ```
 New semantic annotation instance (partial, geometry omitted):
 ```json
-{"instanceId":"obj-001","category_code":"PL-DAMAGE","iscrowd":0}
+{"instanceId":"obj-001","category_code":"001001002","category_title":"Damage","iscrowd":0}
 ```
 Metadata classification excerpt:
 ```json
-{"materialCategoryCodes":["PL-LEAF"],"attributes":{"material":{"material-quality":"GOOD"},"instances":{"obj-001":{"instance-visible":true}}}}
+{"materialCategoryCodes":["001001001"],"attributes":{"material":{"material-quality":"GOOD"},"instances":{"obj-001":{"instance-visible":true}}}}
 ```
 COCO annotation excerpt:
 ```json
@@ -36,3 +36,11 @@ Studio receives exact existing v1 taxonomy bytes containing code, categoryId and
 ## Admission tests
 
 MAT must include deliberately different categoryId/code/COCO values; same code in two project scopes; unknown, case-changed, foreign, inactive, nonassignable and wrong-scope code rejection; exact historical version lookup; no code reuse; mismatched COCO category_id; material code with null cocoId; multi-label classification and typed attribute applicability; SARA parent/child code and identity agreement; strict v1/v2 negotiation and rejection; complete eight-file golden package with real hashes, Java/Python wire and independent COCO qualification. No new API or table needed. All 79 platform API and 31 candidate Desktop subset retained. Actual tests and implementation OPEN.
+
+## Numeric code and title — owner decision 2026-12-15
+
+New Data Server classifiers: nine ASCII digits stored as string (Java String, Python str, JSON string, proposed PostgreSQL varchar(9)). RRR GGG CCC, three segments; RRR 001..999; GGG=000 only if CCC=000; root RRR000000 parent null; level 2 RRRGGG000 parent RRR000000; level 3 RRRGGGCCC parent RRRGGG000. 000 reserved for omitted levels, 000000000 and skipped levels forbidden. Scope and assignable orthogonal to level. Existing explicit parentId must match prefix; parent_code derived in future projection. Allocate under project lock, never reuse/renumber. Moving a published class to another prefix requires new identity/code and explicit mapping/re-review, not history rewrite. Existing 2000-category bound retained.
+
+Target Studio annotation instance requires category_code and category_title. Title is exact pinned taxonomy name (Unicode, nonblank, 1..200 characters); it is not identity. Validate title against code in authenticated project/taxonomy version/hash; reject unknown/wrong scope/inactive/nonassignable code or mismatched title. Renaming only in new version, historical names preserved. Material classification likewise needs code/title references; final metadata envelope to be formalized in MAT. Existing materialCategoryCodes planned code list must agree exactly with any reference list; no independently editable title. COCO category_id remains integer cocoId and categories[].name is pinned title. No duplicate name column needed. Existing v1 parser receives code/name/categoryId/parentId; target adapter projects code/title/parent_code. No modification to historical v1 schema/fixture/runtime. No silent conversion of alphanumeric history.
+
+Numeric profile: [schema](../contracts/project-taxonomy-numeric-code-profile-1.schema.json), [golden fixture](../contracts/examples/project-taxonomy-numeric-code-golden.json), [Studio code/title reference fragment](../contracts/studio-category-reference-2.schema.json). API-51 draft uses NumericCategory, snapshot profile NumericTaxonomySnapshot. Full annotation v2 and metadata schema, actual resolution, PostgreSQL constraints and Java/Python runtime remain OPEN. No new endpoint/table. Existing 79/31 candidate operations unchanged.

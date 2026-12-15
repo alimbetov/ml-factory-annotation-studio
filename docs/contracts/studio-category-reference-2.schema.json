@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mlf:studio-category-reference:2",
+  "title": "Studio target category reference fragment",
+  "description": "Code is identity; title must equal exact pinned taxonomy name. Not full package schema.",
+  "type": "object",
+  "properties": {
+    "category_code": {
+      "type": "string",
+      "minLength": 9,
+      "maxLength": 9,
+      "pattern": "^(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})$"
+    },
+    "category_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    }
+  },
+  "required": [
+    "category_code",
+    "category_title"
+  ],
+  "additionalProperties": false
+}

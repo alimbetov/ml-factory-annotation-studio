@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ML Factory Data Server v1.0 — full platform REST contract candidate",
-    "version": "1.0.0-design.3-tax",
+    "version": "1.0.0-design.3-tax-code-title",
     "description": "All 79 proposed REST operations retained for consumer-aware design. 31-operation Desktop contract is a subset, not a replacement. Existing security schemes are candidate historical adapter designs; actual non-Desktop consumer authentication, route exposure and per-consumer authorization must be reconciled before Design Freeze. No runtime deployment or verified consumer coverage."
   },
   "servers": [
@@ -27169,7 +27169,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1048576,
-            "description": "Exact UTF-8 taxonomy-snapshot-v1 JSON text; validate byte count, SHA-256 and semantic parser; never reserialize on read."
+            "description": "Exact UTF-8 taxonomy-snapshot-v1 JSON text; validate byte count, SHA-256 and semantic parser; never reserialize on read. New Data Server taxonomy follows NumericTaxonomySnapshot. Existing v1 code/name fields project to category_code/category_title in target Studio v2."
           },
           "status": {
             "const": "PUBLISHED"
@@ -30414,7 +30414,7 @@
           "categories": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Category"
+              "$ref": "#/components/schemas/NumericCategory"
             },
             "minItems": 1,
             "maxItems": 2000
@@ -31631,6 +31631,189 @@
           "contextVersion",
           "expectedRevision",
           "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "NumericCategoryCode": {
+        "type": "string",
+        "minLength": 9,
+        "maxLength": 9,
+        "pattern": "^(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})$"
+      },
+      "NumericCategory": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "$ref": "#/components/schemas/TaxonomyStableId"
+          },
+          "code": {
+            "$ref": "#/components/schemas/NumericCategoryCode"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyStableId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cocoId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "enum": [
+              "MATERIAL",
+              "INSTANCE",
+              "BOTH"
+            ]
+          },
+          "assignable": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "categoryId",
+          "code",
+          "name",
+          "parentId",
+          "cocoId",
+          "scope",
+          "assignable",
+          "active",
+          "description"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "assignable": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "cocoId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "assignable": {
+                  "const": true
+                },
+                "scope": {
+                  "enum": [
+                    "INSTANCE",
+                    "BOTH"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "cocoId": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              }
+            }
+          }
+        ]
+      },
+      "NumericTaxonomySnapshot": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/TaxonomyStableId"
+          },
+          "taxonomyId": {
+            "$ref": "#/components/schemas/TaxonomyStableId"
+          },
+          "taxonomyVersion": {
+            "$ref": "#/components/schemas/TaxonomyStableId"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumericCategory"
+            },
+            "minItems": 1,
+            "maxItems": 2000
+          },
+          "attributeDefinitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttributeDefinition"
+            },
+            "minItems": 0,
+            "maxItems": 64
+          },
+          "materialRules": {
+            "$ref": "#/components/schemas/MaterialRules"
+          },
+          "annotationGuidelines": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/components/schemas/TaxonomyStableId"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AnnotationGuideline"
+            },
+            "maxProperties": 2000
+          },
+          "augmentationPolicy": {
+            "$ref": "#/components/schemas/TaxonomyAugmentationPolicy"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "projectId",
+          "taxonomyId",
+          "taxonomyVersion",
+          "displayName",
+          "categories",
+          "attributeDefinitions",
+          "materialRules"
         ],
         "additionalProperties": false
       }

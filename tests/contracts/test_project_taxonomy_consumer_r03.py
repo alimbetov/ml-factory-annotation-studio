@@ -101,3 +101,25 @@ def test_server_candidate_taxonomy_projection():
         assert p[name] == expected
     assert sum(len(v) for v in platform["paths"].values()) == 79
     assert sum(len(v) for v in desktop["paths"].values()) == 31
+
+
+def test_numeric_category_code_title_profile():
+    profile = json.loads((ROOT / "docs/contracts/project-taxonomy-numeric-code-profile-1.schema.json").read_text(encoding="utf-8"))
+    raw = (ROOT / "docs/contracts/examples/project-taxonomy-numeric-code-golden.json").read_bytes()
+    snap = json.loads(raw)
+    Draft202012Validator.check_schema(profile)
+    Draft202012Validator(profile).validate(snap)
+    assert parse(raw) == snap
+    by_id = {c["categoryId"]: c for c in snap["categories"]}
+    for c in by_id.values():
+        code = c["code"]
+        parent = None if code[3:] == "000000" else code[:3]+"000000" if code[-3:] == "000" else code[:6]+"000"
+        assert (by_id[c["parentId"]]["code"] if c["parentId"] else None) == parent
+    validator = Draft202012Validator(json.loads((ROOT / "docs/contracts/studio-category-reference-2.schema.json").read_text(encoding="utf-8")))
+    c = by_id["PL-DAMAGE"]
+    assert c["categoryId"] != c["code"] and c["cocoId"] == 1
+    assert validator.is_valid({"category_code":c["code"],"category_title":c["name"]})
+    for bad in [1001002,"1001002","000000000","001000002","00100100X","００１００１００２"]:
+        assert not validator.is_valid({"category_code":bad,"category_title":"Damage"})
+    for bad in ["","  ",None,"X"*201]:
+        assert not validator.is_valid({"category_code":c["code"],"category_title":bad})

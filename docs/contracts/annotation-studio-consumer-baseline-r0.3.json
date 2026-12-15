@@ -272,11 +272,11 @@
   "targetReferenceBlobs": [
     {
       "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
-      "gitBlobSha": "b72d454e68f6f92363d9b521690c7aa661c83955"
+      "gitBlobSha": "1dec9e4c1f011a0193caa7a65fe32dfb00b1521e"
     },
     {
       "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
-      "gitBlobSha": "cdd6d89f6bf027c2f6de52208659f7dd63d31540"
+      "gitBlobSha": "2a087dfda8b120ab7be2b6ea9a6ea05a9cbcaf36"
     }
   ],
   "dtoNames": [
@@ -1926,7 +1926,8 @@
     "No requirement to deploy historical fixture DTOs unchanged; new LIVE contract requires paired migration and no silent fallback.",
     "Five current adapter operations absent from target subset remain in platform and require explicit disposition, particularly datasetVersion with actual repository consumer.",
     "Do not change runtime, generated fixture OpenAPI or package schemas in this design package.",
-    "R0.3-TAX changes candidate only; original consumer sourceRevision/sourceFiles unchanged. Target references refreshed after exact structural comparison."
+    "R0.3-TAX changes candidate only; original consumer sourceRevision/sourceFiles unchanged. Target references refreshed after exact structural comparison.",
+    "Numeric code/title profile: original pinned consumer unchanged; target references refreshed."
   ],
   "targetHistory": [
     {
@@ -1941,9 +1942,22 @@
           "gitBlobSha": "afae3b05acbf76a53f285669aa64a7e3fe9524b7"
         }
       ]
+    },
+    {
+      "sourceRevision": "126ad586c75b365847300074c58cb371cbfb3c6c",
+      "targetReferenceBlobs": [
+        {
+          "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
+          "gitBlobSha": "b72d454e68f6f92363d9b521690c7aa661c83955"
+        },
+        {
+          "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
+          "gitBlobSha": "cdd6d89f6bf027c2f6de52208659f7dd63d31540"
+        }
+      ]
     }
   ],
-  "targetRevisionLabel": "R0.3-TAX",
+  "targetRevisionLabel": "R0.3-TAX-NUMERIC-CODE-TITLE",
   "taxonomySourceFiles": [
     {
       "path": "backend/studio/project_taxonomy.py",

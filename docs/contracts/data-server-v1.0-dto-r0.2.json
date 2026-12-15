@@ -2,7 +2,7 @@
   "status": "FULL_PLATFORM_CANDIDATE_CONSUMER_REVIEW_REQUIRED",
   "sourceRevision": "1b1fa69927cd1c9348d025c84fadc0b99922be61",
   "operationCount": 79,
-  "schemaCount": 131,
+  "schemaCount": 134,
   "operations": [
     {
       "id": "API-01",
