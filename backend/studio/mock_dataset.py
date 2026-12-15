@@ -96,8 +96,10 @@ class MockDatasetRegistry:
             receipt, raw = self.review.preview(reviewer,user,operation)
             info = validate(raw,self.authority.replay_session(user,project),self.authority)
             require(info["metadataFormat"] in FORMATS, "Historical local group requires new qualified submission")
-            require((user,info["assetId"]) not in assets, "Multiple revisions of one asset")
-            assets.add((user,info["assetId"]))
+            # New snapshots use the same project-scoped image identity as
+            # canonical export. Historical snapshots are never rewritten.
+            require(info["assetId"] not in assets, "Multiple revisions of one asset or project imageId collision")
+            assets.add(info["assetId"])
             group = info["groupId"]
             require(group in group_splits, "UNASSIGNED group")
             split = group_splits[group]

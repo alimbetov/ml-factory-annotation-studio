@@ -430,3 +430,41 @@ def test_multi_task_evidence_set_same_profile_distinct_policy_and_tamper():
     forged=canonical(bad)
     with pytest.raises(ValueError):verify_evidence_set(forged,digest(forged),d,t,rev,pins)
     with pytest.raises(ValueError):verify_evidence_set(raw,digest(raw),d,t,dict(rev,annotationRevision=2),pins)
+
+
+def test_evidence_set_one_revision_validation_and_one_evaluation_per_policy(monkeypatch):
+    import backend.studio.cv2d_task_policy as task
+    d,t=tax();rev=revision(d,objects=[rect("o","d")])
+    p=policy(d,t,"OBJECT_DETECTION");q=policy(d,t,"SEMANTIC_SEGMENTATION")
+    claims=[(p,digest(p),{"objectCoverage":"COMPLETE","negativeConfirmed":False}),
+            (q,digest(q),{"pixelCoverage":"FOREGROUND_ONLY"})]
+    pins={digest(x):x for x in (p,q)}
+    calls={"revision":0,"facts":0}
+    old_revision,old_facts=task._revision,task._facts
+    def counted_revision(*args):
+        calls["revision"]+=1
+        return old_revision(*args)
+    def counted_facts(*args):
+        calls["facts"]+=1
+        return old_facts(*args)
+    monkeypatch.setattr(task,"_revision",counted_revision)
+    monkeypatch.setattr(task,"_facts",counted_facts)
+    raw,results=task.build_evidence_set(d,t,rev,claims)
+    assert calls=={"revision":1,"facts":2}
+    calls.update(revision=0,facts=0)
+    assert task.verify_evidence_set(raw,digest(raw),d,t,rev,pins)==results
+    assert calls=={"revision":1,"facts":2}
+    calls.update(revision=0,facts=0)
+    with pytest.raises(ValueError,match="DUPLICATE"):
+        task.build_evidence_set(d,t,rev,[claims[0]]*2)
+    assert calls=={"revision":0,"facts":0}
+    bad=json.loads(raw);bad["schemaVersion"]="unknown"
+    bad=canonical(bad)
+    with pytest.raises(ValueError,match="FIELDS"):
+        task.verify_evidence_set(bad,digest(bad),d,t,rev,pins)
+    assert calls=={"revision":0,"facts":0}
+    bad=json.loads(raw);bad["entries"][digest(q)]["evidenceSha256"]="0"*64
+    bad=canonical(bad)
+    with pytest.raises(ValueError,match="DIGEST"):
+        task.verify_evidence_set(bad,digest(bad),d,t,rev,pins)
+    assert calls=={"revision":0,"facts":0}

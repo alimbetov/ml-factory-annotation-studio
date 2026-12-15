@@ -211,3 +211,20 @@ def test_obb_complex_contour_5000_vertices():
     assert box["withinImage"]
     assert box["area"]==pytest.approx(1600**2,rel=2e-6)
     assert Polygon(box["cornersXY"]).buffer(1e-7).covers(Polygon(points))
+
+
+def test_semantic_chunk_boundary_conflict_and_exact_raster():
+    from backend.studio.cv2d_geometry import SemanticConflictError
+    h,w=1100,1024
+    first=np.zeros((h,w),np.uint8);first[1022:1027,10:20]=1
+    second=np.zeros_like(first);second[1025:1030,15:25]=1
+    a=raster("a","class-1",first);b=raster("b","class-1",second)
+    actual,stats=semantic_mask([a,b],w,h,{"class-1":1,"class-2":2})
+    expected=np.where((first|second)>0,1,255).astype(np.uint8)
+    np.testing.assert_array_equal(actual,expected)
+    assert stats["classPixels"]=={"class-1":90,"class-2":0}
+    b["categoryId"]="class-2"
+    with pytest.raises(SemanticConflictError) as exc:
+        semantic_mask([b,a],w,h,{"class-1":1,"class-2":2})
+    assert exc.value.report["pixelCount"]==10
+    assert exc.value.report["bboxXYWH"]==[15,1025,5,2]

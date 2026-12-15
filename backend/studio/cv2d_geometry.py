@@ -72,12 +72,24 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
     initial = 0 if background_confirmed else ignore
     output = np.full((height,width),initial,dtype=dtype)
     previous=[]
+    flat=output.ravel()
+    chunk_size=1_048_576
     for obj in sorted(objects,key=lambda o:o["id"]):
         index = class_indices[obj["categoryId"]]
         rle=coco_stats(obj,width,height)["rle"]
-        support = coco_mask.decode(rle).astype(bool)
-        occupied = output[support]
-        if np.any((occupied != initial) & (occupied != index)):
+        # Decode one mask at a time, then bound gather/comparison scratch
+        # arrays instead of allocating a full-image occupied-value vector.
+        support=np.ascontiguousarray(coco_mask.decode(rle)).ravel()
+        conflict=False
+        for start in range(0,flat.size,chunk_size):
+            block=flat[start:start+chunk_size]
+            active=support[start:start+chunk_size].astype(bool)
+            occupied=block[active]
+            if np.any((occupied != initial) & (occupied != index)):
+                conflict=True
+                break
+            block[active]=index
+        if conflict:
             for prior in previous:
                 if prior["categoryId"]==obj["categoryId"]:continue
                 prior_rle=coco_stats(prior,width,height)["rle"]
@@ -91,8 +103,8 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
                         "bboxXYWH":[float(x) for x in coco_mask.toBbox(intersection)],
                         "maskRle":{"size":[height,width],"counts":intersection["counts"].decode("ascii")}})
             raise GeometryError("CV2D_CONFLICT_DIAGNOSTIC_INVARIANT")
-        output[support] = index
         previous.append(obj)
+        del support,active,occupied
     # Bound temporary integer conversion memory for large uint16 labelmaps.
     counts = np.zeros(ignore+1,dtype=np.int64)
     flat = output.ravel()

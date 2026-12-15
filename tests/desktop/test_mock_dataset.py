@@ -96,3 +96,30 @@ def test_identical_pixels_different_raw_groups_cannot_cross_splits(tmp_path):
     one = registry.create(REVIEWER,"dataset",0,refs,{g:"TRAIN" for g in groups})
     assert one["manifest"]["qualification"] == "PREPARATION_ONLY"
     assert one["manifest"]["groupCounts"]["VAL"] == 0
+
+
+def test_new_snapshot_rejects_project_image_id_collision_across_users(tmp_path,monkeypatch):
+    # Force a UUID collision only at the Studio asset generator. Two real
+    # user workspaces, submissions and reviewer decisions remain independent.
+    import uuid
+    from types import SimpleNamespace
+    import backend.studio.service as service
+    authority=MockCatalog(tmp_path/"authority")
+    forced=uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    monkeypatch.setattr(service,"uuid",SimpleNamespace(uuid4=lambda:forced))
+    refs=[];groups=[]
+    for i,user in enumerate(("annotator-a","annotator-b")):
+        session=MockSession(user,"plants")
+        path=tmp_path/f"collision{i}.png"
+        Image.new("RGB",(64,64),(i*100,100,200)).save(path)
+        with Studio(workspace_for(authority.root,session)) as studio:
+            MockIntake(studio,session,authority)
+            ref,group=submit(studio,authority,session,path)
+            refs.append(ref);groups.append(group)
+    registry=MockDatasetRegistry(authority)
+    old=registry.create(REVIEWER,"collision",0,refs[:1],{groups[0]:"TRAIN"})
+    with pytest.raises(ValueError,match="imageId collision"):
+        registry.create(REVIEWER,"collision",1,refs,{g:"TRAIN" for g in groups})
+    assert registry.get(REVIEWER,"collision",1)==old
+    with pytest.raises(ValueError,match="unavailable"):
+        registry.get(REVIEWER,"collision",2)
