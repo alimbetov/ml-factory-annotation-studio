@@ -61,13 +61,21 @@ def preview_task(studio,session,authority,identifier,number,claims,*,checkpoint=
                     background_confirmed=facts["pixelCoverage"]=="WHOLE_DOMAIN",checkpoint=checkpoint)
         small=np.asarray(Image.fromarray(mask).resize(view.size,resample=Image.Resampling.NEAREST))
         rgb=np.asarray(view).copy()
+        legend=[]
         for idx in np.unique(small):
             checkpoint()
-            if idx in (0,stats["ignoreIndex"]):continue
-            color=np.array([(int(idx)*97)%256,(int(idx)*173)%256,(int(idx)*53)%256])
+            if idx==0:
+                color=np.array([50,50,50]);label="BACKGROUND"
+            elif idx==stats["ignoreIndex"]:
+                color=np.array([160,160,160]);label="IGNORE"
+            else:
+                color=np.array([(int(idx)*97)%256,(int(idx)*173)%256,(int(idx)*53)%256])
+                label=next(key for key,value in indices.items() if value==idx)
             region=small==idx
             rgb[region]=(0.45*rgb[region]+0.55*color).astype(np.uint8)
+            legend.append({"index":int(idx),"label":label,"rgb":color.tolist()})
         view=Image.fromarray(rgb)
+        result=dict(result,previewLegend=legend)
     out=io.BytesIO();view.save(out,format="PNG")
     checkpoint()
     return {"assetId":identifier,"revision":number,"policySha256":sha,"taskProfile":profile,

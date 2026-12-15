@@ -1496,8 +1496,8 @@ class ClientWindow(StudioWindow):
         item=self.qc_items.currentItem()
         if item is None or self._job is not None:return
         identifier,revision=item.data(Qt.ItemDataRole.UserRole)
-        if self.asset is not None and self.asset["id"]==identifier and self.dirty:
-            QMessageBox.warning(self,"Universal2D","Сначала сохраните текущую ревизию.")
+        if self.dirty or self.canvas.pending or self.canvas.stroke:
+            QMessageBox.warning(self,"Universal2D","Сначала сохраните или завершите текущую операцию редактора.")
             return
         try:
             from backend.studio.cv2d_policy_authority import list_current

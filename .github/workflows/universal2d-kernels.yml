@@ -4,6 +4,8 @@ on:
     branches: [Universal2D]
     paths:
       - 'backend/studio/**'
+      - 'desktop/cv2d_task_dialog.py'
+      - 'desktop/client_shell.py'
       - 'tests/desktop/test_universal2d*.py'
       - 'tests/contracts/test_universal2d*.py'
       - 'tests/contracts/test_training_class_mapping.py'
