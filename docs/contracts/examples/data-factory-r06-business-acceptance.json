@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "status": "DESIGN_ONLY",
+  "baselineExisting": "DS-G01..28",
+  "scenarios": [
+    {
+      "id": "DS-G29",
+      "phase": "A",
+      "process": "Seed provisioning",
+      "scenario": "Create six fixed roles, two demo projects and ten categories; rerun; conflict existing seed",
+      "expected": "No duplicates, no default passwords, conflict fails atomically, production demo blocked",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G30",
+      "phase": "A",
+      "process": "Project taxonomy publish",
+      "scenario": "Publish H9 with code 002002000, update title, invalid parent/cross-project/retired mutation",
+      "expected": "Pinned old title preserved, derived COCO 2002000, invalid publish rejected",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G31",
+      "phase": "A",
+      "process": "File/work cardinality",
+      "scenario": "One video version, two frame tasks, source without task, INTAKE without source",
+      "expected": "Exact counts, nullable source, distinct work IDs, no fabricated approval",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G32",
+      "phase": "A",
+      "process": "Work reassign/rework",
+      "scenario": "Assign A, revoke, assign B; return and resubmit",
+      "expected": "Same workId, new cycle/revision, old receipt and decision immutable",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G33",
+      "phase": "A",
+      "process": "Technical retry",
+      "scenario": "Wrong digest rejected, new intent, lost accepted response replay",
+      "expected": "No receipt for failed attempt, exactly one accepted receipt/cycle; current attempt deterministic",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G34",
+      "phase": "A",
+      "process": "Reviewer claims",
+      "scenario": "Two reviewer claims race; renew/release/expire/revoke; stale decision",
+      "expected": "One owner, expired -> pending, no stale final commit",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G35",
+      "phase": "A",
+      "process": "Decision race",
+      "scenario": "Approve vs return, identical retry, self-review, forged receipt",
+      "expected": "One decision, retry same result, foreign/stale/self deny",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G36",
+      "phase": "A",
+      "process": "Registry authorization",
+      "scenario": "Cross tenant/project requests, unauthorized file/filter/counter/detail; cursor replay under changed scope",
+      "expected": "No foreign existence leak, same scoped counts, reject foreign cursor",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G37",
+      "phase": "A",
+      "process": "Status separation",
+      "scenario": "Local draft, staged, 202 VERIFYING, accepted pending, approved, revoked, technical error",
+      "expected": "Projection exact, no invented download or approval; no writable status column",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G38",
+      "phase": "B",
+      "process": "SARA and family leakage",
+      "scenario": "Approved parent then derived review; revoke parent; group split conflict",
+      "expected": "No new eligibility/grants, descendants blocked, immutable dataset quarantined",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G39",
+      "phase": "A",
+      "process": "Vaadin role journey",
+      "scenario": "Admin creates project/members/taxonomy; manager assigns; reviewer opens exact archive, returns, approves new revision",
+      "expected": "Actual browser with scoped commands and history",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G40",
+      "phase": "A",
+      "process": "LIVE studio wire",
+      "scenario": "Four origins, code/title, exact bytes/receipt, reviewer downloads independently, rework and reauth",
+      "expected": "Actual Java/PostgreSQL/RustFS/Python parity; no MOCK substituted",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G41",
+      "phase": "A",
+      "process": "Registry NFR",
+      "scenario": "10 users, 10k sources, 1k tasks, filters/history, 1k measured reads after warmup",
+      "expected": "Declared p95 <=200 ms and zero unexpected errors, measured environment",
+      "status": "PLANNED"
+    },
+    {
+      "id": "DS-G42",
+      "phase": "A",
+      "process": "Migration and recovery",
+      "scenario": "Fresh install, rerun Liquibase, fail mid-transaction, backup restore and orphan cleanup",
+      "expected": "No duplicate DDL, exact reference restoration, no reachable objects removed",
+      "status": "PLANNED"
+    }
+  ]
+}

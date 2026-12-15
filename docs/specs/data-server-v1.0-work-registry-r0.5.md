@@ -46,3 +46,8 @@ R05.9 exact-SHA evidence and physical UAT; no production admission before gates.
 ## 7. Limitations
 
 No Data Server implementation repository found in current accessible GitHub search. This increment creates normative design and demo seed assets only; no deployed users, PostgreSQL migrations, Vaadin app, LIVE endpoints or actual E2E. Existing SQL baseline is not executed. No change to desktop ML benchmarks, runtime, CI gate or feature freeze.
+
+
+## R0.6 — ML Data Factory v1.1 workflow baseline (2026-12-15)
+
+[Consolidated R0.6 specification](data-factory-v1.1-r0.6.md) refines work identity/cycles/attempts, independent claim/decision, status projection, mlH915, Java/Vaadin/PostgreSQL and business acceptance. Candidate pending owner/DF-03/DF-04 freeze; historical r0.4 OpenAPI/DDL and desktop runtime unchanged.

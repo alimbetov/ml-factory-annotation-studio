@@ -129,3 +129,10 @@ FAS/GAZ cover all 79 retained platform REST candidates and 70 Vaadin actions. 31
 ## Category code consumer decision (R0.3-MAT-CODE)
 
 [Category code contract](data-server-v1.0-category-code-contract.md) defines stable technical `category_code` as the target Studio annotation wire identifier, scoped to the exact project taxonomy; COCO `category_id` remains numeric. Existing v1 taxonomy snapshot, annotation schema, pinned consumer and runtime remain unchanged until explicit versioned migration. MAT must qualify materialCategoryCodes, instance code resolution, typed attributes and independent COCO parity. No new API or table.
+
+
+## R0.6 — ML Data Factory v1.1 workflow baseline (2026-12-15)
+
+[Consolidated R0.6 specification](data-factory-v1.1-r0.6.md) refines work identity/cycles/attempts, independent claim/decision, status projection, mlH915, Java/Vaadin/PostgreSQL and business acceptance. Candidate pending owner/DF-03/DF-04 freeze; historical r0.4 OpenAPI/DDL and desktop runtime unchanged.
+
+Additional planned DS-G29..42: [R0.6 business acceptance vectors](../contracts/examples/data-factory-r06-business-acceptance.json). Do not count as runtime PASS.

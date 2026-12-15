@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "status": "DESIGN_ONLY",
+  "baseline": {
+    "platformOperations": 79,
+    "desktopOperations": 31,
+    "contract": "1.0.0-design.4-mlh915"
+  },
+  "versionNegotiation": "vNext TBD at DF-03; do not modify r0.4",
+  "operations": [
+    {
+      "id": "R06-API-01",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/works",
+      "purpose": "Scoped registry page",
+      "actor": [
+        "PROJECT_MANAGER",
+        "ANNOTATOR",
+        "REVIEWER"
+      ],
+      "guards": "manager scoped project; annotator own/assigned; reviewer related review only"
+    },
+    {
+      "id": "R06-API-02",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/works/{workId}",
+      "purpose": "Exact scoped work and paged history",
+      "actor": [
+        "PROJECT_MANAGER",
+        "ANNOTATOR",
+        "REVIEWER"
+      ],
+      "guards": "same as list, no foreign history"
+    },
+    {
+      "id": "R06-API-03",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review/claim",
+      "actor": [
+        "REVIEWER"
+      ],
+      "guards": "exact current receipt, no decision, independent actor, CAS, idempotency"
+    },
+    {
+      "id": "R06-API-04",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review/renew",
+      "actor": [
+        "REVIEWER"
+      ],
+      "guards": "active owned generation, expected claim revision"
+    },
+    {
+      "id": "R06-API-05",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review/release",
+      "actor": [
+        "REVIEWER"
+      ],
+      "guards": "active owned generation, expected claim revision"
+    }
+  ],
+  "changedSemantics": [
+    {
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review",
+      "required": "exact receipt/annotation/version/digest + claimId + expectedDecisionRevision; CAS/idempotency"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/submissions",
+      "required": "negotiated IN_REVIEW projection and decision/claim separation"
+    }
+  ],
+  "notes": [
+    "Vaadin application service calls are not REST operations.",
+    "All paths, permission bindings, DTOs and count changes subject to DF-03; new routes not implemented.",
+    "No direct status PATCH, no automatic permission grants."
+  ]
+}

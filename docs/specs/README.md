@@ -10,3 +10,8 @@
 
 
 [Data Server R0.5 — Project Work Registry & mlH915 bootstrap](data-server-v1.0-work-registry-r0.5.md) — design candidate; Java/Vaadin/PostgreSQL, demo seed, file/work status and review qualification.
+
+
+## R0.6 — ML Data Factory v1.1 workflow baseline (2026-12-15)
+
+[Consolidated R0.6 specification](data-factory-v1.1-r0.6.md) refines work identity/cycles/attempts, independent claim/decision, status projection, mlH915, Java/Vaadin/PostgreSQL and business acceptance. Candidate pending owner/DF-03/DF-04 freeze; historical r0.4 OpenAPI/DDL and desktop runtime unchanged.

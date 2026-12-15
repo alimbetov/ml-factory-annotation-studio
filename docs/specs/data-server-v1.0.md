@@ -187,3 +187,8 @@ Normative decision: [mlH915](mlH915.md). New explicitly negotiated H9_333_V1 cla
 ## Project Work Registry & mlH915 bootstrap R0.5 (2026-12-15)
 
 See [Data Server R0.5 normative supplement](data-server-v1.0-work-registry-r0.5.md): Java 21 / Spring Boot / Vaadin / PostgreSQL / Liquibase, scoped IAM and demo seed, project classifier H9, file/work status projection, independent review and versioned LIVE admission. Existing runtime and r0.4 strict DTOs unchanged. DESIGN CANDIDATE, implementation and migration OPEN.
+
+
+## R0.6 — ML Data Factory v1.1 workflow baseline (2026-12-15)
+
+[Consolidated R0.6 specification](data-factory-v1.1-r0.6.md) refines work identity/cycles/attempts, independent claim/decision, status projection, mlH915, Java/Vaadin/PostgreSQL and business acceptance. Candidate pending owner/DF-03/DF-04 freeze; historical r0.4 OpenAPI/DDL and desktop runtime unchanged.
