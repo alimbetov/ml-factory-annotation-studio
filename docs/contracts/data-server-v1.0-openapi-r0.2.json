@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "ML Factory Data Server v1.0 — full R0.2 historical operation candidate",
-    "version": "1.0.0-design.2.1",
-    "description": "Historical 79-route design inventory retained for business traceability; superseded for mandatory runtime REST admission by data-server-v1.0-desktop-openapi-r0.2.json and Vaadin architecture decision. Browser cookie REST routes not admitted in MVP. Not deployed."
+    "title": "ML Factory Data Server v1.0 — full platform REST contract candidate",
+    "version": "1.0.0-design.2.3",
+    "description": "All 79 proposed REST operations retained for consumer-aware design. 31-operation Desktop contract is a subset, not a replacement. Existing security schemes are candidate historical adapter designs; actual non-Desktop consumer authentication, route exposure and per-consumer authorization must be reconciled before Design Freeze. No runtime deployment or verified consumer coverage."
   },
   "servers": [
     {
@@ -314,7 +314,7 @@
           "DS-G04",
           "DS-G24"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/projects": {
@@ -642,7 +642,7 @@
           "DS-G24"
         ],
         "description": "All active session users may list authorized project metadata; no membership yields empty page; does not grant project context.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       },
       "post": {
         "operationId": "post_projects",
@@ -961,7 +961,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/context": {
@@ -1279,7 +1279,7 @@
           "DS-G24"
         ],
         "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/projects/{projectId}/tasks": {
@@ -1610,7 +1610,7 @@
           "DS-G04",
           "DS-G06"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       },
       "post": {
         "operationId": "post_projects_projectId_tasks",
@@ -1938,7 +1938,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/tasks/{taskId}": {
@@ -2257,7 +2257,7 @@
           "DS-G04",
           "DS-G06"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/tasks/{taskId}/claim": {
@@ -2605,7 +2605,7 @@
           }
         },
         "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/tasks/{taskId}/renew": {
@@ -2953,7 +2953,7 @@
           }
         },
         "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/tasks/{taskId}/release": {
@@ -3301,7 +3301,7 @@
           }
         },
         "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/projects/{projectId}/assets": {
@@ -3635,7 +3635,7 @@
           "DS-G08",
           "DS-G11"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       },
       "post": {
         "operationId": "registerAsset",
@@ -3971,7 +3971,7 @@
           }
         },
         "description": "Web manager SOURCE_IMPORT requires SERVER_* and UPLOADED; Desktop annotator INTAKE requires LOCAL_* per raw policy. Exactly one source per intake task. Origin is determined by ingress route/channel and checked, never trusted alone.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}": {
@@ -4295,7 +4295,7 @@
           "DS-G08",
           "DS-G11"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/download-url": {
@@ -4630,7 +4630,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/upload-urls": {
@@ -4967,7 +4967,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/upload-status": {
@@ -5286,7 +5286,7 @@
           "DS-G26"
         ],
         "description": "Own scoped registration status and historical receipt remain readable after old lease expiry if current authority permits; no new grants or mutation.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/complete": {
@@ -5623,7 +5623,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/images/{imageId}/annotations": {
@@ -5956,7 +5956,7 @@
           "DS-G14",
           "DS-G15"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/projects/{projectId}/submissions": {
@@ -6289,7 +6289,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       },
       "get": {
         "operationId": "submissionHistory",
@@ -6616,7 +6616,7 @@
           "DS-G13",
           "DS-G15"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/submissions/{submissionId}/upload-urls": {
@@ -6949,7 +6949,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/submissions/{submissionId}/upload-status": {
@@ -7264,7 +7264,7 @@
           "DS-G14",
           "DS-G25"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/submissions/{submissionId}/complete": {
@@ -7620,7 +7620,7 @@
           }
         },
         "description": "Replay of an already committed identical intent returns existing receipt after current scoped read authorization even if prior lease/session expired; first/new commit requires active authority and lease. No automatic reauthorization.",
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/submissions/{submissionId}": {
@@ -7931,7 +7931,7 @@
           "DS-G13",
           "DS-G15"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/submissions/{submissionId}/review": {
@@ -8269,7 +8269,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/datasets": {
@@ -8597,7 +8597,7 @@
           "DS-G20",
           "DS-G21"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "createDataset",
@@ -8925,7 +8925,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}": {
@@ -9243,7 +9243,7 @@
           "DS-G20",
           "DS-G21"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/datasets/{datasetId}/validate": {
@@ -9582,7 +9582,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/auth/login": {
@@ -9890,7 +9890,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/auth/web/csrf": {
@@ -10194,7 +10194,7 @@
           "DS-G03",
           "DS-G24"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/auth/web/login": {
@@ -10513,7 +10513,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/auth/logout": {
@@ -10836,7 +10836,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/auth/password/change": {
@@ -11153,7 +11153,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/auth/sessions": {
@@ -11477,7 +11477,7 @@
           "DS-G03",
           "DS-G24"
         ],
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/auth/sessions/{sessionId}": {
@@ -11788,7 +11788,7 @@
           "DS-G03",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/assets/{assetId}/canonical-reservations": {
@@ -12128,7 +12128,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/admin/tenants": {
@@ -12448,7 +12448,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "post_admin_tenants",
@@ -12767,7 +12767,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/users": {
@@ -13087,7 +13087,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "post_admin_users",
@@ -13406,7 +13406,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/users/{userId}/status": {
@@ -13744,7 +13744,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/users/{userId}/password-reset": {
@@ -14082,7 +14082,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/roles": {
@@ -14402,7 +14402,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/permissions": {
@@ -14722,7 +14722,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}": {
@@ -15032,7 +15032,7 @@
           "DS-G04",
           "DS-G16"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/settings": {
@@ -15371,7 +15371,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/members": {
@@ -15700,7 +15700,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "post_projects_projectId_members",
@@ -16037,7 +16037,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/members/{memberId}/revoke": {
@@ -16384,7 +16384,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/taxonomies": {
@@ -16728,7 +16728,7 @@
           "DS-G05",
           "DS-G16"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "post_projects_projectId_taxonomies",
@@ -17055,7 +17055,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/taxonomies/{version}/publish": {
@@ -17401,7 +17401,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/profiles": {
@@ -17745,7 +17745,7 @@
           "DS-G05",
           "DS-G16"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       },
       "post": {
         "operationId": "post_projects_projectId_profiles",
@@ -18072,7 +18072,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/profiles/{version}/publish": {
@@ -18418,7 +18418,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/tasks/{taskId}/assignment": {
@@ -18757,7 +18757,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/review-queue": {
@@ -19088,7 +19088,7 @@
           "DS-G16",
           "DS-G26"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/submissions/{submissionId}/review-material": {
@@ -19401,7 +19401,7 @@
           "DS-G16",
           "DS-G26"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/audit-events": {
@@ -19729,7 +19729,7 @@
           "DS-G04",
           "DS-G17"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/summary": {
@@ -20040,7 +20040,7 @@
           "DS-G04",
           "DS-G16"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/groups/{groupId}/split": {
@@ -20387,7 +20387,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/groups": {
@@ -20723,7 +20723,7 @@
           "DS-G20",
           "DS-G28"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/assets/{assetId}/sara-reservations": {
@@ -21060,7 +21060,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/datasets/{datasetId}/versions": {
@@ -21389,7 +21389,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}/download-url": {
@@ -21727,7 +21727,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}/quarantine": {
@@ -22073,7 +22073,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/assets/{assetId}/multipart/start": {
@@ -22405,7 +22405,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/multipart/complete": {
@@ -22737,7 +22737,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/assets/{assetId}/multipart/abort": {
@@ -23069,7 +23069,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
+        "x-mlf-rest-admission": "RETAINED_DESKTOP_SUBSET_CANDIDATE"
       }
     },
     "/v1/admin/tenants/{tenantId}/members": {
@@ -23407,7 +23407,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/tenants/{tenantId}/members/{memberId}/revoke": {
@@ -23753,7 +23753,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/users/{userId}/sessions": {
@@ -24081,7 +24081,7 @@
           "DS-G02",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/admin/users/{userId}/sessions/{sessionId}/revoke": {
@@ -24427,7 +24427,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/members/{memberId}/effective-permissions": {
@@ -24746,7 +24746,7 @@
           "DS-G04",
           "DS-G23"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/projects/{projectId}/submission-inbox": {
@@ -25084,7 +25084,7 @@
           "DS-G16",
           "DS-G27"
         ],
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/tasks/{taskId}/cancel": {
@@ -25423,7 +25423,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/assets/{assetId}/quarantine": {
@@ -25764,7 +25764,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     },
     "/v1/submissions/{submissionId}/review/revoke": {
@@ -26104,7 +26104,7 @@
             }
           }
         },
-        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
+        "x-mlf-rest-admission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
       }
     }
   },

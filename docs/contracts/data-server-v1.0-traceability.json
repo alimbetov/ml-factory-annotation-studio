@@ -20,7 +20,7 @@
     "All business operations also require FAS-01..14 with justified N/A; GAZ crosscutting tests apply in addition to listed cases.",
     "DS-F14 audit and DS-F15 Web are crosscutting; DS-G22 P1 no current endpoint.",
     "R0.2-ML-AUDIT: SOURCE_IMPORT is a specialized intake task kind for Web manager to register server originals. Each annotation task commits one canonical image per review cycle; multi-frame video requires separately authorized tasks. Role and channel predicates are mandatory.",
-    "Vaadin architecture owner decision: channel WEB in historical registry means server-side Vaadin UI action, not exposed JSON REST. BOTH means shared business operation with independent adapters. API-29/30 native Spring/Vaadin authentication, not REST routes. Shared policy must enforce client-specific predicate."
+    "Consumer preservation: all 79 REST candidates retained, Desktop 31 is subset only, Vaadin in-process application actions do not justify removing any external route. Original WEB/BOTH/DESKTOP channel labels are historical adapter classifications, not authorization of other consumers. API-29/30 retained pending consumer review; Vaadin native login/CSRF is independent. No unqualified route deployment, no blanket grants. Before freeze map actual consumer identities, exact routes, contract versions, auth and tests. Unknown consumer status blocks retirement, not grounds for exposure."
   ],
   "operations": [
     {
@@ -41,7 +41,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -65,7 +65,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -89,7 +89,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -109,7 +109,7 @@
         "DS-G06"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -129,7 +129,7 @@
         "DS-G06"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -149,7 +149,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -169,7 +169,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -189,7 +189,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -212,7 +212,7 @@
         "DS-G11"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -237,7 +237,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -260,7 +260,7 @@
         "DS-G11"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -283,7 +283,7 @@
         "DS-G11"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -308,7 +308,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -333,7 +333,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -358,7 +358,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -380,7 +380,7 @@
         "DS-G15"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -405,7 +405,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -426,7 +426,7 @@
         "DS-G15"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -451,7 +451,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -476,7 +476,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -501,7 +501,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -522,7 +522,7 @@
         "DS-G15"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -542,7 +542,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -562,7 +562,7 @@
         "DS-G21"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -583,7 +583,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -603,7 +603,7 @@
         "DS-G21"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -624,7 +624,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -644,7 +644,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -664,7 +664,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "NATIVE_SECURITY"
     },
     {
@@ -684,7 +684,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "NATIVE_SECURITY"
     },
     {
@@ -705,7 +705,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -726,7 +726,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -747,7 +747,7 @@
         "DS-G24"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -767,7 +767,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -790,7 +790,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -810,7 +810,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -830,7 +830,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -850,7 +850,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -870,7 +870,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -890,7 +890,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -910,7 +910,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -930,7 +930,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -950,7 +950,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -970,7 +970,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -990,7 +990,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1011,7 +1011,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1032,7 +1032,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1053,7 +1053,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1074,7 +1074,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1094,7 +1094,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1114,7 +1114,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1134,7 +1134,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1154,7 +1154,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1174,7 +1174,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1194,7 +1194,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1215,7 +1215,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1236,7 +1236,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1259,7 +1259,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1282,7 +1282,7 @@
         "DS-G26"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1302,7 +1302,7 @@
         "DS-G17"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1323,7 +1323,7 @@
         "DS-G16"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1344,7 +1344,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1364,7 +1364,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1384,7 +1384,7 @@
         "DS-G21"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "NONE"
     },
     {
@@ -1404,7 +1404,7 @@
         "DS-G21"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1425,7 +1425,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1445,7 +1445,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1465,7 +1465,7 @@
         "DS-G18"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1485,7 +1485,7 @@
         "DS-G18"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1505,7 +1505,7 @@
         "DS-G18"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "DESKTOP_BEARER_CANDIDATE",
+      "restAdmission": "RETAINED_DESKTOP_SUBSET_CANDIDATE",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1525,7 +1525,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1545,7 +1545,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1565,7 +1565,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1585,7 +1585,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1606,7 +1606,7 @@
         "DS-G23"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1628,7 +1628,7 @@
         "DS-G27"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1649,7 +1649,7 @@
         "DS-G25"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1672,7 +1672,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     },
     {
@@ -1694,7 +1694,7 @@
         "DS-G28"
       ],
       "status": "DESIGN_ONLY",
-      "restAdmission": "NOT_EXPOSED_MVP",
+      "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW",
       "vaadinAdmission": "APPLICATION_SERVICE"
     }
   ],
@@ -2963,17 +2963,19 @@
     "rule": "Role grants are scoped; all listed predicates, resource lifecycle, channel and active session are mandatory; no global bypass. Public bootstrap exceptions explicitly listed. A role grants candidate permission only; actual server enforcement/FAS pending."
   },
   "runtimeArchitecture": {
-    "status": "DESIGN_CANDIDATE",
+    "status": "DESIGN_CANDIDATE_CONSUMER_REVIEW_REQUIRED",
     "web": "VAADIN_FLOW_SERVER_SIDE",
-    "mandatoryDesktopRest": 31,
-    "phaseA": 27,
-    "phaseB": 4,
-    "webOnlyHistoricalRoutes": 48,
-    "sharedOperationActions": 22,
+    "retainedPlatformRestCandidate": 79,
+    "desktopRestSubset": 31,
+    "desktopPhaseA": 27,
+    "desktopPhaseB": 4,
+    "otherRestCandidates": 48,
     "webActions": 70,
     "frameworkActions": 2,
-    "webRestEnabled": false,
-    "contract": "data-server-v1.0-desktop-openapi-r0.2.json",
-    "decision": "../specs/data-server-v1.0-vaadin-architecture.md"
+    "webRestEnabled": "NOT_DECIDED_PER_CONSUMER_AND_SECURITY_REVIEW",
+    "contract": "data-server-v1.0-openapi-r0.2.json",
+    "desktopContract": "data-server-v1.0-desktop-openapi-r0.2.json",
+    "decision": "../specs/data-server-v1.0-consumer-preservation.md",
+    "consumerInventory": "data-server-v1.0-consumer-inventory.json"
   }
 }

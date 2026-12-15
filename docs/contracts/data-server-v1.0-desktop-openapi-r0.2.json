@@ -3,7 +3,7 @@
   "info": {
     "title": "ML Factory Data Server — Desktop REST candidate (Vaadin baseline)",
     "version": "1.0.0-design.2.2-desktop",
-    "description": "Current proposed mandatory external REST scope for Annotation Studio. Vaadin Flow invokes Java application services in-process. Design only, not deployed. See architecture decision and 79-operation historical inventory. No browser cookie accepted on /v1/**."
+    "description": "Proposed Annotation Studio REST subset of the full 79-operation platform design. Vaadin Flow invokes shared application services; other consumers retain their separate contract review. Design only, not deployed. No browser cookie accepted by Desktop bearer adapter."
   },
   "servers": [
     {

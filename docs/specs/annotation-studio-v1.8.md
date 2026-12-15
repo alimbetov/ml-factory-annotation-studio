@@ -32,4 +32,6 @@ For future LIVE v1.0 integration, the [Data Server technical specification](data
 
 R0.1 consistency revision (2026-12-15): future LIVE uses explicit tenantCode and versioned session contract, durable async server validation and lease-generation binding, as defined in [API design](../contracts/data-server-v1.0-api-design.md) and [alignment supplement](annotation-studio-v1.8-data-server-alignment.md). No new runtime feature or relaxation of standalone gates.
 
-Vaadin amendment (2026-12-15): Data Server Web uses Vaadin Flow instead of React. Annotation Studio remains unchanged, future external REST candidate [31 operations](../contracts/data-server-v1.0-desktop-openapi-r0.2.json) uses Desktop Bearer only. See [alignment](annotation-studio-v1.8-data-server-alignment.md).
+Vaadin amendment (2026-12-15): Data Server Web uses Vaadin Flow instead of React. Annotation Studio remains unchanged, future Desktop REST subset [31 operations](../contracts/data-server-v1.0-desktop-openapi-r0.2.json) uses Desktop Bearer only. See [alignment](annotation-studio-v1.8-data-server-alignment.md).
+
+The full Data Server platform retains all 79 REST candidates for consumer-aware qualification; the Desktop subset does not limit external platform scope.
