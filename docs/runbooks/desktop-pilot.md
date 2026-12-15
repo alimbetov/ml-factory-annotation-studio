@@ -129,3 +129,8 @@ No public model redistribution enabled.
 ### Standard MOCK category profile
 
 New Client Shell workspace roots automatically seed both project taxonomies with mlH915 H9_333_V1; no environment flag is needed. A pre-existing authority database or scoped workspace is reopened without recoding. To see the new default while preserving old annotations, launch with a new --client-workspace path. MLF_MLH915_MOCK=1 remains an explicit compatibility opt-in; MLF_NUMERIC_MOCK=1 and MLF_LEGACY_MOCK=1 are diagnostic historic modes, mutually exclusive. The explicit legacy flag requires a fresh root. Unset diagnostic flags for normal startup. Existing projects, category counts and algorithms are unchanged. LIVE remains unavailable.
+
+
+### Compact icon controls
+
+The navigation and editing rails use local vector icons (44 px navigation, 34 px tools; 28 px Focus Mode). Hover for the original action label and keyboard shortcut. Checked buttons show the actual selected page/tool, disabled controls remain disabled. Save/undo/redo/import and other compact actions use accessible icon buttons. AI acceptance, local approval, SARA, export/send and other workflow decisions retain explicit text. Both themes supported; no remote icon/font assets. Physical visual UAT still required.

@@ -1,0 +1,100 @@
+"""Original vector toolbar icons, drawn locally using Qt; no font or asset dependency."""
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QAbstractButton
+
+# 24-unit line drawings. Each entry: polylines, rectangles, circles.
+SHAPES = {
+    "DRAW": ([[(4,7),(13,3),(21,11),(17,21),(5,19),(4,7)]],[],[(4,7,1.4),(13,3,1.4),(21,11,1.4),(17,21,1.4),(5,19,1.4)]),
+    "BOX": ([],[(4,4,16,16)],[(4,4,1.2),(20,20,1.2)]),
+    "MOVE": ([[(12,2),(12,22)],[(2,12),(22,12)],[(8,6),(12,2),(16,6)],[(8,18),(12,22),(16,18)],[(6,8),(2,12),(6,16)],[(18,8),(22,12),(18,16)]],[],[]),
+    "INSERT": ([[(3,18),(9,7),(21,18)],[(12,3),(12,11)],[(8,7),(16,7)]],[],[(9,7,1.4)]),
+    "DELETE": ([[(3,18),(9,7),(21,18)],[(13,4),(21,4)]],[],[(9,7,1.4)]),
+    "BRUSH": ([[(5,16),(15,3),(21,8),(10,19),(5,16)],[(5,16),(3,21),(10,19)]],[],[]),
+    "ERASER": ([[(3,15),(13,3),(21,10),(11,21),(3,15)],[(8,9),(16,16)],[(11,21),(22,21)]],[],[]),
+    "AI_POS": ([[(12,8),(12,16)],[(8,12),(16,12)]],[],[(12,12,9)]),
+    "AI_NEG": ([[(8,12),(16,12)]],[],[(12,12,9)]),
+    "AI_BOX": ([[(4,9),(4,4),(9,4)],[(15,4),(20,4),(20,9)],[(20,15),(20,20),(15,20)],[(9,20),(4,20),(4,15)],[(12,7),(13,11),(17,12),(13,13),(12,17),(11,13),(7,12),(11,11),(12,7)]],[],[]),
+    "materials": ([[(3,5),(9,5),(12,8),(21,8),(21,20),(3,20),(3,5)]],[],[]),
+    "inspector": ([[(14,4),(14,20)],[(16,8),(20,8)],[(16,12),(20,12)]],[(3,4,18,16)],[]),
+    "focus": ([[(3,9),(3,3),(9,3)],[(15,3),(21,3),(21,9)],[(21,15),(21,21),(15,21)],[(9,21),(3,21),(3,15)]],[],[]),
+    "photo": ([[(3,17),(8,12),(12,16),(17,10),(21,15)]],[(3,4,18,16)],[(8,8,1.5)]),
+    "video": ([[(10,8),(16,12),(10,16),(10,8)]],[(3,4,18,16)],[]),
+    "crop": ([[(6,2),(6,18),(22,18)],[(2,6),(18,6),(18,22)]],[],[]),
+    "tiles": ([[(12,3),(12,21)],[(3,12),(21,12)]],[(3,3,18,18)],[]),
+    "import": ([[(12,2),(12,15)],[(7,10),(12,15),(17,10)],[(4,14),(4,21),(20,21),(20,14)]],[],[]),
+    "fit": ([[(3,9),(3,3),(9,3)],[(15,3),(21,3),(21,9)],[(21,15),(21,21),(15,21)],[(9,21),(3,21),(3,15)]],[(8,8,8,8)],[]),
+    "xy": ([[(4,3),(4,20),(21,20)],[(1,6),(4,3),(7,6)],[(18,17),(21,20),(18,23)]],[],[]),
+    "finish": ([[(4,12),(9,18),(20,5)]],[],[]),
+    "undo": ([[(9,4),(3,10),(9,16)],[(3,10),(15,10),(20,13),(20,19)]],[],[]),
+    "redo": ([[(15,4),(21,10),(15,16)],[(21,10),(9,10),(4,13),(4,19)]],[],[]),
+    "save": ([[(4,3),(17,3),(21,7),(21,21),(3,21),(3,3),(4,3)],[(7,3),(7,9),(16,9),(16,3)]],[(7,14,10,7)],[]),
+    "ai": ([[(12,2),(14,9),(21,12),(14,14),(12,22),(10,14),(3,12),(10,9),(12,2)]],[],[]),
+    "reset": ([[(5,5),(19,19)],[(19,5),(5,19)]],[],[]),
+    "menu": ([[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],[],[]),
+    "incoming": ([[(12,2),(12,13)],[(7,8),(12,13),(17,8)],[(3,14),(3,21),(21,21),(21,14)]],[],[]),
+    "taxonomy": ([[(12,7),(12,12),(5,12),(5,17)],[(12,12),(19,12),(19,17)]],[(9,3,6,4),(2,17,6,4),(16,17,6,4)],[]),
+    "workspace": ([],[(3,4,8,7),(13,4,8,7),(3,13,8,7),(13,13,8,7)],[]),
+    "editor": ([[(4,16),(16,4),(20,8),(8,20),(4,20),(4,16)],[(13,7),(17,11)]],[],[]),
+    "qc": ([[(7,12),(11,16),(18,8)]],[],[(12,12,9)]),
+    "outgoing": ([[(12,15),(12,2)],[(7,7),(12,2),(17,7)],[(3,14),(3,21),(21,21),(21,14)]],[],[]),
+    "queue": ([[(8,5),(21,5)],[(8,12),(21,12)],[(8,19),(21,19)]],[],[(3,5,1),(3,12,1),(3,19,1)]),
+    "history": ([[(12,6),(12,12),(17,15)]],[],[(12,12,9)]),
+    "settings": ([[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],[],[(8,6,2),(16,12,2),(10,18,2)]),
+    "storage": ([[(3,11),(21,11)],[(3,16),(21,16)]],[(3,4,18,16)],[(17,7,1)]),
+    "logout": ([[(10,3),(3,3),(3,21),(10,21)],[(8,12),(22,12)],[(17,7),(22,12),(17,17)]],[],[]),
+}
+
+def _pixmap(name, color):
+    pixmap=QPixmap(48,48)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter=QPainter(pixmap)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(2,2)
+        painter.setPen(QPen(QColor(color),1.65,Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
+        lines,rects,circles=SHAPES[name]
+        for line in lines:
+            painter.drawPolyline(QPolygonF([QPointF(x,y) for x,y in line]))
+        for x,y,w,h in rects:
+            painter.drawRect(QRectF(x,y,w,h))
+        for x,y,r in circles:
+            painter.drawEllipse(QPointF(x,y),r,r)
+    finally:
+        painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
+
+def vector_icon(name, theme, *, primary=False):
+    fg="#e3e7ec" if theme=="dark" else "#20303b"
+    muted="#78838f" if theme=="dark" else "#87939f"
+    active="#b8f4df" if theme=="dark" else "#105d47"
+    icon=QIcon()
+    for mode in (QIcon.Mode.Normal,QIcon.Mode.Active,QIcon.Mode.Selected,QIcon.Mode.Disabled):
+        for state in (QIcon.State.Off,QIcon.State.On):
+            color=muted if mode==QIcon.Mode.Disabled else ("#ffffff" if primary else (active if state==QIcon.State.On else fg))
+            icon.addPixmap(_pixmap(name,color),mode,state)
+    return icon
+
+def icon_button(button, name, *, label=None, keep_text=False, primary=False):
+    """Preserve widget identity, signal wiring, accessibility and existing tooltip."""
+    label=label or button.text()
+    button.setAccessibleName(label)
+    if not button.toolTip():
+        button.setToolTip(label)
+    button.setProperty("studioIcon",name)
+    button.setProperty("studioIconPrimary",primary)
+    button.setProperty("iconOnly",not keep_text)
+    button.setIconSize(QSize(18,18))
+    if not keep_text:
+        button.setText("")
+        button.setMinimumWidth(26)
+        button.setMinimumHeight(28)
+    return button
+
+def refresh_icons(root, theme):
+    for button in root.findChildren(QAbstractButton):
+        name=button.property("studioIcon")
+        if name:
+            button.setIcon(vector_icon(name,theme,primary=bool(button.property("studioIconPrimary"))))

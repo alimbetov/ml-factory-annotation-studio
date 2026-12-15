@@ -154,12 +154,16 @@ def test_compact_focus_keeps_critical_controls_and_restores_chrome(editor):
                    window.save_btn,window.ai_accept,window.ai_run,window.overlay,
                    *window.tool_buttons.values()):
         assert widget.isVisible()
-    assert window.tool_buttons["DRAW"].text()=="P"
+    assert window.tool_buttons["DRAW"].text()==""
+    assert not window.tool_buttons["DRAW"].icon().isNull()
+    assert "(P)" in window.tool_buttons["DRAW"].toolTip()
     QTest.keyClick(window.canvas,Qt.Key.Key_F11)
     QTest.qWait(50)
     assert not window.focus_btn.isChecked()
     assert window.editor_header.isVisible() and window.image_title.isVisible()
-    assert window.tool_buttons["DRAW"].text()=="Полигон"
+    assert window.tool_buttons["DRAW"].text()==""
+    assert window.tool_buttons["DRAW"].accessibleName()=="Новый полигон"
+    assert window.tool_rail.width()==34
     assert window.asset==initial and not window.dirty
 
 def test_inspector_toggle_and_focus_restore(editor):
@@ -179,3 +183,21 @@ def test_inspector_toggle_and_focus_restore(editor):
     window.inspector_btn.setChecked(True)
     assert window.right_panel.isVisible()
     assert window.asset==initial and not window.dirty
+
+
+def test_compact_vector_icons_and_active_tool(editor):
+    window=editor
+    from PySide6.QtGui import QIcon
+    from PySide6.QtCore import QSize
+    for theme in ("dark","light"):
+        window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
+        for code,button in window.tool_buttons.items():
+            assert button.text()=="" and button.accessibleName() and button.toolTip()
+            assert not button.icon().pixmap(QSize(18,18),QIcon.Mode.Normal,QIcon.State.On).isNull()
+            assert not button.icon().pixmap(QSize(18,18),QIcon.Mode.Disabled,QIcon.State.Off).isNull()
+            window.select_tool(code)
+            assert [k for k,b in window.tool_buttons.items() if b.isChecked()]==[code]
+        for button in (window.focus_btn,window.materials_btn,window.inspector_btn,window.save_btn,window.undo_btn,window.redo_btn):
+            assert button.text()=="" and not button.icon().isNull() and button.accessibleName()
+        assert window.ai_accept.text()=="Принять AI"
+        assert window.approve_btn.text()=="Подтвердить локально"

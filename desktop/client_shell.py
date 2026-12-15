@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, QStandardPaths
 from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
 from backend.studio.db import PROJECT_ID, transaction
+from desktop.studio_icons import icon_button
 from backend.studio.mock_catalog import (MockSession, MockCatalog, open_mock_catalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
 from backend.studio.mock_intake import MockIntake
@@ -180,6 +181,7 @@ class ClientWindow(StudioWindow):
         top=QHBoxLayout()
         self.nav_toggle=QPushButton("Разделы")
         self.nav_toggle.setCheckable(True);self.nav_toggle.setChecked(True)
+        icon_button(self.nav_toggle,"menu")
         top.addWidget(self.nav_toggle)
         self.account_label=QLabel(f"ML Factory · MOCK | {self.session.user_id} | ANNOTATOR")
         self.account_label.setObjectName("workspace_account")
@@ -201,7 +203,11 @@ class ClientWindow(StudioWindow):
         self.project_selector.activated.connect(self.request_project_switch)
         layout.addLayout(top)
         self.navigation = QWidget()
+        self.navigation.setFixedWidth(44)
         nav = QVBoxLayout(self.navigation)
+        nav.setContentsMargins(3,3,3,3)
+        nav.setSpacing(4)
+        self.nav_buttons={}
         self.pages = QStackedWidget()
         self.incoming = QWidget()
         self.workspace_page = QWidget()
@@ -211,27 +217,33 @@ class ClientWindow(StudioWindow):
         self.outgoing = QWidget()
         self.history = QWidget()
         self.outbox_page = QWidget()
-        for label, page in (
-            ("Входящие", self.incoming), ("Классификатор", self.taxonomy_page),
-            ("Рабочая область", self.workspace_page), ("Редактор", editor),
-            ("Загрузки", self.transfers_page), ("QC · preflight", self.qc_page),
-            ("Исходящие", self.outgoing), ("Очередь отправки", self.outbox_page), ("История", self.history),
+        for label, page, glyph in (
+            ("Входящие", self.incoming,"incoming"), ("Классификатор", self.taxonomy_page,"taxonomy"),
+            ("Рабочая область", self.workspace_page,"workspace"), ("Редактор", editor,"editor"),
+            ("Загрузки", self.transfers_page,"import"), ("QC · preflight", self.qc_page,"qc"),
+            ("Исходящие", self.outgoing,"outgoing"), ("Очередь отправки", self.outbox_page,"queue"), ("История", self.history,"history"),
         ):
             self.pages.addWidget(page)
             button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, p=page: self.open_page(p))
+            button.setCheckable(True)
+            icon_button(button,glyph)
+            self.nav_buttons[page]=button
+            button.clicked.connect(lambda checked=False, p=page: self.select_navigation(p))
             nav.addWidget(button)
         self.editor_page = editor
         settings = QPushButton("Настройки подключения")
         settings.clicked.connect(lambda: ConnectionDialog(self.connection_profile,None,self,editable=False).exec())
+        icon_button(settings,"settings")
         nav.addWidget(settings)
         storage = QPushButton("Хранилище · Retention")
         storage.setObjectName("storage_retention")
         storage.clicked.connect(self.storage_report)
+        icon_button(storage,"storage")
         nav.addWidget(storage)
         logout = QPushButton("Выйти из учётной записи")
         logout.setObjectName("workspace_logout")
         logout.clicked.connect(self.request_logout)
+        icon_button(logout,"logout")
         nav.addWidget(logout)
         nav.addStretch()
         body = QHBoxLayout()
@@ -249,7 +261,18 @@ class ClientWindow(StudioWindow):
         self._build_outbox()
         self.nav_toggle.toggled.connect(self.navigation.setVisible)
         self.pages.currentChanged.connect(lambda _:self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))
+        self.pages.currentChanged.connect(self.sync_navigation)
         self.pages.setCurrentWidget(self.incoming)
+        self.sync_navigation()
+        self.apply_theme(persist=False)
+
+    def sync_navigation(self,*_):
+        for page,button in self.nav_buttons.items():
+            button.setChecked(page is self.pages.currentWidget())
+
+    def select_navigation(self,page):
+        self.open_page(page)
+        self.sync_navigation()
 
     def reload_project_selector(self):
         self.project_selector.blockSignals(True)

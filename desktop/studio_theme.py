@@ -20,7 +20,10 @@ QMainWindow, QWidget {{ background: {bg}; color: {fg}; font-family: "{family}"; 
 QPushButton, QToolButton {{ background: {panel}; color: {fg}; border: 1px solid {border}; border-radius: 4px; padding: 4px; }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
 QPushButton:checked, QToolButton:checked {{ background: {selected}; border: 1px solid #489d83; font-weight: 600; }}
-QPushButton:disabled, QToolButton:disabled {{ color: {disabled}; background: {bg}; }}
+QPushButton:disabled, QToolButton:disabled {{ color: {disabled}; background: {bg}; border: 1px solid {border}; }}
+QPushButton[iconOnly="true"], QToolButton[iconOnly="true"] {{ padding: 2px; }}
+QPushButton[iconOnly="true"]:checked, QToolButton[iconOnly="true"]:checked {{ background: {selected}; border: 2px solid #489d83; }}
+QPushButton[iconOnly="true"]:disabled, QToolButton[iconOnly="true"]:disabled {{ background: {bg}; border: 1px solid {border}; }}
 #import_button, #save_button, #ai_accept_button {{ background: {accent}; color: white; }}
 #import_button:disabled, #save_button:disabled, #ai_accept_button:disabled {{ background: {bg}; color: {disabled}; }}
 QListWidget, QTreeWidget, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox {{ background: {field}; color: {fg}; border: 1px solid {border}; border-radius: 3px; padding: 4px; }}

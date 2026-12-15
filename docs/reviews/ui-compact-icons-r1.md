@@ -1,0 +1,3 @@
+# UI compact icon controls — candidate
+
+Original vector icons generated using Qt painter; no additional runtime or asset dependency. Native 9-page navigation and 10-tool rail use icons, active-page/tool border and theme-aware colors. Header, frequent editor actions and grouped intake controls compacted. Existing handlers and enabled-state gates preserved; approval and submission labels unchanged. Focus width 28, normal 34, navigation 44 logical pixels. Updated existing Focus regression, added native Qt navigation and icon state tests. No changes to ML algorithms, taxonomy, geometry, SARA or exchange contracts. CI and physical visual acceptance pending.
