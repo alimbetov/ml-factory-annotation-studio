@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as coco_mask
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer, QSettings
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup)
 
 from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import DesktopStudio, Studio
@@ -33,6 +33,52 @@ from backend.studio.model_manager import engine_spec, install_weights, remove_we
 import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
+
+RADIAL_DIRECTIONS = (
+    ("INWARD", "К центру (сжать)", "radial-inward"),
+    ("OUTWARD", "От центра (расширить)", "radial-outward"),
+    ("BOTH", "В обе стороны", "radial-both"),
+)
+
+
+class RadialDirectionDialog(QDialog):
+    """Icon-only exclusive selector; preserve explicit confirmation and Cancel."""
+    def __init__(self, parent, theme):
+        super().__init__(parent)
+        self.setObjectName("radial_direction_dialog")
+        self.setWindowTitle("Контрастный контур")
+        self.setStyleSheet(studio_style(theme))
+        layout=QVBoxLayout(self)
+        layout.addWidget(QLabel("Направление поиска:"))
+        row=QHBoxLayout()
+        row.setSpacing(4)
+        self.group=QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.direction_buttons={}
+        for index,(direction,label,shape) in enumerate(RADIAL_DIRECTIONS):
+            button=QToolButton(self)
+            button.setObjectName("radial_direction_"+direction.lower())
+            button.setCheckable(True)
+            button.setToolTip(label)
+            icon_button(button,shape,label=label)
+            button.setIconSize(QSize(24,24))
+            button.setFixedSize(36,36)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.group.addButton(button,index)
+            self.direction_buttons[direction]=button
+            row.addWidget(button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.direction_buttons["INWARD"].setChecked(True)
+        self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        refresh_icons(self,theme)
+
+    def selection(self):
+        direction,label,_=RADIAL_DIRECTIONS[self.group.checkedId()]
+        return direction,label
 
 
 class Canvas(QWidget):
@@ -1976,13 +2022,12 @@ class StudioWindow(QMainWindow):
         if not self.can_refine_polygon():
             return
         from backend.studio.radial_refinement import refine_radial
-        modes={"К центру (сжать)":"INWARD","От центра (расширить)":"OUTWARD",
-               "В обе стороны":"BOTH"}
-        label,ok=QInputDialog.getItem(self,"Контрастный контур","Направление поиска:",
-                                     list(modes),0,False)
-        if not ok or label not in modes or not self.can_refine_polygon():
+        dialog=RadialDirectionDialog(self,self.theme_choice.currentData())
+        if dialog.exec()!=QDialog.DialogCode.Accepted or not self.can_refine_polygon():
+            dialog.deleteLater()
             return
-        direction=modes[label]
+        direction,label=dialog.selection()
+        dialog.deleteLater()
         self.clear_ai()
         epoch=self._ai_epoch
         identifier,revision=self.asset["id"],self.asset["revision"]

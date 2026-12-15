@@ -357,7 +357,8 @@ def test_ai_polygon_preview_confirm_reject(editor,monkeypatch):
 def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch,mode,expand):
     from PIL import Image
     import io
-    from PySide6.QtWidgets import QMessageBox,QInputDialog
+    from PySide6.QtWidgets import QMessageBox,QDialogButtonBox
+    from desktop.app import RadialDirectionDialog
     window,errors=editor
     rectangle(window)
     canvas=window.canvas
@@ -380,10 +381,19 @@ def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch,mode,expan
         return QMessageBox.StandardButton.Yes
     monkeypatch.setattr(QMessageBox,"question",question)
     choices=[]
-    def choose(*args):
-        choices.extend(args[3])
-        return mode,True
-    monkeypatch.setattr(QInputDialog,"getItem",choose)
+    def choose(dialog):
+        choices.extend(b.toolTip() for b in dialog.direction_buttons.values())
+        for button in dialog.direction_buttons.values():
+            assert not button.text() and not button.icon().isNull()
+            assert button.accessibleName()==button.toolTip()
+            assert button.width()==36 and button.height()==36
+        assert dialog.direction_buttons["INWARD"].isChecked()
+        button=next(b for b in dialog.direction_buttons.values() if b.toolTip()==mode)
+        button.click()
+        assert [b for b in dialog.direction_buttons.values() if b.isChecked()]==[button]
+        dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+        return dialog.result()
+    monkeypatch.setattr(RadialDirectionDialog,"exec",choose)
     press(window.contour_contrast_btn)
     assert choices==["К центру (сжать)","От центра (расширить)","В обе стороны"]
     for _ in range(1000):
@@ -405,10 +415,28 @@ def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch,mode,expan
 
 
 def test_contrast_direction_dialog_cancel(editor,monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
+    from desktop.app import RadialDirectionDialog
     window,errors=editor
     rectangle(window)
     original=copy.deepcopy(window.canvas.objects)
-    monkeypatch.setattr(QInputDialog,"getItem",lambda *args:("",False))
+    def cancel(dialog):
+        dialog.reject()
+        return dialog.result()
+    monkeypatch.setattr(RadialDirectionDialog,"exec",cancel)
     press(window.contour_contrast_btn)
     assert window._job is None and window.canvas.objects==original and not errors
+
+
+@pytest.mark.parametrize("theme",["dark","light"])
+def test_radial_direction_icons_theme_and_exclusivity(theme):
+    from desktop.app import RadialDirectionDialog
+    app=QApplication.instance() or QApplication([])
+    dialog=RadialDirectionDialog(None,theme)
+    try:
+        assert dialog.selection()==("INWARD","К центру (сжать)")
+        for direction,button in dialog.direction_buttons.items():
+            assert not button.icon().isNull() and not button.text()
+            button.click()
+            assert dialog.selection()[0]==direction
+            assert sum(b.isChecked() for b in dialog.direction_buttons.values())==1
+    finally:dialog.close()
