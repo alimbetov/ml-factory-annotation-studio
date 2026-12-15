@@ -16,6 +16,8 @@ import torch
 import torchvision
 from torchvision.models.detection import maskrcnn_resnet50_fpn
 from backend.studio.service import Studio
+from backend.studio.project_taxonomy import Descriptor
+from backend.studio.training_class_mapping import build_mapping, verify_mapping, decode_label
 
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -43,7 +45,23 @@ class ExportDataset(torch.utils.data.Dataset):
         self.api=COCO()
         self.api.dataset=json.loads(self.z.read("instances.json"))
         self.api.createIndex()
-        self.labels={v:i+1 for i,v in enumerate(sorted(self.api.getCatIds()))}
+        self.class_mapping_raw = None
+        if reviewed_fixture:
+            tax_raw = self.z.read("taxonomy.json")
+            ds_raw = self.z.read("dataset-version.json")
+            tax = json.loads(tax_raw)
+            files = {r["path"]:r for r in self.manifest["files"]}
+            d = Descriptor(self.manifest["projectId"],tax["taxonomyId"],self.manifest["taxonomyVersion"],
+                           files["taxonomy.json"]["sha256"],files["taxonomy.json"]["sizeBytes"])
+            ds_sha = files["dataset-version.json"]["sha256"]
+            self.class_mapping_raw = build_mapping(d,tax_raw,ds_raw,ds_sha,self.api.dataset,"TORCHVISION_MASK_RCNN")
+            mapping = verify_mapping(self.class_mapping_raw,sha(self.class_mapping_raw),d,tax_raw,ds_raw,ds_sha,
+                                     self.api.dataset,"TORCHVISION_MASK_RCNN")
+            self.labels = {c["coco_category_id"]:c["training_class_index"] for c in mapping["classes"]}
+            for coco_id,index in self.labels.items():
+                assert decode_label(mapping,index)["coco_category_id"] == coco_id
+        else:
+            self.labels={v:i+1 for i,v in enumerate(sorted(self.api.getCatIds()))}
         self.files={r["path"]:r for r in self.manifest["files"]}
         self.taxonomy=json.loads(self.z.read("taxonomy.json")) if reviewed_fixture else None
         all_ids=sorted(self.api.getImgIds())
@@ -210,6 +228,9 @@ def main():
             assert audit["status"] in ("PASS","REVIEW_REQUIRED") and audit["trainingAuthorized"] is False
         dataset=ExportDataset(export,reviewed_fixture=a.reviewed_fixture)
         assert len(dataset)==2 and len(dataset.excludedIds)==(2 if a.reviewed_fixture else 0)
+        if dataset.class_mapping_raw is not None:
+            (a.output/"class_mapping.json").write_bytes(dataset.class_mapping_raw)
+            report["classMappingSha256"]=sha(dataset.class_mapping_raw)
         report["trainImageIds"]=dataset.ids
         report["excludedImageIds"]=dataset.excludedIds
         batch=[dataset[i] for i in range(len(dataset))]

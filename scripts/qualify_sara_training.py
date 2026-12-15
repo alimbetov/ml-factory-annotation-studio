@@ -95,6 +95,9 @@ def qualify(output):
         base=ExportDataset(raw,reviewed_fixture=True,base_only=True)
         val=ExportDataset(raw,reviewed_fixture=True,split="VAL")
         test=ExportDataset(raw,reviewed_fixture=True,split="TEST")
+        assert all_train.class_mapping_raw == base.class_mapping_raw == val.class_mapping_raw == test.class_mapping_raw
+        (output/"class_mapping.json").write_bytes(all_train.class_mapping_raw)
+        report["classMappingSha256"]=hashlib.sha256(all_train.class_mapping_raw).hexdigest()
         assert len(all_train)==4 and len(base)==2 and len(val)==len(test)==1
         assert not(set(all_train.ids)&(set(val.ids)|set(test.ids)))
         report.update(trainIds=all_train.ids,baseIds=base.ids,validationIds=val.ids,testUntouchedIds=test.ids,

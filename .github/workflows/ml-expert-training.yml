@@ -30,7 +30,9 @@ jobs:
           path: |
             reviewed-training-evidence/report.json
             reviewed-training-evidence/export.zip
+            reviewed-training-evidence/class_mapping.json
             sara-training-evidence/report.json
             sara-training-evidence/observations.json
             sara-training-evidence/export.zip
+            sara-training-evidence/class_mapping.json
           if-no-files-found: warn

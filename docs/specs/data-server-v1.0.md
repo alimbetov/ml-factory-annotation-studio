@@ -172,3 +172,8 @@ Only MLOps / ML Factory: source ingestion, preparation, annotation, review, data
 ## Numeric category code/title amendment
 
 [Category Code Contract](data-server-v1.0-category-code-contract.md) fixes new nine-digit codes (3+3+3), exact parent prefix and required category_title in target Studio v2. Existing v1 code/name and COCO integer IDs remain unchanged. Full v2 and runtime qualification OPEN.
+
+
+## P1 — Training class mapping
+
+See [Training class mapping reference contract](data-server-v1.0-training-class-mapping.md). Full category codes remain semantic identities; model-specific contiguous indices are sealed with exact dataset/taxonomy/model context. This is P1, not a new P0 server operation or table. Reference and reviewed MOCK smoke only; actual server authority and production model registry OPEN.
