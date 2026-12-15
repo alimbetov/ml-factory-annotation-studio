@@ -350,3 +350,36 @@ def test_ai_polygon_preview_confirm_reject(editor,monkeypatch):
     assert window.asset["revision"]==0
     press(window.undo_btn)
     assert canvas.objects==original
+
+
+def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch):
+    from PIL import Image
+    import io
+    from PySide6.QtWidgets import QMessageBox
+    window,errors=editor
+    rectangle(window)
+    canvas=window.canvas
+    original=copy.deepcopy(canvas.objects)
+    # Synthetic image aligned with a slightly larger rectangular boundary.
+    identity, _=window.studio.segmentation_input(window.asset["id"])
+    pixels=np.full((identity.height,identity.width,3),180,dtype=np.uint8)
+    pixels[170:390,170:430]=[20,80,20]
+    data=io.BytesIO()
+    Image.fromarray(pixels).save(data,format="PNG")
+    monkeypatch.setattr(window.studio,"segmentation_input",lambda _: (identity,data.getvalue()))
+    def forbidden(*args):
+        pytest.fail("Contrast refinement must not call a model")
+    monkeypatch.setattr(window.sam,"predict",forbidden)
+    def question(*args):
+        assert canvas.objects==original and canvas.contour_preview is not None
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox,"question",question)
+    press(window.contour_contrast_btn)
+    for _ in range(1000):
+        if window._job is None:break
+        QTest.qWait(10)
+    assert window._job is None and not errors
+    assert canvas.objects!=original and canvas.contour_preview is None
+    assert len(canvas.objects[0]["points"])==4
+    press(window.undo_btn)
+    assert canvas.objects==original

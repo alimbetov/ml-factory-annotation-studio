@@ -1022,6 +1022,13 @@ class StudioWindow(QMainWindow):
         self.contour_ai_btn.setEnabled(False)
         self.contour_ai_btn.clicked.connect(self.refine_polygon_ai)
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.midpoints_btn)+1,self.contour_ai_btn)
+        self.contour_contrast_btn = QToolButton(self.tool_rail)
+        self.contour_contrast_btn.setObjectName("contrast_refine_polygon")
+        self.contour_contrast_btn.setToolTip("Контрастный контур: радиальный поиск границ без весов AI")
+        icon_button(self.contour_contrast_btn,"RADIAL",label="Контрастный контур (без весов)")
+        self.contour_contrast_btn.setEnabled(False)
+        self.contour_contrast_btn.clicked.connect(self.refine_polygon_contrast)
+        self.rail_layout.insertWidget(self.rail_layout.indexOf(self.contour_ai_btn)+1,self.contour_contrast_btn)
         self.tool_rail.setFixedWidth(34)
         self.rail_layout.addStretch()
         self.sync_tools()
@@ -1900,8 +1907,10 @@ class StudioWindow(QMainWindow):
                                           and self.canvas.can_insert_midpoints(all_edges=True))
         if hasattr(self, "contour_ai_btn"):
             self.contour_ai_btn.setEnabled(self.can_refine_polygon_ai())
+        if hasattr(self,"contour_contrast_btn"):
+            self.contour_contrast_btn.setEnabled(self.can_refine_polygon())
 
-    def can_refine_polygon_ai(self):
+    def can_refine_polygon(self):
         if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
                 or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
@@ -1909,10 +1918,57 @@ class StudioWindow(QMainWindow):
         obj = self.canvas.objects[self.canvas.selected_index]
         if "maskRle" in obj or obj.get("geometryType") == "MASK":
             return False
-        if not hasattr(self, "ai_model") or not self.ai_model.currentData():
+        return bool(obj.get("points"))
+
+    def can_refine_polygon_ai(self):
+        if not self.can_refine_polygon() or not hasattr(self,"ai_model") or not self.ai_model.currentData():
             return False
-        cap = engine_spec(self.ai_model.currentData()).capability
-        return bool(obj.get("points") and cap.box and cap.points)
+        cap=engine_spec(self.ai_model.currentData()).capability
+        return bool(cap.box and cap.points)
+
+    def refine_polygon_contrast(self):
+        if not self.can_refine_polygon():
+            return
+        from backend.studio.radial_refinement import refine_radial
+        self.clear_ai()
+        epoch=self._ai_epoch
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        index=self.canvas.selected_index
+        snapshot=copy.deepcopy(self.canvas.objects)
+        def current():
+            return (self.asset is not None and self.asset["id"]==identifier
+                    and self.asset["revision"]==revision and self._ai_epoch==epoch
+                    and self.canvas.selected_index==index and self.canvas.objects==snapshot
+                    and self.can_refine_polygon()
+                    and self.studio.get_asset(identifier)["revision"]==revision)
+        def operation(control):
+            identity,png=self.studio.segmentation_input(identifier)
+            if identity.revision!=revision:
+                raise ValueError("Stale contrast input")
+            return refine_radial(snapshot[index],png,identity.width,identity.height,control.checkpoint)
+        def success(result):
+            if not current():
+                self.status.setText("Устаревшее контрастное уточнение отброшено")
+                return
+            if not result["moved"]:
+                self.status.setText("Контур сохранён: безопасных контрастных переходов не найдено")
+                return
+            self.canvas.contour_preview=result["points"]
+            self.canvas.update()
+            try:
+                answer=QMessageBox.question(self,"Контрастный контур",
+                    f"Оранжевый пунктир — предложение. Перемещено: {result['moved']} вершин; "
+                    f"максимум: {result['maxShift']:.1f} px. Применить?")
+                if answer==QMessageBox.StandardButton.Yes and current():
+                    self.canvas.edit_vertices(result["points"])
+                    self.select_tool("MOVE")
+                    self.status.setText("Контрастный контур применён. Проверьте; Undo доступен.")
+                else:
+                    self.status.setText("Контрастный контур не применён")
+            finally:
+                self.canvas.contour_preview=None
+                self.canvas.update()
+        self.start_job("Контрастный контур…",operation,success)
 
     def refine_polygon_ai(self):
         if not self.can_refine_polygon_ai():
