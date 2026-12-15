@@ -62,7 +62,8 @@ def dataset(d):
     return canonical(dict(schemaVersion="MOCK_DATASET_SNAPSHOT_1",mode="MOCK",
         trainingEligible=False,qualification="PREPARATION_ONLY",
         splitPolicy="EXPLICIT_PROJECT_SOURCE_SHA256_V1",groupCounts={"TRAIN":1,"VAL":0,"TEST":0},
-        items=[item],projectId=d.project_id,datasetId="ds",version=1,taxonomySha256=d.sha256))
+        items=[item],projectId=d.project_id,datasetId="ds",version=1,taxonomySha256=d.sha256,
+        createdAt="2026-12-15T00:01:00Z",createdBy="reviewer-a"))
 
 
 def mapping(d,t,p,adapter):
@@ -307,3 +308,49 @@ def test_mapping_immutable_and_snapshot_inventory():
     b=canonical(bad)
     with pytest.raises(ValueError,match="SPLIT_CONFLICT"):
         build_cv2d_mapping(d,t,b,digest(b),p,digest(p),"YOLO_DETECTION")
+
+
+@pytest.mark.parametrize("count,expected_ignore",[(254,255),(255,65535),(1996,65535)])
+def test_semantic_mapping_boundaries_and_scope(count,expected_ignore):
+    d,t=tax(True);snap=json.loads(t)
+    # 3 material rows + instance root + up to 1996 descendants, all H9 valid.
+    snap["categories"].append(dict(categoryId="root-i",code="002000000",name="Root",scope="INSTANCE",
+        parentId=None,cocoId=None,assignable=False,active=True,description=""))
+    for i in range(count):
+        # Two grouping levels not needed for the first 999; for larger
+        # scope, use assignable group nodes as parents of third-level nodes.
+        code=f"002{i+1:03d}000" if i<999 else f"002001{i-998:03d}"
+        parent="root-i" if i<999 else "x0"
+        snap["categories"].append(dict(categoryId=f"x{i}",code=code,name=f"Class {i}",
+            scope="BOTH" if i==0 else "INSTANCE",parentId=parent,cocoId=int(code),
+            assignable=True,active=True,description=""))
+    d,t=retax(d,t,categories=snap["categories"])
+    p=policy(d,t,"SEMANTIC_SEGMENTATION")
+    _,m=mapping(d,t,p,"SEMANTIC_MASK")
+    assert m["num_classes"]==count and m["ignore_index"]==expected_ignore
+    assert m["label_space_size"]==count+1
+    assert cv2d_encode(m,"002001000")==1
+    assert cv2d_decode(m,count)["category_code"]==m["classes"][-1]["category_code"]
+    # A reversed taxonomy is a different immutable snapshot; class rank
+    # equality does not mean its digest or mapping bytes should be equal.
+    d2,t2=retax(d,t,categories=list(reversed(snap["categories"])))
+    _,m2=mapping(d2,t2,policy(d2,t2,"SEMANTIC_SEGMENTATION"),"SEMANTIC_MASK")
+    assert m["classes"]==m2["classes"]
+    assert m["taxonomy_sha256"]!=m2["taxonomy_sha256"]
+
+
+def test_material_both_retired_and_historical_taxonomy():
+    d,t=tax();snap=json.loads(t)
+    snap["categories"][1].update(scope="BOTH",cocoId=1001000)
+    snap["categories"][2]["active"]=False
+    d,t=retax(d,t,categories=snap["categories"])
+    p=policy(d,t,"CLASSIFICATION",classification_mode="MULTI_LABEL")
+    _,m=mapping(d,t,p,"CLASSIFICATION_MULTI")
+    assert m["num_classes"]==1 and cv2d_decode(m,0)["category_code"]=="001001000"
+    with pytest.raises(ValueError):cv2d_encode(m,"001002000")
+    snap["categories"][1]["name"]="Renamed"
+    d2,t2=retax(d,t,categories=snap["categories"],taxonomyVersion="2.0.0")
+    d2=Descriptor(d2.project_id,d2.taxonomy_id,"2.0.0",d2.sha256,d2.size)
+    _,m2=mapping(d2,t2,policy(d2,t2,"CLASSIFICATION",classification_mode="MULTI_LABEL"),"CLASSIFICATION_MULTI")
+    assert cv2d_decode(m,0)["category_title"]=="Лист"
+    assert cv2d_decode(m2,0)["category_title"]=="Renamed"

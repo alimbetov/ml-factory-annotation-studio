@@ -53,6 +53,8 @@ def test_registry_split_snapshot_and_train_guard(tmp_path):
         registry.create(REVIEWER,"dataset",0,selections[:3],{groups[0]:"TRAIN"})
     one = registry.create(REVIEWER,"dataset",0,selections[:3],splits)
     assert one["manifest"]["groupCounts"] == {"TRAIN":1,"VAL":1,"TEST":1}
+    from backend.studio.cv2d_dataset_contract import validate_snapshot_inventory
+    assert validate_snapshot_inventory(one["manifest"])=={"TRAIN":1,"VAL":1,"TEST":1}
     assert one["manifest"]["qualification"] == "PREPARATION_ONLY"
     assert one["manifest"]["trainingEligible"] is False
     assert registry.require_train_parent(REVIEWER,"dataset",1,*selections[0])["split"] == "TRAIN"

@@ -189,3 +189,25 @@ def test_obb_cyclic_permutation_equivalence():
         actual=oriented_box(dict(obj,points=points[i:]+points[:i]),64,64)
         np.testing.assert_allclose(actual["cornersXY"],first["cornersXY"],atol=1e-9)
         assert actual["area"]==pytest.approx(first["area"])
+
+
+def test_standard_large_semantic_object_inventory():
+    # Actual existing 200-object cap, standard 2048x2048, bounded fixture.
+    # No claim of 60MP worst-case or interactive latency.
+    objects=[rect(f"o{i:03d}","class-1" if i%2==0 else "class-2",
+                  (i%20)*100,(i//20)*100,(i%20)*100+10,(i//20)*100+10)
+             for i in range(200)]
+    mask,stats=semantic_mask(objects,2048,2048,{"class-1":1,"class-2":2})
+    assert stats["classPixels"]=={"class-1":10000,"class-2":10000}
+    assert stats["ignorePixels"]==2048**2-20000
+    assert mask.dtype==np.uint8
+
+
+def test_obb_complex_contour_5000_vertices():
+    # Literal analytic circle support; test limit without a brittle time gate.
+    angles=np.arange(5000)*2*np.pi/5000
+    points=np.column_stack((1024+800*np.cos(angles),1024+800*np.sin(angles))).tolist()
+    box=oriented_box({"id":"circle","categoryId":"class-1","points":points},2048,2048)
+    assert box["withinImage"]
+    assert box["area"]==pytest.approx(1600**2,rel=2e-6)
+    assert Polygon(box["cornersXY"]).buffer(1e-7).covers(Polygon(points))

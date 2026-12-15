@@ -3,6 +3,7 @@
 Use only frozen snapshot from existing registry. A coherent manifest is not
 proof of current approval. D5 must recheck exact receipts and task evidence.
 """
+from datetime import datetime
 from .project_taxonomy import ID
 from .training_class_mapping import require, SHA
 
@@ -12,10 +13,28 @@ ITEM_KEYS={"userId","operationId","receiptId","archiveSha256","manifestDigest",
            "sourceSha256","sourceOrigin","groupId","split","reviewer","reviewedAt"}
 
 
+def _utc(value):
+    if not isinstance(value,str): return False
+    try:
+        dt=datetime.fromisoformat(value.replace("Z","+00:00"))
+        return dt.utcoffset() is not None and dt.utcoffset().total_seconds()==0
+    except ValueError:
+        return False
+
+
 def validate_snapshot_inventory(ds):
-    require(ds.get("qualification")=="PREPARATION_ONLY" and
-            ds.get("splitPolicy")=="EXPLICIT_PROJECT_SOURCE_SHA256_V1",
-            "CV2D_SNAPSHOT_POLICY")
+    require(isinstance(ds,dict) and set(ds)=={
+        "schemaVersion","mode","projectId","datasetId","version","createdAt","createdBy",
+        "taxonomySha256","splitPolicy","qualification","trainingEligible","groupCounts","items"},
+        "CV2D_SNAPSHOT_FIELDS")
+    require(ds["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1" and ds["mode"]=="MOCK"
+            and ds["trainingEligible"] is False and ds["qualification"]=="PREPARATION_ONLY"
+            and ds["splitPolicy"]=="EXPLICIT_PROJECT_SOURCE_SHA256_V1","CV2D_SNAPSHOT_POLICY")
+    require(all(isinstance(ds[k],str) and ID.fullmatch(ds[k]) for k in
+                ("projectId","datasetId","createdBy"))
+            and type(ds["version"]) is int and ds["version"]>0
+            and _utc(ds["createdAt"]) and isinstance(ds["taxonomySha256"],str)
+            and SHA.fullmatch(ds["taxonomySha256"]),"CV2D_SNAPSHOT_IDENTITY")
     items=ds.get("items")
     require(isinstance(items,list) and 1<=len(items)<=100,"CV2D_SNAPSHOT_ITEMS")
     groups={};images={};sources={};assets=set();receipts=set();operations=set()
@@ -28,8 +47,8 @@ def validate_snapshot_inventory(ds):
         require(type(item["annotationRevision"]) is int and item["annotationRevision"]>0
                 and item["split"] in SPLITS and item["reviewer"]!=item["userId"],
                 "CV2D_SNAPSHOT_ITEM_STATE")
-        require(isinstance(item["reviewedAt"],str) and bool(item["reviewedAt"])
-                and isinstance(item["sourceOrigin"],str) and bool(item["sourceOrigin"])
+        require(_utc(item["reviewedAt"])
+                and item["sourceOrigin"] in ("LOCAL_IMAGE","SERVER_IMAGE","LOCAL_VIDEO","SERVER_VIDEO")
                 and (type(item["sourceVersion"]) is int and item["sourceVersion"]>0
                      or isinstance(item["sourceVersion"],str) and bool(item["sourceVersion"])),
                 "CV2D_SNAPSHOT_SOURCE")

@@ -78,8 +78,9 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
         support = coco_mask.decode(rle).astype(bool)
         occupied = output[support]
         if np.any((occupied != initial) & (occupied != index)):
-            for prior,prior_rle in previous:
+            for prior in previous:
                 if prior["categoryId"]==obj["categoryId"]:continue
+                prior_rle=coco_stats(prior,width,height)["rle"]
                 intersection=coco_mask.merge([prior_rle,rle],intersect=True)
                 pixels=int(coco_mask.area(intersection))
                 if pixels:
@@ -91,7 +92,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
                         "maskRle":{"size":[height,width],"counts":intersection["counts"].decode("ascii")}})
             raise GeometryError("CV2D_CONFLICT_DIAGNOSTIC_INVARIANT")
         output[support] = index
-        previous.append((obj,rle))
+        previous.append(obj)
     # Bound temporary integer conversion memory for large uint16 labelmaps.
     counts = np.zeros(ignore+1,dtype=np.int64)
     flat = output.ravel()
