@@ -110,6 +110,8 @@ class Studio:
         asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
         if not asset:
             raise ValueError("Изображение не найдено")
+        if db.execute("SELECT 1 FROM discarded_derivatives WHERE asset_id=?",(identifier,)).fetchone():
+            raise ValueError("Производное изображение удалено из рабочей области")
         return asset
 
     @staticmethod
@@ -176,9 +178,51 @@ class Studio:
                 r.revision,r.status,r.objects_json
                 FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
                 AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
-                WHERE a.project_id=? ORDER BY a.created_at,a.id""",(PROJECT_ID,))
+                WHERE a.project_id=? AND NOT EXISTS
+                (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
+                ORDER BY a.created_at,a.id""",(PROJECT_ID,))
             return [self._current(db,row,revision_row=row if row["revision"] is not None else None,
                                   prefetched=True) for row in rows]
+
+    @staticmethod
+    def _discard_derivative_reason(db,asset):
+        identifier=asset["id"]
+        if asset["kind"]!="AUGMENTED_IMAGE" or asset["parent_id"] is None:
+            return "Можно удалить только производное изображение SARA."
+        recipe=db.execute("SELECT recipe_json FROM augmentation_recipes WHERE asset_id=?",(identifier,)).fetchone()
+        if asset["operation"]!="ROTATE_AFFINE" or recipe is None or "sourceAware" not in json.loads(recipe[0]):
+            return "Можно удалить только производное изображение SARA."
+        if db.execute("SELECT 1 FROM annotation_revisions WHERE asset_id=? AND status='APPROVED'",(identifier,)).fetchone():
+            return "Подтверждённое изображение защищено от удаления."
+        if db.execute("SELECT 1 FROM assets WHERE parent_id=?",(identifier,)).fetchone():
+            return "У изображения есть зависимые материалы."
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_outbox'").fetchone():
+            if db.execute("SELECT 1 FROM semantic_outbox WHERE asset_id=?",(identifier,)).fetchone():
+                return "Изображение связано с пакетом отправки."
+        if db.execute("SELECT 1 FROM desktop_jobs WHERE state='RUNNING'").fetchone():
+            return "Дождитесь завершения текущей операции."
+        rev=latest_revision(db,identifier)
+        if rev is None or rev["status"]!="DRAFT":
+            return "Удалять можно только локальные черновики."
+        return None
+
+    def discard_derivative_reason(self,identifier):
+        with transaction(self.db_path) as db:
+            return self._discard_derivative_reason(db,self._asset(db,identifier))
+
+    def discard_derivative(self,identifier,expected):
+        """Remove a never-approved SARA draft from the active workspace.
+        Keep all bytes and immutable lineage; never purge or cascade.
+        """
+        if not self.lock.is_locked:raise PermissionError("Workspace lock required")
+        with transaction(self.db_path,write=True) as db:
+            asset=self._asset(db,identifier)
+            rev=self._expect(db,asset,expected)
+            reason=self._discard_derivative_reason(db,asset)
+            if reason:raise ValueError(reason)
+            db.execute("INSERT INTO discarded_derivatives VALUES (?,?,?)",
+                       (identifier,rev["revision"],utc_now()))
+            return asset["parent_id"]
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:
@@ -838,7 +882,8 @@ class Studio:
         with transaction(self.db_path) as db:
             total, approved = db.execute("""SELECT count(*), coalesce(sum(CASE WHEN
                 (SELECT status FROM annotation_revisions r WHERE r.asset_id=a.id ORDER BY revision DESC LIMIT 1)
-                = 'APPROVED' THEN 1 ELSE 0 END),0) FROM assets a WHERE project_id=?""", (PROJECT_ID,)).fetchone()
+                = 'APPROVED' THEN 1 ELSE 0 END),0) FROM assets a WHERE project_id=?
+                AND NOT EXISTS (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)""", (PROJECT_ID,)).fetchone()
             for asset in db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,group_id,source_id,source_sha
                     FROM assets WHERE project_id=? AND kind='AUGMENTED_IMAGE' AND
                     (SELECT status FROM annotation_revisions WHERE asset_id=assets.id ORDER BY revision DESC LIMIT 1)='APPROVED'""",(PROJECT_ID,)):

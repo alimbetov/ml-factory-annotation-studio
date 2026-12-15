@@ -77,6 +77,7 @@ class Family:
             if rev["status"]=="APPROVED":
                 rows=db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,source_id,source_sha,group_id,width,height,canonical_sha
                     FROM assets WHERE project_id=? AND parent_id=? AND parent_revision=? AND kind='AUGMENTED_IMAGE'
+                    AND NOT EXISTS (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=assets.id)
                     ORDER BY id LIMIT ?""",(a["project_id"],a["id"],rev["revision"],MAX_FAMILY+1)).fetchall()
                 if len(rows)+len(pending)+count>MAX_FAMILY:raise ValueError("Augmentation dedup family exceeds 512 assets")
                 for child in rows:

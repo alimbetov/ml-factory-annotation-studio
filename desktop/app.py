@@ -850,6 +850,11 @@ class StudioWindow(QMainWindow):
         self.asset_list.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Expanding)
         self.asset_list.currentItemChanged.connect(self.asset_selected)
         left_l.addWidget(self.asset_list, 1)
+        self.discard_derivative_btn=QPushButton("Удалить производное фото")
+        self.discard_derivative_btn.setObjectName("discard_derivative_photo")
+        self.discard_derivative_btn.setEnabled(False)
+        self.discard_derivative_btn.clicked.connect(self.discard_derivative_photo)
+        left_l.addWidget(self.discard_derivative_btn)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setObjectName("muted")
@@ -1396,7 +1401,14 @@ class StudioWindow(QMainWindow):
         selected_row = -1
         for i, item in enumerate(items):
             status = "✓" if item["status"] == "APPROVED" else "○"
-            row = QListWidgetItem(f"{status}  {item['name']}")
+            name=item["name"]
+            if item["kind"]=="AUGMENTED_IMAGE":
+                # The narrow list elides the long source filename: put the
+                # variant suffix first so operators can identify it.
+                suffix=name.rsplit(" · ",1)[-1]
+                if suffix!=name:name=f"{suffix} · {name}"
+            row = QListWidgetItem(f"{status}  {name}")
+            row.setToolTip(item["name"]+f" | {item['width']} × {item['height']} | rev {item['revision']}")
             row.setData(Qt.ItemDataRole.UserRole, item["id"])
             self.asset_list.addItem(row)
             if item["id"] == selected_id:
@@ -1449,6 +1461,27 @@ class StudioWindow(QMainWindow):
                     break
         self.refresh_assets(identifier)
         self.update_state()
+
+    def discard_derivative_photo(self):
+        if not self.discard_derivative_btn.isEnabled() or self.asset is None or self._job is not None:
+            return
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+            return
+        if QMessageBox.question(self,"Удалить производное фото",
+                f"Удалить из рабочей области:\n{self.asset['name']}?\n\n"
+                "Оригинал и другие изображения сохранятся. Повторная генерация будет доступна. "
+                "Байты и история останутся в SQLite.",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+            return
+        try:
+            parent=self.studio.discard_derivative(identifier,revision)
+            self.load_asset(parent)
+            self.status.setText("Производное фото удалено из рабочего списка.")
+        except Exception as exc:
+            self.show_error(exc)
+            self.update_state()
 
     def prepare_dialog(self):
         if self.asset is None or self.asset["revision"]!=0 or self.dirty or self.canvas.pending or self.canvas.stroke:
@@ -2167,6 +2200,17 @@ class StudioWindow(QMainWindow):
         self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects))
         self.separate_btn.setEnabled(self.postprocess_btn.isEnabled())
         self.mask_history_btn.setEnabled(active and self._job is None)
+        discard_reason="Выберите локальный черновик производного изображения SARA."
+        can_discard=False
+        if active and self.asset["kind"]=="AUGMENTED_IMAGE" and self._job is None and not self.dirty and not pending:
+            try:
+                reason=self.studio.discard_derivative_reason(self.asset["id"])
+                can_discard=reason is None
+                discard_reason=reason or "Удалить выбранное производное из рабочего списка; оригинал сохранится."
+            except Exception as exc:
+                discard_reason=str(exc)
+        self.discard_derivative_btn.setEnabled(can_discard)
+        self.discard_derivative_btn.setToolTip(discard_reason)
         self.prepare_btn.setEnabled(active and self.asset["revision"]==0 and not self.dirty and not pending)
         self.tiles_btn.setEnabled(self.prepare_btn.isEnabled() and self._job is None)
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None

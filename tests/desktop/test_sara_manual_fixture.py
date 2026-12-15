@@ -145,3 +145,59 @@ def test_local_mock_sara_without_review_preserves_exchange_gate(tmp_path):
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.close();window.deleteLater();app.processEvents()
+
+
+def test_discard_derivative_ui_and_regeneration(tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from desktop.client_shell import ClientWindow
+    from backend.studio.db import transaction
+    root=tmp_path/"discard"
+    report=seed(root)
+    authority=open_mock_catalog(root,{})
+    session=authority.session("annotator-b","plants")
+    ready=report["cases"][0]
+    app=QApplication.instance() or QApplication([])
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            base=studio.get_asset(ready["assetId"])
+            root_bytes=studio.get_image(ready["sourceAssetId"])
+            base_bytes=studio.get_image(base["id"])
+            plan=studio.inspect_rotation_profile(base["id"],base["revision"],"LIGHT")
+            children=studio.augment_rotation_profile(base["id"],base["revision"],"LIGHT",
+                        confirmation_token=plan["confirmationToken"])
+            target,sibling,approved=children
+            from backend.studio.project_taxonomy import TaxonomyCache,TaxonomyAuthority
+            cache=TaxonomyCache(studio,session,authority)
+            descriptor,raw=TaxonomyAuthority(authority).current(session)
+            cache.store(descriptor,raw)
+            studio.set_material_categories(cache,approved["id"],approved["revision"],["PL-LEAF"])
+            approved=studio.approve_mock(approved["id"],approved["revision"],coverage_confirmed=True)
+            window.open_page(window.editor_page)
+            window.load_asset(base["id"]);window.show();app.processEvents()
+            assert not window.discard_derivative_btn.isEnabled()
+            with pytest.raises(ValueError):studio.discard_derivative(base["id"],base["revision"])
+            window.load_asset(approved["id"]);assert not window.discard_derivative_btn.isEnabled()
+            with pytest.raises(ValueError):studio.discard_derivative(approved["id"],approved["revision"])
+            window.load_asset(target["id"]);assert window.discard_derivative_btn.isEnabled()
+            monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.No)
+            window.discard_derivative_btn.click()
+            assert studio.get_asset(target["id"])["id"]==target["id"]
+            monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
+            window.discard_derivative_btn.click()
+            assert window.asset["id"]==base["id"]
+            assert target["id"] not in {a["id"] for a in studio.list_assets()}
+            assert studio.get_asset(sibling["id"])["id"]==sibling["id"]
+            with pytest.raises(ValueError,match="удалено"):studio.get_asset(target["id"])
+            with transaction(studio.db_path) as db:
+                assert db.execute("SELECT 1 FROM assets WHERE id=?",(target["id"],)).fetchone()
+                assert db.execute("SELECT revision FROM discarded_derivatives WHERE asset_id=?",(target["id"],)).fetchone()[0]==target["revision"]
+            assert studio.get_image(base["id"])==base_bytes and studio.get_image(ready["sourceAssetId"])==root_bytes
+            repeat=studio.inspect_rotation_profile(base["id"],base["revision"],"LIGHT")
+            assert repeat["report"]["admitted"]==1 and repeat["report"]["duplicates"]==2
+            generated=studio.augment_rotation_profile(base["id"],base["revision"],"LIGHT",confirmation_token=repeat["confirmationToken"])
+            assert len(generated)==1 and generated[0]["id"]!=target["id"]
+        finally:
+            window.dirty=False;window.close();window.deleteLater();app.processEvents()
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        assert target["id"] not in {a["id"] for a in studio.list_assets()}

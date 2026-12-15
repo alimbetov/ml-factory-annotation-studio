@@ -86,6 +86,20 @@ def initialize(path: Path) -> None:
                 objects_json TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
                 PRIMARY KEY(asset_id, revision)
             );
+            CREATE TABLE IF NOT EXISTS discarded_derivatives (
+                asset_id TEXT PRIMARY KEY REFERENCES assets(id),
+                revision INTEGER NOT NULL,
+                discarded_at TEXT NOT NULL,
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision)
+            );
+            CREATE TRIGGER IF NOT EXISTS discarded_derivatives_no_update
+                BEFORE UPDATE ON discarded_derivatives BEGIN SELECT RAISE(ABORT,'Immutable discard record'); END;
+            CREATE TRIGGER IF NOT EXISTS discarded_derivatives_no_delete
+                BEFORE DELETE ON discarded_derivatives BEGIN SELECT RAISE(ABORT,'Immutable discard record'); END;
+            CREATE TRIGGER IF NOT EXISTS discarded_derivatives_no_revision
+                BEFORE INSERT ON annotation_revisions
+                WHEN EXISTS (SELECT 1 FROM discarded_derivatives WHERE asset_id=NEW.asset_id)
+                BEGIN SELECT RAISE(ABORT,'Discarded derivative'); END;
             CREATE TABLE IF NOT EXISTS mock_submissions (
                 project_id TEXT NOT NULL REFERENCES projects(id), idempotency_key TEXT NOT NULL,
                 snapshot_hash TEXT NOT NULL, receipt TEXT NOT NULL, archive BLOB NOT NULL,

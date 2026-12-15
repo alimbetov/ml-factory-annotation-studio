@@ -92,7 +92,9 @@ def collect_snapshot(db: sqlite3.Connection, project_id: str, *, metadata_only=F
     # Select only metadata for all rows; load one approved image at a time.
     assets = db.execute("""SELECT id,project_id,name,kind,source_id,source_sha,source_format,
         canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at,
-        length(canonical_blob) AS canonical_size FROM assets WHERE project_id=? ORDER BY created_at,id""",(project_id,))
+        length(canonical_blob) AS canonical_size FROM assets WHERE project_id=?
+        AND NOT EXISTS (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=assets.id)
+        ORDER BY created_at,id""",(project_id,))
     approved = []
     skipped = 0
     metadata_bytes=0
