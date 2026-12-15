@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = ROOT / "docs/contracts/annotation-studio-consumer-baseline-r0.3.json"
+LOCK = ROOT / "docs/contracts/annotation-studio-consumer-baseline-r0.4-mlh915.json"
 
 def require(condition, message):
     if not condition:

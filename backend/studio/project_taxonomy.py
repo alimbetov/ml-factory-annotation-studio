@@ -133,6 +133,12 @@ def parse_snapshot(descriptor, data):
                 raise ValueError("Missing parent")
             seen.add(node)
             node = by_id[node].get("parentId")
+    # Explicit new MOCK family: fail closed at every authority/cache/parser boundary.
+    # Existing v1 families retain their historical assigned-identity semantics.
+    from .mlh915 import mock_profile, validate_categories
+    profile = mock_profile(descriptor.project_id, descriptor.taxonomy_id)
+    if profile is not None:
+        validate_categories(classes, profile)
     check_definitions(snapshot)
     guidelines = snapshot.get("annotationGuidelines",{})
     if not isinstance(guidelines,dict) or set(guidelines)-set(by_id):

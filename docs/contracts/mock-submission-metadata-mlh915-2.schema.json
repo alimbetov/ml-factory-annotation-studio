@@ -1,0 +1,551 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mlf:mock:mlh915:metadata:2",
+  "title": "mlH915 MOCK submission metadata v2",
+  "description": "Closed outer envelope; nested preparation, frame, recipe and editReview validated by existing independent replay and authority semantics. JSON Schema does not enforce exact integer lexical tokens or cross-field taxonomy equality.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "enum": [
+        "MLF_MOCK_SEMANTIC_SUBMISSION_1",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_2",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_3",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_4",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_5",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_6",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_7",
+        "MLF_MOCK_SEMANTIC_SUBMISSION_8"
+      ]
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "userId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "sourceOrigin": {
+      "enum": [
+        "LOCAL_IMAGE",
+        "LOCAL_VIDEO",
+        "SERVER_IMAGE",
+        "SERVER_VIDEO"
+      ]
+    },
+    "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "sourceVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "taskId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "rawDisposition": {
+      "enum": [
+        "SERVER_EXISTING",
+        "UPLOADED"
+      ]
+    },
+    "taxonomyId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "taxonomyVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "taxonomySha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "imageId",
+        "imageVersion",
+        "sha256",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "imageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "imageVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "annotationRevision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "groupId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "split": {
+      "const": "UNASSIGNED"
+    },
+    "localReview": {
+      "const": "LOCAL_ONLY"
+    },
+    "categoryContractVersion": {
+      "const": "2.0.0"
+    },
+    "categoryCodeProfile": {
+      "const": "H9_333_V1"
+    },
+    "materialCategoryCodes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 9,
+        "maxLength": 9,
+        "pattern": "^(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})$"
+      },
+      "uniqueItems": true,
+      "maxItems": 2000
+    },
+    "materialCategoryReferences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "category_code",
+          "category_title"
+        ],
+        "properties": {
+          "category_code": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 9,
+            "pattern": "^(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})$"
+          },
+          "category_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          }
+        }
+      },
+      "uniqueItems": true,
+      "maxItems": 2000
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "material",
+        "instances"
+      ],
+      "properties": {
+        "material": {
+          "type": "object"
+        },
+        "instances": {
+          "type": "object"
+        }
+      }
+    },
+    "preparation": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "videoFrame": {
+      "type": "object"
+    },
+    "sara": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseOperationId",
+        "baseReceiptId",
+        "baseArchiveSha256",
+        "baseImageId",
+        "baseRevision",
+        "recipe",
+        "coverageConfirmed",
+        "generatedInstances"
+      ],
+      "properties": {
+        "baseOperationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "baseReceiptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "baseArchiveSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "baseImageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "recipe": {
+          "type": "object"
+        },
+        "coverageConfirmed": {
+          "const": true
+        },
+        "generatedInstances": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/instance"
+          }
+        },
+        "editReview": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "category_code",
+        "category_title",
+        "iscrowd",
+        "geometry"
+      ],
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "iscrowd": {
+          "const": 0
+        },
+        "geometry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/polygon"
+            },
+            {
+              "$ref": "#/$defs/rle"
+            }
+          ]
+        },
+        "category_code": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})$"
+        },
+        "category_title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "components"
+      ],
+      "properties": {
+        "type": {
+          "const": "POLYGON"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "maxItems": 1
+        }
+      }
+    },
+    "rle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "encoding",
+        "size",
+        "counts"
+      ],
+      "properties": {
+        "type": {
+          "const": "MASK_RLE"
+        },
+        "encoding": {
+          "const": "COCO_COMPRESSED_RLE"
+        },
+        "size": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "counts": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "sourceOrigin": {
+            "enum": [
+              "LOCAL_VIDEO",
+              "SERVER_VIDEO"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "videoFrame",
+          "preparation"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "videoFrame"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sourceOrigin": {
+            "enum": [
+              "LOCAL_IMAGE",
+              "LOCAL_VIDEO"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rawDisposition": {
+            "const": "UPLOADED"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "rawDisposition": {
+            "const": "SERVER_EXISTING"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "MLF_MOCK_SEMANTIC_SUBMISSION_8"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "sara",
+          "preparation"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "sara"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "MLF_MOCK_SEMANTIC_SUBMISSION_4"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "preparation"
+        ],
+        "properties": {
+          "sourceOrigin": {
+            "const": "SERVER_VIDEO"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "MLF_MOCK_SEMANTIC_SUBMISSION_5"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "preparation"
+        ],
+        "properties": {
+          "sourceOrigin": {
+            "const": "LOCAL_IMAGE"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "MLF_MOCK_SEMANTIC_SUBMISSION_6"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "preparation"
+        ],
+        "properties": {
+          "sourceOrigin": {
+            "const": "LOCAL_VIDEO"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "MLF_MOCK_SEMANTIC_SUBMISSION_7"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "preparation"
+        ],
+        "properties": {
+          "sourceOrigin": {
+            "const": "SERVER_IMAGE"
+          }
+        }
+      }
+    }
+  ],
+  "required": [
+    "format",
+    "projectId",
+    "userId",
+    "sourceOrigin",
+    "sourceId",
+    "sourceVersion",
+    "sourceSha256",
+    "taskId",
+    "rawDisposition",
+    "taxonomyId",
+    "taxonomyVersion",
+    "taxonomySha256",
+    "image",
+    "annotationRevision",
+    "groupId",
+    "split",
+    "localReview",
+    "categoryContractVersion",
+    "categoryCodeProfile",
+    "materialCategoryCodes",
+    "materialCategoryReferences"
+  ]
+}

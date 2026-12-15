@@ -47,7 +47,7 @@ jobs:
         if: runner.os == 'Linux'
         run: python scripts/verify_annotation_consumer_baseline.py
       - name: Consumer-exact taxonomy schema and semantic fixtures
-        run: python -m pytest -q -rs tests/contracts/test_project_taxonomy_consumer_r03.py tests/contracts/test_category_code_adapter.py tests/contracts/test_mlh915.py tests/contracts/test_mlh915_integration.py tests/contracts/test_mlh915_golden.py
+        run: python -m pytest -q -rs tests/contracts/test_project_taxonomy_consumer_r03.py tests/contracts/test_category_code_adapter.py tests/contracts/test_mlh915.py tests/contracts/test_mlh915_integration.py tests/contracts/test_mlh915_golden.py tests/contracts/test_mlh915_alignment.py
       - run: python -m pytest -q -rs tests/desktop/test_connection_r3_contract.py tests/desktop/test_connection_r3_tls.py tests/desktop/test_connection_r3b_dto_matrix.py tests/desktop/test_connection_r3b_repositories.py tests/desktop/test_connection_r3b_oidc.py tests/desktop/test_connection_r3c_login.py tests/desktop/test_connection_r3d_reference_oidc.py tests/desktop/test_connection_r3d_intake.py tests/desktop/test_connection_recovery.py tests/desktop/test_connection_actual_faults.py tests/desktop/test_live_transport.py tests/desktop/test_exchange_outbox.py
       - name: Native keychain roundtrip (explicit opt-in)
         if: github.event_name == 'workflow_dispatch' && inputs.native_keychain_approved && runner.os != 'Linux'

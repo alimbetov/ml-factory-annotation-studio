@@ -708,7 +708,7 @@ class ClientWindow(StudioWindow):
                 raw = stream.read(TAXONOMY_MAX_BYTES + 1)
             descriptor, snapshot = preview_legacy_categories(self.session, raw)
             classes = [c for c in snapshot["categories"] if c["assignable"]]
-            details = "\n".join(f"{c['cocoId']} → {c['categoryId']} | {c['name']}" for c in classes[:30])
+            details = "\n".join(f"{c['code']} | {c['name']} | COCO: {c['cocoId']}" for c in classes[:30])
             QMessageBox.information(self, "Legacy preview — не активировано",
                 f"Кандидат для проекта {descriptor.project_id}. Классов: {len(classes)}.\n"
                 "Старые аннотации и активный классификатор не изменены.\n" + details)

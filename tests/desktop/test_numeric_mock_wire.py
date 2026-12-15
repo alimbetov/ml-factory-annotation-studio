@@ -62,6 +62,19 @@ def test_numeric_mock_full_base_exchange(tmp_path,mlh915):
         package=archive_bytes(studio,job)
         with zipfile.ZipFile(io.BytesIO(package)) as z:
             ann,meta,coco=[json.loads(z.read(n)) for n in ("annotation.json","metadata.json","instances.coco.json")]
+        if mlh915:
+            from pathlib import Path
+            from jsonschema import Draft202012Validator
+            from backend.studio.semantic_export import export_semantic_revision
+            schema=Path(__file__).resolve().parents[2]/"docs/contracts/mock-submission-metadata-mlh915-2.schema.json"
+            validator=Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")))
+            validator.validate(meta)
+            for change in ({"categoryCodeProfile":"H15_33333_V1"},{"materialCategoryIds":["PL-LEAF"]}):
+                assert not validator.is_valid(dict(meta,**change))
+            with zipfile.ZipFile(io.BytesIO(export_semantic_revision(studio,asset["id"],approved["revision"]))) as z:
+                local=json.loads(z.read("metadata.json"))
+                assert local["categoryCodeProfile"]=="H9_333_V1" and local["categoryContractVersion"]=="2.0.0"
+                assert local["instances"][0]["category_code"]=="002002000"
         assert ann["schemaVersion"]=="2.0.0"
         item=ann["instances"][0]
         assert item["category_code"]=="002002000" and item["category_title"]=="Повреждение"

@@ -96,6 +96,11 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
         assert meta["groupId"]==base_meta["groupId"] and meta["split"]=="UNASSIGNED"
         assert meta["sara"]["baseReceiptId"]==base_receipt["receiptId"]
         if mlh915:
+            from pathlib import Path
+            from jsonschema import Draft202012Validator
+            schema=Path(__file__).resolve().parents[2]/"docs/contracts/mock-submission-metadata-mlh915-2.schema.json"
+            validator=Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")))
+            validator.validate(meta);validator.validate(base_meta)
             assert meta["categoryCodeProfile"]==base_meta["categoryCodeProfile"]=="H9_333_V1"
             for p in (base_preview,preview):
                 ann=p["documents"]["annotation.json"]

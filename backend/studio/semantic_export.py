@@ -67,6 +67,9 @@ def export_semantic_revision(studio, identifier, expected_revision):
         adapter = adapter_for(Descriptor(pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"],len(taxonomy_raw)),taxonomy_raw)
         if adapter is not None:
             metadata["format"] = "MLF_LOCAL_SEMANTIC_PREVIEW_CODE_TITLE_2"
+            if adapter.profile_code is not None:
+                metadata["categoryContractVersion"] = "2.0.0"
+                metadata["categoryCodeProfile"] = adapter.profile_code
             metadata["materialClassification"] = adapter.encode_material(metadata["materialClassification"]["categoryIds"])
             for instance in metadata["instances"]:
                 instance.update(adapter.reference(instance.pop("categoryId"),"INSTANCE"))
