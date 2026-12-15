@@ -27,7 +27,7 @@ from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
-from backend.studio.segmentation_registry import ENGINES, verify_weights
+from backend.studio.segmentation_registry import ENGINES, verify_weights, desktop_engine_ids
 from backend.studio.model_manager import engine_spec, install_weights, remove_weights, is_model_pack, weights_present
 import json
 
@@ -1110,15 +1110,14 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(self._heading("Segmentation CPU"))
         self.ai_model=QComboBox()
         onnx_only=os.environ.get("MLF_ONNX_ONLY")=="1"
-        if not onnx_only:
-            self.ai_model.addItem("Hiera Tiny","tiny");self.ai_model.addItem("Hiera Small","small")
-        self.ai_model.addItem("SAM Tiny ONNX (candidate)","sam21-tiny-onnx-fp32")
-        self.ai_model.addItem("SAM Small ONNX (candidate)","sam21-small-onnx-fp32")
-        self.ai_model.addItem("GrabCut (без весов)","grabcut")
-        self.ai_model.addItem("EfficientSAM FP32 (experimental)","efficientsam-fp32")
-        self.ai_model.addItem("EfficientSAM INT8 (experimental)","efficientsam-int8")
-        if not onnx_only:
-            self.ai_model.addItem("MobileSAM (experimental)","mobilesam")
+        model_labels={"tiny":"Hiera Tiny","small":"Hiera Small",
+            "sam21-tiny-onnx-fp32":"SAM Tiny ONNX (candidate)",
+            "sam21-small-onnx-fp32":"SAM Small ONNX (candidate)",
+            "grabcut":"GrabCut (без весов)",
+            "efficientsam-fp32":"EfficientSAM FP32 (experimental)",
+            "efficientsam-int8":"EfficientSAM INT8 (experimental)"}
+        for model in desktop_engine_ids(onnx_only=onnx_only):
+            self.ai_model.addItem(model_labels[model],model)
         self.ai_model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.ai_model.setMinimumContentsLength(14)
         self.ai_model.currentIndexChanged.connect(self.clear_ai)
@@ -1816,7 +1815,7 @@ class StudioWindow(QMainWindow):
         elif local:
             source,_=QFileDialog.getOpenFileName(self,"Локальный checkpoint","","All files (*)")
             if not source:return
-        elif QMessageBox.question(self,"Загрузка модели","Загрузить checkpoint из upstream? Изображения не передаются. Лицензия весов MobileSAM требует отдельной проверки.")!=QMessageBox.StandardButton.Yes:return
+        elif QMessageBox.question(self,"Загрузка модели","Загрузить checkpoint из upstream? Изображения не передаются. Проверьте лицензию модели перед коммерческим использованием.")!=QMessageBox.StandardButton.Yes:return
         self.clear_ai()
         def operation(control):
             self.sam.close()

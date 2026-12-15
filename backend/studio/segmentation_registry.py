@@ -103,3 +103,14 @@ def create_engine(engine_id: str, checkpoint=None, *, threads=4) -> Segmentation
         return MobileCpu(spec, path, threads=threads)
     from .sam_cpu import SamCpu
     return SamCpu(engine_id.removeprefix("sam21-"), path, threads=threads)
+
+
+# Product portfolio: legacy adapters remain reproducible, not selectable by default.
+DESKTOP_ONNX_ENGINES=("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32","efficientsam-int8")
+DESKTOP_LEGACY_REFERENCE_ENGINES=("tiny","small")
+def desktop_engine_ids(*,onnx_only=False):
+    return DESKTOP_ONNX_ENGINES if onnx_only else DESKTOP_LEGACY_REFERENCE_ENGINES+DESKTOP_ONNX_ENGINES
+
+# Sole video candidate, separate from the single-image prompt contract.
+VIDEO_PRIMARY_CANDIDATE="sam21-tiny-video-onnx"
+VIDEO_ENGINE_IDS=(VIDEO_PRIMARY_CANDIDATE,)
