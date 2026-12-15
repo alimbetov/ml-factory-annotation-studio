@@ -1,8 +1,7 @@
-"""D1/D2 local root-image draft vertical slice using existing Studio revisions.
+"""D1/D2 task drafts using existing Studio revisions and replayable provenance.
 
 Explicit developer integration entry point only. No approval, submission or
-policy publication. Derived images/video and material-only taxonomy admission
-remain blocked until their authority contracts are implemented.
+policy publication. SARA remains blocked until parent review and lineage contracts are integrated.
 """
 from .db import transaction, utc_now, protect_cv2d_drafts
 from .images import digest, import_image
@@ -32,9 +31,9 @@ def _current_draft(studio,db,session,identifier,expected):
     asset=studio._asset(db,identifier)
     rev=studio._expect(db,asset,expected)
     require(rev is not None and rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
-    require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_id"] is None and
-            asset["parent_revision"] is None and asset["operation"] is None and
-            asset["source_format"] in ("PNG","JPEG"),"CV2D_ROOT_LOCAL_IMAGE_ONLY")
+    require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and
+            asset["operation"] in (None,"PREPARE") and
+            asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME"),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
     return asset,rev
 
 
@@ -57,18 +56,30 @@ def _saved_fields(db,identifier,rev):
 
 def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy):
     asset,rev=_current_draft(studio,db,session,identifier,expected)
-    source=resolve(db,asset,session)
-    require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
-    remote=authority._source(session,source["source_id"],source["version"])
-    original=raw_bytes(authority,session,remote)
-    require(original==asset["source_blob"] and digest(original)==asset["source_sha"]==
-            remote.sha256,"CV2D_SOURCE_BYTES_MISMATCH")
-    decoded=import_image(original)
-    require(decoded["sourceFormat"]==asset["source_format"],"CV2D_SOURCE_FORMAT_MISMATCH")
-    require(digest(asset["canonical_blob"])==asset["canonical_sha"]==
-            decoded["canonicalSha256"] and asset["canonical_blob"]==decoded["canonical"]
-            and (asset["width"],asset["height"])==(decoded["width"],decoded["height"]),
-            "CV2D_CANONICAL_BYTES_MISMATCH")
+    source=resolve(db,asset,session) if asset["parent_id"] is None and asset["source_format"]!="VIDEO_FRAME" else None
+    if source is not None:
+        require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
+        remote=authority._source(session,source["source_id"],source["version"])
+        original=raw_bytes(authority,session,remote)
+        require(original==asset["source_blob"] and digest(original)==asset["source_sha"]==
+                remote.sha256,"CV2D_SOURCE_BYTES_MISMATCH")
+        decoded=import_image(original)
+        require(decoded["sourceFormat"]==asset["source_format"],"CV2D_SOURCE_FORMAT_MISMATCH")
+        require(digest(asset["canonical_blob"])==asset["canonical_sha"]==
+                decoded["canonicalSha256"] and asset["canonical_blob"]==decoded["canonical"]
+                and (asset["width"],asset["height"])==(decoded["width"],decoded["height"]),
+                "CV2D_CANONICAL_BYTES_MISMATCH")
+        group=group_for(authority,session,remote)
+        provenance=canonical({"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1",
+            "projectId":session.project_id,"userId":session.user_id,
+            "imageId":identifier,"sourceId":remote.id,"sourceVersion":remote.version,
+            "sourceOrigin":"LOCAL_IMAGE","sourceSha256":remote.sha256,
+            "imageSha256":asset["canonical_sha"],"groupId":group})
+    else:
+        from .cv2d_source_provenance import collect_extended
+        remote,source=collect_extended(db,asset,session,authority)
+        group=source["groupId"]
+        provenance=canonical(source)
     pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,rev)
     require((pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"])==
             (descriptor.project_id,descriptor.taxonomy_id,descriptor.version,descriptor.sha256),
@@ -77,12 +88,6 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
         WHERE project_id=? AND taxonomy_id=? AND version=?""",
         (descriptor.project_id,descriptor.taxonomy_id,descriptor.version)).fetchone()
     require(cached is not None and cached[0]==taxonomy,"CV2D_TAXONOMY_BYTES_MISMATCH")
-    group=group_for(authority,session,remote)
-    provenance=canonical({"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1",
-        "projectId":session.project_id,"userId":session.user_id,
-        "imageId":identifier,"sourceId":remote.id,"sourceVersion":remote.version,
-        "sourceOrigin":"LOCAL_IMAGE","sourceSha256":remote.sha256,
-        "imageSha256":asset["canonical_sha"],"groupId":group})
     revision={"projectId":session.project_id,"userId":session.user_id,"imageId":identifier,
         "annotationRevision":expected,"imageSha256":asset["canonical_sha"],
         "taxonomySha256":descriptor.sha256,"width":asset["width"],"height":asset["height"],

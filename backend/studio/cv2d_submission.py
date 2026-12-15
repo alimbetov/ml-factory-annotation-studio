@@ -16,6 +16,8 @@ from .cv2d_revision_draft import _context,_scope
 from .cv2d_submission_schema import validate_documents
 
 VERSION="3.0.0"
+EXTENDED_VERSION="3.1.0"
+VERSIONS=(VERSION,EXTENDED_VERSION)
 NAMES={"annotation.json","instances.coco.json","metadata.json","taxonomy.json",
        "task-policies.json","task-evidence.json","images/canonical.png","manifest.json","checksums.sha256"}
 
@@ -37,8 +39,8 @@ def _metadata(snapshot,rev,source,task_id):
             "mode":"MOCK","trainingEligible":False}
 
 
-def _manifest(rev,created,payload):
-    return {"schemaVersion":VERSION,"packageType":"CV2D_ANNOTATION_SUBMISSION",
+def _manifest(rev,created,payload,version=VERSION):
+    return {"schemaVersion":version,"packageType":"CV2D_ANNOTATION_SUBMISSION",
             "projectId":rev["projectId"],"userId":rev["userId"],"imageId":rev["imageId"],
             "annotationRevision":rev["annotationRevision"],"createdAt":created,
             "files":{p:{"sha256":digest(data),"size":len(data)} for p,data in sorted(payload.items())}}
@@ -74,7 +76,7 @@ def is_v3(raw):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         manifests=[x for x in z.infolist() if x.filename=="manifest.json"]
         require(len(manifests)==1 and manifests[0].file_size<=MAX_SET_BYTES,"Manifest inventory")
-        return json_object(z.read(manifests[0])).get("schemaVersion")==VERSION
+        return json_object(z.read(manifests[0])).get("schemaVersion") in VERSIONS
 
 
 def build_from_db(studio,db,session,authority,identifier,number,d,t):
@@ -94,7 +96,8 @@ def build_from_db(studio,db,session,authority,identifier,number,d,t):
              "task-evidence.json":row["evidence"],"images/canonical.png":asset["canonical_blob"],
              "metadata.json":canonical(_metadata(snap,rev,source,remote.task_id)),
              "instances.coco.json":canonical(coco_for(rev,instance_rows(snap),rev["objects"]))}
-    payload["manifest.json"]=canonical(_manifest(rev,row["created_at"],payload))
+    version=VERSION if source["schemaVersion"]=="CV2D_LOCAL_ROOT_PROVENANCE_1" else EXTENDED_VERSION
+    payload["manifest.json"]=canonical(_manifest(rev,row["created_at"],payload,version))
     validate_documents({name:_json(payload[name]) for name in
                         ("manifest.json","annotation.json","metadata.json")})
     payload["checksums.sha256"]=checksums(payload)
@@ -113,7 +116,7 @@ def validate(raw,session,authority):
     payload=_read(raw);manifest_raw=payload.pop("manifest.json")
     m=_json(manifest_raw);rev=_json(payload["annotation.json"]);meta=_json(payload["metadata.json"])
     validate_documents({"manifest.json":m,"annotation.json":rev,"metadata.json":meta})
-    require(manifest_raw==canonical(_manifest(rev,m["createdAt"],payload)) and isinstance(m["createdAt"],str)
+    require(manifest_raw==canonical(_manifest(rev,m["createdAt"],payload,m["schemaVersion"])) and isinstance(m["createdAt"],str)
             and m["createdAt"].endswith("Z"),"CV2D_MANIFEST_MISMATCH")
     datetime.fromisoformat(m["createdAt"].replace("Z","+00:00"))
     require(rev["projectId"]==session.project_id and rev["userId"]==session.user_id,"CV2D_PACKAGE_SCOPE")
@@ -125,18 +128,29 @@ def validate(raw,session,authority):
     results=verify_evidence_set(payload["task-evidence.json"],digest(payload["task-evidence.json"]),d,t,rev,pins)
     require(all(v["status"]=="CANDIDATE_READY" for v in results.values()),"CV2D_BLOCKED_TASK")
     source=meta["source"]
-    require(isinstance(source,dict) and is_local(source["sourceId"]) and type(source["sourceVersion"]) is int
-            and source["sourceVersion"]==1 and rev["saraProvenanceSha256"] is None,"CV2D_ROOT_LOCAL_IMAGE_ONLY")
-    remote=authority._source(session,source["sourceId"],source["sourceVersion"])
-    decoded=import_image(raw_bytes(authority,session,remote));group=group_for(authority,session,remote)
-    expected={"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1","projectId":session.project_id,"userId":session.user_id,
-        "imageId":rev["imageId"],"sourceId":remote.id,"sourceVersion":remote.version,"sourceOrigin":"LOCAL_IMAGE",
-        "sourceSha256":remote.sha256,"imageSha256":decoded["canonicalSha256"],"groupId":group}
-    require(source==expected and digest(canonical(expected))==rev["provenanceSha256"]
-            and rev["sourceSha256"]==remote.sha256 and rev["groupId"]==group
-            and rev["imageSha256"]==decoded["canonicalSha256"]
-            and (rev["width"],rev["height"])==(decoded["width"],decoded["height"])
-            and payload["images/canonical.png"]==decoded["canonical"],"CV2D_SOURCE_REPLAY_MISMATCH")
+    if m["schemaVersion"]==VERSION:
+        require(isinstance(source,dict) and is_local(source["sourceId"]) and type(source["sourceVersion"]) is int
+                and source["sourceVersion"]==1 and rev["saraProvenanceSha256"] is None,"CV2D_ROOT_LOCAL_IMAGE_ONLY")
+        remote=authority._source(session,source["sourceId"],source["sourceVersion"])
+        decoded=import_image(raw_bytes(authority,session,remote));group=group_for(authority,session,remote)
+        expected={"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1","projectId":session.project_id,"userId":session.user_id,
+            "imageId":rev["imageId"],"sourceId":remote.id,"sourceVersion":remote.version,"sourceOrigin":"LOCAL_IMAGE",
+            "sourceSha256":remote.sha256,"imageSha256":decoded["canonicalSha256"],"groupId":group}
+        require(source==expected and digest(canonical(expected))==rev["provenanceSha256"]
+                and rev["sourceSha256"]==remote.sha256 and rev["groupId"]==group
+                and rev["imageSha256"]==decoded["canonicalSha256"]
+                and (rev["width"],rev["height"])==(decoded["width"],decoded["height"])
+                and payload["images/canonical.png"]==decoded["canonical"],"CV2D_SOURCE_REPLAY_MISMATCH")
+    else:
+        from .cv2d_source_provenance import replay_extended
+        require(m["schemaVersion"]==EXTENDED_VERSION and rev["saraProvenanceSha256"] is None,
+                "CV2D_UNSUPPORTED_SOURCE_LINEAGE")
+        remote,expected=replay_extended(authority,session,source,
+            {"imageId":rev["imageId"],"sha256":rev["imageSha256"],
+             "width":rev["width"],"height":rev["height"]},payload["images/canonical.png"])
+        require(digest(canonical(expected))==rev["provenanceSha256"]
+                and rev["sourceSha256"]==remote.sha256 and rev["groupId"]==expected["groupId"],
+                "CV2D_SOURCE_REPLAY_MISMATCH")
     snap=parse_snapshot(d,t)
     require(payload["metadata.json"]==canonical(_metadata(snap,rev,expected,remote.task_id)),
             "CV2D_METADATA_MISMATCH")

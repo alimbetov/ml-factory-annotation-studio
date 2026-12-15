@@ -103,11 +103,12 @@ def test_policy_supersession_blocks_review_and_tampered_package(tmp_path):
 def test_schema_golden_and_strict_envelope():
     from pathlib import Path
     from jsonschema import Draft202012Validator
-    from backend.studio.cv2d_submission_schema import SCHEMAS
+    from backend.studio.cv2d_submission_schema import SCHEMAS,SCHEMAS_V31
     root=Path(__file__).resolve().parents[2]/"docs"/"contracts"
-    for name,schema in SCHEMAS.items():
-        Draft202012Validator.check_schema(schema)
-        assert json.loads((root/("cv2d-"+name.replace(".json","")+"-3.0.0.schema.json")).read_text(encoding="utf-8"))==schema
+    for version,schemas in (("3.0.0",SCHEMAS),("3.1.0",SCHEMAS_V31)):
+        for name,schema in schemas.items():
+            Draft202012Validator.check_schema(schema)
+            assert json.loads((root/("cv2d-"+name.replace(".json","")+"-"+version+".schema.json")).read_text(encoding="utf-8"))==schema
 
 
 def test_v3_rework_is_explicit_idempotent_and_does_not_inherit_evidence(tmp_path):
@@ -143,3 +144,58 @@ def test_v3_rework_is_explicit_idempotent_and_does_not_inherit_evidence(tmp_path
         assert review.decide("reviewer-plants",session.user_id,next_job["id"],next_receipt["receiptId"],
                              "APPROVED","",cv2d=True)["decision"]=="APPROVED"
         assert review.preview("reviewer-plants",session.user_id,job["id"],cv2d=True)[0]==receipt
+
+
+@pytest.mark.parametrize("origin,prepared",[("SERVER_IMAGE",False),("LOCAL_IMAGE",True),
+    ("SERVER_IMAGE",True),("LOCAL_VIDEO",False),("SERVER_VIDEO",False)])
+def test_v31_replayable_origins(tmp_path,origin,prepared):
+    import os,shutil
+    from backend.studio.service import DesktopStudio
+    from backend.studio.preparation import Recipe
+    from backend.studio.mock_video import demo_video
+    from backend.studio.source_local_video import register as register_video
+    video=origin.endswith("VIDEO")
+    if video and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        if os.environ.get("MLF_REQUIRE_FFMPEG")=="1":pytest.fail("Required FFmpeg missing")
+        pytest.skip("FFmpeg not installed")
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with DesktopStudio(workspace_for(authority.root,session)) as studio:
+        intake=MockIntake(studio,session,authority)
+        if origin.startswith("SERVER"):
+            source=authority.list_sources(session,media="VIDEO" if video else "IMAGE")[0]
+            authority.change_lease(session,source.task_id,0,"claim")
+            root=intake.receive(source)[0]
+        else:
+            path=tmp_path/("input.mp4" if video else "input.png")
+            if video:
+                path.write_bytes(demo_video());root=studio.import_video(path,1)[0]
+            else:
+                Image.new("RGB",(64,48),(10,20,30)).save(path);root=studio.import_file(path)
+            source=(register_video if video else register)(studio,session,authority,root["id"],confirmed=True)
+            authority.change_lease(session,source.task_id,0,"claim")
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
+        studio.bind_project_taxonomy(cache,d,root["id"],["PL-LEAF"])
+        asset=root
+        if prepared:
+            asset=studio.prepare_image(root["id"],0,Recipe(crop=(8,8,32,24)))
+            studio.set_material_categories(cache,asset["id"],0,["PL-LEAF"])
+        draft=studio.save(asset["id"],0,[])
+        p=build_policy(d,t,"CLASSIFICATION",domain="material",classification_mode="MULTI_LABEL",
+                       guideline_version="1",guideline_text="Confirm material on this image.")
+        publish(authority,"taxonomy-admin-plants",p)
+        saved=save_task_draft(studio,session,authority,asset["id"],draft["revision"],
+                              [(p,digest(p),{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})])
+        out=MockOutbox(studio,session,authority);job=out.stage_cv2d(asset["id"],saved["asset"]["revision"])
+        preview=out.preview(job["id"])
+        assert preview["documents"]["manifest.json"]["schemaVersion"]=="3.1.0"
+        provenance=preview["documents"]["metadata.json"]["source"]
+        assert provenance["sourceOrigin"]==origin
+        assert (provenance["preparation"] is not None)==prepared
+        assert (provenance["videoFrame"] is not None)==video
+        receipt=out.send(job["id"])
+        review=MockReview(authority)
+        review.claim("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],cv2d=True)
+        assert review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
+                             "APPROVED","",cv2d=True)["decision"]=="APPROVED"
