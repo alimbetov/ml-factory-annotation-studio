@@ -1,0 +1,2 @@
+# Local MOCK SARA
+The AUG checkbox "Локальный SARA · без тимлида" is an explicit, session-only opt-in. Generation of local drafts from a locally approved positive direct 1:1 ROI can proceed before base submission. No receipts or reviewer decisions are synthesized. Turning it off restores the normal review gate. All geometry/source/taxonomy/size and stale checks remain. Local coverage review remains required. Staging, sending and reviewed dataset admission retain the existing accepted base receipt and Team Lead checks. LIVE is not enabled. Runtime qualification pending.

@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton,
+    QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPushButton, QCheckBox,
     QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea, QInputDialog, QFormLayout,
 )
 
@@ -271,6 +271,11 @@ class ClientWindow(StudioWindow):
         refresh_review=QPushButton("Обновить статус тимлида")
         refresh_review.clicked.connect(self.update_state)
         aug_layout.insertWidget(3,refresh_review)
+        self.local_sara_toggle=QCheckBox("Локальный SARA · без тимлида")
+        self.local_sara_toggle.setObjectName("mock_local_sara_generation")
+        self.local_sara_toggle.setToolTip("Только создание локальных черновиков MOCK. Отправка и включение в датасет требуют прежнего допуска.")
+        self.local_sara_toggle.toggled.connect(self.set_local_sara_generation)
+        aug_layout.insertWidget(1,self.local_sara_toggle)
         self.nav_toggle.toggled.connect(self.navigation.setVisible)
         self.pages.currentChanged.connect(lambda _:self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))
         self.pages.currentChanged.connect(self.sync_navigation)
@@ -431,6 +436,15 @@ class ClientWindow(StudioWindow):
                                lambda _:self.status.setText("Политика хранения сохранена. Удаление материалов запрещено."))
         self.start_job("Анализ хранилища",operation,success)
 
+    def set_local_sara_generation(self, enabled):
+        if self._job is not None:
+            self.local_sara_toggle.blockSignals(True)
+            self.local_sara_toggle.setChecked(self.outbox.local_sara_generation)
+            self.local_sara_toggle.blockSignals(False)
+            return
+        self.outbox.local_sara_generation=bool(enabled)
+        self.update_state()
+
     def update_state(self):
         if not hasattr(self, "export_btn"):
             return
@@ -450,12 +464,18 @@ class ClientWindow(StudioWindow):
             self.image_meta.setText(self.image_meta.text() + " · Требуется классификация материала")
             self.image_meta.setToolTip(reason)
         if hasattr(self,"team_review_status"):
-            self.team_review_status.setText("Проверка тимлидом: выберите локально подтверждённую ROI")
+            local=self.outbox.local_sara_generation
+            self.team_review_status.setText(("Локальный MOCK: выберите подтверждённую ROI" if local else
+                                             "Проверка тимлидом: выберите локально подтверждённую ROI"))
             if self.augment_btn.isEnabled():
                 try:
                     with transaction(self.studio.db_path) as db:
-                        result=self.outbox.require_sara_approval(db,self.asset["id"],self.asset["revision"])
-                    self.team_review_status.setText("APPROVED · "+result["workId"] if result else "Исторический профиль · прежний контракт")
+                        result=self.outbox.require_sara_generation(db,self.asset["id"],self.asset["revision"])
+                    if local:
+                        self.team_review_status.setText("Локальный MOCK: генерация доступна. Для отправки нужен допуск тимлида.")
+                        self.augment_btn.setToolTip("Создать локальные черновики SARA; не допуск в датасет")
+                    else:
+                        self.team_review_status.setText("APPROVED · "+result["workId"] if result else "Исторический профиль · прежний контракт")
                 except Exception as exc:
                     self.augment_btn.setEnabled(False)
                     self.augment_btn.setToolTip(str(exc))

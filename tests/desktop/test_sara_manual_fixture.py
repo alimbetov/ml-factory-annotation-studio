@@ -69,3 +69,79 @@ def test_sara_manual_fixture(tmp_path):
         assert plan["report"]["unsafe"] > 0
         assert any(row["status"] == "UNSAFE" and "SARA_SOURCE_OUT_OF_BOUNDS" in row["reason"]
                    for row in plan["report"]["entries"])
+
+
+def test_local_mock_sara_without_review_preserves_exchange_gate(tmp_path):
+    """Actual ClientWindow toggle, generation, and fail-closed publication."""
+    from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    from desktop.client_shell import ClientWindow
+    from desktop.rotation_preview_dialog import RotationPreviewDialog
+    from backend.studio.preparation import Recipe
+    from backend.studio.project_taxonomy import TaxonomyAuthority, TaxonomyCache
+    import time
+    root=tmp_path/"local"
+    fixture=seed(root)
+    authority=open_mock_catalog(root,{})
+    session=authority.session("annotator-b","plants")
+    pending=fixture["cases"][2]
+    app=QApplication.instance() or QApplication([])
+    from unittest.mock import patch
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            # Same original, new ROI; no submission exists for this revision.
+            cache=TaxonomyCache(studio,session,authority)
+            descriptor,raw=TaxonomyAuthority(authority).current(session)
+            cache.store(descriptor,raw)
+            base=studio.prepare_image(pending["sourceAssetId"],0,Recipe(crop=(240,240,512,512)))
+            studio.set_material_categories(cache,base["id"],0,["PL-LEAF"])
+            objects=[{"id":"spot","categoryId":"PL-DAMAGE","points":[[291,316],[356,316],[356,406],[291,406]]}]
+            draft=studio.save(base["id"],0,objects)
+            base=studio.approve_mock(base["id"],draft["revision"])
+            before=studio.get_image(base["id"])
+            window.open_page(window.editor_page);window.load_asset(base["id"])
+            window.show();app.processEvents()
+            assert not window.augment_btn.isEnabled()
+            with pytest.raises(ValueError,match="NOT_SUBMITTED"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"LIGHT")
+            window.local_sara_toggle.setChecked(True)
+            assert window.augment_btn.isEnabled()
+            assert "Локальный MOCK" in window.team_review_status.text()
+            errors=[]
+            with patch.object(window,"show_error",lambda exc:errors.append(str(exc))), \
+                 patch.object(QInputDialog,"getItem",side_effect=lambda *args:("LIGHT",True) if args[1]=="Source-Aware ROI Augmentation" else ("Только повороты",True)), \
+                 patch.object(RotationPreviewDialog,"exec",return_value=QDialog.DialogCode.Accepted):
+                window.augment_btn.click()
+                until=time.monotonic()+60
+                while time.monotonic()<until and not errors:
+                    QTest.qWait(20)
+                    if window._job is None and window.asset["id"]!=base["id"]:break
+            assert not errors and window._job is None
+            children=[a for a in studio.list_assets() if a["parentId"]==base["id"]]
+            assert len(children)==3 and all((a["width"],a["height"],a["status"])==(512,512,"DRAFT") for a in children)
+            assert studio.get_image(base["id"])==before
+            # Neither the old pending base nor the new unsubmitted base is authorized.
+            from backend.studio.db import transaction
+            with transaction(studio.db_path) as db:
+                with pytest.raises(ValueError,match="NOT_SUBMITTED"):
+                    window.outbox.require_sara_approval(db,base["id"],base["revision"])
+                with pytest.raises(ValueError,match="PENDING_REVIEW"):
+                    window.outbox.require_sara_approval(db,pending["assetId"],pending["revision"])
+            child=children[0]
+            studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+            approved=studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
+            from backend.studio.sara_exchange import collect_exchange
+            with transaction(studio.db_path) as db:
+                with pytest.raises(ValueError,match="SARA_BASE_RECEIPT_REQUIRED"):
+                    collect_exchange(db,studio._asset(db,child["id"]),strict=True)
+            window.load_asset(base["id"])
+            window.local_sara_toggle.setChecked(False)
+            assert not window.augment_btn.isEnabled()
+            with pytest.raises(ValueError,match="NOT_SUBMITTED"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"LIGHT")
+        finally:
+            if window._job is not None:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.dirty=False;window.close();window.deleteLater();app.processEvents()

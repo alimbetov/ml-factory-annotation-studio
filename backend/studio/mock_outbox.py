@@ -55,7 +55,16 @@ class MockOutbox:
                 manifest_sha TEXT NOT NULL, archive_sha TEXT NOT NULL, archive BLOB NOT NULL,
                 receipt TEXT NOT NULL, PRIMARY KEY(project,user_id,operation_id))""")
         # Native scoped MOCK runtime only; standalone diagnostic editor is separate.
-        studio._mock_review_gate=self.require_sara_approval
+        self.local_sara_generation=False
+        studio._mock_review_gate=self.require_sara_generation
+
+    def require_sara_generation(self, db, identifier, revision):
+        # Explicit local MOCK experimentation only. All service geometry,
+        # revision, taxonomy and source checks still run. Never used by stage/send.
+        self.authority.check_member(self.session)
+        if self.local_sara_generation:
+            return None
+        return self.require_sara_approval(db,identifier,revision)
 
     def require_sara_approval(self, db, identifier, revision):
         return review_workflow.require_local_approved(db,self.authority,self.session,identifier,revision)
