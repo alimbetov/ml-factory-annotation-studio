@@ -1,0 +1,61 @@
+name: SAM3 Browser INT8 CPU real photo qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/sam3_browser_int8.py'
+      - 'scripts/qualify_sam3_browser_int8.py'
+      - 'tests/desktop/test_sam3_browser_int8.py'
+      - '.github/workflows/sam3-browser-int8.yml'
+permissions:
+  contents: read
+jobs:
+  actual-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned CPU runtimes
+        run: |
+          python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
+          python -m pip check
+      - name: Validate benchmark scoring contract
+        run: python -m pytest -q tests/desktop/test_sam3_browser_int8.py
+      - name: Freeze existing COCO 18 real-photo reference
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 900 --max-filesize 252907541 -o /tmp/coco-annotations.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/annotations_trainval2017.zip'
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 1200 --max-filesize 815585330 -o /tmp/coco-val2017.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/val2017.zip'
+          python -m scripts.prepare_coco_photo_reference /tmp/coco-annotations.zip /tmp/coco-val2017.zip /tmp/mlf-coco
+      - name: Download exact revision and independently pinned graph SHA256
+        run: python -m scripts.sam3_browser_int8 /tmp/sam3-browser
+      - name: Actual SAM3 Browser CPU text and visual exemplar
+        id: browser
+        run: python -m scripts.qualify_sam3_browser_int8 /tmp/mlf-coco /tmp/sam3-browser /tmp/lite-evidence/browser.json --engine browser-int8
+      - name: Existing EfficientSAM INT8 comparator on the identical photos
+        if: ${{ !cancelled() && (steps.browser.outcome == 'success' || steps.browser.outcome == 'failure') }}
+        run: |
+          python -m scripts.download_efficient_weights efficientsam-int8 /tmp/efficient
+          python -m scripts.qualify_sam3_browser_int8 /tmp/mlf-coco /tmp/efficient /tmp/lite-evidence/efficient.json --engine efficientsam-int8
+      - name: Evidence only, no weights or photographs uploaded
+        if: always()
+        run: |
+          mkdir -p /tmp/lite-evidence
+          git rev-parse HEAD > /tmp/lite-evidence/commit.txt
+          python -m pip freeze > /tmp/lite-evidence/dependencies.txt
+          lscpu > /tmp/lite-evidence/cpu.txt
+          if test -f /tmp/sam3-browser/pack.json; then cp /tmp/sam3-browser/pack.json /tmp/lite-evidence/; fi
+          if test -f /tmp/mlf-coco/manifest.json; then cp /tmp/mlf-coco/manifest.json /tmp/lite-evidence/; fi
+          if test -f /tmp/mlf-coco/selection.json; then cp /tmp/mlf-coco/selection.json /tmp/lite-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sam3-browser-int8-cpu-${{ github.sha }}
+          path: /tmp/lite-evidence/
