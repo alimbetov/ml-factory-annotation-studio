@@ -18,12 +18,15 @@ class CropCanvas(QWidget):
         self.fixed=None
         self.start=None
         self.current=None
+        self.hover_bounds=None
+        self.setMouseTracking(True)
 
     def set_image(self,data):
         pix=QPixmap()
         if not pix.loadFromData(data): raise ValueError("Crop preview decode failed")
         self.pix=pix
         self.start=self.current=None
+        self.hover_bounds=None
         self.update()
 
     def image_rect(self):
@@ -53,13 +56,17 @@ class CropCanvas(QWidget):
         if self.pix.isNull(): return
         r=self.image_rect()
         painter.drawPixmap(r,self.pix,QRectF(self.pix.rect()))
-        bounds=self.selection(self.start,self.current) if self.start is not None else self.bounds
-        if bounds:
+        def outline(bounds, color, style):
+            if not bounds:return
             x,y,w,h=bounds
             sx,sy=r.width()/self.pix.width(),r.height()/self.pix.height()
-            painter.setPen(QPen(QColor("#ff6565"),2))
+            painter.setPen(QPen(QColor(color),2,style))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(QRectF(r.x()+x*sx,r.y()+y*sy,w*sx,h*sy))
+        outline(self.bounds,"#56d5a0",Qt.PenStyle.SolidLine)
+        tentative=self.selection(self.start,self.current) if self.start is not None else self.hover_bounds
+        if tentative!=self.bounds:
+            outline(tentative,"#ff6565",Qt.PenStyle.DashLine)
 
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton and self.image_rect().contains(event.position()):
@@ -69,12 +76,23 @@ class CropCanvas(QWidget):
     def mouseMoveEvent(self,event):
         if self.start is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.current=self.pixel(event.position())
-            self.update()
+        elif self.fixed is not None and self.image_rect().contains(event.position()):
+            p=self.pixel(event.position())
+            self.hover_bounds=self.selection(p,p)
+        else:
+            self.hover_bounds=None
+        self.update()
+
+    def leaveEvent(self,event):
+        self.hover_bounds=None
+        self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self,event):
         if self.start is not None and event.button()==Qt.MouseButton.LeftButton:
             bounds=self.selection(self.start,self.pixel(event.position()))
             self.start=self.current=None
+            self.hover_bounds=None
             if bounds:
                 self.bounds=bounds
                 self.selected.emit(*bounds)
@@ -89,7 +107,7 @@ class PreparationDialog(QDialog):
         self.png=png
         self.recipe=None
         self.preview_sha=None
-        self.setWindowTitle("Подготовка изображения")
+        self.setWindowTitle("CropMaster — подготовка ROI 1:1" if strict else "Подготовка изображения")
         layout=QVBoxLayout(self)
         form=QFormLayout()
         layout.addLayout(form)
@@ -106,16 +124,17 @@ class PreparationDialog(QDialog):
         self.crop.toggled.connect(self.invalidate)
         self.x=integer("Crop X",0,60000,0);self.y=integer("Crop Y",0,60000,0)
         self.w=integer("Crop ширина",1,60000,256);self.h=integer("Crop высота",1,60000,256)
-        self.preset=QComboBox();self.preset.addItems(["Custom","256","512","640","1024","2048"]);form.addRow("Crop preset",self.preset)
+        allowed=[name for name,size in PROFILES.items() if self.target_sizes is None or size in self.target_sizes]
+        self.preset=QComboBox();self.preset.addItems(["Custom",*(allowed if strict else PROFILES)]);form.addRow("Crop preset",self.preset)
         self.preset.currentTextChanged.connect(self.apply_preset)
         self.brightness=factor("Яркость");self.contrast=factor("Контраст");self.gamma=factor("Gamma")
         self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
-        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*[name for name,size in PROFILES.items() if self.target_sizes is None or size in self.target_sizes]]);form.addRow("ROI profile 1:1" if strict else "Output profile v1 (Letterbox)",self.output_profile)
+        self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*allowed]);form.addRow("Целевой размер ROI (px)" if strict else "Output profile v1 (Letterbox)",self.output_profile)
         self.output_profile.currentTextChanged.connect(self.apply_output_profile)
         self.crop_canvas=CropCanvas();layout.addWidget(self.crop_canvas)
-        self.crop_canvas.selected.connect(self.select_crop)
+        self.crop_canvas.selected.connect(self.commit_selection)
         refresh_crop=QPushButton("Обновить исходник / поворот для Crop");refresh_crop.clicked.connect(self.refresh_crop);layout.addWidget(refresh_crop)
         self.rotation.valueChanged.connect(self.clear_crop_view)
         self.preview=QLabel();self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter);layout.addWidget(self.preview)
@@ -126,10 +145,28 @@ class PreparationDialog(QDialog):
         if strict:
             self.crop.setChecked(True)
             self.crop.setEnabled(False)
-            for widget in (self.rotation,self.brightness,self.contrast,self.gamma,self.resize,self.ow,self.oh,self.fit):
+            for widget in (self.rotation,self.brightness,self.contrast,self.gamma,self.resize,self.ow,self.oh,self.fit,self.crop,self.preset):
                 widget.setEnabled(False)
-            self.info.setText("SARA: выберите прямую ROI из оригинала, масштаб 1:1.")
+                widget.hide()
+                label=form.labelForField(widget)
+                if label is not None:label.hide()
+            refresh_crop.hide()
+            row=form.takeRow(self.output_profile)
+            if row.labelItem is not None:
+                row.labelItem.widget().hide()
+                row.labelItem.widget().deleteLater()
+            form.insertRow(0,"Целевой размер ROI (px)",self.output_profile)
+            self.info.setWordWrap(True)
+            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Создать ROI и аннотировать")
         self.refresh_crop()
+        if strict and not self.crop_canvas.pix.isNull():
+            fitting=[name for name in allowed if PROFILES[name][0]<=self.crop_canvas.pix.width()
+                     and PROFILES[name][1]<=self.crop_canvas.pix.height()]
+            if fitting:
+                self.output_profile.setCurrentText("512" if "512" in fitting else fitting[0])
+            elif self.target_sizes:
+                possible=sorted(s for s in self.target_sizes if s[0]<=self.crop_canvas.pix.width() and s[1]<=self.crop_canvas.pix.height())
+                if possible:self.w.setValue(possible[0][0]);self.h.setValue(possible[0][1])
         self.invalidate()
 
     def clear_crop_view(self,*_):
@@ -146,20 +183,38 @@ class PreparationDialog(QDialog):
     def sync_crop(self):
         if hasattr(self,"crop_canvas"):
             preset=self.preset.currentText()
-            self.crop_canvas.fixed=None if preset=="Custom" else (int(preset),int(preset))
-            self.crop_canvas.bounds=(self.x.value(),self.y.value(),self.w.value(),self.h.value()) if self.crop.isChecked() else None
+            self.crop_canvas.fixed=(self.w.value(),self.h.value()) if self.strict else (None if preset=="Custom" else (int(preset),int(preset)))
+            self.crop_canvas.hover_bounds=None
+            bounds=(self.x.value(),self.y.value(),self.w.value(),self.h.value()) if self.crop.isChecked() else None
+            self.crop_canvas.bounds=bounds
             self.crop_canvas.update()
+            if self.strict:
+                custom=self.output_profile.currentText()=="Custom"
+                # Numeric fields remain editable for custom dimensions only.
+                self.w.setEnabled(custom);self.h.setEnabled(custom)
 
     def select_crop(self,x,y,w,h):
+        if self.strict and self.output_profile.currentText() in PROFILES and PROFILES[self.output_profile.currentText()]!=(w,h):
+            self.output_profile.setCurrentText("Custom")
         self.x.setValue(x);self.y.setValue(y);self.w.setValue(w);self.h.setValue(h);self.crop.setChecked(True)
         self.invalidate()
+
+    def commit_selection(self,x,y,w,h):
+        self.select_crop(x,y,w,h)
+        if self.strict:self.render_preview()
 
     def invalidate(self,*_):
         self.recipe=None;self.preview_sha=None
         self.sync_crop()
         if hasattr(self,"buttons"):
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
-            self.preview.clear();self.info.setText("Параметры изменены — обновите предпросмотр.")
+            self.preview.clear()
+            if self.strict:
+                self.info.setText("Выберите размер, наведите рамку и щёлкните по оригиналу. Зелёная рамка — выбранная ROI. Масштаб 1:1.")
+                pix=self.crop_canvas.pix
+                if not pix.isNull() and (self.w.value()>pix.width() or self.h.value()>pix.height()):
+                    self.info.setText("Выбранный размер больше оригинала. Выберите меньший размер; увеличение запрещено.")
+            else:self.info.setText("Параметры изменены — обновите предпросмотр.")
 
     def apply_preset(self,value):
         if value!="Custom":
@@ -172,8 +227,13 @@ class PreparationDialog(QDialog):
             if self.strict:
                 self.preset.setCurrentText(value)
                 self.w.setValue(w);self.h.setValue(h);self.crop.setChecked(True)
+                if not self.crop_canvas.pix.isNull():
+                    self.x.setValue(min(self.x.value(),max(0,self.crop_canvas.pix.width()-w)))
+                    self.y.setValue(min(self.y.value(),max(0,self.crop_canvas.pix.height()-h)))
             else:
                 self.resize.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
+        elif self.strict:
+            self.preset.setCurrentText("Custom")
         self.invalidate()
 
     def render_preview(self):

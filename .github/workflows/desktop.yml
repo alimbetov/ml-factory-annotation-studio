@@ -64,7 +64,7 @@ jobs:
       - name: Mandatory video ROI SARA regression
         run: python -m pytest -q -rs tests/desktop/test_local_video.py::test_qt_video_import_roi_sara_coco_backup_and_reopen
       - name: Mandatory strict preparation and semantic policy
-        run: python -m pytest -q -rs tests/desktop/test_material_preparation_final.py
+        run: python -m pytest -q -rs tests/desktop/test_material_preparation_final.py tests/desktop/test_cropmaster_donor_rq.py
       - name: Mandatory independent SARA defect regressions
         run: python -m pytest -q -rs tests/desktop/test_augmentation_dedup.py tests/desktop/test_sara_review_integrity.py tests/desktop/test_model_input_qc.py tests/desktop/test_expert_prompt_adherence.py tests/desktop/test_annotation_agreement.py
       - name: Four-origin SARA MOCK dataset qualification
