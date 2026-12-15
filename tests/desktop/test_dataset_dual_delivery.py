@@ -47,6 +47,12 @@ def test_dual_delivery_reviewed_snapshot_retry_and_schema(tmp_path):
     assert Path(paths["archive"]).read_bytes()==row["archive"]
     assert Path(paths["summary"]).read_bytes()==row["summary"]
     assert restarted.save_files(package,tmp_path)==paths
+    Path(paths["summary"]).unlink()
+    assert restarted.save_files(package,tmp_path)==paths
+    Path(paths["summary"]).write_bytes(b"{}")
+    with pytest.raises(ValueError,match="Existing file differs"):
+        restarted.save_files(package,tmp_path)
+    assert Path(paths["summary"]).read_bytes()==b"{}"
     registry.create(reviewer,"dual",1,refs,{group:"TRAIN"})
     assert restarted.stage("dual",2)["packageId"]!=package
     with pytest.raises(ValueError):

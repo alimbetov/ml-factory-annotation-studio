@@ -5,7 +5,7 @@ import os
 import sys
 from .content_store import ContentStore
 
-def external_destination(requested,*,roots=(),suffix):
+def external_destination(requested,*,roots=(),suffix,allow_existing=False):
     requested=Path(requested).expanduser().absolute()
     for p in (requested,*requested.parents):
         if p.is_symlink() or getattr(p,"is_junction",lambda:False)():
@@ -23,7 +23,8 @@ def external_destination(requested,*,roots=(),suffix):
                for name in ("studio.sqlite3","mock-authority.sqlite3","scope.json",".studio.lock")):
             raise ValueError("Нельзя записывать результат в служебную рабочую папку")
     if target.suffix.lower()!=suffix:raise ValueError("Недопустимое расширение результата")
-    if target.exists() or target.is_symlink():raise ValueError("Файл результата уже существует")
+    if target.is_symlink() or (target.exists() and (not allow_existing or not target.is_file())):
+        raise ValueError("Файл результата уже существует")
     if not target.parent.is_dir():raise ValueError("Каталог результата не существует")
     return target
 

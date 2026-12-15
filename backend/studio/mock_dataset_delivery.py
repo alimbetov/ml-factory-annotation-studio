@@ -148,12 +148,14 @@ class MockDatasetDelivery:
         root=Path(directory)
         require(root.is_dir(),"Select existing output directory")
         names=filenames(self.project,package_id)
-        paths={k:external_destination(root/name,roots=(self.registry.authority.root,),suffix=".zip" if k=="archive" else ".json") for k,name in names.items()}
+        paths={k:external_destination(root/name,roots=(self.registry.authority.root,),suffix=".zip" if k=="archive" else ".json",allow_existing=True) for k,name in names.items()}
         # A partial local copy may remain after an interrupted export; retry
         # accepts only exact already-present bytes, never overwrites.
         for key,path in paths.items():
             if path.exists():
                 require(not path.is_symlink() and path.is_file() and path.stat().st_size==len(row[key]) and digest(path.read_bytes())==digest(row[key]),"Existing file differs")
+        from .storage_inventory import require_ingest_capacity
+        require_ingest_capacity(root,estimated_bytes=sum(len(row[key]) for key,path in paths.items() if not path.exists()))
         for key,path in paths.items():
             if path.exists():continue
             fd,name=tempfile.mkstemp(prefix=".mlf-delivery-",dir=path.parent)
