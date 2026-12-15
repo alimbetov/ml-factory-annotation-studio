@@ -225,6 +225,36 @@ class Canvas(QWidget):
         points.insert(after + 1, point)
         self.edit_vertices(points)
 
+    def can_insert_midpoints(self, all_edges=False):
+        if (self.edit_block_reason or self.pending or self.stroke or self._right_drag is not None
+                or not 0 <= self.selected_index < len(self.objects)):
+            return False
+        obj = self.objects[self.selected_index]
+        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+            return False
+        count = len(obj.get("points", []))
+        return 3 <= count and (2*count if all_edges else count+1) <= 5000
+
+    @staticmethod
+    def edge_midpoint(a, b):
+        return [(a[0]+b[0])/2, (a[1]+b[1])/2]
+
+    def insert_edge_midpoint(self, after):
+        if not self.can_insert_midpoints():
+            raise ValueError("Вставка вершины недоступна для выбранного объекта")
+        points = self.editable_object()["points"]
+        self.insert_vertex(after, self.edge_midpoint(points[after], points[(after+1)%len(points)]))
+
+    def insert_all_midpoints(self):
+        if not self.can_insert_midpoints(all_edges=True):
+            raise ValueError("Выберите завершённый полигон без RLE, не более 2500 вершин")
+        original = self.editable_object()["points"]
+        points = []
+        for i, p in enumerate(original):
+            points.extend((list(p), self.edge_midpoint(p, original[(i+1)%len(original)])))
+        # One validated geometry edit and one history entry, including the closing edge.
+        self.edit_vertices(points)
+
     def delete_vertex(self, index):
         points = copy.deepcopy(self.editable_object()["points"])
         points.pop(index)
@@ -605,7 +635,7 @@ class Canvas(QWidget):
                 else:
                     self.move_vertex(self.vertex_index, canonical)
             elif self.tool_mode == "INSERT":
-                self.insert_vertex(self.nearest_edge(point), canonical)
+                self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
             elif self.tool_mode == "BOX":
@@ -939,7 +969,7 @@ class StudioWindow(QMainWindow):
         self.tool = QComboBox()
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика или ПКМ)", "MOVE"),
-                            ("Вставить вершину", "INSERT"), ("Удалить вершину", "DELETE"),
+                            ("Вставить вершину в середину ребра", "INSERT"), ("Удалить вершину", "DELETE"),
                             ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
@@ -959,6 +989,14 @@ class StudioWindow(QMainWindow):
             self.rail_layout.addWidget(button);self.tool_buttons[code]=button
             self.tool_labels[code]=(label,key)
             self.editor_shortcut(key,lambda c=code:self.select_tool(c))
+        self.midpoints_btn = QToolButton(self.tool_rail)
+        self.midpoints_btn.setObjectName("insert_all_midpoints")
+        self.midpoints_btn.setToolTip("Добавить вершины в середины всех рёбер выбранного полигона")
+        icon_button(self.midpoints_btn,"MIDPOINTS",label="Добавить вершины на всех рёбрах")
+        self.midpoints_btn.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
+        self.midpoints_btn.setEnabled(False)
+        self.midpoints_btn.clicked.connect(self.insert_all_midpoints)
+        self.rail_layout.insertWidget(self.rail_layout.indexOf(self.tool_buttons["INSERT"])+1,self.midpoints_btn)
         self.tool_rail.setFixedWidth(34)
         self.rail_layout.addStretch()
         self.sync_tools()
@@ -1829,6 +1867,25 @@ class StudioWindow(QMainWindow):
                 self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
             except Exception as exc:
                 self.show_error(exc)
+            self.update_midpoints_action()
+
+    def update_midpoints_action(self):
+        if hasattr(self, "midpoints_btn"):
+            self.midpoints_btn.setEnabled(self.asset is not None and self._job is None
+                                          and self.canvas.can_insert_midpoints(all_edges=True))
+
+    def insert_all_midpoints(self):
+        if self._job is not None or not self.midpoints_btn.isEnabled():
+            return
+        try:
+            self.canvas.insert_all_midpoints()
+            self.select_tool("MOVE")
+            self.status.setText(f"Добавлены середины всех рёбер · вершин: {len(self.canvas.editable_object()['points'])}")
+        except Exception as exc:
+            self.show_error(exc)
+        finally:
+            if self.canvas.isVisible():
+                self.canvas.setFocus()
 
     def reclassify_object(self):
         index = self.object_list.currentRow()
@@ -1966,6 +2023,7 @@ class StudioWindow(QMainWindow):
         self.redo_btn.setEnabled(editable and self.canvas.can_redo())
         self.remove_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
         self.reclassify_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
+        self.update_midpoints_action()
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
         self.save_btn.setEnabled(editable and self.dirty and not pending)
         negative = active and self.asset.get("imageDisposition") == "NEGATIVE"

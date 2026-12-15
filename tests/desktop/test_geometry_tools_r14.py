@@ -50,3 +50,33 @@ def test_rle_diff_and_protected_vertices(app):
     with pytest.raises(ValueError, match="RLE"):
         canvas.move_vertex(0, [10, 10])
     assert canvas.objects == objects
+
+
+def test_midpoints_guard_and_closed_edge(app):
+    canvas = Canvas()
+    base = {"id": "a", "categoryId": "class-1", "points": [[10,10],[40,10],[40,40],[10,40]]}
+    canvas.set_asset(demo_png(), [base])
+    assert not canvas.can_insert_midpoints(all_edges=True)
+    canvas.set_overlay("POLYGON", 0)
+    canvas.insert_edge_midpoint(3)
+    assert canvas.objects[0]["points"][-1] == [10,25]
+    canvas.undo()
+    canvas.pending = [[20,20]]
+    assert not canvas.can_insert_midpoints(all_edges=True)
+    canvas.cancel_pending()
+    canvas.edit_block_reason = "blocked"
+    assert not canvas.can_insert_midpoints()
+    canvas.edit_block_reason = ""
+    # Boundary check does not allocate or validate a large polygon.
+    canvas.objects[0]["points"] = [[0,0]] * 2501
+    assert not canvas.can_insert_midpoints(all_edges=True)
+    canvas.objects[0]["points"] = [[0,0]] * 5000
+    assert not canvas.can_insert_midpoints()
+    canvas.set_asset(demo_png(), [base])
+    objects, _, _ = transform_objects([base], 960, 600, "HFLIP")
+    canvas.set_asset(demo_png(), objects)
+    canvas.set_overlay("POLYGON", 0)
+    assert not canvas.can_insert_midpoints(all_edges=True)
+    with pytest.raises(ValueError):
+        canvas.insert_all_midpoints()
+    assert canvas.objects == objects

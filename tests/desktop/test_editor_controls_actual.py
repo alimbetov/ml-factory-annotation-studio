@@ -131,9 +131,11 @@ def test_move_insert_delete_via_visible_tools(editor):
     assert moved != original
     tool(window, "INSERT")
     p, q = moved[0]["points"][:2]
-    inserted = vertex(window, ((p[0]+q[0])/2, (p[1]+q[1])/2))
+    midpoint = [(p[0]+q[0])/2, (p[1]+q[1])/2]
+    # Click near one end: insertion must be at the exact midpoint, not at the cursor.
+    vertex(window, (p[0]*.75+q[0]*.25, p[1]*.75+q[1]*.25))
     assert len(canvas.objects[0]["points"]) == 5
-    assert np.allclose(canvas.objects[0]["points"][1], inserted)
+    assert canvas.objects[0]["points"][1] == midpoint
     five = copy.deepcopy(canvas.objects)
     tool(window, "DELETE")
     vertex(window, five[0]["points"][1])
@@ -253,3 +255,42 @@ def test_shortcuts_and_persisted_draft(editor):
     QApplication.processEvents()
     assert window.focus_btn.isChecked() != before
     assert canvas.objects == expected and not window.dirty and not errors
+
+
+def test_all_edge_midpoints_button_and_history(editor):
+    window, errors = editor
+    canvas = window.canvas
+    assert not window.midpoints_btn.isEnabled()
+    rectangle(window)
+    original = copy.deepcopy(canvas.objects)
+    before = coco_stats(original[0], canvas.image.width(), canvas.image.height())
+    press(window.midpoints_btn)
+    assert canvas.tool_mode == "MOVE" and not canvas.pending
+    obj = canvas.objects[0]
+    expected = []
+    points = original[0]["points"]
+    for i, p in enumerate(points):
+        q = points[(i+1)%len(points)]
+        expected.extend([p, [(p[0]+q[0])/2, (p[1]+q[1])/2]])
+    assert obj["points"] == expected and len(expected) == 8
+    assert obj["id"] == original[0]["id"] and obj["categoryId"] == original[0]["categoryId"]
+    after = coco_stats(obj, canvas.image.width(), canvas.image.height())
+    assert after["area"] == before["area"] and after["bbox"] == before["bbox"]
+    np.testing.assert_array_equal(coco_mask.decode(after["rle"]), coco_mask.decode(before["rle"]))
+    dense = copy.deepcopy(canvas.objects)
+    press(window.undo_btn)
+    assert canvas.objects == original
+    press(window.redo_btn)
+    assert canvas.objects == dense
+    press(window.midpoints_btn)
+    assert len(canvas.objects[0]["points"]) == 16
+    press(window.undo_btn)
+    assert canvas.objects == dense
+    press(window.save_btn)
+    assert window.studio.get_asset(window.asset["id"])["objects"] == dense
+    tool(window, "DRAW")
+    vertex(window, (650, 450))
+    assert not window.midpoints_btn.isEnabled()
+    window.cancel_editor_action()
+    assert window.midpoints_btn.isEnabled()
+    assert not errors
