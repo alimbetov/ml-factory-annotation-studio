@@ -13,6 +13,9 @@ def verify_statistics(summary,coco,files,frozen,taxonomy,provenance):
     canonical=set();augmented=set();negative=set();source={};group={};sizes={};split={}
     category_images=defaultdict(set);category_anns=defaultdict(set);material_images=defaultdict(set)
     all_annotations=defaultdict(set)
+    coco_categories_by_image=defaultdict(list)
+    for ann in coco["annotations"]:
+        coco_categories_by_image[ann["image_id"]].append(ann["category_id"])
     categories=[c for c in taxonomy["categories"] if c["active"] and c["assignable"]]
     inst={c["cocoId"]:c for c in categories if c["scope"] in ("INSTANCE","BOTH")}
     mat={c["categoryId"]:c for c in categories if c["scope"] in ("MATERIAL","BOTH")}
@@ -48,7 +51,7 @@ def verify_statistics(summary,coco,files,frozen,taxonomy,provenance):
             else:matches=[c["cocoId"] for c in inst.values() if c["categoryId"]==obj["categoryId"]]
             require(len(matches)==1,"Oracle wire category")
             wire.append(matches[0])
-        require(sorted(wire)==sorted(o["category_id"] for o in coco["annotations"] if o["image_id"]==key),"Oracle annotation multiplicity")
+        require(sorted(wire)==sorted(coco_categories_by_image[key]),"Oracle annotation multiplicity")
     require(seen_assets==set(items) and seen_paths==set(files),"Oracle incomplete inventory")
     seen=set()
     for a in coco["annotations"]:

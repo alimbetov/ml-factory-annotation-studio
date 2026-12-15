@@ -112,3 +112,63 @@ def test_dual_delivery_sara_multiclass_and_overlap(tmp_path):
     assert p2["packageId"]!=p["packageId"] and p2["summary"]["summary"]==counts
     with pytest.raises(ValueError,match="split conflict|SARA_TRAIN_ONLY"):
         registry.create(reviewer,"family-dual",2,refs,{train_group:"TEST",val_group:"VAL"})
+
+def test_negative_sample_and_independent_statistics_tampering(tmp_path):
+    from copy import deepcopy
+    from PIL import Image
+    from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.project_taxonomy import TaxonomyCache,TaxonomyAuthority,snapshot_bytes
+    from backend.studio.service import Studio
+    from backend.studio.source_local import register
+    from backend.studio.source_groups import group_for
+    from backend.studio.dataset_summary_oracle import verify_statistics
+    authority=MockCatalog(tmp_path/"negative-authority")
+    session=MockSession("annotator-a","plants")
+    reviewer="reviewer-plants"
+    registry=MockDatasetRegistry(authority)
+    with Studio(workspace_for(authority.root,session)) as studio:
+        MockIntake(studio,session,authority)
+        tax=TaxonomyAuthority(authority);admin="taxonomy-admin-plants"
+        row,(_,raw)=tax.admin_current(admin)
+        candidate=json.loads(raw);candidate["taxonomyVersion"]="2.0.0"
+        candidate["materialRules"]={"minCategories":1,"maxCategories":1,"negativeAllowed":True}
+        tax.activate(admin,row["generation"],snapshot_bytes(candidate))
+        descriptor,raw=tax.current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(descriptor,raw)
+        path=tmp_path/"negative.png";Image.new("RGB",(64,64),(42,90,120)).save(path)
+        asset=studio.import_file(path);key=asset["id"]
+        studio.bind_project_taxonomy(cache,descriptor,key,["PL-LEAF"])
+        draft=studio.mark_negative(key,0)
+        approved=studio.approve_mock(key,draft["revision"])
+        source=register(studio,session,authority,key,confirmed=True)
+        authority.change_lease(session,source.task_id,0,"claim")
+        outbox=MockOutbox(studio,session,authority)
+        job=outbox.stage(key,approved["revision"]);receipt=outbox.send(job["id"])
+        registry.review.decide(reviewer,session.user_id,job["id"],receipt["receiptId"],"APPROVED","")
+        registry.create(reviewer,"negative",0,[(session.user_id,job["id"])],{group_for(authority,session,source):"TEST"})
+    delivery=MockDatasetDelivery(registry,reviewer);p=delivery.stage("negative",1)
+    assert p["summary"]["summary"]["negativeImageCount"]==1
+    assert p["summary"]["summary"]["totalInstanceCount"]==0
+    assert p["summary"]["splits"]["TEST"]["negativeImageCount"]==1
+    assert all(c["totalInstanceCount"]==0 and c["canonicalImageCount"]==0 for c in p["summary"]["classDistribution"])
+    assert any(c["canonicalImageCount"]==1 for c in p["summary"]["materialClassDistribution"])
+    row=delivery._record(p["packageId"])
+    with zipfile.ZipFile(io.BytesIO(row["archive"])) as z:
+        def read(name):return json.loads(z.read(name))
+        manifest=read("manifest.json")
+        files={f["path"]:f for f in manifest["files"] if f["kind"] in ("CANONICAL_IMAGE","AUGMENTED_IMAGE")}
+        provenance={f["imageId"]:read(f["provenancePath"]) for f in files.values()}
+        args=(read("instances.json"),files,read("dataset-version.json"),read("taxonomy.json"),provenance)
+        assert verify_statistics(p["summary"],*args)
+        for mutate in (
+            lambda s:s["summary"].__setitem__("negativeImageCount",0),
+            lambda s:s["splits"]["TEST"].__setitem__("totalImageCount",0),
+            lambda s:s["dimensions"][0].__setitem__("totalImageCount",2),
+            lambda s:s["classDistribution"][0].__setitem__("totalInstanceCount",1),
+            lambda s:s["materialClassDistribution"].pop(),
+        ):
+            bad=deepcopy(p["summary"]);mutate(bad)
+            with pytest.raises(ValueError):verify_statistics(bad,*args)
+    assert delivery.send(p["packageId"])["trainingEligible"] is False
