@@ -86,3 +86,18 @@ def test_material_and_typed_values():
                        "instances":{"obj-1":{"instance-visible":1}}}, complete=True)
     with pytest.raises(ValueError):
         check_payload(GOOD, ["PL-LEAF"], [], {"material":{},"instances":{}}, complete=True)
+
+
+def test_server_candidate_taxonomy_projection():
+    contracts = ROOT / "docs/contracts"
+    platform = json.loads((contracts / "data-server-v1.0-openapi-r0.2.json").read_text(encoding="utf-8"))
+    desktop = json.loads((contracts / "data-server-v1.0-desktop-openapi-r0.2.json").read_text(encoding="utf-8"))
+    p, s = platform["components"]["schemas"], desktop["components"]["schemas"]
+    assert p["Taxonomy"] == s["Taxonomy"]
+    assert p["Taxonomy"]["properties"]["sizeBytes"]["maximum"] == 1024 * 1024
+    assert p["Taxonomy"]["properties"]["status"] == {"const":"PUBLISHED"}
+    for name, definition in SCHEMA["$defs"].items():
+        expected = json.loads(json.dumps(definition).replace("#/$defs/", "#/components/schemas/"))
+        assert p[name] == expected
+    assert sum(len(v) for v in platform["paths"].values()) == 79
+    assert sum(len(v) for v in desktop["paths"].values()) == 31

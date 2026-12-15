@@ -25,7 +25,7 @@ def ops(doc):
 
 def main():
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
-    for item in lock["sourceFiles"]:
+    for item in lock["sourceFiles"] + lock.get("taxonomySourceFiles", []):
         raw = read(item["path"])
         require(len(raw) == item["bytes"] and blob_sha(raw) == item["gitBlobSha"], "Consumer baseline drift: " + item["path"])
     consumer = json.loads(read(lock["canonicalConsumerOpenApi"]))

@@ -27,3 +27,7 @@ Project detail tab Classifiers: current version/hash, tree grid with material/in
 ## Qualification
 
 Golden fixture includes MATERIAL/INSTANCE/BOTH/group/retired categories, all five attribute types, optional guidelines and SARA-compatible policy. [Python tests](../../tests/contracts/test_project_taxonomy_consumer_r03.py) call real consumer parser, typed value/material checks and historical transition. Tests authored; actual execution separately required. Java/Jackson must generate exact snapshot bytes once and consume same golden fixture + negative vectors; no raw string re-encoding. DS-G05: two projects with identical display names and separate IDs, wrong scope/foreign project/hash, nullable fields, category cycles, historical retirement, typed attribute failures, initial setup, concurrent publish, stale context, exact same bytes across Desktop/validator/training, material/instance classification and COCO export. Actual Vaadin browser, PostgreSQL/Liquibase and Java/Python wire qualification OPEN. No current server deployment or LIVE admission.
+
+## CI admission
+
+Existing connection-contract workflow explicitly executes the consumer taxonomy tests on Ubuntu, Windows and macOS and the baseline byte-lock verifier on Linux. The full Desktop suite also discovers tests/contracts. Five taxonomy-specific source paths are pinned separately without changing original 48-file baseline. No CI PASS until actual jobs complete; no Java/Vaadin/DB claim.
