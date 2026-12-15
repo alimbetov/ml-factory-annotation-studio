@@ -20,6 +20,11 @@ class SourceFamilySubmission:
                 asset_id TEXT PRIMARY KEY REFERENCES assets(id), revision INTEGER NOT NULL,
                 marked_at TEXT NOT NULL,
                 FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS source_family_attempts(
+                asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                reason TEXT NOT NULL, attempted_at TEXT NOT NULL,
+                PRIMARY KEY(asset_id,revision),
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
 
     def _scope(self):
         self.authority.check_member(self.session)
@@ -54,6 +59,8 @@ class SourceFamilySubmission:
         root,rows=self._family(identifier)
         marks=self.marks()
         jobs={(j["asset_id"],j["revision"]):j for j in self.outbox.jobs()}
+        with transaction(self.studio.db_path) as db:
+            attempts={(r["asset_id"],r["revision"]):r["reason"] for r in db.execute("SELECT asset_id,revision,reason FROM source_family_attempts")}
         with transaction(self.authority.db) as remote:
             for a in rows:
                 key=a["id"];revision=a["revision"]
@@ -61,7 +68,8 @@ class SourceFamilySubmission:
                 a["marked"]=marks.get(key)==revision and a["eligible"]
                 a["staleMark"]=key in marks and marks[key]!=revision
                 job=jobs.get((key,revision))
-                a["transfer"]=job["state"] if job else "NOT_SUBMITTED"
+                a["lastError"]=attempts.get((key,revision))
+                a["transfer"]=job["state"] if job else ("BLOCKED" if a["lastError"] else "NOT_SUBMITTED")
                 a["review"]="NOT_SUBMITTED"
                 a["operationId"]=job["id"] if job else None
                 if job:
@@ -112,8 +120,14 @@ class SourceFamilySubmission:
                 if job["state"]=="CANCELLED":
                     raise ValueError("Package cancelled; restore explicitly in Outbox")
                 receipt=self.outbox.send(job["id"])
+                with transaction(self.studio.db_path,write=True) as db:
+                    db.execute("DELETE FROM source_family_attempts WHERE asset_id=? AND revision=?",(key,rev))
                 results.append(dict(assetId=key,revision=rev,name=a["name"],status="ACCEPTED",
                                     operationId=job["id"],receiptId=receipt["receiptId"]))
             except (ValueError,PermissionError) as exc:
+                with transaction(self.studio.db_path,write=True) as db:
+                    db.execute("""INSERT INTO source_family_attempts VALUES (?,?,?,?)
+                        ON CONFLICT(asset_id,revision) DO UPDATE SET reason=excluded.reason,attempted_at=excluded.attempted_at""",
+                        (key,rev,str(exc),utc_now()))
                 results.append(dict(assetId=key,revision=rev,name=a["name"],status="BLOCKED",reason=str(exc)))
         return results

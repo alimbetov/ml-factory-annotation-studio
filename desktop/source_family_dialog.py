@@ -30,6 +30,7 @@ class SourceFamilyDialog(QDialog):
             if a["parentId"] is None:self.tree.addTopLevelItem(node)
             else:self.nodes[a["parentId"]].addChild(node)
             self.nodes[a["id"]]=node
+            if a["lastError"]:node.setToolTip(4,a["lastError"])
             node.setData(0,Qt.ItemDataRole.UserRole,a["id"])
             if a["eligible"]:
                 node.setFlags(node.flags()|Qt.ItemFlag.ItemIsUserCheckable)

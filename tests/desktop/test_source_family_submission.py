@@ -24,7 +24,15 @@ def test_family_marks_review_retry_and_dataset(tmp_path):
         plan=studio.inspect_rotation_profile(base["id"],base["revision"],"LIGHT")
         children=studio.augment_rotation_profile(base["id"],base["revision"],"LIGHT",
                     confirmation_token=plan["confirmationToken"])
-        approved=[studio.approve_mock(c["id"],c["revision"],coverage_confirmed=True) for c in children]
+        from backend.studio.project_taxonomy import TaxonomyCache,TaxonomyAuthority
+        cache=TaxonomyCache(studio,session,authority)
+        descriptor,raw=TaxonomyAuthority(authority).current(session)
+        cache.store(descriptor,raw)
+        approved=[]
+        for child in children:
+            studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+            current=studio.get_asset(child["id"])
+            approved.append(studio.approve_mock(child["id"],current["revision"],coverage_confirmed=True))
         source,rows=service.inventory(approved[0]["id"])
         assert source==pending["sourceAssetId"]
         assert len(rows)==5 and all(c["parentId"]==base["id"] for c in approved)
@@ -35,6 +43,7 @@ def test_family_marks_review_retry_and_dataset(tmp_path):
         results=service.send_marked(source,chosen)
         assert sum(r["status"]=="ACCEPTED" for r in results)==1
         assert sum(r["status"]=="BLOCKED" for r in results)==3
+        assert sum(bool(a["lastError"]) for a in service.inventory(source)[1])==3
         review=MockReview(authority)
         review.claim(reviewer,session.user_id,pending["operationId"],pending["receiptId"])
         review.decide(reviewer,session.user_id,pending["operationId"],pending["receiptId"],"APPROVED","Synthetic")
