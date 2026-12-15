@@ -133,13 +133,13 @@ class MockReview:
                 project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone())
 
     def own_decisions(self, session):
-        authorize(session)
+        self.authority.check_member(session)
         with transaction(self.authority.db) as db:
             return [dict(row) for row in db.execute("""SELECT * FROM semantic_review_decisions
                 WHERE project=? AND user_id=? ORDER BY decided_at DESC""",(session.project_id,session.user_id))]
 
     def rework(self, studio, session, operation):
-        authorize(session)
+        self.authority.check_member(session)
         require(studio.workspace == workspace_for(self.authority.root,session), "Foreign workspace")
         with transaction(self.authority.db) as db:
             row, receipt = self._verified(db,session.project_id,session.user_id,operation)

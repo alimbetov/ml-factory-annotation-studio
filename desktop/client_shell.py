@@ -2074,9 +2074,14 @@ def main():
             return 1
         profile = recovery.profile
     root = Path(os.environ.get("MLF_CLIENT_WORKSPACE",str(Path.home() / "MLF_Client_Mock_R1")))
+    authority=None
     while True:
-        authority=open_mock_catalog(root) if profile.mode=="MOCK" else None
-        entry=DemoEntry(profile,settings_path,authority)
+        try:
+            if profile.mode=="MOCK" and authority is None and (root/"mock-authority.sqlite3").exists():
+                authority=open_mock_catalog(root)
+        except Exception as exc:
+            QMessageBox.critical(None,"Ошибка запуска",str(exc));return 1
+        entry=DemoEntry(profile,settings_path,authority if profile.mode=="MOCK" else None)
         if entry.exec()!=QDialog.DialogCode.Accepted:return 0
         profile=entry.profile
         if profile.mode!="MOCK":
@@ -2084,6 +2089,7 @@ def main():
             return 1
         try:
             if authority is None:authority=open_mock_catalog(root)
+            entry.authority=authority
             if entry.review_mode:
                 ReviewDialog(authority).exec()
                 continue

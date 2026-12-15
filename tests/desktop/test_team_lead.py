@@ -47,3 +47,49 @@ def test_managed_source_lookup_beyond_first_page(tmp_path):
     assert len(authority.list_sources(session))==20
     assert authority._source(session,s.id,1)==s
     assert len(authority.list_sources(session,offset=20))==6
+
+
+def test_free_task_single_owner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    authority=MockCatalog(tmp_path);lead=TeamLead(authority,"reviewer-plants")
+    s=authority.fixture_sources("plants")[0]
+    lead.change(s.id,0,"READY")
+    barrier=Barrier(2)
+    def claim(user):
+        session=authority.session(user,"plants")
+        barrier.wait()
+        try:return authority.change_lease(session,s.task_id,0,"claim")["owner"]
+        except (ValueError,PermissionError):return None
+    with ThreadPoolExecutor(max_workers=2) as pool:owners=list(pool.map(claim,("annotator-a","annotator-b")))
+    assert len([x for x in owners if x])==1
+
+def test_native_team_lead_membership_and_admission(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from desktop.team_lead_dialog import TeamLeadDialog
+    from desktop.client_shell import DemoEntry
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path)
+    w=TeamLeadDialog(authority,"reviewer-industrial")
+    try:
+        w.members.setCurrentRow(1)
+        assert w.members.currentItem().data(Qt.ItemDataRole.UserRole)=="annotator-b"
+        assert not w.member_active.isChecked()
+        w.member_active.setChecked(True);w.member_apply.click()
+        login=DemoEntry(authority=authority)
+        try:
+            login.user.setCurrentText("annotator-b")
+            assert login.project.findData("industrial")>=0
+            login.project.setCurrentIndex(login.project.findData("industrial"))
+            session=login.session()
+        finally:login.close()
+        path=tmp_path/"source.png";path.write_bytes(demo_png())
+        source=w.service.register(path);w.reload()
+        w.query.setText(source.id);assert w.rows.count()==1
+        w.rows.setCurrentRow(0)
+        w.state.setCurrentText("READY")
+        w.assignee.setCurrentIndex(w.assignee.findData("annotator-b"));w.apply.click()
+        assert source in authority.list_sources(session)
+        assert source not in authority.list_sources(authority.session("annotator-a","industrial"))
+    finally:w.close()

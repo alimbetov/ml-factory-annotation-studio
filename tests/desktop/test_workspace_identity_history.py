@@ -56,7 +56,7 @@ def test_project_switch_reopens_isolated_workspace(tmp_path,monkeypatch):
         assert w.next_session is None and w.project_selector.currentData()=="plants"
         monkeypatch.setattr(w,"resolve_workspace_edits",lambda:True)
         w.dirty=False;w.request_project_switch(idx)
-        assert w.next_session==b
+        assert w.next_session==authority.session(b.user_id,b.project_id)
     with Studio(workspace_for(tmp_path,b)) as studio:
         w=ClientWindow(studio,b,authority)
         assert w.project_selector.currentData()=="industrial"

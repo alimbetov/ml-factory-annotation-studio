@@ -32,16 +32,19 @@ def mask(preview):
     assert int(result.sum())==ann["area"]>0
     return result
 
-@pytest.mark.parametrize("origin",["LOCAL_IMAGE","LOCAL_VIDEO","SERVER_IMAGE","SERVER_VIDEO"])
-@pytest.mark.parametrize("mlh915",[False,True],ids=["legacy","mlH915"])
-def test_sara_four_origins(tmp_path,origin,mlh915):
+@pytest.mark.parametrize("origin,mlh915,managed",[
+    (origin,modern,False) for origin in ("LOCAL_IMAGE","LOCAL_VIDEO","SERVER_IMAGE","SERVER_VIDEO") for modern in (False,True)
+]+[("SERVER_IMAGE",True,True),("SERVER_VIDEO",True,True)],ids=[
+    "LOCAL_IMAGE-legacy","LOCAL_IMAGE-mlH915","LOCAL_VIDEO-legacy","LOCAL_VIDEO-mlH915",
+    "SERVER_IMAGE-legacy","SERVER_IMAGE-mlH915","SERVER_VIDEO-legacy","SERVER_VIDEO-mlH915","MANAGED_IMAGE-mlH915","MANAGED_VIDEO-mlH915"])
+def test_sara_four_origins(tmp_path,origin,mlh915,managed):
     import cv2
     local=origin.startswith("LOCAL")
     video=origin.endswith("VIDEO")
     if video:require_ffmpeg()
     from backend.studio.mock_catalog import open_mock_catalog
     authority=(open_mock_catalog(tmp_path/"authority",{}) if mlh915 else MockCatalog(tmp_path/"authority"))
-    session=MockSession("annotator-a","plants")
+    session=authority.session("annotator-b","plants") if managed else MockSession("annotator-a","plants")
     workspace=workspace_for(authority.root,session)
     reviewer="reviewer-plants"
     roi=(8,8,48,32)
@@ -58,6 +61,16 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
                 root=studio.import_file(path)
         else:
             remote=authority.list_sources(session,media="VIDEO" if video else "IMAGE")[0]
+            if managed:
+                from backend.studio.team_lead import TeamLead
+                lead=TeamLead(authority,reviewer)
+                path=tmp_path/("lead.mp4" if video else "lead.png")
+                path.write_bytes(authority.source_bytes(session,remote))
+                remote=lead.register(path)
+                assert remote not in authority.list_sources(session)
+                lead.change(remote.id,1,"READY",session.user_id)
+                assert remote in authority.list_sources(session)
+                assert remote not in authority.list_sources(authority.session("annotator-a","plants"))
             authority.change_lease(session,remote.task_id,0,"claim")
             root=intake.receive(remote)[0]
         root_bytes=studio.get_image(root["id"])
@@ -190,5 +203,14 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
             registry.create(reviewer,"sara-pilot",1,[(session.user_id,base_job["id"])],{group:"VAL"})
     with DesktopStudio(workspace) as studio:
         assert MockOutbox(studio,session,authority).send(job["id"])==receipt
+    if managed:
+        lease=authority.lease(session,remote.task_id)
+        authority.change_lease(session,remote.task_id,lease["revision"],"release")
+        lead.change(remote.id,2,"READY","annotator-a")
+        lead.set_member(session.user_id,False)
+        with pytest.raises(PermissionError):authority.list_sources(session)
+        # Already accepted artifacts are still replayable independently by the reviewer.
+        assert MockReview(authority).preview(reviewer,session.user_id,job["id"])[0]==receipt
+        assert build(registry,reviewer,"sara-pilot",1)==archive
     with transaction(authority.db) as db:
         assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==(3 if mlh915 else 2)

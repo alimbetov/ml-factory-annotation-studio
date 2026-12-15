@@ -71,7 +71,7 @@ def mock_history(authority,session):
     import json
     from backend.studio.db import transaction
     from backend.studio.mock_catalog import authorize
-    authorize(session)
+    authority.check_member(session)
     with transaction(authority.db) as db:
         available=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_mock_receipts'").fetchone()
         if not available:return ()
