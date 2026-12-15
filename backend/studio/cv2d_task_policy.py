@@ -175,7 +175,8 @@ def _revision(descriptor,taxonomy_raw,revision):
     return material,instance,objects,revision_sha,missing_material
 
 
-def _facts(policy,material,instance,objects,revision,facts):
+def _facts(policy,material,instance,objects,revision,facts,checkpoint=lambda:None):
+    checkpoint()
     require(isinstance(facts,dict),"CV2D_EVIDENCE_FACTS")
     profile=policy["taskProfile"]
     selected={c["category_code"] for c in policy["classes"]}
@@ -216,7 +217,7 @@ def _facts(policy,material,instance,objects,revision,facts):
             reasons.append("NEGATIVE_NOT_CONFIRMED_OR_ALLOWED")
         if profile=="ORIENTED_BOUNDING_BOX":
             for o in objects:
-                if not oriented_box(o,revision["width"],revision["height"],instance)["withinImage"]:
+                if not oriented_box(o,revision["width"],revision["height"],instance,checkpoint=checkpoint)["withinImage"]:
                     reasons.append("OBB_OUTSIDE_IMAGE");break
         details={"objectCount":len(objects)}
     elif profile=="SEMANTIC_SEGMENTATION":
@@ -233,7 +234,7 @@ def _facts(policy,material,instance,objects,revision,facts):
                 (c for c in instance.values() if c["code"] in selected),key=lambda c:c["code"]))}
             try:
                 _,stats=semantic_mask(objects,revision["width"],revision["height"],indices,
-                    background_confirmed=facts["pixelCoverage"]=="WHOLE_DOMAIN")
+                    background_confirmed=facts["pixelCoverage"]=="WHOLE_DOMAIN",checkpoint=checkpoint)
             except SemanticConflictError as exc:
                 reasons.append("SEMANTIC_CROSS_CLASS_OVERLAP")
                 details={"conflict":dict(exc.report,categoryCodes=[
@@ -269,9 +270,10 @@ def _facts(policy,material,instance,objects,revision,facts):
             "reviewVerified":False,"trainingEligible":False}
 
 
-def _evidence_for_revision(descriptor,policy,policy_sha,revision,facts,prepared):
+def _evidence_for_revision(descriptor,policy,policy_sha,revision,facts,prepared,checkpoint=None):
     material,instance,objects,revision_sha,missing_material=prepared
-    result=_facts(policy,material,instance,objects,revision,facts)
+    result=(_facts(policy,material,instance,objects,revision,facts) if checkpoint is None else
+            _facts(policy,material,instance,objects,revision,facts,checkpoint))
     if missing_material:
         result["status"]="BLOCKED"
         result["reasons"].append("MATERIAL_CLASSIFICATION_REQUIRED")
@@ -303,7 +305,7 @@ def verify_evidence(raw,sha,descriptor,taxonomy_raw,policy_raw,policy_sha,revisi
     return result
 
 
-def build_evidence_set(descriptor,taxonomy_raw,revision,claims):
+def build_evidence_set(descriptor,taxonomy_raw,revision,claims,*,checkpoint=None):
     """One revision, bounded distinct policy SHA keys; no authority assertion.
 
     claims: list of (exact policy bytes, pinned policy SHA, facts). The caller
@@ -322,7 +324,8 @@ def build_evidence_set(descriptor,taxonomy_raw,revision,claims):
     prepared=_revision(descriptor,taxonomy_raw,revision)
     entries={};results={};total_evidence_bytes=0
     for policy_sha,(policy,facts) in sorted(policies.items()):
-        raw,result=_evidence_for_revision(descriptor,policy,policy_sha,revision,facts,prepared)
+        if checkpoint is not None:checkpoint()
+        raw,result=_evidence_for_revision(descriptor,policy,policy_sha,revision,facts,prepared,checkpoint)
         total_evidence_bytes+=len(raw)
         require(total_evidence_bytes<=MAX_SET_BYTES,"CV2D_EVIDENCE_SET_SIZE")
         entries[policy_sha]={"evidenceSha256":digest(raw),"evidence":json_object(raw)}

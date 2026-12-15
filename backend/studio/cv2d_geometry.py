@@ -48,7 +48,7 @@ class SemanticConflictError(GeometryError):
         self.report=report
 
 
-def semantic_mask(objects, width, height, class_indices, *, background_confirmed=False):
+def semantic_mask(objects, width, height, class_indices, *, background_confirmed=False, checkpoint=lambda:None):
     """Generate candidate indexed class mask. Unconfirmed outside pixels IGNORE.
 
     class_indices maps authoritative internal category IDs to contiguous 1..N.
@@ -75,6 +75,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
     flat=output.ravel()
     chunk_size=1_048_576
     for obj in sorted(objects,key=lambda o:o["id"]):
+        checkpoint()
         index = class_indices[obj["categoryId"]]
         rle=coco_stats(obj,width,height)["rle"]
         # Decode one mask at a time, then bound gather/comparison scratch
@@ -82,6 +83,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
         support=np.ascontiguousarray(coco_mask.decode(rle)).ravel()
         conflict=False
         for start in range(0,flat.size,chunk_size):
+            checkpoint()
             block=flat[start:start+chunk_size]
             active=support[start:start+chunk_size].astype(bool)
             occupied=block[active]
@@ -91,6 +93,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
             block[active]=index
         if conflict:
             for prior in previous:
+                checkpoint()
                 if prior["categoryId"]==obj["categoryId"]:continue
                 prior_rle=coco_stats(prior,width,height)["rle"]
                 intersection=coco_mask.merge([prior_rle,rle],intersect=True)
@@ -109,6 +112,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
     counts = np.zeros(ignore+1,dtype=np.int64)
     flat = output.ravel()
     for start in range(0,flat.size,1_048_576):
+        checkpoint()
         counts += np.bincount(flat[start:start+1_048_576],minlength=ignore+1)
     return output, {"backgroundIndex":0,"ignoreIndex":ignore,
                     "backgroundPixels":int(counts[0]),"ignorePixels":int(counts[ignore]),
@@ -116,7 +120,7 @@ def semantic_mask(objects, width, height, class_indices, *, background_confirmed
                     "hasSupervisedPixels":bool(counts[ignore]!=width*height)}
 
 
-def _mask_hull_points(mask):
+def _mask_hull_points(mask,checkpoint=lambda:None):
     """Exact convex hull support: extreme occupied cells in each nonempty row.
 
     O(W*H) scan, at most four corners per extreme cell per row, not a point
@@ -129,13 +133,14 @@ def _mask_hull_points(mask):
         mask = mask.T
     points = []
     for y,row in enumerate(mask):
+        if y%64==0:checkpoint()
         if row.any():
             left,right = int(row.argmax()),len(row)-int(row[::-1].argmax())
             points.extend(((left,y),(right,y),(right,y+1),(left,y+1)))
     return [(y,x) for x,y in points] if transposed else points
 
 
-def oriented_box(obj, width, height, categories=None):
+def oriented_box(obj, width, height, categories=None, *, checkpoint=lambda:None):
     """Minimum-area enclosing rectangle, candidate algorithm v1.
 
     Polygon uses continuous vertices; RLE overrides polygon using occupied
@@ -146,7 +151,7 @@ def oriented_box(obj, width, height, categories=None):
     """
     obj = _normalized(obj,width,height,categories)
     if "maskRle" in obj:
-        points = _mask_hull_points(coco_mask.decode(coco_stats(obj,width,height)["rle"]))
+        points = _mask_hull_points(coco_mask.decode(coco_stats(obj,width,height)["rle"]),checkpoint)
         source = "RLE_PIXEL_CELLS"
     else:
         points = obj["points"]
@@ -162,6 +167,7 @@ def oriented_box(obj, width, height, categories=None):
     angles = sorted({axis_angle(x,y) for x,y in edges if x or y})
     candidates=[]
     for a in angles:
+        checkpoint()
         u = np.array([math.cos(a),math.sin(a)])
         v = np.array([-math.sin(a),math.cos(a)])
         p,q = xy@u,xy@v

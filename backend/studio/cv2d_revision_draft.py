@@ -133,7 +133,7 @@ def _ensure_table(db):
     protect_cv2d_drafts(db)
 
 
-def save_task_draft(studio,session,authority,identifier,expected,claims):
+def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkpoint=None,before_commit=lambda:None):
     """Append a new DRAFT revision and immutable evidence atomically.
 
     Policies are user-proposed exact bytes, NOT approved project policy.
@@ -150,11 +150,12 @@ def save_task_draft(studio,session,authority,identifier,expected,claims):
         studio._insert_revision(db,identifier,expected+1,"DRAFT",objects,
             "local-annotator",disposition=disposition,attributes=attributes)
         _,revision,provenance=_context(studio,db,session,authority,identifier,expected+1,descriptor,taxonomy)
-        raw,results=build_evidence_set(descriptor,taxonomy,revision,frozen_claims)
+        raw,results=build_evidence_set(descriptor,taxonomy,revision,frozen_claims,checkpoint=checkpoint)
         _ensure_table(db)
         _scope(studio,session,authority)
         require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
                 "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
+        before_commit()
         db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
             (identifier,expected+1,raw,digest(raw),bundle,digest(bundle),
              provenance,digest(provenance),utc_now()))
