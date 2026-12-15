@@ -41,6 +41,7 @@ from desktop.task_repository import MockTaskRepository
 from desktop.exchange_repositories import MockTaxonomyRepository, MockProjectRepository
 from desktop.dataset_manager import DatasetManagerDialog
 from desktop.workspace_history import mock_history
+from desktop.history_paging import history_page
 from backend.studio.mock_submission import geometry_local
 
 
@@ -576,10 +577,50 @@ class ClientWindow(StudioWindow):
         self.work_search=QLineEdit()
         self.work_search.setPlaceholderText("Work ID / File ID / Operation ID / Receipt ID")
         layout.addWidget(self.work_search)
-        self.work_search.textChanged.connect(self.filter_work_history)
+        self.history_rows=[]
+        self.history_page_number=1
+        self.history_review_filter=QComboBox()
+        self.history_review_filter.setAccessibleName("Статус проверки")
+        for label,code in (("Все проверки","ALL"),("На проверке","PENDING_REVIEW"),
+                           ("На доработке","CHANGES_REQUESTED"),("Утверждено","APPROVED"),
+                           ("Заменённые ревизии","SUPERSEDED"),("Исторические","LEGACY")):
+            self.history_review_filter.addItem(label,code)
+        self.history_local_filter=QComboBox()
+        self.history_local_filter.setAccessibleName("Локальный статус отправки")
+        for label,code in (("Все отправки","ALL"),("Принято","ACCEPTED"),("Требует сверки","COMMIT_UNKNOWN"),
+                           ("Подготовлено","STAGED"),("Отменено","CANCELLED"),
+                           ("Нет локальной копии","NO_LOCAL_COPY"),("Исторические","LEGACY")):
+            self.history_local_filter.addItem(label,code)
+        self.history_sort=QComboBox()
+        self.history_sort.setAccessibleName("Сортировка истории")
+        for label,code in (("Сначала новые","NEWEST"),("Сначала старые","OLDEST"),
+                           ("Имя А–Я","NAME_ASC"),("Имя Я–А","NAME_DESC"),
+                           ("Ревизия по убыванию","REVISION_DESC"),("Доработки сначала","REVIEW_PRIORITY")):
+            self.history_sort.addItem(label,code)
+        filters=QHBoxLayout()
+        for control in (self.history_review_filter,self.history_local_filter,self.history_sort):
+            filters.addWidget(control)
+        layout.addLayout(filters)
         self.receipt_list = QListWidget()
         self.receipt_list.setAccessibleName("История материалов")
         layout.addWidget(self.receipt_list,2)
+        pager=QHBoxLayout()
+        self.history_prev=QPushButton("Назад")
+        self.history_next=QPushButton("Далее")
+        self.history_prev.setAccessibleName("Предыдущая страница истории")
+        self.history_next.setAccessibleName("Следующая страница истории")
+        self.history_page_label=QLabel("0 из 0")
+        self.history_page_size=QComboBox()
+        self.history_page_size.setAccessibleName("Записей на странице")
+        for size in (20,50,100):self.history_page_size.addItem(str(size),size)
+        self.history_prev.setEnabled(False)
+        self.history_next.setEnabled(False)
+        pager.addWidget(self.history_prev)
+        pager.addWidget(self.history_page_label,1)
+        pager.addWidget(QLabel("На странице"))
+        pager.addWidget(self.history_page_size)
+        pager.addWidget(self.history_next)
+        layout.addLayout(pager)
         self.history_detail=QPlainTextEdit();self.history_detail.setReadOnly(True)
         self.history_detail.setMaximumHeight(155)
         self.history_detail.setAccessibleName("Детали выбранной отправки")
@@ -600,16 +641,38 @@ class ClientWindow(StudioWindow):
         self.rework_action.clicked.connect(self.open_rework)
         layout.addWidget(self.rework_action)
         self.receipt_list.currentItemChanged.connect(self.update_history_actions)
+        self.work_search.textChanged.connect(self.filter_work_history)
+        for control in (self.history_review_filter,self.history_local_filter,self.history_sort,self.history_page_size):
+            control.currentIndexChanged.connect(self.filter_work_history)
+        self.history_prev.clicked.connect(lambda:self.step_history(-1))
+        self.history_next.clicked.connect(lambda:self.step_history(1))
 
     def filter_work_history(self,*_):
-        if not hasattr(self,"receipt_list"):return
-        query=self.work_search.text().strip().casefold()
-        for i in range(self.receipt_list.count()):
-            item=self.receipt_list.item(i)
-            detail=item.data(Qt.ItemDataRole.UserRole+1) or ""
-            item.setHidden(bool(query and query not in (item.text()+" "+detail).casefold()))
-        if self.receipt_list.currentItem() is not None and self.receipt_list.currentItem().isHidden():
-            self.receipt_list.setCurrentRow(-1)
+        self.history_page_number=1
+        self.render_history_page()
+
+    def step_history(self,delta):
+        self.history_page_number+=delta
+        self.render_history_page()
+
+    def render_history_page(self):
+        if not self.history_fresh:return
+        page=history_page(self.history_rows,query=self.work_search.text(),
+            review=self.history_review_filter.currentData(),local=self.history_local_filter.currentData(),
+            sort=self.history_sort.currentData(),page=self.history_page_number,size=self.history_page_size.currentData())
+        self.history_page_number=page.page
+        self.receipt_list.clear()
+        for row in page.items:
+            item=QListWidgetItem(row["text"])
+            item.setData(Qt.ItemDataRole.UserRole+1,row["detail"])
+            item.setData(Qt.ItemDataRole.UserRole,row.get("rework"))
+            colors={"APPROVED":"#25846a","CHANGES_REQUESTED":"#c44242","PENDING_REVIEW":"#ac791d"}
+            if row["review"] in colors:item.setForeground(QColor(colors[row["review"]]))
+            self.receipt_list.addItem(item)
+        self.history_prev.setEnabled(page.page>1)
+        self.history_next.setEnabled(page.page<page.pages)
+        self.history_page_label.setText(f"{page.first}–{page.last} из {page.total} · стр. {page.page}/{page.pages}")
+        self.update_history_actions()
 
     def lookup_work(self):
         if self._job is not None:return
@@ -660,16 +723,20 @@ class ClientWindow(StudioWindow):
         self.history_detail.clear()
         try:
             items=self._history_items()
+            # Validate the complete read snapshot before exposing actionable rows.
+            history_page(items)
         except Exception:
             # Do not confuse a failed read with an empty history, or keep actionable stale rows.
+            self.history_rows=[]
             self.receipt_list.clear()
+            self.history_prev.setEnabled(False)
+            self.history_next.setEnabled(False)
+            self.history_page_label.setText("Недоступно")
             self.history_notice.setText("История недоступна. Локальные материалы и очередь сохранены. Повторите обновление.")
             return
-        self.receipt_list.clear()
-        for item in items:self.receipt_list.addItem(item)
+        self.history_rows=items
         self.history_fresh=True
-        self.filter_work_history()
-        self.update_history_actions()
+        self.render_history_page()
         self.history_notice.setText("MOCK authority: актуальная история · "+str(len(items))+" записей")
 
     def update_history_actions(self,*_):
@@ -683,9 +750,16 @@ class ClientWindow(StudioWindow):
         items=[]
         rows=mock_history(self.authority,self.session)
         jobs={j["id"]:j for j in self.outbox.jobs()}
-        names={a["id"]:a["name"] for a in self.studio.list_assets()}
+        assets={a["id"]:a for a in self.studio.list_assets()}
+        latest={}
         for receipt in rows:
-            operation=receipt["operationId"];state=receipt["reviewStatus"]
+            key=receipt["assetId"]
+            latest[key]=max(latest.get(key,0),receipt["revision"])
+        for receipt in rows:
+            operation=receipt["operationId"]
+            decision=receipt["reviewStatus"]
+            superseded=receipt["revision"]<latest[receipt["assetId"]]
+            state="SUPERSEDED" if superseded else decision
             detail=f" | {receipt['reviewer']}: {receipt['reviewComment']}" if receipt["reviewer"] else ""
             job=jobs.get(operation)
             if job is not None:
@@ -695,18 +769,25 @@ class ClientWindow(StudioWindow):
                     local=json.loads(job["receipt"])
                     if local["receiptId"]!=receipt["receiptId"]:raise ValueError("MOCK history receipt conflict")
             local_state=job["state"] if job else "NO_LOCAL_COPY"
-            name=names.get(receipt["assetId"],receipt["assetId"])
-            item=QListWidgetItem(f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {receipt['status']} · {state} · {local_state}")
-            item.setData(Qt.ItemDataRole.UserRole+1, f"Материал: {name}\nWork ID: {review_workflow.work_id(self.session,receipt['assetId'])}\nFile ID: {receipt['assetId']}\nПринятие: {receipt['status']}\nПроверка: {state}\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
-            if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
-                item.setData(Qt.ItemDataRole.UserRole,operation)
-            items.append(item)
+            asset=assets.get(receipt["assetId"])
+            name=asset["name"] if asset else receipt["assetId"]
+            text=f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {receipt['status']} · {state} · {local_state}"
+            details=(f"Материал: {name}\nWork ID: {review_workflow.work_id(self.session,receipt['assetId'])}"
+                f"\nFile ID: {receipt['assetId']}\nПринятие: {receipt['status']}\nПроверка: {decision}"
+                f"\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
+            if superseded:details+="\nSUPERSEDED: есть более новая принятая ревизия"
+            if asset and asset["revision"]!=receipt["revision"]:
+                details+=f"\nТекущая локальная ревизия: {asset['revision']}"
+            rework=operation if (job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED"
+                and asset and asset["revision"]==receipt["revision"] and asset["status"]=="APPROVED") else None
+            items.append(dict(key=receipt["receiptId"],name=name,date=receipt["createdAt"],
+                revision=receipt["revision"],review=state,local=local_state,text=text,detail=details,
+                search=text+" "+details,rework=rework))
         for receipt in mock_receipts(self.studio):
-            items.append(QListWidgetItem(
-                f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
-                f"images={receipt['includedImages']} | {receipt['receiptId']}"
-            ))
-
+            text=(f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
+                  f"images={receipt['includedImages']} | {receipt['receiptId']}")
+            items.append(dict(key="legacy:"+receipt["receiptId"],name="LEGACY LOCAL MOCK",date=receipt["createdAt"],
+                revision=0,review="LEGACY",local="LEGACY",text=text,detail=text,search=text))
         return items
 
     def open_page(self, page):
