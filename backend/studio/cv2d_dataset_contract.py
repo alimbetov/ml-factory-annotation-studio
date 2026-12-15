@@ -52,7 +52,9 @@ def validate_snapshot_inventory(ds):
                 and (type(item["sourceVersion"]) is int and item["sourceVersion"]>0
                      or isinstance(item["sourceVersion"],str) and bool(item["sourceVersion"])),
                 "CV2D_SNAPSHOT_SOURCE")
-        asset=(item["userId"],item["imageId"])
+        # Canonical archive/provenance/summary key is imageId within project.
+        # Keep userId in receipt identity, never silently merge collisions.
+        asset=item["imageId"]
         op=(item["userId"],item["operationId"])
         require(asset not in assets and item["receiptId"] not in receipts and op not in operations,
                 "CV2D_SNAPSHOT_DUPLICATE")

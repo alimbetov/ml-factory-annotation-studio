@@ -160,7 +160,7 @@ def decode_label(mapping, index):
 # Universal2D candidate mapping is deliberately separate from historical
 # build_mapping/ADAPTERS; legacy v1/v2 exact bytes must remain unchanged.
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 CV2D_ADAPTERS = MappingProxyType({
@@ -179,22 +179,63 @@ CV2D_ADAPTERS = MappingProxyType({
 CV2D_MAPPING_VERSION="CV2D_MAPPING_CANDIDATE_2"
 
 
-@dataclass(frozen=True)
-class VerifiedCandidateMapping(Mapping):
-    """Immutable verified bytes; nested reads are detached copies.
+def _freeze_cv2d(value):
+    if isinstance(value,dict):
+        return MappingProxyType({k:_freeze_cv2d(v) for k,v in value.items()})
+    if isinstance(value,list):
+        return tuple(_freeze_cv2d(v) for v in value)
+    return value
 
-    Not a capability or an authentication boundary. Construct via verifier.
+
+def _detach_cv2d(value):
+    if isinstance(value,Mapping):
+        return {k:_detach_cv2d(v) for k,v in value.items()}
+    if isinstance(value,tuple):
+        return [_detach_cv2d(v) for v in value]
+    return value
+
+
+@dataclass(frozen=True,init=False,slots=True)
+class VerifiedCandidateMapping(Mapping):
+    """Every supported constructor verifies the full pinned context.
+
+    Python object integrity is not a security capability. Authority must
+    verify the original policy, snapshot, receipt and review separately.
     """
     raw: bytes
+    _data: Mapping = field(repr=False,compare=False)
+    _by_code: Mapping = field(repr=False,compare=False)
+    _by_index: Mapping = field(repr=False,compare=False)
+    _codes: tuple = field(repr=False,compare=False)
+
+    def __init__(self,raw,sha,descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                 policy_raw,policy_sha,adapter):
+        require(isinstance(raw,bytes) and isinstance(sha,str) and SHA.fullmatch(sha)
+                and digest(raw)==sha,"CV2D_MAPPING_DIGEST")
+        expected=build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                                    policy_raw,policy_sha,adapter)
+        require(raw==expected,"CV2D_MAPPING_SEMANTIC_MISMATCH")
+        data=_freeze_cv2d(json_object(raw))
+        rows=data["classes"]
+        object.__setattr__(self,"raw",raw)
+        object.__setattr__(self,"_data",data)
+        object.__setattr__(self,"_codes",tuple(c["category_code"] for c in rows))
+        object.__setattr__(self,"_by_code",MappingProxyType({
+            c["category_code"]:c["training_class_index"] for c in rows
+            if c["training_class_index"] is not None}))
+        object.__setattr__(self,"_by_index",MappingProxyType({
+            c["training_class_index"]:MappingProxyType({k:c[k] for k in
+                ("category_code","category_title","coco_category_id")}) for c in rows
+            if c["training_class_index"] is not None}))
 
     def __getitem__(self,key):
-        return json_object(self.raw)[key]
+        return _detach_cv2d(self._data[key])
 
     def __iter__(self):
-        return iter(json_object(self.raw))
+        return iter(self._data)
 
     def __len__(self):
-        return len(json_object(self.raw))
+        return len(self._data)
 
 
 def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
@@ -241,30 +282,23 @@ def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
 
 def verify_cv2d_mapping(raw,sha,descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
                         policy_raw,policy_sha,adapter):
-    require(isinstance(raw,bytes) and digest(raw)==sha,"CV2D_MAPPING_DIGEST")
-    expected=build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
-                                policy_raw,policy_sha,adapter)
-    require(raw==expected,"CV2D_MAPPING_SEMANTIC_MISMATCH")
-    return VerifiedCandidateMapping(raw)
+    return VerifiedCandidateMapping(raw,sha,descriptor,taxonomy_raw,dataset_raw,
+                                    dataset_sha256,policy_raw,policy_sha,adapter)
 
 
 def cv2d_encode(mapping,code):
     require(isinstance(mapping,VerifiedCandidateMapping)
             and mapping.get("schema_version")==CV2D_MAPPING_VERSION and isinstance(code,str),"CV2D_MAPPING_REQUIRED")
-    for c in mapping["classes"]:
-        if c["category_code"]==code and c["training_class_index"] is not None:
-            return c["training_class_index"]
-    raise ValueError("CV2D_UNKNOWN_OR_NON_TENSOR_CLASS")
+    require(code in mapping._by_code,"CV2D_UNKNOWN_OR_NON_TENSOR_CLASS")
+    return mapping._by_code[code]
 
 
 def cv2d_decode(mapping,index):
     require(isinstance(mapping,VerifiedCandidateMapping)
             and mapping.get("schema_version")==CV2D_MAPPING_VERSION and type(index) is int,
             "CV2D_MAPPING_REQUIRED")
-    for c in mapping["classes"]:
-        if c["training_class_index"]==index:
-            return {k:c[k] for k in ("category_code","category_title","coco_category_id")}
-    raise ValueError("CV2D_UNKNOWN_OR_RESERVED_INDEX")
+    require(index in mapping._by_index,"CV2D_UNKNOWN_OR_RESERVED_INDEX")
+    return dict(mapping._by_index[index])
 
 
 def cv2d_classification_target(mapping,states):
@@ -272,7 +306,7 @@ def cv2d_classification_target(mapping,states):
     require(isinstance(mapping,VerifiedCandidateMapping) and
             mapping.get("schema_version")==CV2D_MAPPING_VERSION and
             mapping.get("task_profile")=="CLASSIFICATION","CV2D_CLASSIFICATION_MAPPING")
-    codes=[c["category_code"] for c in mapping["classes"]]
+    codes=mapping._codes
     require(isinstance(states,dict) and set(states)==set(codes) and
             all(v in ("POSITIVE","NEGATIVE","UNKNOWN") for v in states.values()),
             "CV2D_CLASS_STATES")

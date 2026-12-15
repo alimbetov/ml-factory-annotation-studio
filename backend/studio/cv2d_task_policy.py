@@ -18,7 +18,11 @@ PROFILES = ("CLASSIFICATION","OBJECT_DETECTION","INSTANCE_SEGMENTATION",
             "SEMANTIC_SEGMENTATION","ANOMALY_DETECTION","ORIENTED_BOUNDING_BOX")
 OBJECT_PROFILES = ("OBJECT_DETECTION","INSTANCE_SEGMENTATION","ORIENTED_BOUNDING_BOX")
 POLICY_VERSION = "CV2D_TASK_POLICY_CANDIDATE_2"
-EVIDENCE_VERSION = "CV2D_TASK_EVIDENCE_CANDIDATE_2"
+EVIDENCE_VERSION = "CV2D_TASK_EVIDENCE_CANDIDATE_3"
+REVISION_SERIALIZATION = "CV2D_REVISION_NORMALIZED_JSON_1"
+EVIDENCE_SET_VERSION = "CV2D_TASK_EVIDENCE_SET_CANDIDATE_1"
+MAX_POLICIES = 32
+MAX_SET_BYTES = 4*1024*1024
 MAX_BYTES = 2*1024*1024
 
 
@@ -160,7 +164,15 @@ def _revision(descriptor,taxonomy_raw,revision):
     if disposition=="NEGATIVE":
         validate_disposition(snapshot,disposition,objects)
     missing_material=len(labels)<snapshot["materialRules"].get("minCategories",1)
-    return material,instance,objects,digest(canonical(revision)),missing_material
+    # Normalize geometry with the existing validator; preserve vertex/object
+    # order and material label order. Non-geometry numbers keep their JSON
+    # type, and exact stored submission bytes are pinned separately in D2.
+    for obj in objects:
+        if "points" in obj:
+            obj["points"]=[[0.0 if v==0 else v for v in point] for point in obj["points"]]
+    normalized=dict(revision,objects=objects)
+    revision_sha=digest(canonical({"serialization":REVISION_SERIALIZATION,"revision":normalized}))
+    return material,instance,objects,revision_sha,missing_material
 
 
 def _facts(policy,material,instance,objects,revision,facts):
@@ -264,7 +276,11 @@ def build_evidence(descriptor,taxonomy_raw,policy_raw,policy_sha,revision,facts)
     if missing_material:
         result["status"]="BLOCKED"
         result["reasons"].append("MATERIAL_CLASSIFICATION_REQUIRED")
-    evidence={"schemaVersion":EVIDENCE_VERSION,"policySha256":policy_sha,
+    if result["status"]!="CANDIDATE_READY" and policy["taskProfile"]=="ANOMALY_DETECTION":
+        result["details"]["normalFitCandidate"]=False
+        result["details"]["pixelEvaluationCandidate"]=False
+    evidence={"schemaVersion":EVIDENCE_VERSION,"revisionSerialization":REVISION_SERIALIZATION,
+              "policySha256":policy_sha,
               "projectId":revision["projectId"],"userId":revision["userId"],
               "imageId":revision["imageId"],"imageSha256":revision["imageSha256"],
               "annotationRevision":revision["annotationRevision"],"taxonomySha256":descriptor.sha256,
@@ -280,3 +296,52 @@ def verify_evidence(raw,sha,descriptor,taxonomy_raw,policy_raw,policy_sha,revisi
     expected,result=build_evidence(descriptor,taxonomy_raw,policy_raw,policy_sha,revision,value["facts"])
     require(raw==expected,"CV2D_STALE_OR_TAMPERED_EVIDENCE")
     return result
+
+
+def build_evidence_set(descriptor,taxonomy_raw,revision,claims):
+    """One revision, bounded distinct policy SHA keys; no authority assertion.
+
+    claims: list of (exact policy bytes, pinned policy SHA, facts). The caller
+    must obtain the policy SHA from authority, not from an untrusted claim.
+    """
+    require(isinstance(claims,list) and 1<=len(claims)<=MAX_POLICIES,
+            "CV2D_EVIDENCE_SET_COUNT")
+    entries={};results={}
+    for claim in claims:
+        require(isinstance(claim,(list,tuple)) and len(claim)==3,"CV2D_EVIDENCE_SET_CLAIM")
+        policy_raw,policy_sha,facts=claim
+        require(isinstance(policy_sha,str) and policy_sha not in entries,
+                "CV2D_DUPLICATE_POLICY")
+        raw,result=build_evidence(descriptor,taxonomy_raw,policy_raw,policy_sha,revision,facts)
+        entries[policy_sha]={"evidenceSha256":digest(raw),"evidence":json_object(raw)}
+        results[policy_sha]=result
+    revision_sha=next(iter(entries.values()))["evidence"]["revisionContentSha256"]
+    value={"schemaVersion":EVIDENCE_SET_VERSION,"revisionSerialization":REVISION_SERIALIZATION,
+           "revisionContentSha256":revision_sha,"entries":entries}
+    raw=canonical(value)
+    require(len(raw)<=MAX_SET_BYTES,"CV2D_EVIDENCE_SET_SIZE")
+    return raw,results
+
+
+def verify_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies):
+    """Require exact policy membership from caller's pinned authority context."""
+    require(isinstance(raw,bytes) and 0<len(raw)<=MAX_SET_BYTES and
+            isinstance(sha,str) and SHA.fullmatch(sha) and digest(raw)==sha,
+            "CV2D_EVIDENCE_SET_DIGEST")
+    value=json_object(raw)
+    entries=value.get("entries")
+    require(isinstance(entries,dict) and 1<=len(entries)<=MAX_POLICIES and
+            isinstance(pinned_policies,dict) and set(entries)==set(pinned_policies),
+            "CV2D_EVIDENCE_SET_MEMBERSHIP")
+    claims=[]
+    for key,entry in entries.items():
+        require(isinstance(entry,dict) and set(entry)=={"evidenceSha256","evidence"}
+                and isinstance(entry["evidence"],dict) and "facts" in entry["evidence"],
+                "CV2D_EVIDENCE_SET_ENTRY")
+        evidence_raw=canonical(entry["evidence"])
+        verify_evidence(evidence_raw,entry["evidenceSha256"],descriptor,taxonomy_raw,
+                        pinned_policies[key],key,revision)
+        claims.append((pinned_policies[key],key,entry["evidence"]["facts"]))
+    expected,results=build_evidence_set(descriptor,taxonomy_raw,revision,claims)
+    require(raw==expected,"CV2D_EVIDENCE_SET_MISMATCH")
+    return results

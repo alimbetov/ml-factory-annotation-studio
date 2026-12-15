@@ -354,3 +354,79 @@ def test_material_both_retired_and_historical_taxonomy():
     _,m2=mapping(d2,t2,policy(d2,t2,"CLASSIFICATION",classification_mode="MULTI_LABEL"),"CLASSIFICATION_MULTI")
     assert cv2d_decode(m,0)["category_title"]=="Лист"
     assert cv2d_decode(m2,0)["category_title"]=="Renamed"
+
+
+def test_verified_mapping_constructor_checks_full_context_and_lookup_no_reparse(monkeypatch):
+    import backend.studio.training_class_mapping as compiler
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION")
+    raw,m=mapping(d,t,p,"YOLO_DETECTION")
+    with pytest.raises(TypeError):compiler.VerifiedCandidateMapping(raw)
+    forged=json.loads(raw);forged["classes"][0]["training_class_index"]=999
+    forged=canonical(forged);ds=dataset(d)
+    with pytest.raises(ValueError,match="SEMANTIC_MISMATCH"):
+        compiler.VerifiedCandidateMapping(forged,digest(forged),d,t,ds,digest(ds),
+                                          p,digest(p),"YOLO_DETECTION")
+    def forbidden(*args):raise AssertionError("unexpected JSON reparse")
+    monkeypatch.setattr(compiler,"json_object",forbidden)
+    for _ in range(100):
+        assert compiler.cv2d_encode(m,"002001000")==0
+        row=compiler.cv2d_decode(m,0);row["category_title"]="changed"
+        assert compiler.cv2d_decode(m,0)["category_title"]=="Повреждение"
+    with pytest.raises(TypeError):m._by_code["002001000"]=999
+
+
+def test_project_image_id_collision_across_users():
+    from backend.studio.cv2d_dataset_contract import validate_snapshot_inventory
+    d,t=tax();ds=json.loads(dataset(d))
+    ds["items"].append(dict(ds["items"][0],userId="annotator-b",
+                            operationId="op2",receiptId="receipt2"))
+    with pytest.raises(ValueError,match="DUPLICATE"):validate_snapshot_inventory(ds)
+
+
+def test_blocked_anomaly_has_no_ready_flags():
+    from backend.studio.cv2d_dataset_contract import anomaly_candidate_use
+    d,t=tax();p=policy(d,t,"ANOMALY_DETECTION")
+    _,result=evaluate(d,t,p,revision(d,labels=[]),
+        {"conditionStatus":"NORMAL","pixelTruth":"VERIFIED_EMPTY"})
+    assert result["status"]=="BLOCKED"
+    assert result["details"]["conditionStatus"]=="NORMAL"
+    assert not result["details"]["normalFitCandidate"]
+    assert not result["details"]["pixelEvaluationCandidate"]
+    assert anomaly_candidate_use("TRAIN",result)=="EXCLUDED"
+
+
+def test_revision_serialization_normalizes_geometry_not_exact_source_bytes():
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION")
+    rev=revision(d,objects=[rect("o","d",0)])
+    rev["objects"][0]["points"][0][0]=-0.0
+    facts={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+    raw,_=evaluate(d,t,p,rev,facts)
+    alt=copy.deepcopy(rev)
+    alt["objects"][0]["points"]=[[float(x) if x else 0.0,float(y)] for x,y in alt["objects"][0]["points"]]
+    assert canonical(rev)!=canonical(alt)
+    assert build_evidence(d,t,p,digest(p),alt,facts)[0]==raw
+    alt["objects"][0]["points"]=alt["objects"][0]["points"][1:]+alt["objects"][0]["points"][:1]
+    with pytest.raises(ValueError,match="STALE"):verify_evidence(raw,digest(raw),d,t,p,digest(p),alt)
+
+
+def test_multi_task_evidence_set_same_profile_distinct_policy_and_tamper():
+    from backend.studio.cv2d_task_policy import build_evidence_set,verify_evidence_set
+    d,t=tax();rev=revision(d,objects=[rect("o","d")])
+    p=policy(d,t,"OBJECT_DETECTION")
+    q=policy(d,t,"SEMANTIC_SEGMENTATION")
+    p2=build_policy(d,t,"OBJECT_DETECTION",domain="other-domain",guideline_version="1",
+                    guideline_text="Different reviewed inspection scope.")
+    f={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+    claims=[(p,digest(p),f),(q,digest(q),{"pixelCoverage":"FOREGROUND_ONLY"}),(p2,digest(p2),f)]
+    pins={digest(x):x for x in (p,q,p2)}
+    raw,results=build_evidence_set(d,t,rev,claims)
+    assert raw==build_evidence_set(d,t,rev,list(reversed(claims)))[0]
+    assert len(results)==3 and all(v["reviewVerified"] is False for v in results.values())
+    assert verify_evidence_set(raw,digest(raw),d,t,rev,pins)==results
+    with pytest.raises(ValueError,match="DUPLICATE"):build_evidence_set(d,t,rev,[claims[0]]*2)
+    with pytest.raises(ValueError,match="MEMBERSHIP"):
+        verify_evidence_set(raw,digest(raw),d,t,rev,{digest(p):p})
+    bad=json.loads(raw);bad["entries"][digest(p)]["evidence"]["facts"]["objectCoverage"]="PARTIAL"
+    forged=canonical(bad)
+    with pytest.raises(ValueError):verify_evidence_set(forged,digest(forged),d,t,rev,pins)
+    with pytest.raises(ValueError):verify_evidence_set(raw,digest(raw),d,t,dict(rev,annotationRevision=2),pins)
