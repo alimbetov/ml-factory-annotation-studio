@@ -57,3 +57,32 @@ def test_protected_and_invalid_geometry(canvas):
     assert canvas.objects == original and not canvas.can_undo()
     canvas.focus_object()
     assert canvas.zoom >= 1
+
+
+def test_actual_mouse_edge_delete_and_translation(canvas):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.show()
+    canvas.list_polygon_edit = True
+    QApplication.processEvents()
+    original = copy.deepcopy(canvas.objects)
+    edge = canvas.map_point([200,100]).toPoint()
+    QTest.mouseMove(canvas, edge)
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=edge)
+    assert len(canvas.objects[0]["points"]) == 5
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=edge)
+    assert canvas.vertex_index == 1
+    QTest.keyClick(canvas, Qt.Key.Key_Delete)
+    assert canvas.objects == original
+    origin = canvas.map_point([200,175]).toPoint()
+    target = canvas.map_point([240,195]).toPoint()
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+    QTest.mouseMove(canvas, target, 20)
+    assert canvas.objects == original
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+    assert canvas.objects != original
+    for a,b in zip(original[0]["points"], canvas.objects[0]["points"]):
+        assert b[0]-a[0] == pytest.approx(40, abs=2)
+        assert b[1]-a[1] == pytest.approx(20, abs=2)
+    canvas.undo()
+    assert canvas.objects == original

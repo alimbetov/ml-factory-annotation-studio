@@ -294,6 +294,7 @@ class Canvas(QWidget):
         checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
         self._remember()
         self.objects[self.selected_index] = checked
+        self.edge_hint = None
         self.vertex_index = -1
         self.changed.emit()
         self.update()
@@ -309,7 +310,7 @@ class Canvas(QWidget):
         self.edit_vertices(points)
 
     def can_insert_midpoints(self, all_edges=False):
-        if (self.edit_block_reason or self.pending or self.stroke or self._vertex_drag is not None
+        if (self.edit_block_reason or self.pending or self.stroke or self._vertex_drag is not None or self.translation is not None
                 or not 0 <= self.selected_index < len(self.objects)):
             return False
         obj = self.objects[self.selected_index]
@@ -1701,9 +1702,13 @@ class StudioWindow(QMainWindow):
         same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
         view=(self.canvas.zoom,QPointF(self.canvas.pan)) if same else None
         selected=self.canvas.objects[self.object_list.currentRow()]["id"] if same and 0<=self.object_list.currentRow()<len(self.canvas.objects) else None
+        flags = (set(self.canvas.hidden_objects), set(self.canvas.locked_objects)) if same else None
         self.asset = asset
         self.refresh_categories()
         self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
+        if flags is not None:
+            existing = {o["id"] for o in self.canvas.objects}
+            self.canvas.hidden_objects, self.canvas.locked_objects = (f & existing for f in flags)
         self.sara_review_btn.setChecked(False)
         self.sara_review_btn.setVisible(asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier))
         if view is not None:
@@ -2018,8 +2023,9 @@ class StudioWindow(QMainWindow):
         self.canvas.update()
 
     def select_list_polygon(self, item):
-        if self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+        if self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None:
             return
+        self.canvas.edge_hint = None
         self.canvas.list_polygon_edit = False
         self.canvas.vertex_index = -1
         self.canvas.update()
@@ -2028,7 +2034,7 @@ class StudioWindow(QMainWindow):
         row = self.object_list.row(item)
         if (self.asset is None or self._job is not None or not self.tool.isEnabled()
                 or not self.canvas.isEnabled() or self.canvas.edit_block_reason
-                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None
+                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
                 or not 0 <= row < len(self.canvas.objects)):
             return
         obj = self.canvas.objects[row]
@@ -2257,7 +2263,17 @@ class StudioWindow(QMainWindow):
             except Exception as exc:
                 self.show_error(exc)
             self.update_midpoints_action()
-            self.update_state()
+            if hasattr(self, "remove_btn"):
+                editable = self.asset is not None and self._job is None and not self.canvas.edit_block_reason
+                pending = self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
+                allowed = editable and not pending and 0 <= self.canvas.selected_index < len(self.canvas.objects) and not self.canvas.object_protected(self.canvas.selected_index)
+                self.remove_btn.setEnabled(allowed)
+                if hasattr(self, "reclassify_btn"):
+                    self.reclassify_btn.setEnabled(allowed)
+                if hasattr(self, "postprocess_btn"):
+                    self.postprocess_btn.setEnabled(allowed and not self.dirty)
+                if hasattr(self, "separate_btn"):
+                    self.separate_btn.setEnabled(allowed and not self.dirty)
 
     def update_midpoints_action(self):
         if hasattr(self, "midpoints_btn"):
@@ -2270,7 +2286,7 @@ class StudioWindow(QMainWindow):
 
     def can_refine_polygon(self):
         if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
-                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None
+                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
             return False
         obj = self.canvas.objects[self.canvas.selected_index]
