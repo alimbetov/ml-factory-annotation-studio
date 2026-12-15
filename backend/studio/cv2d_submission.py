@@ -13,6 +13,7 @@ from .training_class_mapping import canonical,json_object,require
 from .cv2d_task_policy import verify_evidence_set,MAX_SET_BYTES
 from .cv2d_policy_authority import verify_pins
 from .cv2d_revision_draft import _context,_scope
+from .cv2d_submission_schema import validate_documents
 
 VERSION="3.0.0"
 NAMES={"annotation.json","instances.coco.json","metadata.json","taxonomy.json",
@@ -94,6 +95,8 @@ def build_from_db(studio,db,session,authority,identifier,number,d,t):
              "metadata.json":canonical(_metadata(snap,rev,source,remote.task_id)),
              "instances.coco.json":canonical(coco_for(rev,instance_rows(snap),rev["objects"]))}
     payload["manifest.json"]=canonical(_manifest(rev,row["created_at"],payload))
+    validate_documents({name:_json(payload[name]) for name in
+                        ("manifest.json","annotation.json","metadata.json")})
     payload["checksums.sha256"]=checksums(payload)
     return _pack(payload)
 
@@ -109,7 +112,8 @@ def validate(raw,session,authority):
     """Recompute exact evidence, category refs, COCO and source pixels without workspace."""
     payload=_read(raw);manifest_raw=payload.pop("manifest.json")
     m=_json(manifest_raw);rev=_json(payload["annotation.json"]);meta=_json(payload["metadata.json"])
-    require(m==_manifest(rev,m["createdAt"],payload) and isinstance(m["createdAt"],str)
+    validate_documents({"manifest.json":m,"annotation.json":rev,"metadata.json":meta})
+    require(manifest_raw==canonical(_manifest(rev,m["createdAt"],payload)) and isinstance(m["createdAt"],str)
             and m["createdAt"].endswith("Z"),"CV2D_MANIFEST_MISMATCH")
     datetime.fromisoformat(m["createdAt"].replace("Z","+00:00"))
     require(rev["projectId"]==session.project_id and rev["userId"]==session.user_id,"CV2D_PACKAGE_SCOPE")
@@ -134,7 +138,8 @@ def validate(raw,session,authority):
             and (rev["width"],rev["height"])==(decoded["width"],decoded["height"])
             and payload["images/canonical.png"]==decoded["canonical"],"CV2D_SOURCE_REPLAY_MISMATCH")
     snap=parse_snapshot(d,t)
-    require(meta==_metadata(snap,rev,expected,remote.task_id),"CV2D_METADATA_MISMATCH")
+    require(payload["metadata.json"]==canonical(_metadata(snap,rev,expected,remote.task_id)),
+            "CV2D_METADATA_MISMATCH")
     require(payload["instances.coco.json"]==canonical(coco_for(rev,instance_rows(snap),rev["objects"])),"CV2D_COCO_MISMATCH")
     return {"cv2d":True,"manifestDigest":digest(manifest_raw),"archiveSha256":digest(raw),
             "assetId":rev["imageId"],"revision":rev["annotationRevision"],"taskId":remote.task_id,

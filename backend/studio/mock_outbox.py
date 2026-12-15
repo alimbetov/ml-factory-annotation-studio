@@ -100,9 +100,10 @@ class MockOutbox:
     def _stage(self,identifier,revision,*,cv2d):
         self.authority.check_member(self.session)
         with transaction(self.studio.db_path) as db:
-            existing = db.execute("SELECT id FROM semantic_outbox WHERE asset_id=? AND revision=?",
+            existing = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
         if existing:
+            require(cv2d_submission.is_v3(existing["archive"])==cv2d,"Submission version conflict")
             return self._summary(existing["id"])
         raw = (cv2d_submission.build if cv2d else build)(
             self.studio,self.session,self.authority,identifier,revision)
@@ -112,9 +113,10 @@ class MockOutbox:
                 self.require_sara_approval(db,info["sara"]["baseImageId"],info["sara"]["baseRevision"])
         operation = str(uuid.uuid4())
         with transaction(self.studio.db_path, write=True) as db:
-            existing = db.execute("SELECT id FROM semantic_outbox WHERE asset_id=? AND revision=?",
+            existing = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
             if existing:
+                require(cv2d_submission.is_v3(existing["archive"])==cv2d,"Submission version conflict")
                 operation = existing["id"]
             else:
                 latest = latest_revision(db, identifier)

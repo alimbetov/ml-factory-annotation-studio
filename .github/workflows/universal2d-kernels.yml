@@ -11,6 +11,7 @@ on:
       - 'tests/desktop/test_mock_dataset.py'
       - 'tests/desktop/test_cross_origin_dataset.py'
       - 'backend/requirements*.txt'
+      - 'docs/contracts/cv2d-*.schema.json'
       - 'scripts/qualify_cv2d_resources.py'
       - '.github/workflows/universal2d-kernels.yml'
   workflow_dispatch:

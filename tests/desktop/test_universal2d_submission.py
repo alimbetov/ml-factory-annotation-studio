@@ -55,6 +55,7 @@ def test_actual_submit_reviewer_receipt_recovery(tmp_path,material_only):
         publish(authority,admin,p)
         job=out.stage_cv2d(identifier,rev)
         assert out.stage_cv2d(identifier,rev)["id"]==job["id"]
+        with pytest.raises(ValueError,match="version conflict"):out.stage(identifier,rev)
         def crash():raise RuntimeError("after authority commit")
         with pytest.raises(RuntimeError,match="after authority"):out.send(job["id"],after_authority_commit=crash)
     with Studio(workspace) as studio:
@@ -97,3 +98,13 @@ def test_policy_supersession_blocks_review_and_tampered_package(tmp_path):
         with pytest.raises(ValueError,match="POLICY_NOT_CURRENT"):
             review.claim("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],cv2d=True)
         assert review.preview("reviewer-plants",session.user_id,job["id"],cv2d=True)[1]==raw
+
+
+def test_schema_golden_and_strict_envelope():
+    from pathlib import Path
+    from jsonschema import Draft202012Validator
+    from backend.studio.cv2d_submission_schema import SCHEMAS
+    root=Path(__file__).resolve().parents[2]/"docs"/"contracts"
+    for name,schema in SCHEMAS.items():
+        Draft202012Validator.check_schema(schema)
+        assert json.loads((root/("cv2d-"+name.replace(".json","")+"-3.0.0.schema.json")).read_text(encoding="utf-8"))==schema
