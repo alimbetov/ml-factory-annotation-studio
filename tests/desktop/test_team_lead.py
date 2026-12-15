@@ -17,10 +17,14 @@ def test_team_scope_ready_assignment_and_restart(tmp_path):
     lease=authority.change_lease(b,s.task_id,0,"claim")
     assert authority.download(b,s)==path.read_bytes()
     with pytest.raises(ValueError):lead.change(s.id,2,"READY","annotator-a")
-    with pytest.raises(ValueError):lead.set_member("annotator-b",False)
-    authority.change_lease(b,s.task_id,lease["revision"],"release")
-    with pytest.raises(ValueError):lead.change(s.id,1,"READY","annotator-a")
-    lead.change(s.id,2,"READY","annotator-a");lead.set_member("annotator-b",False)
+    lead.set_member("annotator-b",False)
+    with pytest.raises(PermissionError):authority.change_lease(b,s.task_id,lease["revision"],"renew")
+    with pytest.raises(PermissionError):authority.download(b,s)
+    returned=next(r for r in lead.rows() if r["source"]==s)
+    assert returned["assignee"] is None and returned["leaseOwner"] is None and returned["revision"]==3
+    assert authority.lease(a,s.task_id)=={"owner":None,"revision":lease["revision"]+1,"expires":0.0}
+    with pytest.raises(ValueError):lead.change(s.id,2,"READY","annotator-a")
+    lead.change(s.id,3,"READY","annotator-a")
     with pytest.raises(PermissionError):authority.list_sources(b)
     with pytest.raises(PermissionError):workspace_for(tmp_path,b)
     restarted=MockCatalog(tmp_path)
@@ -93,3 +97,34 @@ def test_native_team_lead_membership_and_admission(tmp_path):
         assert source in authority.list_sources(session)
         assert source not in authority.list_sources(authority.session("annotator-a","industrial"))
     finally:w.close()
+
+
+def test_immediate_revocation_is_scoped_idempotent_and_fences_stale_lease(tmp_path):
+    import json
+    authority=MockCatalog(tmp_path)
+    lead=TeamLead(authority,"reviewer-plants")
+    industrial=TeamLead(authority,"reviewer-industrial")
+    industrial.set_member("annotator-b",True)
+    b=authority.session("annotator-b","plants")
+    other=authority.session("annotator-b","industrial")
+    a=authority.session("annotator-a","plants")
+    source=authority.fixture_sources("plants")[0]
+    foreign=authority.fixture_sources("industrial")[0]
+    lead.change(source.id,0,"READY","annotator-b")
+    l=authority.change_lease(b,source.task_id,0,"claim")
+    untouched=authority.change_lease(other,foreign.task_id,0,"claim")
+    lead.set_member("annotator-b",False)
+    lead.set_member("annotator-b",False)
+    assert authority.lease(other,foreign.task_id)==untouched
+    with pytest.raises(PermissionError):authority.list_sources(b)
+    with pytest.raises(PermissionError):authority.download(b,source)
+    assert authority.lease(a,source.task_id)["revision"]==l["revision"]+1
+    with transaction(authority.db) as db:
+        events=db.execute("SELECT detail FROM team_events WHERE project=? AND action='MEMBERSHIP' AND target=?",("plants","annotator-b")).fetchall()
+        assert len(events)==1
+        assert json.loads(events[0]["detail"])=={"active":False,"revokedLeases":1,"returnedAssignments":1}
+    lead.set_member("annotator-b",True)
+    restored=authority.session("annotator-b","plants")
+    with pytest.raises(ValueError,match="lease revision changed"):
+        authority.change_lease(restored,source.task_id,l["revision"],"claim")
+    assert authority.change_lease(a,source.task_id,l["revision"]+1,"claim")["owner"]=="annotator-a"

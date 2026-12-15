@@ -37,11 +37,15 @@ class TeamLead:
         if user not in MEMBERS or type(active) is not bool:raise ValueError("Unknown annotator or membership state")
         with transaction(self.authority.db,write=True) as db:
             if member_allowed(db,user,self.project)==active:return
+            detail={"active":active}
             if not active:
-                if db.execute("SELECT 1 FROM leases WHERE project=? AND owner=? AND expires>?",(self.project,user,self.authority.clock())).fetchone():raise ValueError("Release active leases before revocation")
-                if db.execute("SELECT 1 FROM team_sources WHERE project=? AND assignee=? AND state='READY'",(self.project,user)).fetchone():raise ValueError("Unassign active tasks before revocation")
+                # Revoke access and return assignments in the same authority transaction.
+                # Preserve rows/revisions: a stale lease or source revision cannot be reused.
+                leases=db.execute("UPDATE leases SET owner=NULL,revision=revision+1,expires=0 WHERE project=? AND owner=?",(self.project,user)).rowcount
+                assignments=db.execute("UPDATE team_sources SET assignee=NULL,revision=revision+1 WHERE project=? AND assignee=?",(self.project,user)).rowcount
+                detail.update(revokedLeases=leases,returnedAssignments=assignments)
             db.execute("INSERT INTO team_membership VALUES (?,?,?) ON CONFLICT(project,user_id) DO UPDATE SET active=excluded.active",(self.project,user,int(active)))
-            self._event(db,"MEMBERSHIP",user,{"active":active})
+            self._event(db,"MEMBERSHIP",user,detail)
 
     def rows(self):
         entries={s.id:dict(source=s,state="READY",assignee=None,revision=0) for s in self.authority.fixture_sources(self.project)}
