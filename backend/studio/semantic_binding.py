@@ -53,7 +53,7 @@ def validate_material(snapshot, categories, *, complete=False):
     return categories
 
 
-def bind_material(studio, cache, descriptor, identifier, material_categories):
+def bind_material(studio, cache, descriptor, identifier, material_categories, *, material_only=False):
     if cache.studio is not studio:
         raise PermissionError("Foreign workspace cache")
     authority, _ = TaxonomyAuthority(cache.authority).current(cache.session)
@@ -73,7 +73,9 @@ def bind_material(studio, cache, descriptor, identifier, material_categories):
         snap = snapshot_for(db, row)
         material = validate_material(snap, material_categories)
         if not instance_rows(snap):
-            raise ValueError("No assignable instance classes")
+            from .mlh915 import ACTIVE,mock_profile
+            if not material_only or mock_profile(descriptor.project_id,descriptor.taxonomy_id)!=ACTIVE:
+                raise ValueError("No assignable instance classes")
         db.execute("INSERT INTO material_taxonomy_bindings VALUES (?,?,?,?,?,?,?,?,?,?)",
             (identifier, descriptor.project_id, descriptor.taxonomy_id, descriptor.version,
              descriptor.sha256, asset["canonical_sha"], asset["source_sha"],

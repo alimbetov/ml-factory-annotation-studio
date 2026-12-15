@@ -1,5 +1,5 @@
 """Native Qt integration; actual CV, injected model unless opt-in real runtime."""
-import hashlib,io,os
+import hashlib,io,os,time
 from pathlib import Path
 import numpy as np
 import pytest
@@ -42,10 +42,13 @@ def test_geometry_exact(shape):
     if shape in ("hole","diagonal","disconnected"):assert obj["geometryType"]=="MASK"
 
 def idle(window):
-    for _ in range(40000 if os.environ.get("MLF_SC_ACTUAL_MODEL") else 1000):
+    deadline=time.monotonic()+(400 if os.environ.get("MLF_SC_ACTUAL_MODEL") else 10)
+    while time.monotonic()<deadline:
+        QApplication.processEvents()
         if window._job is None:return
-        QTest.qWait(10)
-    pytest.fail("Smart Contour job timeout")
+        # Yield the GIL to the Python worker; keep the original deadline.
+        time.sleep(.01)
+    pytest.fail(f"Smart Contour job timeout: {window.status.text()}")
 
 def exercise(tmp_path,monkeypatch,model=None):
     app=QApplication.instance() or QApplication([])

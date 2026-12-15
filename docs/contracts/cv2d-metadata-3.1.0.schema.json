@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mlf:cv2d:metadata:3.1.0",
+  "title": "Universal2D replayable non-SARA provenance",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "source",
+    "taskId",
+    "categoryReferences",
+    "mode",
+    "trainingEligible"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "CV2D_SUBMISSION_METADATA_1"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "userId",
+        "imageId",
+        "sourceId",
+        "sourceVersion",
+        "sourceOrigin",
+        "sourceSha256",
+        "imageSha256",
+        "groupId",
+        "rootImageId",
+        "rootCanonicalSha256",
+        "preparation",
+        "videoFrame"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "CV2D_SOURCE_PROVENANCE_2"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "imageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "sourceVersion": {
+          "const": 1
+        },
+        "sourceOrigin": {
+          "enum": [
+            "LOCAL_IMAGE",
+            "SERVER_IMAGE",
+            "LOCAL_VIDEO",
+            "SERVER_VIDEO"
+          ]
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "imageSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "rootImageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "rootCanonicalSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "preparation": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "videoFrame": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "categoryReferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "materialCategories",
+        "instanceCategories"
+      ],
+      "properties": {
+        "materialCategories": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category_code",
+              "category_title"
+            ],
+            "properties": {
+              "category_code": {
+                "type": "string",
+                "pattern": "^[0-9]{9}$"
+              },
+              "category_title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          }
+        },
+        "instanceCategories": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category_code",
+              "category_title",
+              "objectId"
+            ],
+            "properties": {
+              "category_code": {
+                "type": "string",
+                "pattern": "^[0-9]{9}$"
+              },
+              "category_title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      }
+    },
+    "mode": {
+      "const": "MOCK"
+    },
+    "trainingEligible": {
+      "const": false
+    }
+  }
+}

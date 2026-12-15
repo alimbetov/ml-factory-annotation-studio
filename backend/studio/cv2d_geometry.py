@@ -1,0 +1,204 @@
+"""Universal2D candidate geometry kernels; NOT task admission or export authority.
+
+Operate on validated canonical objects. No edits to stored geometry, policies,
+revisions, taxonomy, wire formats or training eligibility. A caller must obtain
+the class map and coverage evidence from independently reviewed authority.
+"""
+from __future__ import annotations
+
+import math
+import numpy as np
+from pycocotools import mask as coco_mask
+from shapely.geometry import MultiPoint
+from .geometry import GeometryError, coco_stats, validate_objects
+
+
+def _dimensions(width, height):
+    if (type(width) is not int or type(height) is not int or
+            min(width,height) <= 0 or width*height > 60_000_000):
+        raise GeometryError("CV2D_INVALID_DIMENSIONS")
+
+
+def _normalized(obj, width, height, categories):
+    _dimensions(width,height)
+    return validate_objects([obj],width,height,categories)[0]
+
+
+def aabb_views(obj, width, height, categories=None):
+    """COCO occupied-pixel envelope and exact affine conversions, no rounding."""
+    obj = _normalized(obj,width,height,categories)
+    stats = coco_stats(obj,width,height)
+    x,y,w,h = stats["bbox"]
+    if not (w > 0 and h > 0 and 0 <= x < x+w <= width and 0 <= y < y+h <= height):
+        raise GeometryError("CV2D_INVALID_RASTER_BBOX")
+    extrema = None
+    if obj.get("points"):
+        points = np.asarray(obj["points"],dtype=np.float64)
+        lo,hi = points.min(axis=0),points.max(axis=0)
+        extrema = [float(lo[0]),float(lo[1]),float(hi[0]),float(hi[1])]
+    return {"cocoXYWH":[x,y,w,h],"torchvisionXYXY":[x,y,x+w,y+h],
+            "yoloCXCYWH":[(x+w/2)/width,(y+h/2)/height,w/width,h/height],
+            "pixelArea":stats["area"],"polygonExtremaXYXY":extrema}
+
+
+class SemanticConflictError(GeometryError):
+    """Deterministic first conflicting pair; report is not a full conflict census."""
+    def __init__(self, report):
+        super().__init__("CV2D_CROSS_CLASS_OVERLAP")
+        self.report=report
+
+
+def semantic_mask(objects, width, height, class_indices, *, background_confirmed=False, checkpoint=lambda:None):
+    """Generate candidate indexed class mask. Unconfirmed outside pixels IGNORE.
+
+    class_indices maps authoritative internal category IDs to contiguous 1..N.
+    A bool supplied by a caller is not an approval or evidence record. The
+    eventual integration must bind explicit background evidence to the revision.
+    Cross-class overlaps fail closed; same-class overlap is union. Empty/all
+    ignore preview is allowed here but is not admitted for training.
+    """
+    _dimensions(width,height)
+    if type(background_confirmed) is not bool:
+        raise GeometryError("CV2D_INVALID_COVERAGE_FLAG")
+    if (not isinstance(class_indices,dict) or not class_indices or
+            len(class_indices)>65534 or
+            any(not isinstance(k,str) or not k or type(v) is not int
+                for k,v in class_indices.items()) or
+            set(class_indices.values()) != set(range(1,len(class_indices)+1))):
+        raise GeometryError("CV2D_INVALID_SEMANTIC_MAPPING")
+    objects = validate_objects(objects,width,height,class_indices)
+    dtype = np.uint8 if len(class_indices)<=254 else np.uint16
+    ignore = int(np.iinfo(dtype).max)
+    initial = 0 if background_confirmed else ignore
+    output = np.full((height,width),initial,dtype=dtype)
+    previous=[]
+    flat=output.ravel()
+    chunk_size=1_048_576
+    for obj in sorted(objects,key=lambda o:o["id"]):
+        checkpoint()
+        index = class_indices[obj["categoryId"]]
+        rle=coco_stats(obj,width,height)["rle"]
+        # Decode one mask at a time, then bound gather/comparison scratch
+        # arrays instead of allocating a full-image occupied-value vector.
+        support=np.ascontiguousarray(coco_mask.decode(rle)).ravel()
+        conflict=False
+        for start in range(0,flat.size,chunk_size):
+            checkpoint()
+            block=flat[start:start+chunk_size]
+            active=support[start:start+chunk_size].astype(bool)
+            occupied=block[active]
+            if np.any((occupied != initial) & (occupied != index)):
+                conflict=True
+                break
+            block[active]=index
+        if conflict:
+            for prior in previous:
+                checkpoint()
+                if prior["categoryId"]==obj["categoryId"]:continue
+                prior_rle=coco_stats(prior,width,height)["rle"]
+                intersection=coco_mask.merge([prior_rle,rle],intersect=True)
+                pixels=int(coco_mask.area(intersection))
+                if pixels:
+                    raise SemanticConflictError({"scope":"FIRST_CONFLICTING_PAIR",
+                        "objectIds":[prior["id"],obj["id"]],
+                        "categoryIds":[prior["categoryId"],obj["categoryId"]],
+                        "pixelCount":pixels,
+                        "bboxXYWH":[float(x) for x in coco_mask.toBbox(intersection)],
+                        "maskRle":{"size":[height,width],"counts":intersection["counts"].decode("ascii")}})
+            raise GeometryError("CV2D_CONFLICT_DIAGNOSTIC_INVARIANT")
+        previous.append(obj)
+        del support,active,occupied
+    # Bound temporary integer conversion memory for large uint16 labelmaps.
+    counts = np.zeros(ignore+1,dtype=np.int64)
+    flat = output.ravel()
+    for start in range(0,flat.size,1_048_576):
+        checkpoint()
+        counts += np.bincount(flat[start:start+1_048_576],minlength=ignore+1)
+    return output, {"backgroundIndex":0,"ignoreIndex":ignore,
+                    "backgroundPixels":int(counts[0]),"ignorePixels":int(counts[ignore]),
+                    "classPixels":{k:int(counts[v]) for k,v in sorted(class_indices.items())},
+                    "hasSupervisedPixels":bool(counts[ignore]!=width*height)}
+
+
+def _mask_hull_points(mask,checkpoint=lambda:None):
+    """Exact convex hull support: extreme occupied cells in each nonempty row.
+
+    O(W*H) scan, at most four corners per extreme cell per row, not a point
+    list proportional to all occupied pixels. Include the entire pixel cell.
+    """
+    # Scan the smaller axis: a very tall thin image must not allocate
+    # millions of Python point tuples. Argmax avoids a full index vector.
+    transposed = mask.shape[0] > mask.shape[1]
+    if transposed:
+        mask = mask.T
+    points = []
+    for y,row in enumerate(mask):
+        if y%64==0:checkpoint()
+        if row.any():
+            left,right = int(row.argmax()),len(row)-int(row[::-1].argmax())
+            points.extend(((left,y),(right,y),(right,y+1),(left,y+1)))
+    return [(y,x) for x,y in points] if transposed else points
+
+
+def oriented_box(obj, width, height, categories=None, *, checkpoint=lambda:None):
+    """Minimum-area enclosing rectangle, candidate algorithm v1.
+
+    Polygon uses continuous vertices; RLE overrides polygon using occupied
+    pixel-cell corners. Consider convex-hull edge orientations modulo 90 deg;
+    for equal areas (relative 1e-10) choose smallest angle in [0,90).
+    Corners clockwise in image XY (y down), starting at min (y,x).
+    Angle is chosen rectangle axis, not directed object heading.
+    """
+    obj = _normalized(obj,width,height,categories)
+    if "maskRle" in obj:
+        points = _mask_hull_points(coco_mask.decode(coco_stats(obj,width,height)["rle"]),checkpoint)
+        source = "RLE_PIXEL_CELLS"
+    else:
+        points = obj["points"]
+        source = "POLYGON_VERTICES"
+    hull = MultiPoint(points).convex_hull
+    if hull.geom_type != "Polygon" or hull.area <= 0:
+        raise GeometryError("CV2D_DEGENERATE_OBB")
+    xy = np.asarray(hull.exterior.coords[:-1],dtype=np.float64)
+    edges = np.roll(xy,-1,axis=0)-xy
+    def axis_angle(x,y):
+        a=math.atan2(float(y),float(x)) % (math.pi/2)
+        return 0.0 if math.isclose(a,math.pi/2,abs_tol=1e-12,rel_tol=0) else a
+    angles = sorted({axis_angle(x,y) for x,y in edges if x or y})
+    candidates=[]
+    for a in angles:
+        checkpoint()
+        u = np.array([math.cos(a),math.sin(a)])
+        v = np.array([-math.sin(a),math.cos(a)])
+        p,q = xy@u,xy@v
+        lo,hi,bot,top = float(p.min()),float(p.max()),float(q.min()),float(q.max())
+        area = (hi-lo)*(top-bot)
+        candidates.append((area,a,lo,hi,bot,top))
+    minimum=min(c[0] for c in candidates)
+    # Compare every tie to the global minimum, not a chain of near-ties.
+    area,a,lo,hi,bot,top=min((c for c in candidates if
+        math.isclose(c[0],minimum,rel_tol=1e-10,abs_tol=0)),key=lambda c:c[1])
+    u=np.array([math.cos(a),math.sin(a)])
+    v=np.array([-math.sin(a),math.cos(a)])
+    if not math.isfinite(area) or area<=0:
+        raise GeometryError("CV2D_DEGENERATE_OBB")
+    corners = [list(map(float,p*u+q*v)) for p,q in
+               ((lo,bot),(hi,bot),(hi,top),(lo,top))]
+    # Numerical noise at the origin/edge is not genuine geometry outside.
+    for c in corners:
+        for j,limit in enumerate((width,height)):
+            if abs(c[j])<=1e-9: c[j]=0.0
+            if abs(c[j]-limit)<=1e-9: c[j]=float(limit)
+    start = min(range(4),key=lambda i:(corners[i][1],corners[i][0]))
+    corners = corners[start:]+corners[:start]
+    return {"source":source,"cornersXY":corners,"area":float(area),
+            "axisAngleDegrees":math.degrees(a),"width":hi-lo,"height":top-bot,
+            "withinImage":all(0<=x<=width and 0<=y<=height for x,y in corners)}
+
+
+def yolo_obb_corners(obj, width, height, categories=None):
+    """Eight normalized corner coordinates; caller attaches verified class rank."""
+    box = oriented_box(obj,width,height,categories)
+    if not box["withinImage"]:
+        raise GeometryError("CV2D_OBB_OUTSIDE_IMAGE")
+    return [v for x,y in box["cornersXY"] for v in (x/width,y/height)]

@@ -23,6 +23,7 @@ GRAPH_SHA={
     "sam3_decoder.onnx":"952cbb57d0ffe7a634a007ad72a4843a738a4998d45c720ebfb7fda2acc68a2d",
 }
 TOKENIZER="clip_tokenizer.json"
+TOKENIZER_SHA="45e4dfcddacd48e2a791bbfc6e854aa4907a58b3e1c09f23898f24bc35cfae5c"
 LIMIT=1_000_000_000
 
 def digest(path):
@@ -43,7 +44,7 @@ def check_files(root,metadata):
             raise ValueError("Invalid artifact: "+name)
         actual=digest(f)
         if name in GRAPH_SHA and actual!=GRAPH_SHA[name]:raise ValueError("Graph digest mismatch: "+name)
-        if name==TOKENIZER and (f.stat().st_size>4_000_000 or git_blob(f.read_bytes())!=token):
+        if name==TOKENIZER and (actual!=TOKENIZER_SHA or f.stat().st_size>4_000_000 or git_blob(f.read_bytes())!=token):
             raise ValueError("Tokenizer blob mismatch")
         result[name]={"sha256":actual,"bytes":f.stat().st_size}
     if sum(x["bytes"] for x in result.values())>LIMIT:raise ValueError("Pack exceeds decimal 1GB")

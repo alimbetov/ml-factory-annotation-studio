@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'backend/studio/video_onnx_cpu.py'
+      - 'backend/studio/cv2d_video_preview.py'
+      - 'tests/desktop/test_universal2d_video_preview.py'
       - 'scripts/extract_sam21_video_parameters.py'
       - 'scripts/qualify_sam21_video.py'
       - 'scripts/qualify_sam21_video_fidelity.py'
@@ -26,7 +28,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
-      - run: python -m pytest -q tests/desktop/test_sam21_temporal_bank.py
+      - run: python -m pytest -q tests/desktop/test_sam21_temporal_bank.py tests/desktop/test_universal2d_video_preview.py
       - name: Acquire verified video pack
         run: python -m scripts.qualify_video_onnx_preflight sam21-tiny /tmp/video-pack /tmp/video-evidence/preflight.json
       - name: Extract learned temporal constants in isolated authoring venv

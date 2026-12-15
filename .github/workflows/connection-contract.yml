@@ -1,7 +1,7 @@
 name: Connection contract targeted qualification
 on:
   push:
-    branches: [feat/desktop-client-shell-r1, main]
+    branches: [main]
     paths:
       - 'docs/qualification/standalone-candidate.json'
       - 'desktop/**'

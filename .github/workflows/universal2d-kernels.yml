@@ -1,0 +1,47 @@
+name: Universal2D candidate kernels
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/studio/**'
+      - 'desktop/cv2d_task_dialog.py'
+      - 'desktop/client_shell.py'
+      - 'tests/desktop/test_universal2d*.py'
+      - 'tests/contracts/test_universal2d*.py'
+      - 'tests/contracts/test_training_class_mapping.py'
+      - 'tests/desktop/test_geometry_tools_r14.py'
+      - 'tests/desktop/test_mock_dataset.py'
+      - 'tests/desktop/test_cross_origin_dataset.py'
+      - 'tests/desktop/test_mock_review*.py'
+      - 'backend/requirements*.txt'
+      - 'docs/contracts/cv2d-*.schema.json'
+      - 'scripts/qualify_cv2d_resources.py'
+      - '.github/workflows/universal2d-kernels.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry-kernels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 ffmpeg
+      - run: python -m pip install -r backend/requirements-dev.txt
+      - if: runner.os == 'Linux'
+        run: echo "MLF_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+      - run: python -m pytest -q -rs tests/desktop/test_universal2d_geometry_baseline.py tests/desktop/test_universal2d_geometry_kernels.py tests/desktop/test_geometry_tools_r14.py tests/contracts/test_universal2d_task_contracts.py tests/contracts/test_training_class_mapping.py tests/desktop/test_mock_dataset.py tests/desktop/test_cross_origin_dataset.py tests/desktop/test_universal2d_revision_draft.py tests/desktop/test_universal2d_submission.py tests/desktop/test_universal2d_preview.py
+      - if: runner.os == 'Linux'
+        run: python scripts/qualify_cv2d_resources.py

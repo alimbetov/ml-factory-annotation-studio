@@ -36,6 +36,8 @@ def test_same_server_and_local_raw_across_users(tmp_path):
     two = registry.create(REVIEWER,"cross-origin",1,[ref_a,ref_b],{group:"TRAIN"})
     assert registry.get(REVIEWER,"cross-origin",1) == one
     assert two["manifest"]["groupCounts"] == {"TRAIN":1,"VAL":0,"TEST":0}
+    from backend.studio.cv2d_dataset_contract import validate_snapshot_inventory
+    assert validate_snapshot_inventory(two["manifest"])=={"TRAIN":1,"VAL":0,"TEST":0}
     assert {i["sourceOrigin"] for i in two["manifest"]["items"]} == {"SERVER_IMAGE","LOCAL_IMAGE"}
     assert len({i["sourceSha256"] for i in two["manifest"]["items"]}) == 1
     assert build(registry,REVIEWER,"cross-origin",2).startswith(b"PK")

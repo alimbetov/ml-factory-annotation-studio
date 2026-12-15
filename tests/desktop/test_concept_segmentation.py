@@ -1,5 +1,5 @@
 """Contract and native developer route tests; no real CUDA or SAM3 claim."""
-import hashlib,io
+import hashlib,io,time
 import numpy as np
 import pytest
 from PIL import Image
@@ -69,10 +69,12 @@ def test_native_concept_developer_only(tmp_path,monkeypatch):
             return batch_from_masks(im,category,SAM3_MODEL,SHA,prompt,masks,np.array([.8,.9]))
         monkeypatch.setattr(window.sam,"predict_concepts",predict)
         def idle():
-            for _ in range(1000):
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                QApplication.processEvents()
                 if window._job is None:return
-                QTest.qWait(10)
-            pytest.fail("Concept worker timeout")
+                time.sleep(.01)
+            pytest.fail(f"Concept worker timeout: {window.status.text()}")
         try:
             asset=studio.import_file(path);window.load_asset(asset["id"]);window.show();app.processEvents()
             window.concept_text.setText("rectangle");window.concept_run.click();idle()

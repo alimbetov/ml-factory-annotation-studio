@@ -1,6 +1,7 @@
 name: Work registry qualification
 on:
   push:
+    branches: [main]
     paths:
       - 'desktop/history_paging.py'
       - 'desktop/client_shell.py'
@@ -11,6 +12,7 @@ on:
       - 'tests/desktop/test_history_paging_ui.py'
       - '.github/workflows/work-registry.yml'
   pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:

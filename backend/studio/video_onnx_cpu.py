@@ -124,15 +124,19 @@ class VideoEngine:
             session=ort.InferenceSession(str(root/name),sess_options=opts,providers=["CPUExecutionProvider"])
             if session.get_providers()!=["CPUExecutionProvider"]:raise ValueError("CPU required")
             self.sessions[name]=session
-    def run(self,name,values):
+    def run(self,name,values,*,outputs=None):
         s=self.sessions[name+".onnx"]
         if {n.name for n in s.get_inputs()}!=set(values):raise ValueError("Graph input mismatch: "+name)
-        names=[n.name for n in s.get_outputs()]
+        available=[n.name for n in s.get_outputs()]
+        names=available if outputs is None else list(outputs)
+        if not names or len(set(names))!=len(names) or not set(names)<=set(available):
+            raise ValueError("Unknown graph outputs: "+name)
         result=dict(zip(names,s.run(names,values)))
         if any(not np.isfinite(v).all() for v in result.values()):raise ValueError("Nonfinite graph output")
         return result
     def encode(self,identity,png):
-        return self.run("vision_encoder",{"pixel_values":frame_pixels(identity,png)})
+        return self.run("vision_encoder",{"pixel_values":frame_pixels(identity,png)},
+                        outputs=("feats0","feats1","feats2","pos2"))
     def step(self,identity,features,bank,index,frame_count,prompt=None):
         raw=checked_array(features["feats2"],(1,256,64,64))
         if prompt is not None:

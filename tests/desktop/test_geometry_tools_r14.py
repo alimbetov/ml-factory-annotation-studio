@@ -72,11 +72,29 @@ def test_midpoints_guard_and_closed_edge(app):
     assert not canvas.can_insert_midpoints(all_edges=True)
     canvas.objects[0]["points"] = [[0,0]] * 5000
     assert not canvas.can_insert_midpoints()
-    canvas.set_asset(demo_png(), [base])
+    # An integer axis-aligned rectangle remains exactly representable after
+    # HFLIP. Transformation alone is not a reason to forbid editing.
     objects, _, _ = transform_objects([base], 960, 600, "HFLIP")
+    assert "maskRle" not in objects[0]
+    canvas.set_asset(demo_png(), objects)
+    canvas.set_overlay("POLYGON", 0)
+    assert canvas.can_insert_midpoints(all_edges=True)
+    canvas.insert_all_midpoints()
+    assert len(canvas.objects[0]["points"]) == 8
+    canvas.undo()
+    assert canvas.objects == objects
+
+    # The independently tested oblique fixture has asymmetric COCO raster
+    # edge tie-breaking and therefore retains authoritative lossless RLE.
+    oblique = {"id":"oblique","categoryId":"class-1","points":[[5,4],[40,10],[38,30],[10,40]]}
+    objects, _, _ = transform_objects([oblique], 960, 600, "HFLIP")
+    assert "maskRle" in objects[0]
     canvas.set_asset(demo_png(), objects)
     canvas.set_overlay("POLYGON", 0)
     assert not canvas.can_insert_midpoints(all_edges=True)
+    assert not canvas.can_insert_midpoints()
     with pytest.raises(ValueError):
         canvas.insert_all_midpoints()
+    with pytest.raises(ValueError):
+        canvas.insert_edge_midpoint(0)
     assert canvas.objects == objects

@@ -155,3 +155,166 @@ def decode_label(mapping, index):
         if c["training_class_index"] == index:
             return {k: c[k] for k in ("category_code", "category_title", "coco_category_id")}
     raise ValueError("Unknown or background model index")
+
+
+# Universal2D candidate mapping is deliberately separate from historical
+# build_mapping/ADAPTERS; legacy v1/v2 exact bytes must remain unchanged.
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+CV2D_ADAPTERS = MappingProxyType({
+    "CLASSIFICATION_SINGLE":("CLASSIFICATION","SINGLE_LABEL",0),
+    "CLASSIFICATION_MULTI":("CLASSIFICATION","MULTI_LABEL",0),
+    "YOLO_DETECTION":("OBJECT_DETECTION",None,0),
+    "TORCHVISION_FASTER_RCNN":("OBJECT_DETECTION",None,1),
+    "YOLO_SEGMENTATION":("INSTANCE_SEGMENTATION",None,0),
+    "TORCHVISION_MASK_RCNN":("INSTANCE_SEGMENTATION",None,1),
+    "DETECTRON2_INSTANCE_SEGMENTATION":("INSTANCE_SEGMENTATION",None,0),
+    "SEMANTIC_MASK":("SEMANTIC_SEGMENTATION",None,1),
+    "YOLO_OBB":("ORIENTED_BOUNDING_BOX",None,0),
+    "ANOMALY_CONDITION":("ANOMALY_DETECTION",None,0),
+})
+
+CV2D_MAPPING_VERSION="CV2D_MAPPING_CANDIDATE_2"
+
+
+def _freeze_cv2d(value):
+    if isinstance(value,dict):
+        return MappingProxyType({k:_freeze_cv2d(v) for k,v in value.items()})
+    if isinstance(value,list):
+        return tuple(_freeze_cv2d(v) for v in value)
+    return value
+
+
+def _detach_cv2d(value):
+    if isinstance(value,Mapping):
+        return {k:_detach_cv2d(v) for k,v in value.items()}
+    if isinstance(value,tuple):
+        return [_detach_cv2d(v) for v in value]
+    return value
+
+
+@dataclass(frozen=True,init=False,slots=True)
+class VerifiedCandidateMapping(Mapping):
+    """Every supported constructor verifies the full pinned context.
+
+    Python object integrity is not a security capability. Authority must
+    verify the original policy, snapshot, receipt and review separately.
+    """
+    raw: bytes
+    _data: Mapping = field(repr=False,compare=False)
+    _by_code: Mapping = field(repr=False,compare=False)
+    _by_index: Mapping = field(repr=False,compare=False)
+    _codes: tuple = field(repr=False,compare=False)
+
+    def __init__(self,raw,sha,descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                 policy_raw,policy_sha,adapter):
+        require(isinstance(raw,bytes) and isinstance(sha,str) and SHA.fullmatch(sha)
+                and digest(raw)==sha,"CV2D_MAPPING_DIGEST")
+        expected=build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                                    policy_raw,policy_sha,adapter)
+        require(raw==expected,"CV2D_MAPPING_SEMANTIC_MISMATCH")
+        data=_freeze_cv2d(json_object(raw))
+        rows=data["classes"]
+        object.__setattr__(self,"raw",raw)
+        object.__setattr__(self,"_data",data)
+        object.__setattr__(self,"_codes",tuple(c["category_code"] for c in rows))
+        object.__setattr__(self,"_by_code",MappingProxyType({
+            c["category_code"]:c["training_class_index"] for c in rows
+            if c["training_class_index"] is not None}))
+        object.__setattr__(self,"_by_index",MappingProxyType({
+            c["training_class_index"]:MappingProxyType({k:c[k] for k in
+                ("category_code","category_title","coco_category_id")}) for c in rows
+            if c["training_class_index"] is not None}))
+
+    def __getitem__(self,key):
+        return _detach_cv2d(self._data[key])
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self):
+        return len(self._data)
+
+
+def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                       policy_raw,policy_sha,adapter):
+    """Compile a candidate label space, not dataset projection or authorization."""
+    from .cv2d_task_policy import verify_policy
+    policy=verify_policy(policy_raw,policy_sha,descriptor,taxonomy_raw)
+    require(isinstance(adapter,str) and adapter in CV2D_ADAPTERS,"CV2D_UNKNOWN_ADAPTER")
+    profile,mode,offset=CV2D_ADAPTERS[adapter]
+    require((policy["taskProfile"],policy["classificationMode"])==(profile,mode),
+            "CV2D_ADAPTER_PROFILE_MISMATCH")
+    require(isinstance(dataset_raw,bytes) and isinstance(dataset_sha256,str)
+            and SHA.fullmatch(dataset_sha256) and digest(dataset_raw)==dataset_sha256,
+            "Dataset manifest SHA-256 mismatch")
+    ds=json_object(dataset_raw)
+    require(ds.get("schemaVersion")=="MOCK_DATASET_SNAPSHOT_1" and
+            ds.get("mode")=="MOCK" and ds.get("trainingEligible") is False and
+            ds.get("projectId")==descriptor.project_id and ds.get("taxonomySha256")==descriptor.sha256
+            and isinstance(ds.get("datasetId"),str) and bool(ds["datasetId"]) and
+            type(ds.get("version")) is int and ds["version"]>0,"CV2D_DATASET_IDENTITY")
+    from .cv2d_dataset_contract import validate_snapshot_inventory
+    validate_snapshot_inventory(ds)
+    snap=parse_snapshot(descriptor,taxonomy_raw)
+    by_code={c["code"]:c for c in snap["categories"]}
+    rows=[]
+    for rank,ref in enumerate(policy["classes"]):
+        c=by_code[ref["category_code"]]
+        rows.append(dict(ref,class_rank=rank,
+                         coco_category_id=None if c["scope"]=="MATERIAL" else c["cocoId"],
+                         training_class_index=None if profile=="ANOMALY_DETECTION" else rank+offset))
+    count=len(rows)
+    return canonical({"schema_version":CV2D_MAPPING_VERSION,
+        "project_id":descriptor.project_id,"taxonomy_id":descriptor.taxonomy_id,
+        "classifier_version":descriptor.version,"taxonomy_sha256":descriptor.sha256,
+        "code_profile":policy["categoryCodeProfile"],"dataset_id":ds["datasetId"],
+        "dataset_version":ds["version"],"dataset_manifest_sha256":dataset_sha256,
+        "policy_sha256":policy_sha,"task_profile":profile,"model_adapter":adapter,
+        "num_classes":count,"label_space_size":None if profile=="ANOMALY_DETECTION" else count+offset,
+        "background_index":0 if offset else None,
+        "ignore_index":(255 if count<=254 else 65535) if profile=="SEMANTIC_SEGMENTATION" else None,
+        "condition_indices":{"NORMAL":0,"ANOMALOUS":1,"UNKNOWN":None} if profile=="ANOMALY_DETECTION" else None,
+        "classes":rows,"training_eligible":False})
+
+
+def verify_cv2d_mapping(raw,sha,descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
+                        policy_raw,policy_sha,adapter):
+    return VerifiedCandidateMapping(raw,sha,descriptor,taxonomy_raw,dataset_raw,
+                                    dataset_sha256,policy_raw,policy_sha,adapter)
+
+
+def cv2d_encode(mapping,code):
+    require(isinstance(mapping,VerifiedCandidateMapping)
+            and mapping.get("schema_version")==CV2D_MAPPING_VERSION and isinstance(code,str),"CV2D_MAPPING_REQUIRED")
+    require(code in mapping._by_code,"CV2D_UNKNOWN_OR_NON_TENSOR_CLASS")
+    return mapping._by_code[code]
+
+
+def cv2d_decode(mapping,index):
+    require(isinstance(mapping,VerifiedCandidateMapping)
+            and mapping.get("schema_version")==CV2D_MAPPING_VERSION and type(index) is int,
+            "CV2D_MAPPING_REQUIRED")
+    require(index in mapping._by_index,"CV2D_UNKNOWN_OR_RESERVED_INDEX")
+    return dict(mapping._by_index[index])
+
+
+def cv2d_classification_target(mapping,states):
+    """Only for a verified mapping and independently admitted evidence downstream."""
+    require(isinstance(mapping,VerifiedCandidateMapping) and
+            mapping.get("schema_version")==CV2D_MAPPING_VERSION and
+            mapping.get("task_profile")=="CLASSIFICATION","CV2D_CLASSIFICATION_MAPPING")
+    codes=mapping._codes
+    require(isinstance(states,dict) and set(states)==set(codes) and
+            all(v in ("POSITIVE","NEGATIVE","UNKNOWN") for v in states.values()),
+            "CV2D_CLASS_STATES")
+    values=[int(states[c]=="POSITIVE") for c in codes]
+    supervised=[int(states[c]!="UNKNOWN") for c in codes]
+    if mapping["model_adapter"]=="CLASSIFICATION_SINGLE":
+        require(sum(values)==1 and all(supervised),"CV2D_SINGLE_LABEL_INCOMPLETE")
+        return values.index(1)
+    require(mapping["model_adapter"]=="CLASSIFICATION_MULTI" and any(supervised),
+            "CV2D_MULTI_LABEL_INCOMPLETE")
+    return {"target":values,"supervisionMask":supervised}

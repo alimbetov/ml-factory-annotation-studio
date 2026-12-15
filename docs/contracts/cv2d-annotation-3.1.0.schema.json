@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mlf:cv2d:revision-context:3.1.0",
+  "title": "Universal2D revision context",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "userId",
+    "imageId",
+    "annotationRevision",
+    "imageSha256",
+    "taxonomySha256",
+    "width",
+    "height",
+    "materialCategoryIds",
+    "objects",
+    "attributes",
+    "imageDisposition",
+    "sourceSha256",
+    "groupId",
+    "provenanceSha256",
+    "saraProvenanceSha256"
+  ],
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "userId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "imageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "annotationRevision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "imageSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "taxonomySha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "materialCategoryIds": {
+      "type": "array",
+      "maxItems": 2000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      }
+    },
+    "objects": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object"
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "material",
+        "instances"
+      ],
+      "properties": {
+        "material": {
+          "type": "object"
+        },
+        "instances": {
+          "type": "object"
+        }
+      }
+    },
+    "imageDisposition": {
+      "enum": [
+        "ANNOTATED",
+        "NEGATIVE",
+        "UNLABELED"
+      ]
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "groupId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "provenanceSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "saraProvenanceSha256": {
+      "type": "null"
+    }
+  }
+}

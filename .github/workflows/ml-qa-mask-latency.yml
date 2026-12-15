@@ -2,7 +2,7 @@ name: ML QA mask processing measurements
 on:
   workflow_dispatch:
   push:
-    branches: [audit/ml-qa-r1-r7]
+    branches: [main]
     paths:
       - 'scripts/qualify_mask_processing_latency.py'
       - '.github/workflows/ml-qa-mask-latency.yml'

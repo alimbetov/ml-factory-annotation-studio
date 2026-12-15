@@ -2,7 +2,7 @@ name: EfficientSAM FP32 INT8 actual CPU smoke
 on:
   workflow_dispatch:
   push:
-    branches: [feat/desktop-client-shell-r1, main]
+    branches: [main]
 permissions:
   contents: read
 jobs:

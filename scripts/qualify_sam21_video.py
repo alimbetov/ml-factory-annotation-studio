@@ -1,5 +1,5 @@
 """Actual four-graph CPU temporal smoke on deterministic moving shapes.
-Optional independent real-video fixture directory with hash-pinned manifest.
+Synthetic smoke only. Independent real video protocol is separate.
 No commercial or PyTorch parity admission.
 """
 import argparse,hashlib,io,json,resource,subprocess,time

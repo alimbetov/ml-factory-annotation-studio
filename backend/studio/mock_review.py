@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 from .db import transaction, utc_now
 from .mock_catalog import MockSession, authorize, workspace_for
-from .mock_submission import validate, require
+from .mock_submission import require
+from . import cv2d_submission
+from .cv2d_submission import validate_any as validate
 from .images import digest
 
 REVIEWERS = {"reviewer-plants": "plants", "reviewer-industrial": "industrial"}
@@ -67,11 +69,12 @@ class MockReview:
                 and digest(row["archive"]) == row["archive_sha"], "Receipt identity mismatch")
         return row, receipt
 
-    def preview(self, reviewer, user, operation):
+    def preview(self, reviewer, user, operation, *, cv2d=False):
         project = self._project(reviewer)
         with transaction(self.authority.db) as db:
             row, receipt = self._verified(db, project, user, operation)
             raw = row["archive"]
+        require(cv2d_submission.is_v3(raw)==cv2d,"Explicit Universal2D reviewer required")
         info = validate(raw, self.authority.replay_session(user,project), self.authority)
         require(info["manifestDigest"] == receipt["manifestDigest"] and info["revision"] == receipt["revision"]
                 and info["assetId"] == receipt["assetId"], "Accepted revision mismatch")
@@ -85,15 +88,17 @@ class MockReview:
             (project,user,receipt["assetId"],receipt["revision"])).fetchone()
         require(newer is None,"Superseded annotation receipt")
 
-    def claim(self,reviewer,user,operation,expected_receipt):
+    def claim(self,reviewer,user,operation,expected_receipt,*,cv2d=False):
         project=self._project(reviewer)
         require(reviewer!=user,"Self review forbidden")
-        receipt,_=self.preview(reviewer,user,operation)
+        receipt,raw=(self.preview(reviewer,user,operation,cv2d=True) if cv2d else self.preview(reviewer,user,operation))
+        info=validate(raw,self.authority.replay_session(user,project),self.authority) if cv2d else None
         require(receipt["receiptId"]==expected_receipt,"Review receipt conflict")
         with transaction(self.authority.db,write=True) as db:
             _,current=self._verified(db,project,user,operation)
             require(current==receipt,"Review receipt changed")
             self._require_current(db,project,user,receipt)
+            if cv2d:cv2d_submission.assert_current(db,self.authority,MockSession(user,project),info)
             require(db.execute("""SELECT 1 FROM semantic_review_decisions
                 WHERE project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone() is None,
                 "Review already decided")
@@ -104,14 +109,15 @@ class MockReview:
             require((row["receipt_id"],row["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
             return dict(row)
 
-    def decide(self, reviewer, user, operation, expected_receipt, decision, comment):
+    def decide(self, reviewer, user, operation, expected_receipt, decision, comment, *, cv2d=False):
         project = self._project(reviewer)
         require(reviewer != user, "Self review forbidden")
         require(decision in ("APPROVED","CHANGES_REQUESTED"), "Invalid review decision")
         require(isinstance(comment,str) and len(comment) <= 2000, "Invalid review comment")
         comment = comment.strip()
         require(decision != "CHANGES_REQUESTED" or bool(comment), "Rework comment required")
-        receipt, _ = self.preview(reviewer, user, operation)
+        receipt,raw=(self.preview(reviewer,user,operation,cv2d=True) if cv2d else self.preview(reviewer,user,operation))
+        info=validate(raw,self.authority.replay_session(user,project),self.authority) if cv2d else None
         require(receipt["receiptId"] == expected_receipt, "Review receipt conflict")
         with transaction(self.authority.db, write=True) as db:
             row, latest = self._verified(db, project, user, operation)
@@ -126,6 +132,9 @@ class MockReview:
             claim=db.execute("""SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?""",
                              (project,user,operation)).fetchone()
             require(claim is None or (claim["receipt_id"],claim["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
+            if cv2d:
+                require(claim is not None,"Explicit Universal2D review claim required")
+                cv2d_submission.assert_current(db,self.authority,MockSession(user,project),info)
             db.execute("INSERT INTO semantic_review_decisions VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (project,user,operation,receipt["receiptId"],row["manifest_sha"],row["archive_sha"],
                         reviewer,decision,comment,utc_now()))
@@ -138,17 +147,24 @@ class MockReview:
             return [dict(row) for row in db.execute("""SELECT * FROM semantic_review_decisions
                 WHERE project=? AND user_id=? ORDER BY decided_at DESC""",(session.project_id,session.user_id))]
 
-    def rework(self, studio, session, operation):
+    def rework(self, studio, session, operation, *, cv2d=False):
         self.authority.check_member(session)
         require(studio.workspace == workspace_for(self.authority.root,session), "Foreign workspace")
         with transaction(self.authority.db) as db:
             row, receipt = self._verified(db,session.project_id,session.user_id,operation)
+            raw=row["archive"]
+            require(cv2d_submission.is_v3(raw)==cv2d,"Explicit Universal2D rework required")
             decision = db.execute("""SELECT * FROM semantic_review_decisions
                 WHERE project=? AND user_id=? AND operation_id=?""",
                 (session.project_id,session.user_id,operation)).fetchone()
             require(decision is not None and decision["decision"] == "CHANGES_REQUESTED"
                     and decision["receipt_id"] == receipt["receiptId"]
-                    and decision["archive_sha"] == receipt["archiveSha256"], "No matching rework decision")
+                    and decision["archive_sha"] == receipt["archiveSha256"]
+                    and decision["manifest_sha"] == receipt["manifestDigest"], "No matching rework decision")
+        if cv2d:
+            info=cv2d_submission.validate(raw,self.authority.replay_session(session.user_id,session.project_id),self.authority)
+            require((info["assetId"],info["revision"],info["manifestDigest"])==
+                    (receipt["assetId"],receipt["revision"],receipt["manifestDigest"]),"Returned revision mismatch")
         # Idempotent rework record and new revision in a single workspace transaction.
         with transaction(studio.db_path,write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS semantic_rework (
@@ -164,7 +180,26 @@ class MockReview:
             with transaction(self.authority.db) as remote:
                 self._require_current(remote,session.project_id,session.user_id,receipt)
             previous = studio._expect(db,asset,receipt["revision"])
-            require(previous is not None and previous["status"] == "APPROVED", "Returned revision is no longer current")
+            require(previous is not None and previous["status"] == ("DRAFT" if cv2d else "APPROVED"),
+                    "Returned revision is no longer current")
+            if cv2d:
+                from .cv2d_revision_draft import _context
+                from .project_taxonomy import TaxonomyAuthority
+                from .training_class_mapping import canonical
+                payload=cv2d_submission._read(raw)
+                d,t=TaxonomyAuthority(self.authority).historical(session,info["taxonomySha256"])
+                _,rev,provenance=_context(studio,db,session,self.authority,asset["id"],receipt["revision"],d,t)
+                evidence=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                    (asset["id"],receipt["revision"])).fetchone()
+                require(evidence is not None and canonical(rev)==payload["annotation.json"]
+                        and evidence["evidence"]==payload["task-evidence.json"]
+                        and evidence["evidence_sha"]==digest(evidence["evidence"])
+                        and evidence["policies"]==payload["task-policies.json"]
+                        and evidence["policies_sha"]==digest(evidence["policies"])
+                        and evidence["provenance"]==provenance
+                        and evidence["provenance_sha"]==digest(provenance)
+                        and asset["canonical_blob"]==payload["images/canonical.png"],
+                        "Returned Universal2D revision differs from accepted package")
             new_revision = receipt["revision"] + 1
             from .semantic_binding import image_disposition
             from . import typed_attributes
@@ -172,6 +207,8 @@ class MockReview:
             studio._insert_revision(db,asset["id"],new_revision,"DRAFT",objects,session.user_id,
                 disposition=image_disposition(db,asset["id"],receipt["revision"],objects),
                 attributes=typed_attributes.read(db,asset["id"],receipt["revision"]))
+            # New revision deliberately has no task evidence; all task claims
+            # must be reconfirmed. Do not copy approval or previous policy pins.
             db.execute("INSERT INTO semantic_rework VALUES (?,?,?,?)",
                        (operation,asset["id"],new_revision,receipt["receiptId"]))
             return studio._current(db,asset)

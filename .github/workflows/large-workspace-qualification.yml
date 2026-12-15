@@ -1,7 +1,7 @@
 name: Large workspace resource qualification
 on:
   push:
-    branches: [feat/desktop-client-shell-r1]
+    branches: [main]
     paths:
       - 'docs/qualification/standalone-candidate.json'
       - '.github/workflows/large-workspace-qualification.yml'

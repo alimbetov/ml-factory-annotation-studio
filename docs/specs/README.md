@@ -15,3 +15,10 @@
 ## R0.6 — ML Data Factory v1.1 workflow baseline (2026-12-15)
 
 [Consolidated R0.6 specification](data-factory-v1.1-r0.6.md) refines work identity/cycles/attempts, independent claim/decision, status projection, mlH915, Java/Vaadin/PostgreSQL and business acceptance. Candidate pending owner/DF-03/DF-04 freeze; historical r0.4 OpenAPI/DDL and desktop runtime unchanged.
+
+## Universal2D — CV2D scope consolidation (2026-12-15)
+[Universal2D R0–R12 consolidated specification](annotation-studio-universal2d-r0-r12.md) — owner-requested separate branch `Universal2D`; IMAGE_2D only. Preserves current v1.8, mlH915 and historical wire formats. Runtime gates remain OPEN until actual evidence. No merge into main before qualification.
+
+Universal2D consolidated R0.2 (supersedes R0.1 draft): [specification](annotation-studio-universal2d-r0-r12.md) and [repeat technical review](../reviews/universal2d-technical-review-r0.2.md). Six IMAGE_2D profiles only; candidate contract decisions D01–D06 and A–F implementation gates; no automatic admission.
+
+Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolidated specification](annotation-studio-universal2d-r0-r12.md), [D0 logical authority contracts](../contracts/universal2d-d0-authority-r0.3.md). Final freeze conditional; no public wire/DB activation.

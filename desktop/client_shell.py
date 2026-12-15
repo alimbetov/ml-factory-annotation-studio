@@ -1486,7 +1486,64 @@ class ClientWindow(StudioWindow):
         button = QPushButton("Проверить выбранную сохранённую ревизию")
         button.clicked.connect(self.run_qc)
         layout.addWidget(button)
+        task=QPushButton("Universal2D · задача и Preview")
+        task.setObjectName("cv2d_task_preview")
+        task.clicked.connect(self.open_cv2d_task)
+        layout.addWidget(task)
         self.qc_items.currentItemChanged.connect(lambda *_: self.qc_checks.clear())
+
+    def open_cv2d_task(self):
+        item=self.qc_items.currentItem()
+        if item is None or self._job is not None:return
+        identifier,revision=item.data(Qt.ItemDataRole.UserRole)
+        if self.dirty or self.canvas.pending or self.canvas.stroke:
+            QMessageBox.warning(self,"Universal2D","Сначала сохраните или завершите текущую операцию редактора.")
+            return
+        try:
+            from backend.studio.cv2d_policy_authority import list_current
+            from backend.studio.cv2d_preview import preview_task
+            from backend.studio.cv2d_revision_draft import save_task_draft
+            from desktop.cv2d_task_dialog import TaskFactsDialog
+            policies=list_current(self.authority,self.session)
+            if not policies:
+                QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")
+                return
+            dialog=TaskFactsDialog(policies,self)
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            claims=dialog.claims()
+            def operation(control):
+                control.progress("Universal2D · проверка сохранённой ревизии…")
+                return preview_task(self.studio,self.session,self.authority,identifier,revision,claims,
+                                    checkpoint=control.checkpoint)
+            def success(report):
+                preview=QDialog(self);preview.setWindowTitle("Universal2D · Candidate QC")
+                layout=QVBoxLayout(preview)
+                image=QLabel();pixmap=QPixmap()
+                pixmap.loadFromData(report["image"],"PNG")
+                image.setPixmap(pixmap.scaled(700,440,Qt.AspectRatioMode.KeepAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation))
+                layout.addWidget(image)
+                detail=QPlainTextEdit();detail.setReadOnly(True)
+                detail.setPlainText(json.dumps({k:v for k,v in report.items() if k!="image"},
+                                              ensure_ascii=False,indent=2))
+                layout.addWidget(detail)
+                save=QPushButton("Сохранить новый черновик Task Evidence")
+                save.clicked.connect(preview.accept);layout.addWidget(save)
+                close=QPushButton("Закрыть без сохранения")
+                close.clicked.connect(preview.reject);layout.addWidget(close)
+                if preview.exec()!=QDialog.DialogCode.Accepted:return
+                if QMessageBox.question(self,"Universal2D","Создать новую ревизию с выбранной политикой? "
+                    "Доказательства других политик не переносятся.")!=QMessageBox.StandardButton.Yes:return
+                def persist(control):
+                    return save_task_draft(self.studio,self.session,self.authority,identifier,revision,claims,
+                                           checkpoint=control.checkpoint,before_commit=control.publish)
+                def saved(result):
+                    self.load_asset(result["asset"]["id"])
+                    self.status.setText("Task Evidence сохранён как черновик. Не отправлен и не одобрен.")
+                self.start_job("Universal2D · сохранение…",persist,saved)
+            self.start_job("Universal2D · QC…",operation,success)
+        except Exception as exc:
+            self.show_error(exc)
 
     def refresh_qc(self):
         self.qc_items.clear()
