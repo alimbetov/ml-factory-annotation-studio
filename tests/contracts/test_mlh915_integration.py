@@ -28,7 +28,13 @@ def test_mapping(model):
     coco["categories"].reverse()
     assert build_mapping(d,raw,ds,digest(ds),coco,model)==encoded
     snap["categories"][-1]["cocoId"]=2
-    newraw=canonical(snap);newd,_=descriptor_from_bytes(newraw)
+    newraw=canonical(snap)
+    # Admission now rejects at the earliest parser boundary. Still exercise
+    # the adapter with an independently constructed exact-byte descriptor.
+    with pytest.raises(ValueError,match="mlH915 COCO ID mismatch"):
+        descriptor_from_bytes(newraw)
+    from dataclasses import replace
+    newd=replace(d,sha256=digest(newraw),size=len(newraw))
     with pytest.raises(ValueError,match="mlH915 COCO ID mismatch"):
         CategoryCodeAdapter(newd,newraw)
 
