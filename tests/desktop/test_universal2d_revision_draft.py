@@ -6,7 +6,7 @@ from backend.studio.db import transaction
 from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
 from backend.studio.mock_intake import MockIntake
 from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
-from backend.studio.service import Studio
+from backend.studio.service import Studio,ConflictError
 from backend.studio.source_local import register
 from backend.studio.cv2d_task_policy import build_policy
 from backend.studio.training_class_mapping import digest
@@ -52,7 +52,7 @@ def test_real_classification_only_draft_reopen_supersession(tmp_path):
     with Studio(workspace) as studio:
         assert read_current_task_draft(studio,session,authority,identifier,rev)==saved
         new=studio.save(identifier,rev,[])
-        with pytest.raises(Exception):
+        with pytest.raises(ConflictError):
             read_current_task_draft(studio,session,authority,identifier,rev)
         with pytest.raises(ValueError,match="MISSING"):
             read_current_task_draft(studio,session,authority,identifier,new["revision"])
@@ -73,5 +73,83 @@ def test_draft_validation_rollback_and_actual_image_bytes(tmp_path):
         with transaction(studio.db_path,write=True) as db:
             db.execute("UPDATE assets SET canonical_blob=? WHERE id=?",(b"tampered",identifier))
         with pytest.raises(ValueError,match="CANONICAL_BYTES"):
+            save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        assert studio.get_asset(identifier)["revision"]==draft["revision"]
+
+
+def test_positive_geometry_evidence_cannot_be_silently_approved_by_legacy(tmp_path):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        obj={"id":"object1","categoryId":"PL-DAMAGE","points":[[1,1],[12,1],[12,12],[1,12]]}
+        draft=studio.save(identifier,draft["revision"],[obj])
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        rev=saved["asset"]["revision"]
+        assert saved["asset"]["imageDisposition"]=="ANNOTATED"
+        with pytest.raises(ValueError,match="CV2D_SUBMISSION_CONTRACT_REQUIRED"):
+            studio.approve_mock(identifier,rev)
+        assert studio.get_asset(identifier)["revision"]==rev
+        assert read_current_task_draft(studio,session,authority,identifier,rev)==saved
+        # Unrelated explicit legacy revisions remain supported.
+        legacy=studio.save(identifier,rev,[obj])
+        assert studio.approve_mock(identifier,legacy["revision"])["status"]=="APPROVED"
+
+
+def test_replace_and_delete_immutable_on_reopen(tmp_path):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        rev=saved["asset"]["revision"]
+        # Simulate a workspace created before the replacement trigger existed.
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("DROP TRIGGER cv2d_revision_drafts_no_replace")
+    with Studio(workspace) as studio:
+        for sql in ("INSERT OR REPLACE INTO cv2d_revision_drafts SELECT * FROM cv2d_revision_drafts",
+                    "DELETE FROM cv2d_revision_drafts",
+                    "UPDATE cv2d_revision_drafts SET evidence_sha='changed'"):
+            with pytest.raises(sqlite3.IntegrityError,match="Immutable"):
+                with transaction(studio.db_path,write=True) as db:
+                    db.execute("PRAGMA recursive_triggers=OFF")
+                    db.execute(sql)
+        assert read_current_task_draft(studio,session,authority,identifier,rev)==saved
+
+
+def test_one_decode_and_foreign_scope_and_strict_revision(tmp_path,monkeypatch):
+    import backend.studio.cv2d_revision_draft as module
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        calls=[]
+        old=module.import_image
+        def counted(data):
+            calls.append(1)
+            return old(data)
+        monkeypatch.setattr(module,"import_image",counted)
+        for invalid in (True,0,1.0):
+            with pytest.raises(ValueError,match="REVISION_NUMBER"):
+                save_task_draft(studio,session,authority,identifier,invalid,[claim])
+        with pytest.raises(ValueError,match="FOREIGN_WORKSPACE"):
+            save_task_draft(studio,MockSession("annotator-b","plants"),authority,identifier,
+                            draft["revision"],[claim])
+        assert calls==[]
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        assert calls==[1]
+        assert read_current_task_draft(studio,session,authority,identifier,saved["asset"]["revision"])==saved
+        assert calls==[1,1]
+
+
+def test_source_format_mismatch_rolls_back(tmp_path):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("UPDATE assets SET source_format='JPEG' WHERE id=?",(identifier,))
+        with pytest.raises(ValueError,match="SOURCE_FORMAT_MISMATCH"):
             save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
         assert studio.get_asset(identifier)["revision"]==draft["revision"]

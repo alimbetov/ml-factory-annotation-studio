@@ -42,6 +42,23 @@ def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connecti
         db.close()
 
 
+def protect_cv2d_drafts(db):
+    """Protect optional draft evidence, including SQLite REPLACE semantics."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone() is None:
+        return
+    for action in ("UPDATE","DELETE"):
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS cv2d_revision_drafts_no_{action.lower()}
+            BEFORE {action} ON cv2d_revision_drafts
+            BEGIN SELECT RAISE(ABORT,'Immutable Universal2D draft evidence'); END""")
+    # REPLACE deletes conflicting rows without DELETE triggers when
+    # recursive_triggers is OFF. Reject the conflicting INSERT itself.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS cv2d_revision_drafts_no_replace
+        BEFORE INSERT ON cv2d_revision_drafts
+        WHEN EXISTS (SELECT 1 FROM cv2d_revision_drafts
+            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+        BEGIN SELECT RAISE(ABORT,'Immutable Universal2D draft evidence'); END""")
+
+
 def demo_png() -> bytes:
     image = Image.new("RGB", (960, 600), "#d9e6dc")
     draw = ImageDraw.Draw(image)
@@ -196,6 +213,7 @@ def initialize(path: Path) -> None:
                 BEGIN SELECT RAISE(ABORT,'Immutable mask operation evidence'); END;
             PRAGMA user_version=7;
         """)
+        protect_cv2d_drafts(db)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))
         db.execute("INSERT OR IGNORE INTO projects VALUES (?,?,?)", (PROJECT_ID, "Демонстрационный проект", now))

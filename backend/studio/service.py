@@ -638,6 +638,12 @@ class Studio:
             rev = self._expect(db, asset, expected)
             if not rev or rev["status"] != "DRAFT":
                 raise ValueError("Сначала сохраните черновик, затем подтвердите его локально")
+            # A Universal2D evidence-bearing draft must not be promoted by
+            # the old path, which cannot carry its task evidence to the reviewer.
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone()
+                    and db.execute("SELECT 1 FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                   (identifier,expected)).fetchone()):
+                raise ValueError("CV2D_SUBMISSION_CONTRACT_REQUIRED: use the versioned task workflow")
             objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], labels_for(db, identifier))
             disposition = image_disposition(db,identifier,expected,objects)
             if not objects and disposition != "NEGATIVE":

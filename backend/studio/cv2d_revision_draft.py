@@ -4,7 +4,7 @@ Explicit developer integration entry point only. No approval, submission or
 policy publication. Derived images/video and material-only taxonomy admission
 remain blocked until their authority contracts are implemented.
 """
-from .db import transaction, utc_now
+from .db import transaction, utc_now, protect_cv2d_drafts
 from .images import digest, import_image
 from .mock_catalog import workspace_for
 from .project_taxonomy import TaxonomyAuthority
@@ -24,7 +24,8 @@ def _scope(studio,session,authority):
     require(studio.workspace==workspace_for(authority.root,session),"CV2D_FOREIGN_WORKSPACE")
 
 
-def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy):
+def _current_draft(studio,db,session,identifier,expected):
+    require(type(expected) is int and expected>0,"CV2D_REVISION_NUMBER")
     scope=studio.project_scope(db)
     require(scope is not None and (scope["project_id"],scope["user_id"])==
             (session.project_id,session.user_id),"CV2D_WORKSPACE_SCOPE")
@@ -32,7 +33,30 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
     rev=studio._expect(db,asset,expected)
     require(rev is not None and rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
     require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_id"] is None and
+            asset["parent_revision"] is None and asset["operation"] is None and
             asset["source_format"] in ("PNG","JPEG"),"CV2D_ROOT_LOCAL_IMAGE_ONLY")
+    return asset,rev
+
+
+def _saved_fields(db,identifier,rev):
+    pinned=revision_binding(db,identifier,rev["revision"])
+    require(pinned is not None,"CV2D_CURRENT_TAXONOMY_REQUIRED")
+    snap=snapshot_for(db,pinned)
+    objects=json_object(b'{"objects":'+rev["objects_json"].encode("utf-8")+b'}')["objects"]
+    labels=json_object(b'{"labels":'+pinned["material_json"].encode("utf-8")+b'}')["labels"]
+    attributes=read(db,identifier,rev["revision"],required_record=bool(definitions(snap)))
+    # The existing reader checks presence. Strict parsing also rejects
+    # duplicate keys and nonfinite constants in persisted attribute JSON.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revision_attributes'").fetchone():
+        row=db.execute("SELECT payload FROM revision_attributes WHERE asset_id=? AND revision=?",
+                       (identifier,rev["revision"])).fetchone()
+        if row is not None:
+            attributes=json_object(row["payload"].encode("utf-8"))
+    return pinned,objects,labels,attributes,image_disposition(db,identifier,rev["revision"],objects)
+
+
+def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy):
+    asset,rev=_current_draft(studio,db,session,identifier,expected)
     source=resolve(db,asset,session)
     require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
     remote=authority._source(session,source["source_id"],source["version"])
@@ -40,23 +64,19 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
     require(original==asset["source_blob"] and digest(original)==asset["source_sha"]==
             remote.sha256,"CV2D_SOURCE_BYTES_MISMATCH")
     decoded=import_image(original)
+    require(decoded["sourceFormat"]==asset["source_format"],"CV2D_SOURCE_FORMAT_MISMATCH")
     require(digest(asset["canonical_blob"])==asset["canonical_sha"]==
             decoded["canonicalSha256"] and asset["canonical_blob"]==decoded["canonical"]
             and (asset["width"],asset["height"])==(decoded["width"],decoded["height"]),
             "CV2D_CANONICAL_BYTES_MISMATCH")
-    pinned=revision_binding(db,identifier,expected)
-    require(pinned is not None and
-            (pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"])==
+    pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,rev)
+    require((pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"])==
             (descriptor.project_id,descriptor.taxonomy_id,descriptor.version,descriptor.sha256),
             "CV2D_CURRENT_TAXONOMY_REQUIRED")
-    snap=snapshot_for(db,pinned)
     cached=db.execute("""SELECT payload FROM project_taxonomy_snapshots
         WHERE project_id=? AND taxonomy_id=? AND version=?""",
         (descriptor.project_id,descriptor.taxonomy_id,descriptor.version)).fetchone()
     require(cached is not None and cached[0]==taxonomy,"CV2D_TAXONOMY_BYTES_MISMATCH")
-    objects=json_object(b'{"objects":'+rev["objects_json"].encode("utf-8")+b'}')["objects"]
-    labels=json_object(b'{"labels":'+pinned["material_json"].encode("utf-8")+b'}')["labels"]
-    attributes=read(db,identifier,expected,required_record=bool(definitions(snap)))
     group=group_for(authority,session,remote)
     provenance=canonical({"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1",
         "projectId":session.project_id,"userId":session.user_id,
@@ -67,7 +87,7 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
         "annotationRevision":expected,"imageSha256":asset["canonical_sha"],
         "taxonomySha256":descriptor.sha256,"width":asset["width"],"height":asset["height"],
         "materialCategoryIds":labels,"objects":objects,"attributes":attributes,
-        "imageDisposition":image_disposition(db,identifier,expected,objects),
+        "imageDisposition":disposition,
         "sourceSha256":remote.sha256,"groupId":group,"provenanceSha256":digest(provenance),
         "saraProvenanceSha256":None}
     return asset,revision,provenance
@@ -76,19 +96,24 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
 def _policy_bundle(claims):
     require(isinstance(claims,list) and 1<=len(claims)<=MAX_POLICIES,"CV2D_POLICY_COUNT")
     policies={}
+    frozen_claims=[]
     size=0
     for claim in claims:
         require(isinstance(claim,(tuple,list)) and len(claim)==3,"CV2D_POLICY_CLAIM")
-        raw,sha,_=claim
+        raw,sha,facts=claim
         require(isinstance(raw,bytes) and isinstance(sha,str) and sha==digest(raw)
                 and sha not in policies,"CV2D_POLICY_IDENTITY")
         size+=len(raw)
         require(size<=MAX_SET_BYTES,"CV2D_POLICY_BUNDLE_SIZE")
         policies[sha]=json_object(raw)
         require(canonical(policies[sha])==raw,"CV2D_POLICY_CANONICAL")
+        facts_raw=canonical(facts)
+        size+=len(facts_raw)
+        require(size<=MAX_SET_BYTES,"CV2D_DRAFT_CLAIMS_SIZE")
+        frozen_claims.append((raw,sha,json_object(facts_raw)))
     bundle=canonical(policies)
     require(len(bundle)<=MAX_SET_BYTES,"CV2D_POLICY_BUNDLE_SIZE")
-    return bundle
+    return bundle,frozen_claims
 
 
 def _ensure_table(db):
@@ -100,10 +125,7 @@ def _ensure_table(db):
         created_at TEXT NOT NULL,
         PRIMARY KEY(asset_id,revision),
         FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
-    for action in ("UPDATE","DELETE"):
-        db.execute(f"""CREATE TRIGGER IF NOT EXISTS cv2d_revision_drafts_no_{action.lower()}
-        BEFORE {action} ON cv2d_revision_drafts
-        BEGIN SELECT RAISE(ABORT,'Immutable Universal2D draft evidence'); END""")
+    protect_cv2d_drafts(db)
 
 
 def save_task_draft(studio,session,authority,identifier,expected,claims):
@@ -114,16 +136,20 @@ def save_task_draft(studio,session,authority,identifier,expected,claims):
     """
     _scope(studio,session,authority)
     descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
-    bundle=_policy_bundle(claims)
+    bundle,frozen_claims=_policy_bundle(claims)
     with transaction(studio.db_path,write=True) as db:
-        asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-        # The actual stored revision uses existing binding/disposition/attribute
-        # writers. Re-read it before deriving the evidence, never hash a DTO.
-        studio._insert_revision(db,identifier,expected+1,"DRAFT",revision["objects"],
-            "local-annotator",disposition=revision["imageDisposition"],attributes=revision["attributes"])
+        asset,old=_current_draft(studio,db,session,identifier,expected)
+        _,objects,_,attributes,disposition=_saved_fields(db,identifier,old)
+        # Re-read actual inserted bytes; only one source decode. All failures
+        # roll back the append because it is not yet committed.
+        studio._insert_revision(db,identifier,expected+1,"DRAFT",objects,
+            "local-annotator",disposition=disposition,attributes=attributes)
         _,revision,provenance=_context(studio,db,session,authority,identifier,expected+1,descriptor,taxonomy)
-        raw,results=build_evidence_set(descriptor,taxonomy,revision,claims)
+        raw,results=build_evidence_set(descriptor,taxonomy,revision,frozen_claims)
         _ensure_table(db)
+        _scope(studio,session,authority)
+        require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
+                "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
             (identifier,expected+1,raw,digest(raw),bundle,digest(bundle),
              provenance,digest(provenance),utc_now()))
@@ -137,18 +163,25 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
     _scope(studio,session,authority)
     descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     with transaction(studio.db_path) as db:
-        asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+        _current_draft(studio,db,session,identifier,expected)
         require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
                 is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
         row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()
         require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+        require(0<len(row["policies"])<=MAX_SET_BYTES and
+                0<len(row["evidence"])<=MAX_SET_BYTES,"CV2D_DRAFT_SIZE")
+        asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
         require(digest(row["policies"])==row["policies_sha"] and
                 digest(row["provenance"])==row["provenance_sha"] and
                 row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
         policies=json_object(row["policies"])
+        require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
         pins={sha:canonical(value) for sha,value in policies.items()}
         results=verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,taxonomy,revision,pins)
+        _scope(studio,session,authority)
+        require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
+                "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         return {"asset":studio._current(db,asset),"evidenceSha256":row["evidence_sha"],
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
                 "reviewVerified":False,"trainingEligible":False}
