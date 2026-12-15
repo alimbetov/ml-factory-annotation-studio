@@ -57,3 +57,46 @@ def test_actual_manual_registry_claim_return_and_resend(tmp_path):
             assert mock_history(authority,MockSession("annotator-b","plants"))==()
             assert mock_history(authority,MockSession("annotator-a","industrial"))==()
         finally:w.close()
+
+
+def test_manual_reconciliation_never_resends(tmp_path):
+    from backend.studio.db import transaction
+    authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(tmp_path,session)) as studio:
+        asset,_,_=prepare(studio,authority,session)
+        outbox=MockOutbox(studio,session,authority)
+        MockReview(authority)
+        job=outbox.stage(asset["id"],asset["revision"])
+        with pytest.raises(ValueError):
+            outbox.reconcile_receipt(job["id"])
+        def lost():raise RuntimeError("lost response")
+        with pytest.raises(RuntimeError,match="lost response"):
+            outbox.send(job["id"],after_authority_commit=lost)
+        assert outbox.jobs()[0]["state"]=="COMMIT_UNKNOWN"
+        receipt=outbox.reconcile_receipt(job["id"])
+        assert outbox.jobs()[0]["state"]=="ACCEPTED"
+        assert outbox.reconcile_receipt(job["id"])==receipt
+        with transaction(authority.db) as db:
+            assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==1
+
+def test_remote_only_work_lookup_is_scoped(tmp_path):
+    import json
+    from backend.studio.db import transaction
+    authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(tmp_path,session)) as studio:
+        outbox=MockOutbox(studio,session,authority)
+        MockReview(authority)
+        receipt=dict(receiptId="receipt",operationId="op",mode="MOCK",status="MOCK_ACCEPTED",
+                     projectId="plants",userId="annotator-a",assetId="remote-only",revision=7,
+                     manifestDigest="m",archiveSha256="a",createdAt="2026-12-15T09:00:00Z")
+        with transaction(authority.db,write=True) as db:
+            db.execute("INSERT INTO semantic_mock_receipts VALUES (?,?,?,?,?,?,?)",
+                       ("plants","annotator-a","op","m","a",b"fixture",json.dumps(receipt)))
+        key=work_id(session,"remote-only")
+        result=outbox.work_status(key)
+        assert result["localStatus"]=="NO_LOCAL_COPY" and result["revision"]==7
+        assert result["submissions"][0]["authority"]["reviewStatus"]=="PENDING_REVIEW"
+    other=MockSession("annotator-b","plants")
+    with Studio(workspace_for(tmp_path,other)) as studio:
+        with pytest.raises(ValueError,match="Unknown work"):
+            MockOutbox(studio,other,authority).work_status(key)

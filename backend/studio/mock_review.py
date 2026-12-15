@@ -161,6 +161,8 @@ class MockReview:
                 require(existing["receipt_id"] == receipt["receiptId"] and existing["asset_id"] == asset["id"],
                         "Rework identity conflict")
                 return studio._current(db,asset)
+            with transaction(self.authority.db) as remote:
+                self._require_current(remote,session.project_id,session.user_id,receipt)
             previous = studio._expect(db,asset,receipt["revision"])
             require(previous is not None and previous["status"] == "APPROVED", "Returned revision is no longer current")
             new_revision = receipt["revision"] + 1

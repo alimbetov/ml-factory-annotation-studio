@@ -650,6 +650,10 @@ class ClientWindow(StudioWindow):
         self.history_reset=QPushButton("Сбросить фильтры")
         self.history_reset.clicked.connect(self.reset_history_filters)
         actions.addWidget(self.history_reset)
+        self.history_reconcile=QPushButton("Сверить квитанцию")
+        self.history_reconcile.setEnabled(False)
+        self.history_reconcile.clicked.connect(self.reconcile_history_receipt)
+        actions.addWidget(self.history_reconcile)
         layout.addLayout(actions)
         self.history_notice=QLabel("История ещё не обновлена")
         self.history_notice.setWordWrap(True)
@@ -708,6 +712,7 @@ class ClientWindow(StudioWindow):
             item.setData(Qt.ItemDataRole.UserRole,row.get("rework"))
             item.setData(Qt.ItemDataRole.UserRole+2,row.get("approved_roi"))
             item.setData(Qt.ItemDataRole.UserRole+3,row.get("work_id"))
+            item.setData(Qt.ItemDataRole.UserRole+4,row.get("reconcile"))
             colors={"APPROVED":"#25846a","CHANGES_REQUESTED":"#c44242","PENDING_REVIEW":"#ac791d","IN_REVIEW":"#4389c7"}
             if row["review"] in colors:item.setForeground(QColor(colors[row["review"]]))
             self.receipt_list.addItem(item)
@@ -727,6 +732,19 @@ class ClientWindow(StudioWindow):
         except Exception as exc:
             self.history_detail.clear()
             self.show_error(exc)
+
+    def reconcile_history_receipt(self):
+        item=self.receipt_list.currentItem()
+        if not self.history_fresh or item is None or self._job is not None:return
+        operation=item.data(Qt.ItemDataRole.UserRole+4)
+        if not operation:return
+        try:
+            receipt=self.outbox.reconcile_receipt(operation)
+            self.refresh_receipts()
+            if receipt is None:self.history_notice.setText("Квитанция не найдена. Повторная отправка только через Outbox.")
+        except Exception as exc:
+            self.show_error(exc)
+            self.refresh_receipts()
 
     def open_approved_roi(self):
         item=self.receipt_list.currentItem()
@@ -780,6 +798,7 @@ class ClientWindow(StudioWindow):
         self.history_fresh=False
         self.rework_action.setEnabled(False)
         self.history_open_approved.setEnabled(False)
+        self.history_reconcile.setEnabled(False)
         self.history_detail.clear()
         try:
             items=self._history_items()
@@ -806,6 +825,7 @@ class ClientWindow(StudioWindow):
         active=self.history_fresh and self._job is None and item is not None
         self.rework_action.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole)))
         self.history_open_approved.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole+2)))
+        self.history_reconcile.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole+4)))
         detail=item.data(Qt.ItemDataRole.UserRole+1) if active else None
         self.history_detail.setPlainText(detail or "")
 
@@ -821,6 +841,9 @@ class ClientWindow(StudioWindow):
                 AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
                 LEFT JOIN semantic_revision_bindings b ON b.asset_id=a.id AND b.revision=r.revision
                 WHERE a.project_id=?""",(PROJECT_ID,))}
+            negative=set()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'revision_dispositions\'").fetchone():
+                negative={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM revision_dispositions")}
         from backend.studio.mlh915 import mock_profile
         children={}
         for asset in assets.values():
@@ -840,11 +863,12 @@ class ClientWindow(StudioWindow):
             detail=f" | {receipt['reviewer']}: {receipt['reviewComment'] or ''}" if receipt["reviewer"] else ""
             job=jobs.get(operation)
             if job is not None:
-                if (job["manifest_sha"],job["archive_sha"])!=(receipt["manifestDigest"],receipt["archiveSha256"]):
+                if (job["asset_id"],job["revision"],job["manifest_sha"],job["archive_sha"])!=(receipt["assetId"],receipt["revision"],receipt["manifestDigest"],receipt["archiveSha256"]):
                     raise ValueError("MOCK history/outbox conflict")
                 if job["receipt"]:
                     local=json.loads(job["receipt"])
-                    if local["receiptId"]!=receipt["receiptId"]:raise ValueError("MOCK history receipt conflict")
+                    if any(local.get(k)!=receipt[k] for k in ("receiptId","operationId","projectId","userId","assetId","revision","manifestDigest","archiveSha256","status")):
+                        raise ValueError("MOCK history receipt conflict")
             local_state=job["state"] if job else "NO_LOCAL_COPY"
             asset=assets.get(receipt["assetId"])
             name=asset["name"] if asset else receipt["assetId"]
@@ -860,7 +884,8 @@ class ClientWindow(StudioWindow):
             is_base=bool(asset and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"]=="PREPARE")
             modern=bool(is_base and mock_profile(self.session.project_id,asset["taxonomy_id"]))
             eligible=bool(modern and state=="APPROVED" and job and local_state=="ACCEPTED"
-                and asset["revision"]==receipt["revision"] and asset["status"]=="APPROVED")
+                and asset["revision"]==receipt["revision"] and asset["status"]=="APPROVED"
+                and (receipt["assetId"],receipt["revision"]) not in negative)
             count=children.get((receipt["assetId"],receipt["revision"]),0)
             augmentation=("GENERATED" if count else "READY") if eligible else ("BLOCKED" if modern else "NOT_APPLICABLE")
             details+=f"\nДопуск SARA: {augmentation} · производных для ревизии: {count}"
@@ -869,6 +894,7 @@ class ClientWindow(StudioWindow):
                 revision=receipt["revision"],review=state,local=local_state,text=text,detail=details,
                 search=text+" "+details,rework=rework,augmentation=augmentation,
                 approved_roi=[receipt["assetId"],receipt["revision"]] if eligible else None,
+                reconcile=operation if local_state=="COMMIT_UNKNOWN" else None,
                 work_id=review_workflow.work_id(self.session,receipt["assetId"])))
         for operation,job in jobs.items():
             if operation in received_operations:continue
@@ -880,7 +906,8 @@ class ClientWindow(StudioWindow):
             details=f"Work ID: {work}\nFile ID: {job['asset_id']}\nOperation: {operation}\nОтправка: {job['state']}\nСерверная квитанция отсутствует"
             items.append(dict(key="local:"+operation,name=name,date=job["created_at"],revision=job["revision"],
                 review="NOT_SUBMITTED",local=job["state"],text=text,detail=details,search=text+" "+details,
-                work_id=work,augmentation="BLOCKED" if asset and asset["operation"]=="PREPARE" else "NOT_APPLICABLE"))
+                work_id=work,reconcile=operation if job["state"]=="COMMIT_UNKNOWN" else None,
+                augmentation="BLOCKED" if asset and asset["operation"]=="PREPARE" else "NOT_APPLICABLE"))
         for receipt in mock_receipts(self.studio):
             text=(f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
                   f"images={receipt['includedImages']} | {receipt['receiptId']}")

@@ -160,6 +160,29 @@ class MockOutbox:
                 digest(stored["archive"]) == row["archive_sha"], "MOCK idempotency conflict")
         return json.loads(stored["receipt"])
 
+    def reconcile_receipt(self,operation_id):
+        """Explicit reconciliation ONLY. Never create a new receipt or resend a package."""
+        authorize(self.session)
+        with transaction(self.studio.db_path,write=True) as db:
+            row=dict(self._row(db,operation_id))
+            require(row["state"] in ("COMMIT_UNKNOWN","ACCEPTED"),"Only unknown or accepted operations can reconcile")
+            require(digest(row["archive"])==row["archive_sha"],"Frozen archive corrupted")
+            with transaction(self.authority.db) as remote:
+                receipt=self._existing(remote,row)
+                if receipt is None:
+                    require(row["state"]!="ACCEPTED","Accepted operation lacks authority receipt")
+                    return None
+                require((receipt["projectId"],receipt["userId"],receipt["operationId"],receipt["assetId"],
+                         receipt["revision"],receipt["status"],receipt["manifestDigest"],receipt["archiveSha256"])==
+                    (self.session.project_id,self.session.user_id,operation_id,row["asset_id"],row["revision"],
+                     "MOCK_ACCEPTED",row["manifest_sha"],row["archive_sha"]),"Receipt identity mismatch")
+                if row["receipt"]:
+                    require(json.loads(row["receipt"])==receipt,"Local receipt conflict")
+                db.execute("UPDATE semantic_outbox SET state='ACCEPTED',receipt=?,updated_at=? WHERE id=?",
+                           (json.dumps(receipt),utc_now(),operation_id))
+                self._diagnostic(db,operation_id,None)
+                return receipt
+
     def send(self, operation_id, *, after_authority_commit=lambda: None):
         try:
             return self._send(operation_id, after_authority_commit=after_authority_commit)

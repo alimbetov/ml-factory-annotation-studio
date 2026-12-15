@@ -1,0 +1,25 @@
+name: Work registry qualification
+on:
+  push:
+    paths:
+      - 'desktop/history_paging.py'
+      - 'desktop/client_shell.py'
+      - 'desktop/workspace_history.py'
+      - 'backend/studio/**'
+      - 'tests/contracts/test_history_paging.py'
+      - 'tests/desktop/test_manual_registry_actual.py'
+      - 'tests/desktop/test_history_paging_ui.py'
+      - '.github/workflows/work-registry.yml'
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  paging-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests/contracts/test_history_paging.py

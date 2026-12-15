@@ -89,25 +89,44 @@ def require_local_approved(db,authority,session,asset_id,revision):
         return require_approved(remote,session,evidence)
 
 def status_for_work(studio,authority,session,identifier):
-    """Scoped stable lookup including queue/authority states and direct SARA children."""
+    """Scoped stable lookup; authority-only receipts do not require a local file."""
     authorize(session)
     if studio.workspace!=workspace_for(authority.root,session):raise PermissionError("Foreign workspace")
     with transaction(studio.db_path) as db:
-        assets=db.execute("SELECT id,parent_id,parent_revision,kind FROM assets").fetchall()
-        matches=[a for a in assets if work_id(session,a["id"])==identifier]
-        if len(matches)!=1:raise ValueError("Unknown work ID in active workspace")
-        asset=matches[0]
-        def projection(a,remote):
-            rev=latest_revision(db,a["id"])
-            jobs=db.execute("""SELECT id,revision,state FROM semantic_outbox
-                WHERE asset_id=? ORDER BY revision""",(a["id"],)).fetchall()
-            return dict(workId=work_id(session,a["id"]),fileId=a["id"],
-                parentFileId=a["parent_id"],parentRevision=a["parent_revision"],
-                revision=rev["revision"] if rev else 0,localStatus=rev["status"] if rev else "UNLABELED",
-                submissions=[dict(operationId=j["id"],revision=j["revision"],localState=j["state"],
-                    authority=authority_receipt(remote,session,j["id"])) for j in jobs])
+        assets={a["id"]:a for a in db.execute("SELECT id,parent_id,parent_revision,kind FROM assets")}
         with transaction(authority.db) as remote:
-            result=projection(asset,remote)
-            result["augmentations"]=[projection(a,remote) for a in assets if a["parent_id"]==asset["id"]
-                                     and a["kind"]=="AUGMENTED_IMAGE"]
+            authority_rows={}
+            if _table(remote,"semantic_mock_receipts"):
+                for row in remote.execute("""SELECT operation_id,receipt FROM semantic_mock_receipts
+                    WHERE project=? AND user_id=?""",(session.project_id,session.user_id)):
+                    receipt=json.loads(row["receipt"])
+                    authority_rows.setdefault(receipt["assetId"],[]).append(row["operation_id"])
+            matches=[a for a in set(assets)|set(authority_rows) if work_id(session,a)==identifier]
+            if len(matches)!=1:raise ValueError("Unknown work ID in active workspace")
+            asset_id=matches[0]
+            def projection(key):
+                a=assets.get(key)
+                rev=latest_revision(db,key) if a is not None else None
+                jobs={j["id"]:j for j in db.execute("""SELECT id,revision,state,manifest_sha,archive_sha
+                    FROM semantic_outbox WHERE asset_id=?""",(key,))}
+                submissions=[]
+                for op in set(jobs)|set(authority_rows.get(key,[])):
+                    j=jobs.get(op);r=authority_receipt(remote,session,op)
+                    if r is not None and (r["assetId"]!=key or (j is not None and
+                            (r["revision"],r["manifestDigest"],r["archiveSha256"])!=(j["revision"],j["manifest_sha"],j["archive_sha"]))):
+                        raise ValueError("Work receipt conflict")
+                    if j is not None and j["state"]=="ACCEPTED" and r is None:
+                        raise ValueError("Accepted operation lacks authority receipt")
+                    submissions.append(dict(operationId=op,revision=j["revision"] if j is not None else r["revision"],
+                        localState=j["state"] if j is not None else "NO_LOCAL_COPY",authority=r))
+                submissions.sort(key=lambda s:(s["revision"],s["operationId"]))
+                return dict(workId=work_id(session,key),fileId=key,
+                    parentFileId=a["parent_id"] if a is not None else None,
+                    parentRevision=a["parent_revision"] if a is not None else None,
+                    revision=rev["revision"] if rev else max((s["revision"] for s in submissions),default=0),
+                    localStatus=rev["status"] if rev else ("UNLABELED" if a is not None else "NO_LOCAL_COPY"),
+                    submissions=submissions)
+            result=projection(asset_id)
+            result["augmentations"]=[projection(a["id"]) for a in assets.values()
+                if a["parent_id"]==asset_id and a["kind"]=="AUGMENTED_IMAGE"]
             return result
