@@ -1,0 +1,12 @@
+# HYBRID-VISION R0–R8: research-only feasibility increment
+
+Feature Freeze stays active. No change to Desktop, taxonomy, SARA, DB, API, model registry or release gates. No output is auto-approved.
+Prior synthetic R0 (120 images / masks, 48 DEV / 72 TEST) was exploratory; do not reuse it as a blind holdout after inspecting its results.
+R2: reuse the exact existing PSNC 50 published masks for feasibility (32 lesions, 18 leaf targets). Existing COCO 18 is a separate previously seen target set, not integrated in this runner. New crack candidate source: Concrete400, DOI 10.5281/zenodo.21193945, 379 paired images; verify license, exact archive digest, independent source grouping and manifest before use. Real negatives and independently sealed real holdout are OPEN. No real image or model redistribution.
+R3: original LAB multiscale black/top-hat, CLAHE variant, conservative supported fusion; at most four components; two spread positive and up to two local negative prompts plus box. Candidate extraction sees image only. Fixed experimental policy; not tuned or scientifically justified.
+R4–6: registry Tiny torch / Tiny ONNX / EfficientSAM FP32 / INT8. Registry digests enforced. Each model job runs PSNC seven arms: paired oracle raw and CLAHE (reference-derived prompts, not manual productivity); CV-only raw and CLAHE; automatic raw, CLAHE-derived prompts on original RGB; fusion with existing guarded GrabCut refinement. Automatic image-wide union is scored against a single target mask: off-target objects count as false positives; interpret as exploratory target comparison, not exhaustive instance detection. Errors/refusals remain in denominator. Report execution status is not quality admission.
+R7: verify exact COCO polygon raster, otherwise exact RLE via existing geometry; do not discard holes, narrow branches or disconnected components. Tests pending CI.
+R8: independent holdout, per-category, false alarms, skeleton recall, paired statistical uncertainty and human labor comparison OPEN. No thresholds changed; existing autonomous gate remains.
+Local synthetic run: python -m scripts.qualify_hybrid_vision /path/to/universal2d_benchmark /path/to/weights /fresh/output --source synthetic --model sam21-tiny
+Real PSNC run: python -m scripts.qualify_hybrid_vision /path/to/psnc /path/to/weights /fresh/output --source psnc --model sam21-tiny
+The dedicated CI runs the real-photo feasibility benchmark per engine. Inspect exact SHA reports; missing weights or runtime errors are failures, not skipped passes.
