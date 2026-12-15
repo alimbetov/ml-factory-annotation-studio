@@ -1,0 +1,52 @@
+name: SAM21 Tiny actual temporal ONNX candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/studio/video_onnx_cpu.py'
+      - 'scripts/extract_sam21_video_parameters.py'
+      - 'scripts/qualify_sam21_video.py'
+      - 'tests/desktop/test_sam21_temporal_bank.py'
+      - '.github/workflows/sam21-video-temporal.yml'
+permissions:
+  contents: read
+jobs:
+  cpu-temporal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
+      - run: python -m pytest -q tests/desktop/test_sam21_temporal_bank.py
+      - name: Acquire verified video pack
+        run: python -m scripts.qualify_video_onnx_preflight sam21-tiny /tmp/video-pack /tmp/video-evidence/preflight.json
+      - name: Extract learned temporal constants in isolated authoring venv
+        run: |
+          python -m scripts.download_sam_weights tiny /tmp/original
+          python -m venv /tmp/author
+          /tmp/author/bin/python -m pip install numpy==1.26.4 pycocotools==2.0.10 Pillow==13.0.0 shapely==2.1.2
+          /tmp/author/bin/python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/author/bin/python -m scripts.extract_sam21_video_parameters /tmp/original/sam2.1_hiera_tiny.pt /tmp/parameters.npz
+      - name: Actual four-graph CPU propagation without torch
+        run: |
+          python -c 'import importlib.util; assert importlib.util.find_spec("torch") is None'
+          python -m scripts.qualify_sam21_video /tmp/video-pack /tmp/parameters.npz /tmp/video-evidence/temporal.json
+      - name: Record provenance
+        if: always()
+        run: |
+          mkdir -p /tmp/video-evidence
+          git rev-parse HEAD > /tmp/video-evidence/commit.txt
+          lscpu > /tmp/video-evidence/cpu.txt
+          python -m pip freeze > /tmp/video-evidence/dependencies.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sam21-temporal-${{ github.sha }}
+          path: /tmp/video-evidence/

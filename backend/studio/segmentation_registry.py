@@ -134,3 +134,8 @@ DESKTOP_LEGACY_REFERENCE_ENGINES=("tiny","small")
 
 def desktop_engine_ids(*,onnx_only=False):
     return DESKTOP_ONNX_ENGINES if onnx_only else DESKTOP_LEGACY_REFERENCE_ENGINES+DESKTOP_ONNX_ENGINES
+
+
+# Temporal engines are distinct from single-image prompt segmentation.
+VIDEO_PRIMARY_CANDIDATE="sam21-tiny-video-onnx"
+VIDEO_RESERVE_CANDIDATE="edgetam-video-onnx"
