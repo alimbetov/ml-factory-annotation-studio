@@ -178,6 +178,20 @@ class Canvas(QWidget):
     def geometry_gesture_active(self):
         return self._vertex_drag is not None or self.translation is not None
 
+    def cancel_geometry_gesture(self):
+        active = self.geometry_gesture_active()
+        self._vertex_drag = self._drag_preview = None
+        self.translation = self.translation_preview = self.edge_hint = None
+        self.preview_error = ""
+        if active:
+            self.pendingChanged.emit()
+        self.update()
+
+    def resizeEvent(self, event):
+        if self.geometry_gesture_active():
+            self.cancel_geometry_gesture()
+        super().resizeEvent(event)
+
     def reset_view(self):
         if self.geometry_gesture_active():
             return
@@ -188,8 +202,11 @@ class Canvas(QWidget):
     def set_overlay(self, mode, selected_index):
         if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
             raise ValueError("Неизвестный режим отображения")
+        previous_mode = self.overlay_mode
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
+        if self.geometry_gesture_active() and (previous_mode != mode or self.selected_object_id != identifier):
+            self.cancel_geometry_gesture()
         if self.selected_index != selected_index or self.selected_object_id != identifier:
             if self.list_polygon_edit is not None:
                 self.list_polygon_edit = False
@@ -646,25 +663,51 @@ class Canvas(QWidget):
             painter.drawText(QPointF(12, 22), self.preview_error)
         if self.magnifier and self.cursor_point is not None and rect.contains(self.cursor_point):
             x,y = self.canonical_point(self.cursor_point)
-            size = 120
-            side = size/self.magnifier
-            sx = max(0., min(x-side/2, max(0., self.image.width()-side)))
-            sy = max(0., min(y-side/2, max(0., self.image.height()-side)))
-            source = QRectF(sx,sy,min(side,self.image.width()),min(side,self.image.height()))
-            left = max(0., min(self.cursor_point.x()+20, self.width()-size))
-            top = max(0., min(self.cursor_point.y()+20, self.height()-size))
-            if left <= self.cursor_point.x() <= left+size and top <= self.cursor_point.y() <= top+size:
-                left = max(0., self.cursor_point.x()-size-20)
-            target = QRectF(left,top,size,size)
+            source = self.magnifier_source(x,y)
+            tw,th = source.width()*self.magnifier,source.height()*self.magnifier
+            left = max(0., min(self.cursor_point.x()+20, self.width()-tw))
+            top = max(0., min(self.cursor_point.y()+20, self.height()-th))
+            if left <= self.cursor_point.x() <= left+tw and top <= self.cursor_point.y() <= top+th:
+                left = max(0., self.cursor_point.x()-tw-20)
+            target = QRectF(left,top,tw,th)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(target,self.image,source)
+            if self.magnifier >= 8:
+                painter.setPen(QPen(QColor(255,255,255,100), 1))
+                for i in range(1,int(source.width())):
+                    gx = left+i*self.magnifier
+                    painter.drawLine(QPointF(gx,top),QPointF(gx,top+th))
+                for i in range(1,int(source.height())):
+                    gy = top+i*self.magnifier
+                    painter.drawLine(QPointF(left,gy),QPointF(left+tw,gy))
+            if (self.overlays_visible and self.overlay_mode in {"POLYGON","COMBINED"}
+                    and 0 <= self.selected_index < len(self.objects)):
+                obj = self.objects[self.selected_index]
+                if obj["id"] not in self.hidden_objects and obj.get("points"):
+                    points = list(self.translation_preview or obj["points"])
+                    if self._drag_preview is not None and 0 <= self.vertex_index < len(points):
+                        points[self.vertex_index] = self._drag_preview
+                    painter.save()
+                    painter.setClipRect(target)
+                    painter.setPen(QPen(self.colors[obj["categoryId"]], 2))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawPolygon(QPolygonF([QPointF(left+(p[0]-source.x())*self.magnifier,
+                                                          top+(p[1]-source.y())*self.magnifier) for p in points]))
+                    painter.restore()
             painter.setPen(QPen(QColor("#ffcf55"),2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(target)
-            cx = left+(x-sx)*size/source.width()
-            cy = top+(y-sy)*size/source.height()
+            cx = left+(x-source.x())*self.magnifier
+            cy = top+(y-source.y())*self.magnifier
             painter.drawLine(QPointF(cx-5,cy), QPointF(cx+5,cy))
             painter.drawLine(QPointF(cx,cy-5), QPointF(cx,cy+5))
+
+    def magnifier_source(self,x,y):
+        side = 128//self.magnifier
+        w,h = min(side,self.image.width()),min(side,self.image.height())
+        sx = max(0,min(math.floor(x-w/2),self.image.width()-w))
+        sy = max(0,min(math.floor(y-h/2),self.image.height()-h))
+        return QRectF(sx,sy,w,h)
 
     def leaveEvent(self,event):
         self.cursor_point = self.edge_hint = None
@@ -1196,7 +1239,7 @@ class StudioWindow(QMainWindow):
         visual=view_tools
         self.show_overlays=QCheckBox("Разметка")
         self.show_overlays.setChecked(True)
-        self.show_overlays.toggled.connect(lambda v:(setattr(self.canvas,"overlays_visible",v),self.canvas.update()))
+        self.show_overlays.toggled.connect(self.set_annotation_visibility)
         visual.addWidget(self.show_overlays)
         visual.addWidget(QLabel("Заливка"))
         self.mask_strength=QSlider(Qt.Orientation.Horizontal)
@@ -2023,6 +2066,13 @@ class StudioWindow(QMainWindow):
         self.refresh_object_list()
         self.update_state()
 
+    def set_annotation_visibility(self, visible):
+        self.canvas.overlays_visible = visible
+        if not visible:
+            self.canvas.cancel_geometry_gesture()
+            self.canvas.vertex_index = -1
+        self.canvas.update()
+
     def object_menu(self, position):
         item = self.object_list.itemAt(position)
         if item is None or self._job is not None or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None:
@@ -2603,6 +2653,8 @@ class StudioWindow(QMainWindow):
         self.category.setEnabled(not pending and self._job is None)
         self.project_category_picker.setEnabled(editable and not pending and self._pinned_taxonomy is not None)
         self.tool.setEnabled(editable and not pending)
+        self.object_list.setEnabled(not pending and self._job is None)
+        self.overlay.setEnabled(not self.canvas.geometry_gesture_active() and self._job is None)
         self.sync_tools()
         self.undo_btn.setEnabled(editable and self.canvas.can_undo())
         self.redo_btn.setEnabled(editable and self.canvas.can_redo())

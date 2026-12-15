@@ -53,6 +53,20 @@ jobs:
       - run: python -c "import cv2; print(cv2.__version__)"
       - name: Mandatory actual project editor controls
         run: python -m pytest -vv -rs tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
+      - name: Mandatory professional polygon editor exact-SHA qualification
+        run: python -m pytest -vv -rs -o junit_family=xunit1 --junitxml=polygon-editor-junit.xml tests/desktop/test_professional_polygon_editor.py tests/desktop/test_polygon_controls_regression.py
+      - name: Record polygon qualification provenance
+        if: always()
+        run: python -c "import json,os,platform,subprocess; from pathlib import Path; Path('polygon-editor-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),os=platform.platform(),run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
+      - name: Upload polygon editor qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: polygon-editor-${{ matrix.os }}
+          path: |
+            polygon-editor-junit.xml
+            polygon-editor-provenance.json
+          if-no-files-found: error
       - name: Mandatory concept request and native developer route (synthetic adapter)
         run: python -m pytest -q -rs tests/desktop/test_concept_segmentation.py
       - name: Mandatory Smart Contour native controls and project COCO roundtrip

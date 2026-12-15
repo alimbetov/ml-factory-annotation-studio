@@ -129,3 +129,123 @@ def test_nonpolygon_overlay_leaves_edit_mode(canvas):
     canvas.set_overlay("MASK", 0)
     assert canvas.list_polygon_edit is False
     assert canvas.mask_preview.isNull() is False
+
+
+@pytest.mark.parametrize("zoom,pan", [(1,(0,0)),(2,(31,-20)),(4,(-40,30)),(8,(80,-60)),(16,(-100,90))])
+def test_canonical_coordinate_matrix(canvas, zoom, pan):
+    canvas.zoom = zoom
+    canvas.pan = QPointF(*pan)
+    for point in [(0,0),(100.25,125.75),(300,200),(600,400)]:
+        assert canvas.canonical_point(canvas.map_point(point)) == pytest.approx(point, abs=1e-9)
+    before = copy.deepcopy(canvas.objects)
+    edge = canvas.edge_projection(canvas.map_point([200,100]))
+    assert edge[1] == pytest.approx([200,100])
+    canvas.insert_vertex(*edge)
+    canvas.undo()
+    assert canvas.objects == before
+
+
+@pytest.mark.parametrize("flag", ["hidden_objects","locked_objects"])
+def test_protection_mutation_matrix(canvas, flag):
+    before = copy.deepcopy(canvas.objects)
+    getattr(canvas,flag).add("p")
+    for action in (lambda:canvas.move_vertex(0,[90,90]),
+                   lambda:canvas.insert_vertex(0,[200,100]),
+                   lambda:canvas.delete_vertex(0),
+                   lambda:canvas.insert_all_midpoints(),
+                   lambda:canvas.paint_stroke([[150,150]]),
+                   lambda:canvas.paint_stroke([[150,150]],erase=True)):
+        with pytest.raises(ValueError):
+            action()
+        assert canvas.objects == before
+    canvas.remove_object(0)
+    assert canvas.objects == before and not canvas.can_undo()
+    getattr(canvas,flag).clear()
+    canvas.move_vertex(0,[90,90])
+    assert canvas.objects != before
+    getattr(canvas,flag).add("p")
+    assert not canvas.can_undo()
+    getattr(canvas,flag).clear()
+    canvas.undo()
+    assert canvas.objects == before
+    getattr(canvas,flag).add("p")
+    assert not canvas.can_redo()
+    getattr(canvas,flag).clear()
+    canvas.redo()
+    assert canvas.objects != before
+
+
+def test_actual_invalid_drag_and_other_object_isolation(canvas):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.objects.append({"id":"other","categoryId":"class-1","points":[[400.,100.],[500.,100.],[500.,200.],[400.,200.]]})
+    canvas.set_overlay("POLYGON",0)
+    canvas.list_polygon_edit = True
+    canvas.show()
+    QApplication.processEvents()
+    before = copy.deepcopy(canvas.objects)
+    errors = []
+    canvas.editFailed = lambda exc: errors.append(str(exc))
+    QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=canvas.map_point([400,100]).toPoint())
+    assert canvas.objects == before and canvas.selected_index == 0
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=canvas.map_point([100,100]).toPoint())
+    end = canvas.map_point([350,200]).toPoint()
+    QTest.mouseMove(canvas,end,20)
+    assert canvas.objects == before
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert errors and canvas.objects == before and not canvas.can_undo()
+    assert not canvas.geometry_gesture_active() and not canvas.preview_error
+
+
+@pytest.mark.parametrize("level",[2,4,8,16])
+def test_magnifier_pixel_alignment(canvas,level):
+    canvas.magnifier=level
+    for x,y in [(0,0),(123.7,145.2),(600,400)]:
+        r=canvas.magnifier_source(x,y)
+        assert r.x()==int(r.x()) and r.y()==int(r.y())
+        assert r.width()*level == 128 and r.height()*level == 128
+        assert 0<=r.left()<=r.right()<=600 and 0<=r.top()<=r.bottom()<=400
+    canvas.cursor_point=canvas.map_point([100,100])
+    canvas.grab()
+
+
+def test_coco_semantic_before_after(canvas):
+    import numpy as np
+    from pycocotools import mask as coco_mask
+    from backend.studio.geometry import coco_stats
+    def raster():
+        return coco_mask.decode(coco_stats(canvas.objects[0],600,400)["rle"])
+    initial=raster()
+    canvas.insert_vertex(0,[200,100])
+    assert np.array_equal(initial,raster())
+    canvas.delete_vertex(1)
+    assert np.array_equal(initial,raster())
+    before=copy.deepcopy(canvas.objects)
+    canvas.edit_vertices(canvas.translated_points([200,175],[220,185],before[0]["points"]))
+    expected=np.zeros_like(initial)
+    expected[10:,20:]=initial[:-10,:-20]
+    assert np.array_equal(expected,raster())
+    canvas.undo()
+    assert canvas.objects==before and np.array_equal(initial,raster())
+    canvas.redo()
+    assert np.array_equal(expected,raster())
+
+
+def test_5000_vertex_kernel_benchmark(canvas,record_property):
+    import math
+    import time
+    from backend.studio.geometry import validate_objects
+    points=[[300+140*math.cos(i*2*math.pi/5000),200+140*math.sin(i*2*math.pi/5000)] for i in range(5000)]
+    canvas.objects[0]["points"]=points
+    assert not canvas.can_insert_midpoints()
+    timings=[]
+    for _ in range(12):
+        start=time.perf_counter()
+        assert not canvas.preview_geometry(points)
+        candidate=canvas.translated_points([300,200],[305,205],points)
+        assert len(validate_objects([dict(canvas.objects[0],points=candidate)],600,400))==1
+        timings.append((time.perf_counter()-start)*1000)
+    p95=sorted(timings)[math.ceil(.95*len(timings))-1]
+    record_property("vertices",5000)
+    record_property("kernel_p95_ms",round(p95,3))
+    assert p95<500, f"5000-vertex kernel p95 {p95:.1f} ms exceeds provisional CI budget"
