@@ -1,0 +1,12 @@
+spring:
+  application:
+    name: ml-data-factory
+  profiles:
+    default: prod
+  main:
+    web-application-type: none
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+  sql:
+    init:
+      mode: never

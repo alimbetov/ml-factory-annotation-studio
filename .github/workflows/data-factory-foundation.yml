@@ -1,0 +1,44 @@
+name: Data Factory foundation migration
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'data-factory/**'
+      - '.github/workflows/data-factory-foundation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: mlf_test
+          POSTGRES_USER: mlf_test
+          POSTGRES_PASSWORD: ci-only-mlf-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mlf_test -d mlf_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: data-factory/pom.xml
+      - name: H2 dev fresh migration and second startup
+        run: mvn -B -ntp -f data-factory/pom.xml clean test -Ddf.test.profile=dev
+      - name: PostgreSQL fresh migration and second startup
+        env:
+          DF_DB_URL: jdbc:postgresql://localhost:5432/mlf_test
+          DF_DB_USER: mlf_test
+          DF_DB_PASSWORD: ci-only-mlf-test
+        run: mvn -B -ntp -f data-factory/pom.xml clean test -Ddf.test.profile=prod
