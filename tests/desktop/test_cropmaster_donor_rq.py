@@ -32,7 +32,7 @@ def point(canvas,x,y):
                   round(r.y()+y*r.height()/canvas.pix.height()))
 
 
-@pytest.mark.parametrize("profile",["256","512","640","1024","2048"])
+@pytest.mark.parametrize("profile",["256","384","512","640","768","1024","2048"])
 def test_hover_click_fixed_crop(app,source,profile):
     png,rgb=source
     dialog=PreparationDialog(png,strict=True)
@@ -102,3 +102,59 @@ def test_multiple_independent_rois_and_sara(tmp_path,source):
         children=studio.augment_rotation_profile(a["id"],approved["revision"],"LIGHT",confirmation_token=plan["confirmationToken"])
         assert len(children)==3 and all((c["width"],c["height"],c["status"])==(256,256,"DRAFT") for c in children)
         assert studio.get_image(original["id"])==before
+
+
+@pytest.mark.parametrize("size",[256,384,512,640,768,1024,2048])
+def test_roi_pixel_coordinate_contract(app,tmp_path,source,size):
+    """Independent absolute-coordinate oracle across crop, canvas, DB and COCO."""
+    import json,zipfile
+    from PySide6.QtCore import QPointF
+    from pycocotools.coco import COCO
+    from pycocotools import mask as cm
+    from backend.studio.geometry import validate_objects,coco_stats,GeometryError
+    from desktop.app import Canvas
+    png,rgb=source
+    path=tmp_path/"source.png";path.write_bytes(png)
+    x0,y0=101,73
+    # Asymmetric integer rectangle in the ROI, not in original-photo space.
+    x1,y1,x2,y2=size//8,size//4,size//2,3*size//8
+    points=[[x1,y1],[x2,y1],[x2,y2],[x1,y2]]
+    with DesktopStudio(tmp_path/"coordinate-studio") as studio:
+        root=studio.import_file(path)
+        base=studio.prepare_image(root["id"],0,Recipe(crop=(x0,y0,size,size)))
+        data=studio.get_image(base["id"])
+        np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(data))),rgb[y0:y0+size,x0:x0+size])
+        canvas=Canvas()
+        try:
+            canvas.set_asset(data,[])
+            for w,h,zoom,pan in [(700,520,1.,(0,0)),(1000,680,2.5,(31,-47)),(520,480,.6,(-19,23))]:
+                canvas.resize(w,h);canvas.zoom=zoom;canvas.pan=QPointF(*pan)
+                for p in points+[[0,0],[size,size],[size/3+.125,size/5+.375]]:
+                    np.testing.assert_allclose(canvas.canonical_point(canvas.map_point(p)),p,rtol=0,atol=1e-9)
+            # Fractional geometry remains floating point; bounds are image edges.
+            obj={"id":"p","categoryId":"class-1","points":points}
+            bad=dict(obj,points=[[x1,y1],[size+.01,y1],[x2,y2]])
+            with pytest.raises(GeometryError):validate_objects([bad],size,size)
+            draft=studio.save(base["id"],0,[obj])
+            assert studio.get_asset(base["id"])["objects"][0]["points"]==points
+            approved=studio.approve_mock(base["id"],draft["revision"])
+            child=studio.augment_parameterized(base["id"],approved["revision"],"ROTATE_AFFINE",
+                                               {"degrees":90,"photometric":[]})
+            assert (child["width"],child["height"])==(size,size)
+            expected=[[y,size-x] for x,y in points]
+            np.testing.assert_allclose(child["objects"][0]["points"],expected,rtol=0,atol=1e-9)
+            mask=np.zeros((size,size),dtype=np.uint8);mask[y1:y2,x1:x2]=1
+            np.testing.assert_array_equal(cm.decode(coco_stats(approved["objects"][0],size,size)["rle"]),mask)
+            np.testing.assert_array_equal(cm.decode(coco_stats(child["objects"][0],size,size)["rle"]),np.rot90(mask))
+            studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
+            with zipfile.ZipFile(io.BytesIO(studio.export_bytes())) as archive:
+                api=COCO();api.dataset=json.loads(archive.read("instances.json"));api.createIndex()
+                for asset,expected_mask in [(base,mask),(child,np.rot90(mask))]:
+                    row=next(i for i in api.imgs.values() if i["file_name"]=="images/"+asset["id"]+".png")
+                    assert (row["width"],row["height"])==(size,size)
+                    ann,=api.loadAnns(api.getAnnIds(imgIds=[row["id"]]))
+                    np.testing.assert_array_equal(api.annToMask(ann),expected_mask)
+                    assert ann["area"]==int(expected_mask.sum())
+                    xx,yy,ww,hh=ann["bbox"]
+                    assert 0<=xx<=xx+ww<=size and 0<=yy<=yy+hh<=size
+        finally:canvas.close()
