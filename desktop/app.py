@@ -15,7 +15,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup)
+                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
 
 from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import DesktopStudio, Studio
@@ -114,6 +114,14 @@ class Canvas(QWidget):
         self.tool_mode = "DRAW"
         # None preserves explicit toolbar tools; False/True are list selection/edit.
         self.list_polygon_edit = None
+        self.hidden_objects = set()
+        self.locked_objects = set()
+        self.edge_hint = None
+        self.translation = None
+        self.translation_preview = None
+        self.preview_error = ""
+        self.magnifier = 0
+        self.cursor_point = None
         self.brush_radius = 8
         self.stroke = []
         self.ai_points=[]
@@ -153,6 +161,11 @@ class Canvas(QWidget):
         self._redo.clear()
         self.mask_operation=None
         self.list_polygon_edit = None
+        self.hidden_objects.clear()
+        self.locked_objects.clear()
+        self.edge_hint = self.translation = self.translation_preview = None
+        self.preview_error = ""
+        self.cursor_point = None
         self.selected_index = -1
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
@@ -174,6 +187,8 @@ class Canvas(QWidget):
                 self.list_polygon_edit = False
             self.vertex_index = -1
             self._vertex_drag = self._drag_preview = None
+            self.edge_hint = self.translation = self.translation_preview = None
+            self.preview_error = ""
         self.selected_index = selected_index
         self.mask_preview = QImage()
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
@@ -190,6 +205,8 @@ class Canvas(QWidget):
             painter = QPainter(composite)
             try:
                 for obj in self.objects:
+                    if obj["id"] in self.hidden_objects:
+                        continue
                     pixels = np.ascontiguousarray(coco_mask.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
                     layer = QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
                     color = QColor(self.colors[obj["categoryId"]])
@@ -204,6 +221,9 @@ class Canvas(QWidget):
         if 0 <= selected_index < len(self.objects) and (
                 mode != "POLYGON" or self.objects[selected_index].get("geometryType") == "MASK"):
             obj = self.objects[selected_index]
+            if obj["id"] in self.hidden_objects:
+                self.update()
+                return
             mask = coco_mask.decode(coco_stats(obj, self.image.width(), self.image.height())["rle"])
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
             pixels = np.ascontiguousarray(mask, dtype=np.uint8)
@@ -247,15 +267,23 @@ class Canvas(QWidget):
             self._pending_redo.clear()
         self.tool_mode = mode
         self.list_polygon_edit = None
+        self.edge_hint = self.translation = self.translation_preview = None
+        self.preview_error = ""
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
         self.pendingChanged.emit()
         self.update()
 
+    def object_protected(self, index):
+        return (0 <= index < len(self.objects)
+                and self.objects[index]["id"] in (self.hidden_objects | self.locked_objects))
+
     def editable_object(self):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
         obj = self.objects[self.selected_index]
+        if self.edit_block_reason or self.object_protected(self.selected_index):
+            raise ValueError("Объект недоступен для редактирования")
         if "maskRle" in obj:
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
         return obj
@@ -285,7 +313,7 @@ class Canvas(QWidget):
                 or not 0 <= self.selected_index < len(self.objects)):
             return False
         obj = self.objects[self.selected_index]
-        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if self.object_protected(self.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
             return False
         count = len(obj.get("points", []))
         return 3 <= count and (2*count if all_edges else count+1) <= 5000
@@ -336,6 +364,52 @@ class Canvas(QWidget):
             raise ValueError("Выберите точку рядом с ребром")
         return index
 
+    def edge_projection(self, point):
+        """Screen-space hit radius; projected canonical point stays on the original edge."""
+        if not self.can_insert_midpoints():
+            return None
+        points = self.editable_object()["points"]
+        best = None
+        for i, a in enumerate(points):
+            b = points[(i + 1) % len(points)]
+            u, v = self.map_point(a), self.map_point(b)
+            dx, dy = v.x()-u.x(), v.y()-u.y()
+            length = dx*dx+dy*dy
+            if not length:
+                continue
+            t = ((point.x()-u.x())*dx+(point.y()-u.y())*dy)/length
+            if not 0 < t < 1 or min(t, 1-t)*math.sqrt(length) < 12:
+                continue
+            distance = (point.x()-u.x()-t*dx)**2+(point.y()-u.y()-t*dy)**2
+            if distance <= 8**2 and (best is None or distance < best[0]):
+                best = (distance, i, [a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])])
+        return None if best is None else best[1:]
+
+    def translated_points(self, origin, target, points):
+        dx, dy = target[0]-origin[0], target[1]-origin[1]
+        dx = max(-min(p[0] for p in points), min(dx, self.image.width()-max(p[0] for p in points)))
+        dy = max(-min(p[1] for p in points), min(dy, self.image.height()-max(p[1] for p in points)))
+        return [[x+dx, y+dy] for x,y in points]
+
+    def focus_object(self):
+        if not 0 <= self.selected_index < len(self.objects) or self.image.isNull():
+            return
+        x,y,w,h = coco_stats(self.objects[self.selected_index], self.image.width(), self.image.height())["bbox"]
+        self.reset_view()
+        rect = self.image_rect()
+        scale = rect.width()/self.image.width()
+        self.zoom = max(1., min(16., min((self.width()-50)/max(w*scale,1),
+                                         (self.height()-50)/max(h*scale,1))))
+        self.pan += QPointF(self.width()/2, self.height()/2)-self.map_point((x+w/2,y+h/2))
+        self.update()
+
+    def preview_geometry(self, points):
+        from shapely.geometry import Polygon
+        if len({tuple(p) for p in points}) != len(points):
+            return "Повторяющиеся вершины"
+        polygon = Polygon(points)
+        return "" if polygon.is_valid and polygon.area > 0 else "Самопересечение или нулевая площадь"
+
     def paint_mask(self, point, erase=False):
         self.paint_stroke([point], erase)
 
@@ -347,6 +421,8 @@ class Canvas(QWidget):
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
+        if self.edit_block_reason or (selected and self.object_protected(self.selected_index)):
+            raise ValueError("Объект недоступен для редактирования")
         if selected:
             obj = self.objects[self.selected_index]
             mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
@@ -384,12 +460,21 @@ class Canvas(QWidget):
         self._redo.clear()
         self._pending_redo.clear()
 
+    def history_preserves_locks(self, history):
+        if not history:
+            return True
+        before = {o["id"]: o for o in self.objects if o["id"] in self.locked_objects}
+        after = {o["id"]: o for o in history[-1][0] if o["id"] in self.locked_objects}
+        return before == after
+
     def can_undo(self):
-        return not self.edit_block_reason and not self.stroke and self._vertex_drag is None and bool(self.pending or self._undo)
+        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
+                and self.translation is None and bool(self.pending or self._undo)
+                and (bool(self.pending) or self.history_preserves_locks(self._undo)))
 
     def can_redo(self):
         return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
-                and bool(self._pending_redo or (not self.pending and self._redo)))
+                and self.translation is None and bool(self._pending_redo or (not self.pending and self._redo and self.history_preserves_locks(self._redo))))
 
     def undo(self):
         if not self.can_undo():
@@ -419,7 +504,7 @@ class Canvas(QWidget):
         self.update()
 
     def remove_object(self, index):
-        if not self.edit_block_reason and not self.pending and not self.stroke and 0 <= index < len(self.objects):
+        if not self.edit_block_reason and not self.pending and not self.stroke and 0 <= index < len(self.objects) and not self.object_protected(index):
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -464,7 +549,7 @@ class Canvas(QWidget):
             painter.drawImage(rect, self.mask_preview)
             painter.restore()
         for index, obj in enumerate(self.objects):
-            if not self.overlays_visible or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+            if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
                 continue
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
@@ -475,14 +560,22 @@ class Canvas(QWidget):
             if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
                 points = list(points)
                 points[self.vertex_index] = self._drag_preview
+            if index == self.selected_index and self.translation_preview is not None:
+                points = self.translation_preview
+            if index == self.selected_index and self.preview_error:
+                painter.setPen(QPen(QColor("#ff5555"), 3))
             painter.drawPolygon(QPolygonF([self.map_point(point) for point in points]))
             if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
-                    and self.list_polygon_edit is not False and not self.edit_block_reason and "maskRle" not in obj):
+                    and self.list_polygon_edit is not False and not self.edit_block_reason and not self.object_protected(index) and "maskRle" not in obj):
                 for i, point in enumerate(points):
                     painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
                     if self.show_coordinates:
                         painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+        if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible:
+            painter.setPen(QPen(QColor("#ffcf55"), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(self.map_point(self.edge_hint[1]), 6, 6)
         if self.contour_preview is not None:
             painter.setPen(QPen(QColor("#ff9d22"), 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -524,6 +617,36 @@ class Canvas(QWidget):
             for point in points:
                 painter.drawEllipse(point, 4.0, 4.0)
 
+        if self.preview_error:
+            painter.setPen(QColor("#ff7777"))
+            painter.drawText(QPointF(12, 22), self.preview_error)
+        if self.magnifier and self.cursor_point is not None and rect.contains(self.cursor_point):
+            x,y = self.canonical_point(self.cursor_point)
+            size = 120
+            side = size/self.magnifier
+            sx = max(0., min(x-side/2, max(0., self.image.width()-side)))
+            sy = max(0., min(y-side/2, max(0., self.image.height()-side)))
+            source = QRectF(sx,sy,min(side,self.image.width()),min(side,self.image.height()))
+            left = max(0., min(self.cursor_point.x()+20, self.width()-size))
+            top = max(0., min(self.cursor_point.y()+20, self.height()-size))
+            if left <= self.cursor_point.x() <= left+size and top <= self.cursor_point.y() <= top+size:
+                left = max(0., self.cursor_point.x()-size-20)
+            target = QRectF(left,top,size,size)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            painter.drawImage(target,self.image,source)
+            painter.setPen(QPen(QColor("#ffcf55"),2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(target)
+            cx = left+(x-sx)*size/source.width()
+            cy = top+(y-sy)*size/source.height()
+            painter.drawLine(QPointF(cx-5,cy), QPointF(cx+5,cy))
+            painter.drawLine(QPointF(cx,cy-5), QPointF(cx,cy+5))
+
+    def leaveEvent(self,event):
+        self.cursor_point = self.edge_hint = None
+        self.update()
+        super().leaveEvent(event)
+
     def wheelEvent(self, event):
         delta=event.angleDelta().y() or event.pixelDelta().y()
         if self.image.isNull() or not delta:
@@ -546,6 +669,13 @@ class Canvas(QWidget):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Delete and self.list_polygon_edit is True and self.vertex_index >= 0:
+            try:
+                self.delete_vertex(self.vertex_index)
+            except Exception as exc:
+                self.editBlocked.emit(str(exc))
+            event.accept()
+            return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self,event):
@@ -560,7 +690,9 @@ class Canvas(QWidget):
         self._space_down=False
         self._pan_start=None
         self._pan_button=None
-        dragging = self._vertex_drag is not None
+        dragging = self._vertex_drag is not None or self.translation is not None
+        self.translation = self.translation_preview = self.edge_hint = None
+        self.preview_error = ""
         self._vertex_drag = self._drag_preview = None
         if dragging:
             self.pendingChanged.emit()
@@ -569,8 +701,19 @@ class Canvas(QWidget):
         super().focusOutEvent(event)
 
     def mouseMoveEvent(self, event):
+        self.cursor_point = event.position()
+        if self.translation is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            origin, _, points = self.translation
+            self.translation_preview = self.translated_points(origin, self.canonical_point(event.position()), points)
+            self.update()
+            event.accept()
+            return
         if self._vertex_drag is not None and event.buttons() & self._vertex_drag[3]:
             self._drag_preview = self.canonical_point(event.position())
+            if self.list_polygon_edit is True:
+                points = copy.deepcopy(self.objects[self.selected_index]["points"])
+                points[self.vertex_index] = self._drag_preview
+                self.preview_error = self.preview_geometry(points)
             self.update()
             event.accept()
             return
@@ -583,10 +726,31 @@ class Canvas(QWidget):
                 self.stroke.append(self.canonical_point(event.position()))
                 self.update()
 
+        elif self.list_polygon_edit is True and not event.buttons() and not self.edit_block_reason:
+            self.edge_hint = self.edge_projection(event.position())
+            self.update()
+        elif self.magnifier:
+            self.update()
+
     def mouseReleaseEvent(self, event):
+        if self.translation is not None and event.button() == Qt.MouseButton.LeftButton:
+            origin, identifier, points = self.translation
+            self.translation = self.translation_preview = None
+            try:
+                changed = self.translated_points(origin, self.canonical_point(event.position()), points)
+                if changed != points and self.editable_object()["id"] == identifier:
+                    self.edit_vertices(changed)
+            except Exception as exc:
+                self.editBlocked.emit(str(exc))
+            finally:
+                self.pendingChanged.emit()
+                self.update()
+                event.accept()
+            return
         if self._vertex_drag is not None and event.button() == self._vertex_drag[3]:
             start, original_id, vertex, _ = self._vertex_drag
             self._vertex_drag = self._drag_preview = None
+            self.preview_error = ""
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
                     self.move_vertex(vertex, self.canonical_point(event.position()))
@@ -627,7 +791,7 @@ class Canvas(QWidget):
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
                 continue
-            if "maskRle" in obj or obj.get("geometryType") == "MASK":
+            if self.object_protected(index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
                 continue
             for vertex, p in enumerate(obj["points"]):
                 delta = self.map_point(p) - point
@@ -647,7 +811,7 @@ class Canvas(QWidget):
         return True
 
     def mousePressEvent(self, event):
-        if self._vertex_drag is not None:
+        if self._vertex_drag is not None or self.translation is not None:
             return
         if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
             if (not self.edit_block_reason and not self.pending and not self.stroke
@@ -678,6 +842,9 @@ class Canvas(QWidget):
             return
         if self.list_polygon_edit is False:
             return
+        if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
+            self.editBlocked.emit("Объект скрыт или заблокирован")
+            return
         canonical = self.canonical_point(point)
         try:
             if self.tool_mode in {"AI_POS","AI_NEG","AI_BOX"}:
@@ -707,6 +874,19 @@ class Canvas(QWidget):
                 # when a selected handle is followed by a click away from handles.
                 if self.select_vertex_for_drag(point, event.button()):
                     event.accept()
+                    return
+                if self.list_polygon_edit is True:
+                    edge = self.edge_projection(point)
+                    self.edge_hint = None
+                    if edge is not None:
+                        self.insert_vertex(*edge)
+                        return
+                    obj = self.editable_object()
+                    polygon = QPolygonF([self.map_point(p) for p in obj["points"]])
+                    if polygon.containsPoint(point, Qt.FillRule.OddEvenFill):
+                        self.translation = (canonical, obj["id"], copy.deepcopy(obj["points"]))
+                        self.vertex_index = -1
+                        self.pendingChanged.emit()
                     return
                 if self.vertex_index >= 0:
                     self.move_vertex(self.vertex_index, canonical)
@@ -765,6 +945,8 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self.translation = self.translation_preview = self.edge_hint = None
+        self.preview_error = ""
         self._vertex_drag = self._drag_preview = None
         self.vertex_index = -1
         self.pending = []
@@ -1117,7 +1299,10 @@ class StudioWindow(QMainWindow):
         self.object_list.setObjectName("object_list")
         self.object_list.setMaximumHeight(120)
         self.object_list.currentRowChanged.connect(self.refresh_overlay)
-        self.object_list.itemClicked.connect(self.select_list_polygon)
+        self.object_list.itemPressed.connect(self.select_list_polygon)
+        self.object_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.object_list.customContextMenuRequested.connect(self.object_menu)
+        self.object_list.setToolTip("Двойной клик — вершины; правый клик — видимость, блокировка, фокус и лупа")
         self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)
         self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
@@ -1800,6 +1985,38 @@ class StudioWindow(QMainWindow):
         self.refresh_object_list()
         self.update_state()
 
+    def object_menu(self, position):
+        item = self.object_list.itemAt(position)
+        if item is None or self._job is not None or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None:
+            return
+        row = self.object_list.row(item)
+        self.object_list.setCurrentRow(row)
+        obj = self.canvas.objects[row]
+        identifier = obj["id"]
+        menu = QMenu(self)
+        visibility = menu.addAction("Показать" if identifier in self.canvas.hidden_objects else "Скрыть")
+        locking = menu.addAction("Разблокировать" if identifier in self.canvas.locked_objects else "Заблокировать")
+        focus = menu.addAction("Фокус на объекте")
+        lenses = menu.addMenu("Лупа")
+        levels = {lenses.addAction("Выкл." if n == 0 else f"{n}×"): n for n in (0,2,4,8,16)}
+        selected = menu.exec(self.object_list.viewport().mapToGlobal(position))
+        if selected == visibility:
+            self.canvas.hidden_objects.symmetric_difference_update({identifier})
+        elif selected == locking:
+            self.canvas.locked_objects.symmetric_difference_update({identifier})
+        elif selected == focus:
+            self.canvas.focus_object()
+        elif selected in levels:
+            self.canvas.magnifier = levels[selected]
+        else:
+            return
+        if self.canvas.object_protected(row):
+            self.canvas.list_polygon_edit = False
+            self.canvas.vertex_index = -1
+        self.refresh_object_list()
+        self.update_state()
+        self.canvas.update()
+
     def select_list_polygon(self, item):
         if self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
             return
@@ -1815,11 +2032,12 @@ class StudioWindow(QMainWindow):
                 or not 0 <= row < len(self.canvas.objects)):
             return
         obj = self.canvas.objects[row]
-        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if self.canvas.object_protected(row) or "maskRle" in obj or obj.get("geometryType") == "MASK":
             return
         self.object_list.setCurrentRow(row)
         self.select_tool("MOVE")
         self.canvas.list_polygon_edit = True
+        self.show_overlays.setChecked(True)
         self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
         self.refresh_overlay()
         self.canvas.setFocus()
@@ -1832,7 +2050,8 @@ class StudioWindow(QMainWindow):
             self.object_list.clear()
             for index, obj in enumerate(self.canvas.objects, 1):
                 geometry = "маска RLE" if obj.get("geometryType") == "MASK" else f"{len(obj['points'])} точек"
-                self.object_list.addItem(f"{index}. {self.category_display.get(obj['categoryId'], self.canvas.categories[obj['categoryId']])} · {geometry}")
+                flags = (" · скрыт" if obj["id"] in self.canvas.hidden_objects else "") + (" · замок" if obj["id"] in self.canvas.locked_objects else "")
+                self.object_list.addItem(f"{index}. {self.category_display.get(obj['categoryId'], self.canvas.categories[obj['categoryId']])} · {geometry}{flags}")
             if self.canvas.objects:
                 self.object_list.setCurrentRow(max(0, min(previous, len(self.canvas.objects) - 1)))
         finally:
@@ -2038,6 +2257,7 @@ class StudioWindow(QMainWindow):
             except Exception as exc:
                 self.show_error(exc)
             self.update_midpoints_action()
+            self.update_state()
 
     def update_midpoints_action(self):
         if hasattr(self, "midpoints_btn"):
@@ -2054,7 +2274,7 @@ class StudioWindow(QMainWindow):
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
             return False
         obj = self.canvas.objects[self.canvas.selected_index]
-        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if self.canvas.object_protected(self.canvas.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
             return False
         return bool(obj.get("points"))
 
@@ -2189,7 +2409,7 @@ class StudioWindow(QMainWindow):
         category = self.category.currentData()
         if self._job is not None or self.canvas.pending or self.canvas.stroke:
             return
-        if not 0 <= index < len(self.canvas.objects) or category not in self.canvas.categories:
+        if self.canvas.edit_block_reason or self.canvas.object_protected(index) or not 0 <= index < len(self.canvas.objects) or category not in self.canvas.categories:
             return
         if self.canvas.objects[index]["categoryId"] == category:
             return
@@ -2228,6 +2448,8 @@ class StudioWindow(QMainWindow):
         if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:
             return
         index=self.object_list.currentRow()
+        if self.canvas.edit_block_reason or self.canvas.object_protected(index):
+            return
         if not 0<=index<len(self.canvas.objects):
             self.show_error("Выберите объект");return
         try:
@@ -2252,7 +2474,7 @@ class StudioWindow(QMainWindow):
     def separate_instances(self):
         if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:return
         index=self.object_list.currentRow()
-        if not 0<=index<len(self.canvas.objects):return
+        if self.canvas.edit_block_reason or self.canvas.object_protected(index) or not 0<=index<len(self.canvas.objects):return
         try:
             import io
             from PIL import Image
@@ -2289,7 +2511,7 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "augment_btn") or not hasattr(self,"export_btn"):
             return
         active = self.asset is not None
-        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None)
+        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None)
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
@@ -2303,7 +2525,8 @@ class StudioWindow(QMainWindow):
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         smart_contour_ui.update(self)
         concept_ui.update(self)
-        self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects))
+        protected = self.canvas.object_protected(self.canvas.selected_index)
+        self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects) and not protected and not self.canvas.edit_block_reason)
         self.separate_btn.setEnabled(self.postprocess_btn.isEnabled())
         self.mask_history_btn.setEnabled(active and self._job is None)
         discard_reason="Выберите локальный черновик производного изображения SARA."
@@ -2331,8 +2554,8 @@ class StudioWindow(QMainWindow):
         self.sync_tools()
         self.undo_btn.setEnabled(editable and self.canvas.can_undo())
         self.redo_btn.setEnabled(editable and self.canvas.can_redo())
-        self.remove_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
-        self.reclassify_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
+        self.remove_btn.setEnabled(editable and not pending and bool(self.canvas.objects) and not protected)
+        self.reclassify_btn.setEnabled(editable and not pending and bool(self.canvas.objects) and not protected)
         self.update_midpoints_action()
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
         self.save_btn.setEnabled(editable and self.dirty and not pending)
