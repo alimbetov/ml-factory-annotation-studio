@@ -49,3 +49,6 @@ py -3.12 scripts/desktop_pilot.py --launch --onnx --client-workspace "$HOME/MLF_
 Документация v1 описывает текущее ограниченное поведение, а не заменяет ТЗ. Исторические описания legacy-режима и непроверенные планы не являются обещанием готовности. Статус CI относится только к фактическому проверенному SHA.
 
 **Feature Freeze ACTIVE.** Release v1.0 требует GREEN обязательных CI, нативных пакетов, физической приёмки и семидневного пилота без P0/P1. Нет автоматического допуска в LIVE или промышленное обучение.
+
+
+**Next priority: ML Data Factory (Java / Vaadin / PostgreSQL).** Annotation Studio functional freeze; [assisted pilot and exact-SHA evidence](docs/reviews/assisted-final-admission.md). No autonomous quality waiver, no production admission.

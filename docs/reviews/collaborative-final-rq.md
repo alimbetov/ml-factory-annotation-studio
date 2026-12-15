@@ -19,3 +19,8 @@ Feature freeze: ACTIVE. Production admission: HOLD. Baseline: `68df44914db6af03a
 - RQ.6A/B: mandatory revoke regression plus deterministic revoke-before-commit and commit-before-revoke interleavings with a separate authority worker. A prior committed archive stays reviewable; a subsequent revoked submission must not commit.
 - RQ.7A: two-role smoke checks returned revision denial and tampered receipt evidence in addition to pending/approved states.
 - These are implemented test cases, not verified PASS. Exact-SHA evidence pending. No live or physical acceptance claims. COCO quality gate unchanged.
+
+
+## AF-FINAL — owner direction (2026-12-15)
+
+Functional development frozen; prioritise Java/Vaadin/PostgreSQL ML Data Factory. [Exact-SHA technical evidence and assisted pilot admission](../reviews/assisted-final-admission.md). Autonomous COCO gate remains FAIL; actual human/physical/LIVE qualification OPEN and production HOLD. No release exception approved.

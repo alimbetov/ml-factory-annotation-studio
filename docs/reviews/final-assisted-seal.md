@@ -10,3 +10,8 @@ Assisted policy: AI generates proposals, not final training labels. Explicit use
 Technical CI gate reports execution integrity separately; original quality job remains failing unless original criteria are met. No continue-on-error or threshold relaxation. Technical PASS alone cannot authorize production. Prior Desktop 432/432 and 2104 pytest PASS apply only to baseline SHA; fresh main evidence required. Physical UAT, actual pilot and LIVE integration evidence remain OPEN. Production HOLD. No claim to close MVP until actual human evidence and explicit decision on assisted-only admission.
 
 Physical UAT: use runbook docs/runbooks/final-assisted-pilot.md; record exact SHA, installer checksum, hardware/OS, operator and outcome. Do not mark PASS from offscreen Qt.
+
+
+## AF-FINAL — owner direction (2026-12-15)
+
+Functional development frozen; prioritise Java/Vaadin/PostgreSQL ML Data Factory. [Exact-SHA technical evidence and assisted pilot admission](../reviews/assisted-final-admission.md). Autonomous COCO gate remains FAIL; actual human/physical/LIVE qualification OPEN and production HOLD. No release exception approved.

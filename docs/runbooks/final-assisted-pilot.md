@@ -8,3 +8,8 @@ Proposed acceptance: 100/100 final human-reviewed results (rework recorded), no 
 
 Evidence table fields: exact SHA | OS | scenario | actual outcome | evidence | defect | reviewer.
 Pilot CSV columns: asset_id,source_group,canonical_sha256,method,complexity,prompt_count,inference_ms,correction_ms,total_ms,revision,review_status,reviewer_id,coco_valid,export_sha256,receipt_id,defect.
+
+
+## AF-FINAL — owner direction (2026-12-15)
+
+Functional development frozen; prioritise Java/Vaadin/PostgreSQL ML Data Factory. [Exact-SHA technical evidence and assisted pilot admission](../reviews/assisted-final-admission.md). Autonomous COCO gate remains FAIL; actual human/physical/LIVE qualification OPEN and production HOLD. No release exception approved.

@@ -58,3 +58,8 @@ Reuse normalized mlf schema candidate. Physical model additions: task reviewCycl
 ## 10. Acceptance / Release
 
 Per-controller FAS-01..14, preserve DS-G01..28; [new business scenario vectors](../contracts/examples/data-factory-r06-business-acceptance.json) extend rather than replace existing tests. All DESIGN_ONLY / OPEN. R0-FINAL: owner freeze, corrected PG/Liquibase actual fresh install, exact supported dependency pins/license, formal API/DTO consumer parity, scope/security, storage/validator and evidence. R1 foundation after freeze; A actual four origin plus two users and real PG/RustFS HTTP with Annotation Studio, role-negative, concurrency, crash, no unsupported AI claim. B actual SARA/group/dataset/quarantine/large files, independent consumer. Fresh exact SHA, current attempt, physical UAT, no P0/P1 release defects. Do not count authored scenarios as PASS. Current server repo not established in accessible project context; no actual implementation or LIVE qualification by this revision.
+
+
+## AF-FINAL — owner direction (2026-12-15)
+
+Functional development frozen; prioritise Java/Vaadin/PostgreSQL ML Data Factory. [Exact-SHA technical evidence and assisted pilot admission](../reviews/assisted-final-admission.md). Autonomous COCO gate remains FAIL; actual human/physical/LIVE qualification OPEN and production HOLD. No release exception approved.
