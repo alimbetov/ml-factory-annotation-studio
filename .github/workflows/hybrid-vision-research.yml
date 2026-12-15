@@ -8,6 +8,10 @@ on:
       - 'scripts/qualify_hybrid_vision.py'
       - 'scripts/smart_contour.py'
       - 'scripts/smart_contour_v2.py'
+      - 'backend/studio/smart_contour*.py'
+      - 'desktop/smart_contour_ui.py'
+      - 'desktop/app.py'
+      - 'tests/desktop/test_smart_contour_native.py'
       - 'scripts/smart_contour_sealed.py'
       - 'tests/desktop/test_smart_contour_v2.py'
       - 'tests/desktop/test_smart_contour.py'
@@ -43,7 +47,7 @@ jobs:
             python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4' onnx==1.17.0
           fi
           python -m pip check
-      - run: python -m pytest -q tests/desktop/test_hybrid_vision_r0.py tests/desktop/test_smart_contour.py tests/desktop/test_smart_contour_v2.py
+      - run: python -m pytest -q tests/desktop/test_hybrid_vision_r0.py tests/desktop/test_smart_contour.py tests/desktop/test_smart_contour_v2.py tests/desktop/test_smart_contour_native.py -k 'not actual_runtime_smart_contour'
       - uses: actions/cache/restore@v4
         with:
           path: /tmp/psnc.zip
@@ -66,7 +70,14 @@ jobs:
           else
             python -m scripts.download_efficient_weights "$model" /tmp/mlf-weights
           fi
+      - name: Actual native Smart Contour Qt smoke
+        run: |
+          export MLF_MODELS=/tmp/mlf-weights
+          model="${{ matrix.model }}"
+          if [[ "$model" == sam21-tiny ]]; then model=tiny; fi
+          MLF_SC_ACTUAL_MODEL="$model" python -m pytest -q tests/desktop/test_smart_contour_native.py::test_actual_runtime_smart_contour
       - name: Actual paired V1/V2 eight-arm research benchmark
+        if: ${{ !cancelled() }}
         run: python -m scripts.qualify_hybrid_vision /tmp/mlf-public /tmp/mlf-weights /tmp/hv --source psnc --policy smart-v2 --model "${{ matrix.model }}"
       - name: Record provenance and results only
         if: always()

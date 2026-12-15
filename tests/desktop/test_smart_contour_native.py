@@ -1,0 +1,92 @@
+"""Native Qt integration; actual CV, injected model unless opt-in real runtime."""
+import hashlib,io,os
+from pathlib import Path
+import numpy as np
+import pytest
+from PIL import Image
+from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from backend.studio.service import Studio
+from backend.studio.segmentation import ImageIdentity,Proposal
+from backend.studio.smart_contour import detect_prompts
+from backend.studio.smart_contour_geometry import polygon_or_rle
+from backend.studio.geometry import coco_stats
+from pycocotools import mask as cm
+from desktop.app import StudioWindow
+
+def png_for(rgb):
+    f=io.BytesIO();Image.fromarray(rgb).save(f,format="PNG");return f.getvalue()
+
+def test_roi_mapping_and_original():
+    rgb=np.full((256,256,3),150,np.uint8);rgb[40:210,126:130]=30
+    raw=png_for(rgb);identity=ImageIdentity("a",hashlib.sha256(raw).hexdigest(),0,256,256)
+    rows=detect_prompts(identity,raw,"CRACK",search_box=(80,20,180,230))
+    assert rows
+    assert all(80<=x<180 and 20<=y<230 for _,_,p in rows for x,y,l in p.points)
+    assert hashlib.sha256(raw).hexdigest()==identity.sha256
+    with pytest.raises(ValueError):detect_prompts(identity,raw+b"x")
+    with pytest.raises(ValueError):detect_prompts(identity,raw,search_box=(0,0,5,5))
+
+@pytest.mark.parametrize("shape",["rect","hole","diagonal","thin","disconnected"])
+def test_geometry_exact(shape):
+    m=np.zeros((64,64),np.uint8);m[10:40,10:40]=1
+    if shape=="hole":m[20:25,20:25]=0
+    if shape=="diagonal":m[:]=0;np.fill_diagonal(m,1)
+    if shape=="thin":m[40:58,20]=1
+    if shape=="disconnected":m[45:50,45:50]=1
+    obj=polygon_or_rle(m,identifier="obj",category="custom")
+    assert obj["id"]=="obj" and obj["categoryId"]=="custom"
+    assert np.array_equal(cm.decode(coco_stats(obj,64,64)["rle"]),m)
+    if shape=="rect":assert obj.get("geometryType")!="MASK"
+    if shape in ("hole","diagonal","disconnected"):assert obj["geometryType"]=="MASK"
+
+def idle(window):
+    for _ in range(18000 if os.environ.get("MLF_SC_ACTUAL_MODEL") else 1000):
+        if window._job is None:return
+        QTest.qWait(10)
+    pytest.fail("Smart Contour job timeout")
+
+def exercise(tmp_path,monkeypatch,model=None):
+    app=QApplication.instance() or QApplication([])
+    studio=Studio(tmp_path/"work");window=StudioWindow(studio);window.show();app.processEvents()
+    errors=[];monkeypatch.setattr(window,"show_error",lambda error:errors.append(str(error)))
+    try:
+        rgb=np.full((256,256,3),180,np.uint8);rgb[55:200,75:180]=40
+        path=tmp_path/"fixture.png";path.write_bytes(png_for(rgb))
+        asset=studio.import_file(path);window.load_asset(asset["id"])
+        original=studio.get_image(asset["id"])
+        window.sc_profile.setCurrentIndex(window.sc_profile.findData("SILHOUETTE"))
+        if model:window.ai_model.setCurrentIndex(window.ai_model.findData(model))
+        else:
+            def predict(model,checkpoint,identity,png,category,prompts,refine,control):
+                # Synthetic adapter: satisfy generated prompt coordinates without claiming quality.
+                m=np.zeros((identity.height,identity.width),np.uint8);m[55:200,75:180]=1
+                for x,y,l in prompts.points:m[int(y),int(x)]=l
+                return Proposal.from_mask(identity,category,m,model,"TEST_ONLY",.8)
+            monkeypatch.setattr(window.sam,"predict",predict)
+        assert window.sc_detect.isEnabled();window.sc_detect.click();idle(window)
+        assert not errors and window.sc_select.count()>0 and studio.get_asset(asset["id"])["revision"]==0
+        window.sc_select.setCurrentIndex(0)
+        assert window.canvas.ai_points and window.canvas.ai_box and window.ai_run.isEnabled()
+        window.ai_run.click();idle(window)
+        assert not errors and window.ai_proposal is not None
+        assert studio.get_asset(asset["id"])["revision"]==0
+        window.ai_accept.click()
+        assert not errors and window.asset["revision"]==1 and window.asset["status"]=="DRAFT"
+        evidence=studio.ai_provenance(asset["id"],1)[0]
+        assert evidence["promptSource"]=="SMART_CONTOUR_V2" and evidence["matchesAcceptedObject"]
+        assert studio.get_image(asset["id"])==original and window.sc_select.count()==0
+        window.load_asset(asset["id"])
+        assert len(window.canvas.objects)==1
+    finally:
+        if window._job:
+            window._job.control.cancel();window._job.wait(10000);app.processEvents()
+        window.dirty=False;window.close()
+
+def test_native_smart_contour(tmp_path,monkeypatch):
+    exercise(tmp_path,monkeypatch)
+
+def test_actual_runtime_smart_contour(tmp_path,monkeypatch):
+    model=os.environ.get("MLF_SC_ACTUAL_MODEL")
+    if not model:pytest.skip("Explicit actual model matrix only")
+    exercise(tmp_path,monkeypatch,model)

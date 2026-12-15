@@ -77,22 +77,4 @@ def prompt_coordinates(mask, all_candidates=None):
     box=(max(0,int(xs.min())-3),max(0,int(ys.min())-3),min(w,int(xs.max())+4),min(h,int(ys.max())+4))
     return points,box
 
-def polygon_or_rle(mask):
-    """Accept polygon only if exact COCO raster round trip; preserve holes and branches by RLE."""
-    from backend.studio.geometry import mask_from_array, validate_objects, coco_stats, GeometryError
-    from pycocotools import mask as cm
-    m=np.ascontiguousarray(mask,dtype=np.uint8); h,w=m.shape
-    base={"id":"research","categoryId":"class-1"}
-    rle={**base,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
-    assert np.array_equal(cm.decode(coco_stats(rle,w,h)["rle"]),m)
-    contours,hierarchy=cv2.findContours(m,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
-    if len(contours)==1:
-        for eps in (2.,1.,.5,0.):
-            pts=cv2.approxPolyDP(contours[0],eps,True).reshape(-1,2).tolist()
-            obj={**base,"points":pts}
-            try:
-                obj=validate_objects([obj],w,h)[0]
-                if np.array_equal(cm.decode(coco_stats(obj,w,h)["rle"]),m): return obj
-            except GeometryError:
-                pass
-    return validate_objects([rle],w,h)[0]
+from backend.studio.smart_contour_geometry import polygon_or_rle
