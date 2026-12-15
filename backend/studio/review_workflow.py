@@ -37,13 +37,20 @@ def authority_receipt(db,session,operation):
         if (decision["receipt_id"],decision["manifest_sha"],decision["archive_sha"])!=(
             r["receiptId"],r["manifestDigest"],r["archiveSha256"]) or REVIEWERS.get(decision["reviewer"])!=session.project_id:
             raise ValueError("Review decision identity mismatch")
+    claim=db.execute("""SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?""",
+        (session.project_id,session.user_id,operation)).fetchone() if _table(db,"semantic_review_claims") else None
+    if claim is not None:
+        from .mock_review import REVIEWERS
+        if claim["receipt_id"]!=r["receiptId"] or REVIEWERS.get(claim["reviewer"])!=session.project_id:
+            raise ValueError("Review claim identity mismatch")
     newer=db.execute("""SELECT 1 FROM semantic_mock_receipts WHERE project=? AND user_id=?
         AND json_extract(receipt,'$.assetId')=? AND CAST(json_extract(receipt,'$.revision') AS INTEGER)>? LIMIT 1""",
         (session.project_id,session.user_id,r["assetId"],r["revision"])).fetchone()
     return dict(r,workId=work_id(session,r["assetId"]),
-        reviewStatus=decision["decision"] if decision is not None else "PENDING_REVIEW",
+        reviewStatus=decision["decision"] if decision is not None else ("IN_REVIEW" if claim is not None else "PENDING_REVIEW"),
         reviewComment=decision["comment"] if decision is not None else None,
-        reviewer=decision["reviewer"] if decision is not None else None,superseded=bool(newer))
+        reviewer=decision["reviewer"] if decision is not None else (claim["reviewer"] if claim is not None else None),
+        claimedAt=claim["claimed_at"] if claim is not None else None,superseded=bool(newer))
 
 def require_approved(db,session,evidence):
     r=authority_receipt(db,session,evidence["baseOperationId"])

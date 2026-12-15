@@ -23,6 +23,11 @@ class MockReview:
                 PRIMARY KEY(project,user_id,operation_id),
                 FOREIGN KEY(project,user_id,operation_id)
                     REFERENCES semantic_mock_receipts(project,user_id,operation_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS semantic_review_claims (
+                project TEXT NOT NULL,user_id TEXT NOT NULL,operation_id TEXT NOT NULL,
+                receipt_id TEXT NOT NULL,reviewer TEXT NOT NULL,claimed_at TEXT NOT NULL,
+                PRIMARY KEY(project,user_id,operation_id),
+                FOREIGN KEY(project,user_id,operation_id) REFERENCES semantic_mock_receipts(project,user_id,operation_id))""")
 
     @staticmethod
     def _project(reviewer):
@@ -39,13 +44,14 @@ class MockReview:
         with transaction(self.authority.db) as db:
             if not self._available(db):
                 return []
-            rows = db.execute("""SELECT r.project,r.user_id,r.operation_id,r.receipt,d.decision,d.comment,d.reviewer
+            rows = db.execute("""SELECT r.project,r.user_id,r.operation_id,r.receipt,d.decision,d.comment,d.reviewer,c.reviewer AS claimant,c.receipt_id AS claim_receipt,c.claimed_at
                 FROM semantic_mock_receipts r LEFT JOIN semantic_review_decisions d
                 ON d.project=r.project AND d.user_id=r.user_id AND d.operation_id=r.operation_id
+                LEFT JOIN semantic_review_claims c ON c.project=r.project AND c.user_id=r.user_id AND c.operation_id=r.operation_id
                 WHERE r.project=? ORDER BY r.operation_id""", (project,))
             return [dict(project=r["project"],userId=r["user_id"],operationId=r["operation_id"],
-                         receipt=json.loads(r["receipt"]),decision=r["decision"] or "PENDING_REVIEW",
-                         comment=r["comment"],reviewer=r["reviewer"]) for r in rows]
+                         receipt=json.loads(r["receipt"]),decision=r["decision"] or ("IN_REVIEW" if r["claimant"] else "PENDING_REVIEW"),
+                         comment=r["comment"],reviewer=r["reviewer"] or r["claimant"],claimedAt=r["claimed_at"]) for r in rows]
 
     def _verified(self, db, project, user, operation):
         if not self._available(db):
@@ -71,6 +77,33 @@ class MockReview:
                 and info["assetId"] == receipt["assetId"], "Accepted revision mismatch")
         return receipt, raw
 
+    @staticmethod
+    def _require_current(db,project,user,receipt):
+        newer=db.execute("""SELECT 1 FROM semantic_mock_receipts WHERE project=? AND user_id=?
+            AND json_extract(receipt,'$.assetId')=? AND
+            CAST(json_extract(receipt,'$.revision') AS INTEGER)>? LIMIT 1""",
+            (project,user,receipt["assetId"],receipt["revision"])).fetchone()
+        require(newer is None,"Superseded annotation receipt")
+
+    def claim(self,reviewer,user,operation,expected_receipt):
+        project=self._project(reviewer)
+        require(reviewer!=user,"Self review forbidden")
+        receipt,_=self.preview(reviewer,user,operation)
+        require(receipt["receiptId"]==expected_receipt,"Review receipt conflict")
+        with transaction(self.authority.db,write=True) as db:
+            _,current=self._verified(db,project,user,operation)
+            require(current==receipt,"Review receipt changed")
+            self._require_current(db,project,user,receipt)
+            require(db.execute("""SELECT 1 FROM semantic_review_decisions
+                WHERE project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone() is None,
+                "Review already decided")
+            db.execute("INSERT OR IGNORE INTO semantic_review_claims VALUES (?,?,?,?,?,?)",
+                       (project,user,operation,expected_receipt,reviewer,utc_now()))
+            row=db.execute("""SELECT * FROM semantic_review_claims
+                WHERE project=? AND user_id=? AND operation_id=?""",(project,user,operation)).fetchone()
+            require((row["receipt_id"],row["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
+            return dict(row)
+
     def decide(self, reviewer, user, operation, expected_receipt, decision, comment):
         project = self._project(reviewer)
         require(reviewer != user, "Self review forbidden")
@@ -89,6 +122,10 @@ class MockReview:
                 require((existing["reviewer"],existing["decision"],existing["comment"]) ==
                         (reviewer,decision,comment), "Review already decided")
                 return dict(existing)
+            self._require_current(db,project,user,receipt)
+            claim=db.execute("""SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?""",
+                             (project,user,operation)).fetchone()
+            require(claim is None or (claim["receipt_id"],claim["reviewer"])==(expected_receipt,reviewer),"Review claim conflict")
             db.execute("INSERT INTO semantic_review_decisions VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (project,user,operation,receipt["receiptId"],row["manifest_sha"],row["archive_sha"],
                         reviewer,decision,comment,utc_now()))

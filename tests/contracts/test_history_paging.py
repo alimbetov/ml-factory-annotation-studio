@@ -35,3 +35,14 @@ def test_sorts_and_invalid_inputs():
     assert history_page(source,sort="REVIEW_PRIORITY").items[0]["review"]=="CHANGES_REQUESTED"
     for kw in (dict(size=0),dict(size=True),dict(page=True),dict(sort="BAD"),dict(review="BAD"),dict(local="BAD")):
         with pytest.raises(ValueError):history_page(source,**kw)
+
+
+def test_augmentation_filter_and_counts():
+    from desktop.history_paging import status_counts
+    source=rows(125)
+    for i,r in enumerate(source):r["augmentation"]="READY" if i%5==2 else "BLOCKED"
+    p=history_page(source,review="APPROVED",augmentation="READY",size=20)
+    assert p.total==25 and p.pages==2
+    assert status_counts(source)["APPROVED"]==25
+    assert status_counts(source)["IN_REVIEW"]==0
+    assert history_page(source,review="APPROVED",augmentation="BLOCKED").total==0

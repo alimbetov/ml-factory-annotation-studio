@@ -77,10 +77,12 @@ def mock_history(authority,session):
         if not available:return ()
         rows=db.execute("""SELECT r.operation_id,r.receipt,r.manifest_sha,r.archive_sha,
                 d.receipt_id AS decision_receipt,d.manifest_sha AS decision_manifest,d.archive_sha AS decision_archive,
-                d.decision,d.comment,d.reviewer
+                d.decision,d.comment,d.reviewer,c.reviewer AS claimant,c.receipt_id AS claim_receipt,c.claimed_at
                 FROM semantic_mock_receipts r LEFT JOIN semantic_review_decisions d
                 ON d.project=r.project AND d.user_id=r.user_id AND d.operation_id=r.operation_id
+                LEFT JOIN semantic_review_claims c ON c.project=r.project AND c.user_id=r.user_id AND c.operation_id=r.operation_id
                 WHERE r.project=? AND r.user_id=?""",(session.project_id,session.user_id))
+        from backend.studio.mock_review import REVIEWERS
         result=[]
         for row in rows:
             receipt=json.loads(row["receipt"])
@@ -91,6 +93,10 @@ def mock_history(authority,session):
             if row["decision"]:
                 require(row["decision_receipt"]==receipt["receiptId"] and row["decision_manifest"]==row["manifest_sha"]
                         and row["decision_archive"]==row["archive_sha"],"MOCK review receipt mismatch")
-            result.append(dict(receipt,reviewStatus=row["decision"] or "PENDING_REVIEW",
-                               reviewComment=row["comment"],reviewer=row["reviewer"]))
+            if row["claimant"]:
+                require(row["claim_receipt"]==receipt["receiptId"] and REVIEWERS.get(row["claimant"])==session.project_id,"MOCK review claim mismatch")
+            if row["reviewer"]:
+                require(REVIEWERS.get(row["reviewer"])==session.project_id,"MOCK reviewer scope mismatch")
+            result.append(dict(receipt,reviewStatus=row["decision"] or ("IN_REVIEW" if row["claimant"] else "PENDING_REVIEW"),
+                               reviewComment=row["comment"],reviewer=row["reviewer"] or row["claimant"],claimedAt=row["claimed_at"]))
         return tuple(sorted(result,key=lambda r:(r["createdAt"],r["operationId"]),reverse=True))
