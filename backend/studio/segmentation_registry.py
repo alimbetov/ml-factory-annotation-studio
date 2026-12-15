@@ -126,3 +126,11 @@ def create_concept_engine(engine_id,*,source,checkpoint,expected_sha,license_ack
     if engine_id not in CONCEPT_ENGINES:raise ValueError("Unknown concept engine")
     from .sam3_concept import Sam3Concept
     return Sam3Concept(source,checkpoint,expected_sha,license_ack)
+
+
+# Product portfolio policy: retain legacy adapters for reproducibility, not for sale.
+DESKTOP_ONNX_ENGINES=("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32","efficientsam-int8")
+DESKTOP_LEGACY_REFERENCE_ENGINES=("tiny","small")
+
+def desktop_engine_ids(*,onnx_only=False):
+    return DESKTOP_ONNX_ENGINES if onnx_only else DESKTOP_LEGACY_REFERENCE_ENGINES+DESKTOP_ONNX_ENGINES

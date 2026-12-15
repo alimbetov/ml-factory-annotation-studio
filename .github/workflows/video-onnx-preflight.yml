@@ -1,0 +1,43 @@
+name: EdgeTAM and SAM21 video ONNX CPU preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/qualify_video_onnx_preflight.py'
+      - 'tests/desktop/test_video_onnx_portfolio.py'
+      - '.github/workflows/video-onnx-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  cpu-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [edgetam, sam21-tiny]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
+      - run: python -m pytest -q tests/desktop/test_video_onnx_portfolio.py
+      - name: Verify actual video graphs and execute encoder tensor smoke
+        run: python -m scripts.qualify_video_onnx_preflight "${{ matrix.model }}" /tmp/video-pack /tmp/video-evidence/report.json
+      - name: Record actual CPU environment
+        if: always()
+        run: |
+          mkdir -p /tmp/video-evidence
+          git rev-parse HEAD > /tmp/video-evidence/commit.txt
+          lscpu > /tmp/video-evidence/cpu.txt
+          python -m pip freeze > /tmp/video-evidence/dependencies.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-onnx-preflight-${{ matrix.model }}-${{ github.sha }}
+          path: /tmp/video-evidence/
