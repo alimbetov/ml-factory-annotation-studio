@@ -1,0 +1,27 @@
+name: Universal2D candidate kernels
+on:
+  push:
+    branches: [Universal2D]
+    paths:
+      - 'backend/studio/**'
+      - 'tests/desktop/test_universal2d*.py'
+      - 'tests/desktop/test_geometry_tools_r14.py'
+      - 'backend/requirements*.txt'
+      - '.github/workflows/universal2d-kernels.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry-kernels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: python -m pip install -r backend/requirements-dev.txt
+      - run: python -m pytest -q -rs tests/desktop/test_universal2d_geometry_baseline.py tests/desktop/test_universal2d_geometry_kernels.py tests/desktop/test_geometry_tools_r14.py
