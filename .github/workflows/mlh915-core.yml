@@ -1,7 +1,7 @@
 name: mlH915 deterministic identity regression
 on:
   push:
-    branches: [main]
+    branches: [main, Universal2D]
     paths:
       - 'backend/studio/mlh915.py'
       - 'backend/studio/category_code_adapter.py'

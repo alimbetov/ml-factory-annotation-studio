@@ -3,7 +3,7 @@ name: ML expert external training smoke
 on:
   workflow_dispatch:
   push:
-    branches: [main, docs/desktop-v1-final, audit/material-preparation-final-r1-r6, fix/ai-ci-recovery]
+    branches: [main, Universal2D, docs/desktop-v1-final, audit/material-preparation-final-r1-r6, fix/ai-ci-recovery]
 
 permissions:
   contents: read
