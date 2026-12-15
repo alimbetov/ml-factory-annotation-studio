@@ -59,6 +59,8 @@ jobs:
         run: python -m pytest -q -rs tests/contracts/test_project_taxonomy_consumer_r03.py tests/desktop/test_numeric_mock_wire.py tests/desktop/test_collaborative_final_rq.py
       - name: Mandatory material work registry and manual status refresh
         run: python -m pytest -q -rs tests/contracts/test_history_paging.py tests/desktop/test_history_paging_ui.py tests/desktop/test_manual_registry_actual.py
+      - name: Mandatory dual dataset file qualification
+        run: python -m pytest -q -rs tests/desktop/test_dataset_dual_delivery.py
       - name: Mandatory source family exchange qualification
         run: python -m pytest -q -rs tests/desktop/test_source_family_submission.py
       - name: Mandatory SARA manual fixture qualification

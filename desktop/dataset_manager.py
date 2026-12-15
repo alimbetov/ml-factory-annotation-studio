@@ -20,6 +20,8 @@ class DatasetManagerDialog(QDialog):
         super().__init__(parent)
         self.registry = MockDatasetRegistry(authority)
         self.reviewer = reviewer
+        from backend.studio.mock_dataset_delivery import MockDatasetDelivery
+        self.delivery=MockDatasetDelivery(self.registry,reviewer)
         self.job = None
         self._success = None
         self.setWindowTitle("Dataset Manager · MOCK")
@@ -56,7 +58,10 @@ class DatasetManagerDialog(QDialog):
                 ("Выбрать все утверждённые из группы текущей строки",self.select_source_group),
                 ("Создать следующую версию",self.create_version),
                 ("Показать выбранную версию",self.load_version),
-                ("Экспортировать версию в ZIP",self.export_version)):
+                ("Экспортировать версию в ZIP",self.export_version),
+                ("Подготовить / просмотреть два файла",self.preview_delivery),
+                ("Сохранить два файла",self.save_delivery),
+                ("Отправить два файла · MOCK",self.send_delivery)):
             button = QPushButton(title)
             button.clicked.connect(action)
             layout.addWidget(button)
@@ -196,6 +201,32 @@ class DatasetManagerDialog(QDialog):
         def operation(control):
             control.publish()
             return write(self.registry,self.reviewer,dataset,version,destination)
+        self.run_task(operation,lambda result:self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2)))
+
+    def preview_delivery(self):
+        dataset,version=self.dataset_id.text().strip(),self.version.value()
+        self.run_task(lambda control:self.delivery.stage(dataset,version),
+            lambda result:self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2)))
+
+    def save_delivery(self):
+        directory=QFileDialog.getExistingDirectory(self,"Сохранить dataset.zip и dataset-summary.json")
+        if not directory:return
+        dataset,version=self.dataset_id.text().strip(),self.version.value()
+        def operation(control):
+            control.publish()
+            package=self.delivery.stage(dataset,version)
+            return self.delivery.save_files(package["packageId"],directory)
+        self.run_task(operation,lambda result:self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2)))
+
+    def send_delivery(self):
+        dataset,version=self.dataset_id.text().strip(),self.version.value()
+        if QMessageBox.question(self,"MOCK · два файла",
+            "Отправить точную утверждённую версию датасета и статистический паспорт? Это локальная MOCK-приёмка, не сеть.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        def operation(control):
+            control.publish()
+            package=self.delivery.stage(dataset,version)
+            return self.delivery.send(package["packageId"])
         self.run_task(operation,lambda result:self.detail.setPlainText(json.dumps(result,ensure_ascii=False,indent=2)))
 
     def reject(self):

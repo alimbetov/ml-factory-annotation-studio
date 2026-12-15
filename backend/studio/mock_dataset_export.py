@@ -17,14 +17,14 @@ from .mock_submission import strict_json, require
 MAX_EXPORT = 512 * 1024 * 1024
 
 
-def build(registry: MockDatasetRegistry, reviewer, dataset_id, version, *, output=None):
+def build(registry: MockDatasetRegistry, reviewer, dataset_id, version, *, output=None, package_id=None):
     out=io.BytesIO() if output is None else output
     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as archive:
-        _write_archive(archive,registry,reviewer,dataset_id,version)
+        _write_archive(archive,registry,reviewer,dataset_id,version,package_id=package_id)
     require(out.tell() <= MAX_EXPORT,"Dataset archive size limit")
     if output is None:return out.getvalue()
 
-def _write_archive(archive,registry,reviewer,dataset_id,version):
+def _write_archive(archive,registry,reviewer,dataset_id,version,*,package_id=None):
     snapshot = registry.get(reviewer,dataset_id,version)
     frozen = snapshot["manifest"]
     project = frozen["projectId"]
@@ -55,6 +55,7 @@ def _write_archive(archive,registry,reviewer,dataset_id,version):
     taxonomy_version = None
     groups, sources, hashes, image_ids = {}, {}, {}, set()
     qc_items = []
+    summary_metadata = {}
     for idx,item in enumerate(frozen["items"],1):
         # Preview revalidates the original package. If the retained runtime/taxonomy
         # cannot verify it today, fail closed instead of exporting unverifiable bytes.
@@ -86,6 +87,8 @@ def _write_archive(archive,registry,reviewer,dataset_id,version):
             coco["categories"] = single["categories"]
             for part in by_split.values():
                 part["categories"] = single["categories"]
+        if package_id is not None:
+            summary_metadata[item["imageId"]]=dict(meta,imageDisposition=ann["imageDisposition"])
         require(tax == taxonomy and ann["taxonomyVersion"] == taxonomy_version
                 and single["categories"] == coco["categories"], "Mixed taxonomy")
         split = item["split"]
@@ -136,8 +139,13 @@ def _write_archive(archive,registry,reviewer,dataset_id,version):
         "trainingEligible":False,"datasetManifestSha256":snapshot["manifestSha256"],
         "groupCounts":frozen["groupCounts"],"items":qc_items,
         "limitations":["D6_UNAPPROVED","NO_NEAR_DUPLICATE_QUALIFICATION","NO_TRAINING_ADMISSION"]}),"QC_REPORT")
+    if package_id is not None:
+        from .dataset_summary import summarize
+        passport=summarize(package_id,frozen,strict_json(taxonomy),taxonomy_version,coco,
+            {p:f for p,f in inventory.items() if f["kind"] in ("CANONICAL_IMAGE","AUGMENTED_IMAGE")},summary_metadata)
+        add("dataset-summary.json",json_bytes(passport),"METADATA")
     files = [dict(assetId=f"payload-{i}",**inventory[path]) for i,path in enumerate(sorted(inventory),1)]
-    manifest = {"schemaVersion":"2.0.0","packageId":"dataset-"+snapshot["manifestSha256"],
+    manifest = {"schemaVersion":"2.0.0","packageId":package_id or "dataset-"+snapshot["manifestSha256"],
                 "projectId":project,"packageType":"DATASET_EXPORT","createdAt":frozen["createdAt"],
                 "taxonomyVersion":taxonomy_version,"files":files}
     raw=json_bytes(manifest)
