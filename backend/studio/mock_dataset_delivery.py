@@ -41,18 +41,21 @@ def validate_pair(archive,summary,project,package_id):
         frozen=read("dataset-version.json");tax=read("taxonomy.json");coco=read("instances.json")
         require(frozen["projectId"]==project and frozen["trainingEligible"] is False and frozen["taxonomySha256"]==hashes["taxonomy.json"],"Snapshot identity mismatch")
         image_files={p:f for p,f in inventory.items() if f["kind"] in ("CANONICAL_IMAGE","AUGMENTED_IMAGE")}
-        metadata={}
+        metadata={};provenance_by_image={}
         from PIL import Image
         for path,f in image_files.items():
             with Image.open(io.BytesIO(z.read(path))) as im:
                 require(im.format=="PNG" and im.size==(f["width"],f["height"]),"Image dimensions mismatch")
                 im.load()
             provenance=read(f["provenancePath"])
+            provenance_by_image[f["imageId"]]=provenance
             metadata[f["imageId"]]=dict(provenance["submissionMetadata"],imageDisposition=provenance["annotation"]["imageDisposition"])
         expected=summarize(package_id,frozen,tax,m["taxonomyVersion"],coco,image_files,metadata)
         # Exact canonical JSON equality also rejects bool/int substitution and extras.
         from .export import json_bytes
         require(json_bytes(expected)==summary,"Summary statistics mismatch")
+        from .dataset_summary_oracle import verify_statistics
+        verify_statistics(strict_json(summary),coco,image_files,frozen,tax,provenance_by_image)
         for split in ("TRAIN","VAL","TEST"):
             part=read(split+"/instances.json")
             rows=[i for i in coco["images"] if image_files[i["file_name"]]["split"]==split]

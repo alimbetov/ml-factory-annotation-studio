@@ -130,7 +130,7 @@ def test_local_mock_sara_without_review_preserves_exchange_gate(tmp_path):
                 with pytest.raises(ValueError,match="PENDING_REVIEW"):
                     window.outbox.require_sara_approval(db,pending["assetId"],pending["revision"])
             child=children[0]
-            studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+            child=studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
             approved=studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
             from backend.studio.sara_exchange import collect_exchange
             with transaction(studio.db_path) as db:
@@ -171,7 +171,7 @@ def test_discard_derivative_ui_and_regeneration(tmp_path,monkeypatch):
             cache=TaxonomyCache(studio,session,authority)
             descriptor,raw=TaxonomyAuthority(authority).current(session)
             cache.store(descriptor,raw)
-            studio.set_material_categories(cache,approved["id"],approved["revision"],["PL-LEAF"])
+            approved=studio.set_material_categories(cache,approved["id"],approved["revision"],["PL-LEAF"])
             approved=studio.approve_mock(approved["id"],approved["revision"],coverage_confirmed=True)
             window.open_page(window.editor_page)
             window.load_asset(base["id"]);window.show();app.processEvents()

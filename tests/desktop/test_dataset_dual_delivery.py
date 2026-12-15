@@ -57,3 +57,58 @@ def test_dual_delivery_reviewed_snapshot_retry_and_schema(tmp_path):
     assert restarted.stage("dual",2)["packageId"]!=package
     with pytest.raises(ValueError):
         MockDatasetDelivery(registry,"reviewer-industrial").preview(package)
+
+def test_dual_delivery_sara_multiclass_and_overlap(tmp_path):
+    from backend.studio.mock_catalog import workspace_for
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.project_taxonomy import TaxonomyCache,TaxonomyAuthority
+    from backend.studio.service import DesktopStudio
+    from backend.studio.preparation import Recipe
+    from backend.studio.source_local import register
+    from PIL import Image
+    root=tmp_path/"full";fixture=seed(root)
+    authority=open_mock_catalog(root,{})
+    reviewer=fixture["reviewer"];user=fixture["user"];session=authority.session(user,fixture["project"])
+    registry=MockDatasetRegistry(authority);review=registry.review
+    ready=fixture["cases"][0];edge=fixture["cases"][1]
+    def group_for_op(op):
+        _,raw=review.preview(reviewer,user,op)
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:return json.loads(z.read("metadata.json"))["groupId"]
+    train_group=group_for_op(ready["operationId"]);val_group=group_for_op(edge["operationId"])
+    refs=[(user,ready["operationId"]),(user,edge["operationId"])]
+    # Seed taxonomy may not allow negative; use the existing approved second
+    # group as VAL, and test negative counts separately with a synthetic oracle.
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        outbox=MockOutbox(studio,session,authority)
+        cache=TaxonomyCache(studio,session,authority)
+        descriptor,raw=TaxonomyAuthority(authority).current(session);cache.store(descriptor,raw)
+        plan=studio.inspect_rotation_profile(ready["assetId"],ready["revision"],"LIGHT")
+        children=studio.augment_rotation_profile(ready["assetId"],ready["revision"],"LIGHT",confirmation_token=plan["confirmationToken"])
+        assert len(children)==3
+        for child in children:
+            child=studio.set_material_categories(cache,child["id"],child["revision"],["PL-LEAF"])
+            child=studio.approve_mock(child["id"],child["revision"],coverage_confirmed=True)
+            job=outbox.stage(child["id"],child["revision"]);receipt=outbox.send(job["id"])
+            review.claim(reviewer,user,job["id"],receipt["receiptId"])
+            review.decide(reviewer,user,job["id"],receipt["receiptId"],"APPROVED","Synthetic dual-file regression")
+            refs.append((user,job["id"]))
+    splits={train_group:"TRAIN",val_group:"VAL"}
+    registry.create(reviewer,"family-dual",0,refs,splits)
+    delivery=MockDatasetDelivery(registry,reviewer);p=delivery.stage("family-dual",1)
+    counts=p["summary"]["summary"]
+    assert counts==dict(originalSourceCount=2,independentGroupCount=2,canonicalImageCount=2,
+                        augmentedImageCount=3,totalImageCount=5,totalInstanceCount=10,negativeImageCount=0)
+    assert p["summary"]["splits"]["TRAIN"]["totalImageCount"]==4
+    assert p["summary"]["splits"]["VAL"]["totalImageCount"]==1
+    assert p["summary"]["splits"]["TEST"]["totalImageCount"]==0
+    positive=[c for c in p["summary"]["classDistribution"] if c["totalInstanceCount"]]
+    assert len(positive)==2
+    assert all(c["canonicalInstanceCount"]==2 and c["augmentedInstanceCount"]==3 and c["independentGroupCount"]==2 for c in positive)
+    receipt=delivery.send(p["packageId"]);assert delivery.send(p["packageId"])==receipt
+    # A new version legitimately overlaps an old snapshot; UUID is not a
+    # material identity. The contract requires server dedup by revision key.
+    registry.create(reviewer,"family-dual",1,refs,splits)
+    p2=delivery.stage("family-dual",2)
+    assert p2["packageId"]!=p["packageId"] and p2["summary"]["summary"]==counts
+    with pytest.raises(ValueError,match="split conflict|SARA_TRAIN_ONLY"):
+        registry.create(reviewer,"family-dual",2,refs,{train_group:"TEST",val_group:"VAL"})

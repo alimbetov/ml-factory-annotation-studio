@@ -128,7 +128,7 @@ class PreparationDialog(QDialog):
         self.preset=QComboBox();self.preset.addItems(["Custom",*(allowed if strict else PROFILES)]);form.addRow("Crop preset",self.preset)
         self.preset.currentTextChanged.connect(self.apply_preset)
         self.brightness=factor("Яркость");self.contrast=factor("Контраст");self.gamma=factor("Gamma")
-        self.resize=QCheckBox("Изменить размер");form.addRow(self.resize);self.resize.toggled.connect(self.invalidate)
+        self.resize_enabled=QCheckBox("Изменить размер");form.addRow(self.resize_enabled);self.resize_enabled.toggled.connect(self.invalidate)
         self.ow=integer("Output width",1,8192,512);self.oh=integer("Output height",1,8192,512)
         self.fit=QComboBox();self.fit.addItems(["CONTAIN","LETTERBOX"]);form.addRow("Fit",self.fit);self.fit.currentIndexChanged.connect(self.invalidate)
         self.output_profile=QComboBox();self.output_profile.addItems(["Custom",*allowed]);form.addRow("Целевой размер ROI (px)" if strict else "Output profile v1 (Letterbox)",self.output_profile)
@@ -145,7 +145,7 @@ class PreparationDialog(QDialog):
         if strict:
             self.crop.setChecked(True)
             self.crop.setEnabled(False)
-            for widget in (self.rotation,self.brightness,self.contrast,self.gamma,self.resize,self.ow,self.oh,self.fit,self.crop,self.preset):
+            for widget in (self.rotation,self.brightness,self.contrast,self.gamma,self.resize_enabled,self.ow,self.oh,self.fit,self.crop,self.preset):
                 widget.setEnabled(False)
                 widget.hide()
                 label=form.labelForField(widget)
@@ -231,7 +231,7 @@ class PreparationDialog(QDialog):
                     self.x.setValue(min(self.x.value(),max(0,self.crop_canvas.pix.width()-w)))
                     self.y.setValue(min(self.y.value(),max(0,self.crop_canvas.pix.height()-h)))
             else:
-                self.resize.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
+                self.resize_enabled.setChecked(True);self.ow.setValue(w);self.oh.setValue(h);self.fit.setCurrentText("LETTERBOX")
         elif self.strict:
             self.preset.setCurrentText("Custom")
         self.invalidate()
@@ -241,7 +241,7 @@ class PreparationDialog(QDialog):
         try:
             recipe=Recipe(self.rotation.value(),(self.x.value(),self.y.value(),self.w.value(),self.h.value()) if self.crop.isChecked() else None,
                           self.brightness.value(),self.contrast.value(),self.gamma.value(),
-                          (self.ow.value(),self.oh.value()) if self.resize.isChecked() else None,self.fit.currentText())
+                          (self.ow.value(),self.oh.value()) if self.resize_enabled.isChecked() else None,self.fit.currentText())
             if self.strict:
                 from backend.studio.standardization import render_strict
                 data,size,meta=render_strict(self.png,recipe)

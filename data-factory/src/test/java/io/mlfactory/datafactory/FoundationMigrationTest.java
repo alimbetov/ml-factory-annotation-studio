@@ -74,7 +74,7 @@ class FoundationMigrationTest {
 
     private static void assertInventory(Connection c) throws SQLException {
         Set<String> names = new HashSet<>();
-        try (var s=c.createStatement(); var r=s.executeQuery("SELECT lower(table_name) FROM information_schema.tables WHERE table_schema='public'")) {
+        try (var s=c.createStatement(); var r=s.executeQuery("SELECT lower(table_name) FROM information_schema.tables WHERE lower(table_schema)='public'")) {
             while(r.next()) names.add(r.getString(1));
         }
         assertEquals(TABLES,names);
