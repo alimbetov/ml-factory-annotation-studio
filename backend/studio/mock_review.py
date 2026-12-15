@@ -69,6 +69,19 @@ class MockReview:
                 and digest(row["archive"]) == row["archive_sha"], "Receipt identity mismatch")
         return row, receipt
 
+    def package_is_cv2d(self, reviewer, user, operation):
+        """Classify only a receipt-bound archive; never trust a UI format flag."""
+        project=self._project(reviewer)
+        with transaction(self.authority.db) as db:
+            row,_=self._verified(db,project,user,operation)
+            return cv2d_submission.is_v3(row["archive"])
+
+    def own_package_is_cv2d(self,session,operation):
+        self.authority.check_member(session)
+        with transaction(self.authority.db) as db:
+            row,_=self._verified(db,session.project_id,session.user_id,operation)
+            return cv2d_submission.is_v3(row["archive"])
+
     def preview(self, reviewer, user, operation, *, cv2d=False):
         project = self._project(reviewer)
         with transaction(self.authority.db) as db:

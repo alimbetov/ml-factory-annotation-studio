@@ -113,6 +113,9 @@ class DatasetManagerDialog(QDialog):
             for row in rows:
                 control.progress("Проверка утверждённых пакетов…")
                 try:
+                    if self.registry.review.package_is_cv2d(self.reviewer,row["userId"],row["operationId"]):
+                        result.append((row,None,"CV2D · snapshot/export authority not admitted; use existing independent review only"))
+                        continue
                     receipt,raw = self.registry.review.preview(self.reviewer,row["userId"],row["operationId"])
                     with zipfile.ZipFile(io.BytesIO(raw)) as z:
                         meta = strict_json(z.read("metadata.json"))

@@ -604,6 +604,11 @@ class ClientWindow(StudioWindow):
         layout.addWidget(note)
         self.outgoing_counts = QLabel()
         layout.addWidget(self.outgoing_counts)
+        self.outgoing_mode=QComboBox()
+        self.outgoing_mode.setObjectName("outgoing_contract")
+        self.outgoing_mode.addItem("v2 · Подтверждённые ROI / SARA","V2")
+        self.outgoing_mode.addItem("Universal2D · Task Evidence / v3.1","CV2D")
+        layout.addWidget(self.outgoing_mode)
         self.outgoing_items = QListWidget()
         layout.addWidget(self.outgoing_items)
         family=QPushButton("На отправку · оригинал и производные")
@@ -627,9 +632,15 @@ class ClientWindow(StudioWindow):
         register_video = QPushButton("Зарегистрировать оригинал LOCAL_VIDEO и взять MOCK-задание")
         register_video.clicked.connect(lambda: self.register_local_from_page(video=True))
         layout.addWidget(register_video)
-        stage = QPushButton("Подготовить пакет v2 · MOCK Image / Video")
-        stage.clicked.connect(self.stage_submission)
-        layout.addWidget(stage)
+        self.outgoing_stage=QPushButton("Подготовить пакет v2 · MOCK Image / Video")
+        self.outgoing_stage.setObjectName("outgoing_stage")
+        self.outgoing_stage.clicked.connect(self.stage_submission)
+        layout.addWidget(self.outgoing_stage)
+        self.outgoing_family=family
+        self.outgoing_register_image=register
+        self.outgoing_register_video=register_video
+        self.outgoing_mode.currentIndexChanged.connect(self.refresh_outgoing)
+        self.outgoing_items.currentItemChanged.connect(self.update_outgoing_actions)
 
     def _build_history(self):
         layout = QVBoxLayout(self.history)
@@ -830,7 +841,8 @@ class ClientWindow(StudioWindow):
         if not operation:
             return
         try:
-            asset = self.review.rework(self.studio, self.session, operation)
+            cv2d=self.review.own_package_is_cv2d(self.session,operation)
+            asset = self.review.rework(self.studio, self.session, operation,cv2d=cv2d)
             self.open_page(self.editor_page)
             self.load_asset(asset["id"])
         except Exception as exc:
@@ -853,7 +865,7 @@ class ClientWindow(StudioWindow):
 
     def open_outgoing_family(self):
         item=self.outgoing_items.currentItem()
-        if item is not None:self.open_source_family(item.data(Qt.ItemDataRole.UserRole)[0])
+        if item is not None and self.outgoing_mode.currentData()=="V2":self.open_source_family(item.data(Qt.ItemDataRole.UserRole)[0])
 
     def open_source_family(self,identifier):
         if self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
@@ -877,27 +889,46 @@ class ClientWindow(StudioWindow):
                 self.start_job("Source family MOCK…",operation,success,cancellable=False)
         except Exception as exc:self.show_error(exc)
 
-    def refresh_outgoing(self):
-        approved, drafts = self.studio.export_counts()
-        self.outgoing_counts.setText(f"В наборе: {approved} | Исключено черновиков: {drafts}")
+    def refresh_outgoing(self,*_):
+        approved,drafts=self.studio.export_counts()
+        mode=self.outgoing_mode.currentData()
         self.outgoing_items.clear()
-        bound_count = 0
-        marks=self.source_family.marks()
+        marks=self.source_family.marks() if mode=="V2" else {}
+        evidence=set()
+        if mode=="CV2D":
+            # Inventory only; full policy/source replay is the existing stage gate.
+            with transaction(self.studio.db_path) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
+                    evidence={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
+        count=0
         for item in self.studio.list_assets():
-            if item["status"] == "APPROVED":
-                bound = self.studio.material_binding(item["id"])
-                if bound is None:
-                    continue  # legacy revisions are not eligible in project mode
-                bound_count += 1
-                prefix="[На отправку] " if marks.get(item["id"])==item["revision"] else ""
-                row = QListWidgetItem(prefix+f"{item['name']} | revision {item['revision']} | "
-                                      f"{'PROJECT BOUND' if bound else 'LEGACY'}")
-                row.setData(Qt.ItemDataRole.UserRole, (item["id"], item["revision"]))
-                self.outgoing_items.addItem(row)
-        self.outgoing_counts.setText(f"Project bound: {bound_count} | Legacy исключено: {approved-bound_count} | Черновики: {drafts}")
+            if item["status"]!=("DRAFT" if mode=="CV2D" else "APPROVED"):continue
+            if self.studio.material_binding(item["id"]) is None:continue
+            if mode=="CV2D" and (item["kind"]!="CANONICAL_IMAGE" or item["operation"] not in (None,"PREPARE")):continue
+            identity=(item["id"],item["revision"])
+            has=identity in evidence
+            if mode=="CV2D":
+                prefix="CV2D · Evidence сохранён" if has else "CV2D · Нужен Task Evidence"
+            else:prefix="[На отправку]" if marks.get(item["id"])==item["revision"] else "PROJECT BOUND"
+            row=QListWidgetItem(f"{prefix} | {item['name']} | revision {item['revision']}")
+            row.setData(Qt.ItemDataRole.UserRole,identity)
+            row.setData(Qt.ItemDataRole.UserRole+1,has)
+            self.outgoing_items.addItem(row);count+=1
+        self.outgoing_counts.setText(f"{'CV2D DRAFT' if mode=='CV2D' else 'Project bound'}: {count} | Всего локально: APPROVED {approved}, DRAFT {drafts}")
         self.send_action.setEnabled(False)
         self.export_action.setEnabled(False)
-        self.semantic_export_action.setEnabled(bound_count > 0)
+        self.update_outgoing_actions()
+
+    def update_outgoing_actions(self,*_):
+        item=self.outgoing_items.currentItem()
+        cv2d=self.outgoing_mode.currentData()=="CV2D"
+        idle=self._job is None
+        self.outgoing_stage.setText("Подготовить точный CV2D-пакет v3/v3.1" if cv2d else "Подготовить пакет v2 · MOCK Image / Video")
+        self.outgoing_stage.setEnabled(bool(idle and item is not None and (not cv2d or item.data(Qt.ItemDataRole.UserRole+1))))
+        self.outgoing_family.setEnabled(not cv2d and idle)
+        self.semantic_export_action.setEnabled(not cv2d and idle and self.outgoing_items.count()>0)
+        self.outgoing_register_image.setEnabled(idle and item is not None)
+        self.outgoing_register_video.setEnabled(idle and item is not None)
 
     def refresh_receipts(self):
         self.history_fresh=False
@@ -946,6 +977,9 @@ class ClientWindow(StudioWindow):
                 AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
                 LEFT JOIN semantic_revision_bindings b ON b.asset_id=a.id AND b.revision=r.revision
                 WHERE a.project_id=?""",(PROJECT_ID,))}
+            cv2d_revisions=set()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
+                cv2d_revisions={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
             negative=set()
             if db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'revision_dispositions\'").fetchone():
                 negative={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM revision_dispositions")}
@@ -984,11 +1018,14 @@ class ClientWindow(StudioWindow):
             if superseded:details+="\nSUPERSEDED: есть более новая принятая ревизия"
             if asset and asset["revision"]!=receipt["revision"]:
                 details+=f"\nТекущая локальная ревизия: {asset['revision']}"
+            cv2d=(receipt["assetId"],receipt["revision"]) in cv2d_revisions
+            if cv2d:
+                text+=" · CV2D";details+="\nКонтракт: CV2D · локальный DRAFT не является одобрением"
             rework=operation if (job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED"
-                and asset and asset["revision"]==receipt["revision"] and asset["status"]=="APPROVED") else None
+                and asset and asset["revision"]==receipt["revision"] and asset["status"]==("DRAFT" if cv2d else "APPROVED")) else None
             is_base=bool(asset and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"]=="PREPARE")
             modern=bool(is_base and mock_profile(self.session.project_id,asset["taxonomy_id"]))
-            eligible=bool(modern and state=="APPROVED" and job and local_state=="ACCEPTED"
+            eligible=bool(not cv2d and modern and state=="APPROVED" and job and local_state=="ACCEPTED"
                 and asset["revision"]==receipt["revision"] and asset["status"]=="APPROVED"
                 and (receipt["assetId"],receipt["revision"]) not in negative)
             count=children.get((receipt["assetId"],receipt["revision"]),0)
@@ -1548,6 +1585,12 @@ class ClientWindow(StudioWindow):
                                            checkpoint=control.checkpoint,before_commit=control.publish)
                 def saved(result):
                     self.load_asset(result["asset"]["id"])
+                    self.outgoing_mode.setCurrentIndex(self.outgoing_mode.findData("CV2D"))
+                    self.open_page(self.outgoing)
+                    for index in range(self.outgoing_items.count()):
+                        item=self.outgoing_items.item(index)
+                        if tuple(item.data(Qt.ItemDataRole.UserRole))==(result["asset"]["id"],result["asset"]["revision"]):
+                            self.outgoing_items.setCurrentRow(index);break
                     self.status.setText("Task Evidence сохранён как черновик. Не отправлен и не одобрен.")
                 self.start_job("Universal2D · сохранение…",persist,saved)
             self.start_job("Universal2D · QC…",operation,success)
@@ -1667,16 +1710,16 @@ class ClientWindow(StudioWindow):
         self.start_job("Локальный пакет…", operation,
                        lambda result: self._show_batch(*result), cancellable=False)
 
-    def _ready_to_submit(self):
-        if self.dirty or self.canvas.pending or self.canvas.stroke:
+    def _ready_to_submit(self,*,cv2d=False):
+        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
             QMessageBox.warning(self, "Черновик",
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
-        return self.studio.export_counts()[0] > 0
+        return cv2d or self.studio.export_counts()[0] > 0
 
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
-        layout.addWidget(self._heading("Исходящая очередь · MOCK v2"))
+        layout.addWidget(self._heading("Исходящая очередь · MOCK v2 / CV2D v3"))
         note = QLabel("SERVER_IMAGE / SERVER_VIDEO / зарегистрированные LOCAL_IMAGE / LOCAL_VIDEO: оригинал, кадр, проверенная PREPARE-цепочка или SARA (сначала отправьте базовую ROI). Пакет фиксируется до отправки. "
                       "При неопределённом commit повтор сверяет тот же ключ. Не LIVE.")
         note.setWordWrap(True)
@@ -1722,7 +1765,7 @@ class ClientWindow(StudioWindow):
 
     def register_local_from_page(self, *, video=False):
         item = self.outgoing_items.currentItem()
-        if item is None or self._job is not None or not self._ready_to_submit():
+        if item is None or self._job is not None or not self._ready_to_submit(cv2d=self.outgoing_mode.currentData()=="CV2D"):
             return
         identifier, _ = item.data(Qt.ItemDataRole.UserRole)
         if QMessageBox.question(self, "MOCK · регистрация оригинала",
@@ -1744,13 +1787,15 @@ class ClientWindow(StudioWindow):
 
     def stage_submission(self):
         item = self.outgoing_items.currentItem()
-        if item is None or self._job is not None or not self._ready_to_submit():
+        cv2d=self.outgoing_mode.currentData()=="CV2D"
+        if item is None or self._job is not None or not self._ready_to_submit(cv2d=cv2d):
             return
+        if cv2d and not item.data(Qt.ItemDataRole.UserRole+1):return
         identifier, revision = item.data(Qt.ItemDataRole.UserRole)
         def operation(control):
-            control.progress("QC и фиксация пакета v2…")
+            control.progress("QC и фиксация CV2D-пакета…" if cv2d else "QC и фиксация пакета v2…")
             control.publish()
-            return self.outbox.stage(identifier, revision)
+            return (self.outbox.stage_cv2d if cv2d else self.outbox.stage)(identifier, revision)
         self.start_job("Stage MOCK submission…", operation,
                        lambda _: self.open_page(self.outbox_page), cancellable=False)
 
@@ -1839,7 +1884,7 @@ class ClientWindow(StudioWindow):
 
     def export_semantic_from_page(self):
         item = self.outgoing_items.currentItem()
-        if item is None or self._job is not None or not self._ready_to_submit():
+        if item is None or self._job is not None or self.outgoing_mode.currentData()!="V2" or not self._ready_to_submit():
             return
         identifier, revision = item.data(Qt.ItemDataRole.UserRole)
         if self.studio.material_binding(identifier) is None:
@@ -2060,6 +2105,7 @@ class ReviewDialog(QDialog):
         self.comment.setPlaceholderText("Комментарий (обязателен при возврате)")
         layout.addWidget(self.comment)
         self.verified = None
+        self.verified_cv2d=False
         self.buttons = []
         decisions=QHBoxLayout()
         for title, decision in (("Утвердить MOCK", "APPROVED"), ("Вернуть на доработку", "CHANGES_REQUESTED")):
@@ -2096,6 +2142,7 @@ class ReviewDialog(QDialog):
 
     def reset_preview(self):
         self.verified = None
+        self.verified_cv2d=False
         self.detail.clear()
         self.review_objects.blockSignals(True)
         self.review_objects.clear()
@@ -2130,15 +2177,17 @@ class ReviewDialog(QDialog):
         row = current.data(Qt.ItemDataRole.UserRole)
         try:
             identity = self.identity.currentText()
-            receipt, raw = self.service.preview(identity, row["userId"], row["operationId"])
+            cv2d=self.service.package_is_cv2d(identity,row["userId"],row["operationId"])
+            receipt, raw = self.service.preview(identity, row["userId"], row["operationId"],cv2d=cv2d)
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 annotation = json.loads(z.read("annotation.json"))
                 taxonomy_raw = z.read("taxonomy.json")
                 descriptor, taxonomy = descriptor_from_bytes(taxonomy_raw)
                 from backend.studio.category_wire import decode_package
-                annotation, _ = decode_package(descriptor,taxonomy_raw,annotation,json.loads(z.read("metadata.json")))
+                if not cv2d:
+                    annotation, _ = decode_package(descriptor,taxonomy_raw,annotation,json.loads(z.read("metadata.json")))
                 classes = {c["categoryId"]:c for c in taxonomy["categories"] if c["cocoId"] is not None}
-                objects = [geometry_local(o) for o in annotation["instances"]]
+                objects = annotation["objects"] if cv2d else [geometry_local(o) for o in annotation["instances"]]
                 self.image.categories = {key:c["name"] for key,c in classes.items()}
                 self.image.colors = {key:QColor.fromHsv((c["cocoId"]*137)%360,180,225) for key,c in classes.items()}
                 self.image.set_asset(z.read("images/canonical.png"),objects)
@@ -2158,12 +2207,18 @@ class ReviewDialog(QDialog):
                     # Large sets can be inspected one object at a time, never silently skip masks.
                     self.review_overlay.setCurrentIndex(self.review_overlay.findData("MASK"))
                     self.update_overlay(raise_error=True)
-                self.detail.setPlainText(json.dumps({"receipt":receipt,"review":row,
-                    "annotation":json.loads(z.read("annotation.json")),
-                    "metadata":json.loads(z.read("metadata.json"))}, ensure_ascii=False, indent=2))
+                detail={"receipt":receipt,"review":row,"annotation":json.loads(z.read("annotation.json")),
+                        "metadata":json.loads(z.read("metadata.json"))}
+                if cv2d:
+                    detail["contract"]="CV2D · Independent Review"
+                    detail["taskPolicies"]=json.loads(z.read("task-policies.json"))
+                    detail["taskEvidence"]=json.loads(z.read("task-evidence.json"))
+                    detail["trainingEligible"]=False
+                self.detail.setPlainText(json.dumps(detail,ensure_ascii=False,indent=2))
             self.verified = (identity,row["userId"],row["operationId"],receipt["receiptId"])
+            self.verified_cv2d=cv2d
             for b in self.buttons:
-                b.setEnabled(row["decision"] in ("PENDING_REVIEW","IN_REVIEW"))
+                b.setEnabled((row["decision"]=="IN_REVIEW" and row["reviewer"]==identity) if cv2d else row["decision"] in ("PENDING_REVIEW","IN_REVIEW"))
             self.claim_button.setEnabled(row["decision"]=="PENDING_REVIEW")
         except Exception as exc:
             self.reset_preview()
@@ -2186,7 +2241,7 @@ class ReviewDialog(QDialog):
     def claim_review(self):
         if self.verified is None or self.verified[0]!=self.identity.currentText():return
         try:
-            self.service.claim(*self.verified)
+            self.service.claim(*self.verified,cv2d=self.verified_cv2d)
             self.reload()
         except Exception as exc:
             QMessageBox.warning(self,"MOCK Reviewer",str(exc))
@@ -2197,7 +2252,7 @@ class ReviewDialog(QDialog):
         if QMessageBox.question(self, "MOCK Reviewer", "Зафиксировать неизменяемое решение?") != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.service.decide(*self.verified, decision, self.comment.text())
+            self.service.decide(*self.verified, decision, self.comment.text(),cv2d=self.verified_cv2d)
             self.reload()
         except Exception as exc:
             QMessageBox.warning(self, "MOCK Reviewer", str(exc))
