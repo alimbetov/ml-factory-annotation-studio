@@ -1,0 +1,346 @@
+{
+  "status": "DESIGN_CANDIDATE_NOT_EXECUTED",
+  "sourceRevision": "87a3b144526530bac6fff95ef727c097b2b75dc3",
+  "postgresql": "15+ candidate",
+  "tableCount": 53,
+  "tables": [
+    {
+      "name": "iam_tenant",
+      "columns": 6,
+      "constraints": 2,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_user",
+      "columns": 9,
+      "constraints": 2,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_role",
+      "columns": 2,
+      "constraints": 2,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_permission",
+      "columns": 2,
+      "constraints": 1,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_role_permission",
+      "columns": 2,
+      "constraints": 3,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_tenant_member",
+      "columns": 6,
+      "constraints": 4,
+      "scope": "TENANT"
+    },
+    {
+      "name": "iam_tenant_member_role",
+      "columns": 4,
+      "constraints": 3,
+      "scope": "TENANT"
+    },
+    {
+      "name": "iam_platform_admin",
+      "columns": 3,
+      "constraints": 2,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "iam_session",
+      "columns": 11,
+      "constraints": 5,
+      "scope": "TENANT"
+    },
+    {
+      "name": "iam_login_attempt",
+      "columns": 5,
+      "constraints": 1,
+      "scope": "GLOBAL"
+    },
+    {
+      "name": "project",
+      "columns": 7,
+      "constraints": 3,
+      "scope": "TENANT"
+    },
+    {
+      "name": "iam_project_member",
+      "columns": 7,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "iam_project_member_role",
+      "columns": 5,
+      "constraints": 3,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "stored_object",
+      "columns": 11,
+      "constraints": 3,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "taxonomy_version",
+      "columns": 11,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "taxonomy_category",
+      "columns": 9,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "taxonomy_attribute",
+      "columns": 11,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "profile_version",
+      "columns": 12,
+      "constraints": 5,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "project_context_version",
+      "columns": 10,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "project_context_profile",
+      "columns": 5,
+      "constraints": 3,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "project_current_context",
+      "columns": 3,
+      "constraints": 2,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "observation_group",
+      "columns": 7,
+      "constraints": 2,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "group_assignment",
+      "columns": 9,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "source_asset",
+      "columns": 10,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "source_version",
+      "columns": 13,
+      "constraints": 7,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "task",
+      "columns": 9,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "task_source",
+      "columns": 4,
+      "constraints": 3,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "task_lease",
+      "columns": 9,
+      "constraints": 7,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "source_registration",
+      "columns": 17,
+      "constraints": 7,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "video_frame",
+      "columns": 14,
+      "constraints": 8,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "preparation_run",
+      "columns": 10,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "canonical_image",
+      "columns": 6,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "canonical_version",
+      "columns": 13,
+      "constraints": 8,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "annotation",
+      "columns": 5,
+      "constraints": 4,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "canonical_reservation",
+      "columns": 21,
+      "constraints": 9,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "annotation_revision",
+      "columns": 12,
+      "constraints": 11,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "annotation_instance",
+      "columns": 10,
+      "constraints": 5,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "submission",
+      "columns": 13,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "upload_session",
+      "columns": 11,
+      "constraints": 10,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "upload_file",
+      "columns": 10,
+      "constraints": 6,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "upload_part",
+      "columns": 9,
+      "constraints": 5,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "submission_receipt",
+      "columns": 9,
+      "constraints": 7,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "validation_report",
+      "columns": 11,
+      "constraints": 3,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "review_decision",
+      "columns": 11,
+      "constraints": 8,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "augmentation_run",
+      "columns": 16,
+      "constraints": 8,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "dataset",
+      "columns": 7,
+      "constraints": 2,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "dataset_version",
+      "columns": 11,
+      "constraints": 8,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "dataset_item",
+      "columns": 13,
+      "constraints": 9,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "dataset_quality",
+      "columns": 9,
+      "constraints": 5,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "validation_job",
+      "columns": 13,
+      "constraints": 7,
+      "scope": "PROJECT"
+    },
+    {
+      "name": "idempotency_record",
+      "columns": 11,
+      "constraints": 3,
+      "scope": "TENANT"
+    },
+    {
+      "name": "audit_event",
+      "columns": 10,
+      "constraints": 4,
+      "scope": "TENANT"
+    },
+    {
+      "name": "reconciliation_job",
+      "columns": 10,
+      "constraints": 4,
+      "scope": "PROJECT"
+    }
+  ],
+  "explicitIndexCount": 19,
+  "immutableTriggers": [
+    "video_frame",
+    "preparation_run",
+    "canonical_image",
+    "canonical_version",
+    "annotation",
+    "annotation_revision",
+    "annotation_instance",
+    "submission_receipt",
+    "review_decision",
+    "augmentation_run",
+    "validation_report",
+    "project_context_version",
+    "project_context_profile",
+    "audit_event"
+  ],
+  "roleCount": 6,
+  "permissionCount": 44,
+  "rolePermissionRows": 86
+}
