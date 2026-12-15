@@ -27,6 +27,8 @@ GRAPH_SHA={
     "memory_encoder.onnx":"3a97e8ba25180b39e938ab52a0c4d085007b25f3e919f5672d4ecbcdd2ab9ee3",
 }
 CONSTANTS_SHA="292eac72e80431c796041b4d550405b1b4648e8ef25a7c265ad58859315c8b7b"
+# Observed extraction from pinned official Meta checkpoint, actual run 49619289336.
+PARAMETERS_SHA="e994f67b427c4e93719905a0f46d45bcebd9ce05cf28fbd508cf52cec621f0da"
 
 def sha_file(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -105,7 +107,7 @@ class VideoEngine:
         import onnxruntime as ort
         root=Path(root);parameters=Path(parameters)
         if type(threads) is not int or not 1<=threads<=32:raise ValueError("Invalid threads")
-        if not re.fullmatch("[0-9a-f]{64}",parameter_sha256) or parameters.is_symlink() or parameters.stat().st_size>100000 or sha_file(parameters)!=parameter_sha256:
+        if parameter_sha256!=PARAMETERS_SHA or parameters.is_symlink() or parameters.stat().st_size>100000 or sha_file(parameters)!=parameter_sha256:
             raise ValueError("Temporal parameter digest mismatch")
         for name,expected in {**GRAPH_SHA,"constants.json":CONSTANTS_SHA}.items():
             path=root/name

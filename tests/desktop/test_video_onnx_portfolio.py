@@ -1,7 +1,7 @@
 """Portfolio policy and pinned video graph verification (no network)."""
 import hashlib
 import pytest
-from backend.studio.segmentation_registry import ENGINES,desktop_engine_ids
+from backend.studio.segmentation_registry import ENGINES,desktop_engine_ids,VIDEO_ENGINE_IDS
 from scripts.qualify_video_onnx_preflight import verify_graphs,PACKS
 
 def test_desktop_portfolio():
@@ -13,6 +13,8 @@ def test_desktop_portfolio():
     assert desktop_engine_ids()[:2]==("tiny","small")
 
 def test_video_graph_inventory(tmp_path):
+    assert set(PACKS)=={"sam21-tiny"}
+    assert VIDEO_ENGINE_IDS==("sam21-tiny-video-onnx",)
     for spec in PACKS.values():
         assert len(spec["revision"])==40 and len(spec["graphs"])==4
         assert all(len(x)==64 for x in spec["graphs"].values())

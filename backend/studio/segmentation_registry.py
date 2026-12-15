@@ -138,4 +138,4 @@ def desktop_engine_ids(*,onnx_only=False):
 
 # Temporal engines are distinct from single-image prompt segmentation.
 VIDEO_PRIMARY_CANDIDATE="sam21-tiny-video-onnx"
-VIDEO_RESERVE_CANDIDATE="edgetam-video-onnx"
+VIDEO_ENGINE_IDS=(VIDEO_PRIMARY_CANDIDATE,)

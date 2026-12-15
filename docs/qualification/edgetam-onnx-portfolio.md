@@ -1,4 +1,6 @@
-# ET.R1–R3A — ONNX-first portfolio and video model preflight
+# Historical ET.R1–R3A — superseded video portfolio
+
+SUPERSEDED: SAM21 Tiny Video ONNX is the sole active video engine. EdgeTAM is excluded from all active model acquisition, CI and product plans; this document preserves historical preflight provenance only. See [current SAM21 policy](sam21-video-r1-r7.md).
 
 Approved: exclude MobileSAM from ordinary Desktop model selection; no further PyTorch model expansion. Historical registry/adapter/tests remain for reproducibility. Existing Tiny/Small PyTorch source/legacy route retained (not a new commercial product feature); existing ONNX-only profile remains torch-free. No new OWLv2 or Florence-2. SAM3 Full/SAM3.1 HOLD; existing SAM3 Browser benchmark remains in progress; no release admission. Grounding DINO remains planned. No changes to SARA, DB, API, storage or video workflow. No weights added to repository.
 

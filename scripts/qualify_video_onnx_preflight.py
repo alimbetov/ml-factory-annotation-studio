@@ -1,4 +1,4 @@
-"""ET.R2–R3A: pinned video graph acquisition and CPU encoder preflight.
+"""SV.R1–R2: pinned video graph acquisition and CPU encoder preflight.
 No tracking, mask decoder execution, memory assembly, or product admission claim.
 """
 import argparse
@@ -9,28 +9,15 @@ import subprocess
 import time
 import urllib.request
 import numpy as np
+from backend.studio.video_onnx_cpu import GRAPH_SHA,CONSTANTS_SHA
 
 PACKS={
-    "edgetam": {
-        "repo":"jax-image-tools/edgetam-video-onnx",
-        "revision":"8ca3d3e4169938e65b552cdf14542fde25e8badb",
-        "limit":70_000_000,
-        "graphs":{
-            "vision_encoder.onnx":"57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1",
-            "mask_decoder.onnx":"ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d",
-            "memory_attention.onnx":"6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c",
-            "memory_encoder.onnx":"035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec",
-        }},
     "sam21-tiny": {
         "repo":"jax-image-tools/sam21-tiny-video-onnx",
         "revision":"3cb090d9d0b4c897281fdcac7765c0f3a888c49f",
         "limit":170_000_000,
-        "graphs":{
-            "vision_encoder.onnx":"98311f41182f40c57cac2522180fff34b53931ce981412ddd8643ec27fb830e3",
-            "mask_decoder.onnx":"6e75023b52586314ab1dcf5a49fb9731a983ffe2b7b2a419bd42cd2b2e77effa",
-            "memory_attention.onnx":"afd5045a8fe48628d4da49a82b77351a43f7554f1f101a5052ab74aae69e3737",
-            "memory_encoder.onnx":"3a97e8ba25180b39e938ab52a0c4d085007b25f3e919f5672d4ecbcdd2ab9ee3",
-        }},
+        "graphs":GRAPH_SHA,
+    },
 }
 
 def verify_graphs(root,spec):
@@ -71,6 +58,8 @@ def download(root,spec):
     raw=(root/"constants.json").read_bytes()
     if hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()!=tree["constants.json"]["oid"]:
         raise ValueError("Constants Git blob mismatch")
+    if hashlib.sha256(raw).hexdigest()!=CONSTANTS_SHA:
+        raise ValueError("Pinned SAM21 constants SHA256 mismatch")
     constants=json.loads(raw)
     if constants["image_size"]!=1024 or constants["num_maskmem"]!=7 or constants["mem_dim"]!=64:
         raise ValueError("Unexpected memory geometry")
