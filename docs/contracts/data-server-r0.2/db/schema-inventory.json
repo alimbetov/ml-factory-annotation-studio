@@ -1,6 +1,6 @@
 {
   "status": "DESIGN_CANDIDATE_NOT_EXECUTED",
-  "sourceRevision": "87a3b144526530bac6fff95ef727c097b2b75dc3",
+  "sourceRevision": "c4e12bbda694c474a96bdbb279b7c7cd02d9c9b7",
   "postgresql": "15+ candidate",
   "tableCount": 53,
   "tables": [
@@ -96,14 +96,14 @@
     },
     {
       "name": "taxonomy_category",
-      "columns": 7,
-      "constraints": 7,
+      "columns": 13,
+      "constraints": 12,
       "scope": "PROJECT"
     },
     {
       "name": "taxonomy_attribute",
-      "columns": 5,
-      "constraints": 4,
+      "columns": 12,
+      "constraints": 5,
       "scope": "PROJECT"
     },
     {
@@ -345,7 +345,7 @@
   "roleCount": 6,
   "permissionCount": 44,
   "rolePermissionRows": 89,
-  "revision": "R0.3-TAX",
+  "revision": "R0.3-TAX-NUMERIC-CODE-TITLE",
   "taxonomyStateTriggers": [
     "guard_taxonomy_version",
     "guard_taxonomy_category_insert",
