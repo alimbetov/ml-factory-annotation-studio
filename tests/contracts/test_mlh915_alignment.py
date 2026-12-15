@@ -46,3 +46,27 @@ def test_mlh915_snapshot_v2_design_schema():
     v.validate(snap)
     snap["codeProfile"]["profileCode"]="H15_33333_V1"
     assert not v.is_valid(snap)
+
+
+def test_versioned_server_contract_preserves_operation_inventory():
+    import json
+    from pathlib import Path
+    from jsonschema import Draft202012Validator
+    root=Path(__file__).resolve().parents[2]/"docs/contracts"
+    def read(name):
+        return json.loads((root/name).read_text(encoding="utf-8"))
+    def operations(doc):
+        return {(path,method,operation["operationId"]) for path,methods in doc["paths"].items()
+                for method,operation in methods.items()}
+    for prefix,count in [("data-server-v1.0",79),("data-server-v1.0-desktop",31)]:
+        old=read(prefix+"-openapi-r0.2.json")
+        new=read(prefix+"-openapi-mlh915-r0.4.json")
+        assert len(operations(new))==count and operations(old)==operations(new)
+        schemas=new["components"]["schemas"]
+        assert "codeProfile" in schemas["Taxonomy"]["required"]
+        profile=schemas["MlH915CodeProfile"]
+        Draft202012Validator.check_schema(profile)
+        sample={key:value["const"] for key,value in profile["properties"].items()}
+        assert Draft202012Validator(profile).is_valid(sample)
+        assert not Draft202012Validator(profile).is_valid(dict(sample,codeLength=15))
+        assert new["x-mlh915-contract"]["status"]=="DESIGN_ONLY"

@@ -116,8 +116,8 @@
     },
     {
       "path": "backend/studio/project_taxonomy.py",
-      "gitBlobSha": "4c4091f447b0c8417a22a8cb52768e45b4624733",
-      "bytes": 23042
+      "gitBlobSha": "5aabdeb019833906d37c2dc300e42873b30cf483",
+      "bytes": 23414
     },
     {
       "path": "backend/studio/sara_exchange.py",
