@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ML Factory Data Server v1.0 — R0.2 candidate",
-    "version": "1.0.0-design.2",
+    "version": "1.0.0-design.2.1",
     "description": "Design candidate; not deployed, not a replacement of Desktop fixture OpenAPI. Mandatory contract header 1.0. Semantic validation, permission predicates and state transitions are normative in design docs. No actual runtime qualification."
   },
   "servers": [
@@ -639,7 +639,8 @@
           "DS-G04",
           "DS-G05",
           "DS-G24"
-        ]
+        ],
+        "description": "All active session users may list authorized project metadata; no membership yields empty page; does not grant project context."
       },
       "post": {
         "operationId": "post_projects",
@@ -1273,7 +1274,8 @@
           "DS-G04",
           "DS-G05",
           "DS-G24"
-        ]
+        ],
+        "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access."
       }
     },
     "/v1/projects/{projectId}/tasks": {
@@ -2261,6 +2263,10 @@
         "security": [
           {
             "desktopBearer": []
+          },
+          {
+            "webCookie": [],
+            "csrfHeader": []
           }
         ],
         "parameters": [
@@ -2572,7 +2578,7 @@
         },
         "x-mlf-api-id": "API-06",
         "x-mlf-phase": "A",
-        "x-mlf-channel": "DESKTOP",
+        "x-mlf-channel": "BOTH",
         "x-mlf-permission": "TASK_LEASE_OWN",
         "x-mlf-requirements": [
           "DS-F06"
@@ -2590,7 +2596,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
       }
     },
     "/v1/tasks/{taskId}/renew": {
@@ -2603,6 +2610,10 @@
         "security": [
           {
             "desktopBearer": []
+          },
+          {
+            "webCookie": [],
+            "csrfHeader": []
           }
         ],
         "parameters": [
@@ -2914,7 +2925,7 @@
         },
         "x-mlf-api-id": "API-07",
         "x-mlf-phase": "A",
-        "x-mlf-channel": "DESKTOP",
+        "x-mlf-channel": "BOTH",
         "x-mlf-permission": "TASK_LEASE_OWN",
         "x-mlf-requirements": [
           "DS-F06"
@@ -2932,7 +2943,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
       }
     },
     "/v1/tasks/{taskId}/release": {
@@ -2945,6 +2957,10 @@
         "security": [
           {
             "desktopBearer": []
+          },
+          {
+            "webCookie": [],
+            "csrfHeader": []
           }
         ],
         "parameters": [
@@ -3256,7 +3272,7 @@
         },
         "x-mlf-api-id": "API-08",
         "x-mlf-phase": "A",
-        "x-mlf-channel": "DESKTOP",
+        "x-mlf-channel": "BOTH",
         "x-mlf-permission": "TASK_LEASE_OWN",
         "x-mlf-requirements": [
           "DS-F06"
@@ -3274,7 +3290,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
       }
     },
     "/v1/projects/{projectId}/assets": {
@@ -3941,7 +3958,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Web manager SOURCE_IMPORT requires SERVER_* and UPLOADED; Desktop annotator INTAKE requires LOCAL_* per raw policy. Exactly one source per intake task. Origin is determined by ingress route/channel and checked, never trusted alone."
       }
     },
     "/v1/assets/{assetId}": {
@@ -5251,7 +5269,8 @@
           "DS-G11",
           "DS-G13",
           "DS-G26"
-        ]
+        ],
+        "description": "Own scoped registration status and historical receipt remain readable after old lease expiry if current authority permits; no new grants or mutation."
       }
     },
     "/v1/assets/{assetId}/complete": {
@@ -6915,7 +6934,7 @@
     "/v1/submissions/{submissionId}/upload-status": {
       "get": {
         "operationId": "submissionUploadStatus",
-        "summary": "SUBMISSION_WRITE_OWN — /v1/submissions/{submissionId}/upload-status",
+        "summary": "SUBMISSION_READ_OWN — /v1/submissions/{submissionId}/upload-status",
         "tags": [
           "submission"
         ],
@@ -7211,7 +7230,7 @@
         "x-mlf-api-id": "API-20",
         "x-mlf-phase": "A",
         "x-mlf-channel": "DESKTOP",
-        "x-mlf-permission": "SUBMISSION_WRITE_OWN",
+        "x-mlf-permission": "SUBMISSION_READ_OWN",
         "x-mlf-requirements": [
           "DS-F08",
           "DS-F09",
@@ -7577,7 +7596,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Replay of an already committed identical intent returns existing receipt after current scoped read authorization even if prior lease/session expired; first/new commit requires active authority and lease. No automatic reauthorization."
       }
     },
     "/v1/submissions/{submissionId}": {
@@ -27158,7 +27178,7 @@
               "$ref": "#/components/schemas/SourceRef"
             },
             "minItems": 0,
-            "maxItems": 100
+            "maxItems": 1
           },
           "assigneeId": {
             "anyOf": [
@@ -27188,8 +27208,10 @@
             "enum": [
               "ANNOTATION",
               "INTAKE",
-              "SARA"
-            ]
+              "SARA",
+              "SOURCE_IMPORT"
+            ],
+            "description": "One task owns at most one canonical submission per review cycle; SOURCE_IMPORT only registers one verified original, not an annotation."
           },
           "status": {
             "type": "string",
@@ -27218,7 +27240,50 @@
           "kind",
           "status"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "ANNOTATION",
+                    "SARA"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sourceRefs": {
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "INTAKE",
+                    "SOURCE_IMPORT"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sourceRefs": {
+                  "maxItems": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "Claim": {
         "type": "object",
@@ -27564,6 +27629,30 @@
               "properties": {
                 "files": {
                   "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "SERVER_IMAGE",
+                    "SERVER_VIDEO"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rawDisposition": {
+                  "const": "UPLOADED"
+                },
+                "files": {
+                  "minItems": 1,
+                  "maxItems": 1
                 }
               }
             }
@@ -27913,7 +28002,33 @@
           "assignmentRevision",
           "registeredAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "verification": {
+                  "const": "CLIENT_DECLARED_REFERENCE"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "files": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "files": {
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "AssetStatus": {
         "type": "object",
@@ -28687,7 +28802,10 @@
             "$ref": "#/components/schemas/ReviewStatus"
           },
           "reviewRevision": {
-            "$ref": "#/components/schemas/Revision"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "0 for PENDING_REVIEW, >=1 for recorded decisions."
           },
           "error": {
             "$ref": "#/components/schemas/Error"
@@ -28745,6 +28863,34 @@
                     ]
                   }
                 ]
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "reviewStatus"
+              ],
+              "properties": {
+                "reviewStatus": {
+                  "const": "PENDING_REVIEW"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "reviewRevision": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "reviewRevision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
               }
             }
           }
@@ -29205,7 +29351,8 @@
             ]
           },
           "eligible": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Effective eligibility, not cached workflow status. READY requires true and current dependency validation; fail closed before serving after invalidation."
           },
           "revision": {
             "$ref": "#/components/schemas/Revision"
@@ -30026,8 +30173,10 @@
             "enum": [
               "ANNOTATION",
               "INTAKE",
-              "SARA"
-            ]
+              "SARA",
+              "SOURCE_IMPORT"
+            ],
+            "description": "ANNOTATION/SARA require one exact source version. INTAKE/SOURCE_IMPORT start without a source; manager import completes on source registration, annotator intake proceeds to one canonical submission."
           },
           "sourceRefs": {
             "type": "array",
@@ -30035,7 +30184,7 @@
               "$ref": "#/components/schemas/SourceRef"
             },
             "minItems": 0,
-            "maxItems": 100
+            "maxItems": 1
           },
           "assigneeId": {
             "anyOf": [
@@ -30060,15 +30209,59 @@
             "if": {
               "properties": {
                 "kind": {
-                  "const": "INTAKE"
+                  "type": "string",
+                  "enum": [
+                    "ANNOTATION",
+                    "SARA"
+                  ]
                 }
               }
             },
-            "then": {},
-            "else": {
+            "then": {
               "properties": {
                 "sourceRefs": {
-                  "minItems": 1
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "INTAKE",
+                    "SOURCE_IMPORT"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sourceRefs": {
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "INTAKE",
+                    "SOURCE_IMPORT"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sourceRefs": {
+                  "maxItems": 0
                 }
               }
             }

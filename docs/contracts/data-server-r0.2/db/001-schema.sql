@@ -97,6 +97,7 @@ CREATE TABLE mlf.iam_session (
   revoked_at timestamptz,
   PRIMARY KEY (tenant_id, id),
   UNIQUE (token_sha256),
+  UNIQUE (tenant_id, id, user_id),
   FOREIGN KEY (tenant_id, user_id) REFERENCES mlf.iam_tenant_member (tenant_id, user_id) ON DELETE RESTRICT,
   CHECK (issued_at <= last_seen_at AND last_seen_at <= idle_expires_at AND idle_expires_at <= absolute_expires_at),
   CHECK (revoked_at IS NULL OR revoked_at >= issued_at)
@@ -353,7 +354,7 @@ CREATE TABLE mlf.task (
   project_id uuid NOT NULL,
   id uuid NOT NULL,
   context_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('ANNOTATION', 'INTAKE', 'SARA')),
+  kind text NOT NULL CHECK (kind IN ('ANNOTATION', 'INTAKE', 'SARA', 'SOURCE_IMPORT')),
   status text NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'ASSIGNED', 'CLAIMED', 'SUBMITTED', 'COMPLETED', 'CHANGES_REQUESTED', 'CANCELLED')),
   assignee_id uuid,
   assignment_revision mlf.revision NOT NULL DEFAULT 1,
@@ -370,6 +371,7 @@ CREATE TABLE mlf.task_source (
   task_id uuid NOT NULL,
   source_version_id uuid NOT NULL,
   PRIMARY KEY (tenant_id, project_id, task_id, source_version_id),
+  UNIQUE (tenant_id, project_id, task_id),
   FOREIGN KEY (tenant_id, project_id, task_id) REFERENCES mlf.task (tenant_id, project_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, project_id, source_version_id) REFERENCES mlf.source_version (tenant_id, project_id, id) ON DELETE RESTRICT
 );
@@ -402,6 +404,13 @@ CREATE TABLE mlf.source_registration (
   actor_id uuid NOT NULL,
   assignment_revision mlf.revision NOT NULL,
   client_source_id text NOT NULL,
+  origin text NOT NULL CHECK (origin IN ('SERVER_IMAGE','SERVER_VIDEO','LOCAL_IMAGE','LOCAL_VIDEO')),
+  display_name text NOT NULL,
+  media_type text NOT NULL,
+  rights_ref text NOT NULL,
+  receipt_id uuid,
+  registered_at timestamptz,
+  registered_assignment_revision mlf.revision,
   allocated_source_id uuid NOT NULL,
   allocated_version mlf.revision NOT NULL,
   raw_disposition text NOT NULL CHECK (raw_disposition IN ('UPLOADED', 'REFERENCE_ONLY')),
@@ -417,7 +426,9 @@ CREATE TABLE mlf.source_registration (
   UNIQUE (tenant_id, project_id, allocated_source_id, allocated_version),
   FOREIGN KEY (tenant_id, project_id, lease_id, task_id, actor_id) REFERENCES mlf.task_lease (tenant_id, project_id, id, task_id, owner_id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, project_id, registered_source_version_id) REFERENCES mlf.source_version (tenant_id, project_id, id) ON DELETE RESTRICT,
-  CHECK((status='REGISTERED')=(registered_source_version_id IS NOT NULL))
+  UNIQUE (tenant_id, project_id, receipt_id),
+  CHECK ((status='REGISTERED' AND num_nonnulls(registered_source_version_id,receipt_id,registered_at,registered_assignment_revision)=4) OR (status<>'REGISTERED' AND num_nonnulls(registered_source_version_id,receipt_id,registered_at,registered_assignment_revision)=0)),
+  CHECK (origin NOT IN ('SERVER_IMAGE','SERVER_VIDEO') OR raw_disposition='UPLOADED')
 );
 
 CREATE TABLE mlf.video_frame (
@@ -839,6 +850,7 @@ CREATE TABLE mlf.validation_job (
   id uuid NOT NULL,
   submission_id uuid NOT NULL,
   initiating_session_id uuid NOT NULL,
+  actor_id uuid NOT NULL,
   input_sha256 mlf.sha256 NOT NULL,
   deadline timestamptz NOT NULL,
   attempt integer NOT NULL DEFAULT 0 CHECK(attempt>=0),
@@ -850,8 +862,8 @@ CREATE TABLE mlf.validation_job (
   PRIMARY KEY (tenant_id, project_id, id),
   FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
   UNIQUE (tenant_id, project_id, submission_id),
-  FOREIGN KEY (tenant_id, project_id, submission_id) REFERENCES mlf.submission (tenant_id, project_id, id) ON DELETE RESTRICT,
-  FOREIGN KEY (tenant_id, initiating_session_id) REFERENCES mlf.iam_session (tenant_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, project_id, submission_id, actor_id) REFERENCES mlf.submission (tenant_id, project_id, id, actor_id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, initiating_session_id, actor_id) REFERENCES mlf.iam_session (tenant_id, id, user_id) ON DELETE RESTRICT,
   CHECK(deadline>created_at),
   CHECK((worker_generation IS NULL)=(worker_lease_expires_at IS NULL))
 );
@@ -948,7 +960,7 @@ INSERT INTO mlf.iam_permission(code,predicate) VALUES
 ('PLATFORM_TENANT_CREATE', 'platform service tenant only; no implied material access'),
 ('PROFILE_MANAGE', 'versioned draft/publish CAS, no historical mutation'),
 ('PROFILE_READ', 'manager version catalog; pinned profiles via context for consumer'),
-('PROJECT_CONTEXT_READ', 'active project membership; projects list only authorized projects; empty list permitted for admin without project role'),
+('PROJECT_CONTEXT_READ', 'API-02 active authenticated user may list only authorized projects (empty if none); API-03 requires active project membership and project role; admin without project role gets no context'),
 ('PROJECT_CREATE', 'tenant admin creates project in own tenant; project manager does not gain tenant-wide create from project role'),
 ('PROJECT_MANAGE', 'assigned manager; archive CAS, no mutation of archived project except approved status transition'),
 ('PROJECT_MEMBER_MANAGE', 'existing tenant member; delegable fixed project role; no self-escalation or last required manager removal without replacement'),
@@ -966,11 +978,11 @@ INSERT INTO mlf.iam_permission(code,predicate) VALUES
 ('SESSION_SELF', 'own session or own password; restricted forced-change session may only change password/logout'),
 ('SOURCE_QUARANTINE', 'scoped source/version, explicit reason and CAS; no new grants/commits'),
 ('SOURCE_READ', 'manager scoped catalog, annotator assigned/authorized intake sources, reviewer exact receipt/source, engineer approved material only; quarantine blocks new grants'),
-('SOURCE_REGISTER', 'manager authorized intake or annotator claimed intake, raw policy, active lease; no bypass by manager'),
+('SOURCE_REGISTER', 'Web manager owns claimed SOURCE_IMPORT for SERVER_IMAGE/VIDEO with uploaded bytes; Desktop annotator owns claimed INTAKE for LOCAL_IMAGE/VIDEO per raw policy; status lookup of own registration remains authorized after old lease expiry; writes require current lease'),
 ('SUBMISSION_INBOX_READ', 'manager scoped inbox or reviewer review-related inventory; annotator own history separate'),
-('SUBMISSION_READ_OWN', 'own scope and immutable operation; current permissions, historical receipt regardless of old lease'),
+('SUBMISSION_READ_OWN', 'own scoped submission/status/history; current access required; historical receipt lookup independent of original session/lease; no new mutation authorized'),
 ('SUBMISSION_WRITE_OWN', 'active owned task/lease, canonical reservation and context; no approval'),
-('TASK_LEASE_OWN', 'assigned/eligible task, same actor and active lease generation; no self-review'),
+('TASK_LEASE_OWN', 'Desktop annotator owns assigned/eligible ANNOTATION/INTAKE/SARA task; Web manager owns assigned SOURCE_IMPORT only; exact active generation/CAS; no implicit cross-role bypass'),
 ('TASK_MANAGE', 'scoped manager; create/assign/cancel CAS, no cancellation of committed receipt'),
 ('TASK_READ', 'manager project inventory, annotator assigned/eligible task, reviewer read only related review task'),
 ('TAXONOMY_MANAGE', 'versioned draft/publish CAS, no historical mutation'),
@@ -1065,7 +1077,10 @@ INSERT INTO mlf.iam_role_permission(role_code,permission_code) VALUES
 ('PLATFORM_ADMIN', 'TENANT_SESSION_MANAGE'),
 ('TENANT_ADMIN', 'TENANT_SESSION_MANAGE'),
 ('PLATFORM_ADMIN', 'TENANT_USER_ADMIN'),
-('TENANT_ADMIN', 'TENANT_USER_ADMIN');
+('TENANT_ADMIN', 'TENANT_USER_ADMIN'),
+('PLATFORM_ADMIN', 'PROJECT_CONTEXT_READ'),
+('TENANT_ADMIN', 'PROJECT_CONTEXT_READ'),
+('PROJECT_MANAGER', 'TASK_LEASE_OWN');
 
 CREATE FUNCTION mlf.deny_payload_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

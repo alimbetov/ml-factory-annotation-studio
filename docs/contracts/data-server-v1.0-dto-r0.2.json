@@ -162,7 +162,7 @@
       "request": null,
       "response": "SubmissionStatus",
       "successStatus": "200",
-      "permission": "SUBMISSION_WRITE_OWN"
+      "permission": "SUBMISSION_READ_OWN"
     },
     {
       "id": "API-21",

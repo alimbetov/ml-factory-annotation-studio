@@ -18,7 +18,8 @@
     "BOTH means cookie Web or bearer Desktop allowed subject to permission/scope, never both credentials at once.",
     "WEB page lists direct API actions only; global session/context inherited. P1 training explicitly deferred.",
     "All business operations also require FAS-01..14 with justified N/A; GAZ crosscutting tests apply in addition to listed cases.",
-    "DS-F14 audit and DS-F15 Web are crosscutting; DS-G22 P1 no current endpoint."
+    "DS-F14 audit and DS-F15 Web are crosscutting; DS-G22 P1 no current endpoint.",
+    "R0.2-ML-AUDIT: SOURCE_IMPORT is a specialized intake task kind for Web manager to register server originals. Each annotation task commits one canonical image per review cycle; multi-frame video requires separately authorized tasks. Role and channel predicates are mandatory."
   ],
   "operations": [
     {
@@ -127,7 +128,7 @@
       "path": "/v1/tasks/{taskId}/claim",
       "module": "task",
       "phase": "A",
-      "channel": "DESKTOP",
+      "channel": "BOTH",
       "permission": "TASK_LEASE_OWN",
       "requirements": [
         "DS-F06"
@@ -145,7 +146,7 @@
       "path": "/v1/tasks/{taskId}/renew",
       "module": "task",
       "phase": "A",
-      "channel": "DESKTOP",
+      "channel": "BOTH",
       "permission": "TASK_LEASE_OWN",
       "requirements": [
         "DS-F06"
@@ -163,7 +164,7 @@
       "path": "/v1/tasks/{taskId}/release",
       "module": "task",
       "phase": "A",
-      "channel": "DESKTOP",
+      "channel": "BOTH",
       "permission": "TASK_LEASE_OWN",
       "requirements": [
         "DS-F06"
@@ -422,7 +423,7 @@
       "module": "submission",
       "phase": "A",
       "channel": "DESKTOP",
-      "permission": "SUBMISSION_WRITE_OWN",
+      "permission": "SUBMISSION_READ_OWN",
       "requirements": [
         "DS-F08",
         "DS-F09",
@@ -1894,7 +1895,10 @@
         "API-14",
         "API-15",
         "API-56",
-        "API-78"
+        "API-78",
+        "API-06",
+        "API-07",
+        "API-08"
       ],
       "status": "DESIGN_ONLY"
     },
@@ -1906,7 +1910,10 @@
         "API-05",
         "API-56",
         "API-57",
-        "API-77"
+        "API-77",
+        "API-06",
+        "API-07",
+        "API-08"
       ],
       "status": "DESIGN_ONLY"
     },
@@ -2506,12 +2513,14 @@
       {
         "id": "PROJECT_CONTEXT_READ",
         "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN",
           "PROJECT_MANAGER",
           "ANNOTATOR",
           "REVIEWER",
           "ML_ENGINEER"
         ],
-        "predicate": "active project membership; projects list only authorized projects; empty list permitted for admin without project role"
+        "predicate": "API-02 active authenticated user may list only authorized projects (empty if none); API-03 requires active project membership and project role; admin without project role gets no context"
       },
       {
         "id": "PROJECT_CREATE",
@@ -2657,7 +2666,7 @@
           "PROJECT_MANAGER",
           "ANNOTATOR"
         ],
-        "predicate": "manager authorized intake or annotator claimed intake, raw policy, active lease; no bypass by manager"
+        "predicate": "Web manager owns claimed SOURCE_IMPORT for SERVER_IMAGE/VIDEO with uploaded bytes; Desktop annotator owns claimed INTAKE for LOCAL_IMAGE/VIDEO per raw policy; status lookup of own registration remains authorized after old lease expiry; writes require current lease"
       },
       {
         "id": "SUBMISSION_INBOX_READ",
@@ -2672,7 +2681,7 @@
         "roles": [
           "ANNOTATOR"
         ],
-        "predicate": "own scope and immutable operation; current permissions, historical receipt regardless of old lease"
+        "predicate": "own scoped submission/status/history; current access required; historical receipt lookup independent of original session/lease; no new mutation authorized"
       },
       {
         "id": "SUBMISSION_WRITE_OWN",
@@ -2684,9 +2693,10 @@
       {
         "id": "TASK_LEASE_OWN",
         "roles": [
-          "ANNOTATOR"
+          "ANNOTATOR",
+          "PROJECT_MANAGER"
         ],
-        "predicate": "assigned/eligible task, same actor and active lease generation; no self-review"
+        "predicate": "Desktop annotator owns assigned/eligible ANNOTATION/INTAKE/SARA task; Web manager owns assigned SOURCE_IMPORT only; exact active generation/CAS; no implicit cross-role bypass"
       },
       {
         "id": "TASK_MANAGE",

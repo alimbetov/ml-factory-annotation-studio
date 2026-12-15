@@ -55,7 +55,7 @@
     {
       "name": "iam_session",
       "columns": 11,
-      "constraints": 5,
+      "constraints": 6,
       "scope": "TENANT"
     },
     {
@@ -163,7 +163,7 @@
     {
       "name": "task_source",
       "columns": 4,
-      "constraints": 3,
+      "constraints": 4,
       "scope": "PROJECT"
     },
     {
@@ -174,8 +174,8 @@
     },
     {
       "name": "source_registration",
-      "columns": 17,
-      "constraints": 7,
+      "columns": 24,
+      "constraints": 9,
       "scope": "PROJECT"
     },
     {
@@ -300,7 +300,7 @@
     },
     {
       "name": "validation_job",
-      "columns": 13,
+      "columns": 14,
       "constraints": 7,
       "scope": "PROJECT"
     },
@@ -342,5 +342,6 @@
   ],
   "roleCount": 6,
   "permissionCount": 44,
-  "rolePermissionRows": 86
+  "rolePermissionRows": 89,
+  "revision": "R0.2-ML-AUDIT"
 }
