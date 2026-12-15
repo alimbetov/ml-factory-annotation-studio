@@ -1,0 +1,640 @@
+{
+  "status": "CANDIDATE_NOT_FROZEN",
+  "sourceRevision": "1b1fa69927cd1c9348d025c84fadc0b99922be61",
+  "operationCount": 79,
+  "schemaCount": 123,
+  "operations": [
+    {
+      "id": "API-01",
+      "operationId": "session",
+      "request": null,
+      "response": "Session",
+      "successStatus": "200",
+      "permission": "SESSION_READ"
+    },
+    {
+      "id": "API-02",
+      "operationId": "projects",
+      "request": null,
+      "response": "ProjectPage",
+      "successStatus": "200",
+      "permission": "PROJECT_CONTEXT_READ"
+    },
+    {
+      "id": "API-03",
+      "operationId": "context",
+      "request": null,
+      "response": "Context",
+      "successStatus": "200",
+      "permission": "PROJECT_CONTEXT_READ"
+    },
+    {
+      "id": "API-04",
+      "operationId": "tasks",
+      "request": null,
+      "response": "TaskPage",
+      "successStatus": "200",
+      "permission": "TASK_READ"
+    },
+    {
+      "id": "API-05",
+      "operationId": "task",
+      "request": null,
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_READ"
+    },
+    {
+      "id": "API-06",
+      "operationId": "claim",
+      "request": "Claim",
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_LEASE_OWN"
+    },
+    {
+      "id": "API-07",
+      "operationId": "renew",
+      "request": "LeaseMutation",
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_LEASE_OWN"
+    },
+    {
+      "id": "API-08",
+      "operationId": "release",
+      "request": "LeaseMutation",
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_LEASE_OWN"
+    },
+    {
+      "id": "API-09",
+      "operationId": "assets",
+      "request": null,
+      "response": "AssetPage",
+      "successStatus": "200",
+      "permission": "SOURCE_READ"
+    },
+    {
+      "id": "API-10",
+      "operationId": "registerAsset",
+      "request": "RegisterAsset",
+      "response": "AssetReservation",
+      "successStatus": "201",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-11",
+      "operationId": "asset",
+      "request": null,
+      "response": "Asset",
+      "successStatus": "200",
+      "permission": "SOURCE_READ"
+    },
+    {
+      "id": "API-12",
+      "operationId": "downloadUrl",
+      "request": "DownloadRequest",
+      "response": "DownloadGrant",
+      "successStatus": "200",
+      "permission": "SOURCE_READ"
+    },
+    {
+      "id": "API-13",
+      "operationId": "assetUploadUrls",
+      "request": "UploadRequest",
+      "response": "UploadGrants",
+      "successStatus": "200",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-14",
+      "operationId": "assetUploadStatus",
+      "request": null,
+      "response": "AssetStatus",
+      "successStatus": "200",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-15",
+      "operationId": "completeAsset",
+      "request": "CompleteAsset",
+      "response": "AssetReceipt",
+      "successStatus": "200",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-16",
+      "operationId": "annotations",
+      "request": null,
+      "response": "AnnotationRefPage",
+      "successStatus": "200",
+      "permission": "ANNOTATION_READ"
+    },
+    {
+      "id": "API-17",
+      "operationId": "reserveSubmission",
+      "request": "ReserveSubmission",
+      "response": "SubmissionReservation",
+      "successStatus": "201",
+      "permission": "SUBMISSION_WRITE_OWN"
+    },
+    {
+      "id": "API-18",
+      "operationId": "submissionHistory",
+      "request": null,
+      "response": "SubmissionStatusPage",
+      "successStatus": "200",
+      "permission": "SUBMISSION_READ_OWN"
+    },
+    {
+      "id": "API-19",
+      "operationId": "submissionUploadUrls",
+      "request": "UploadRequest",
+      "response": "UploadGrants",
+      "successStatus": "200",
+      "permission": "SUBMISSION_WRITE_OWN"
+    },
+    {
+      "id": "API-20",
+      "operationId": "submissionUploadStatus",
+      "request": null,
+      "response": "SubmissionStatus",
+      "successStatus": "200",
+      "permission": "SUBMISSION_WRITE_OWN"
+    },
+    {
+      "id": "API-21",
+      "operationId": "completeSubmission",
+      "request": "CompleteSubmission",
+      "response": "ValidationPending",
+      "successStatus": "202",
+      "permission": "SUBMISSION_WRITE_OWN"
+    },
+    {
+      "id": "API-22",
+      "operationId": "submission",
+      "request": null,
+      "response": "SubmissionStatus",
+      "successStatus": "200",
+      "permission": "SUBMISSION_READ_OWN"
+    },
+    {
+      "id": "API-23",
+      "operationId": "review",
+      "request": "ReviewRequest",
+      "response": "ReviewResult",
+      "successStatus": "200",
+      "permission": "REVIEW_DECIDE"
+    },
+    {
+      "id": "API-24",
+      "operationId": "datasets",
+      "request": null,
+      "response": "DatasetPage",
+      "successStatus": "200",
+      "permission": "DATASET_READ"
+    },
+    {
+      "id": "API-25",
+      "operationId": "createDataset",
+      "request": "DatasetCreate",
+      "response": "DatasetVersion",
+      "successStatus": "201",
+      "permission": "DATASET_BUILD_VALIDATE"
+    },
+    {
+      "id": "API-26",
+      "operationId": "datasetVersion",
+      "request": null,
+      "response": "DatasetVersion",
+      "successStatus": "200",
+      "permission": "DATASET_READ"
+    },
+    {
+      "id": "API-27",
+      "operationId": "validateDataset",
+      "request": "DatasetValidate",
+      "response": "DatasetVersion",
+      "successStatus": "200",
+      "permission": "DATASET_BUILD_VALIDATE"
+    },
+    {
+      "id": "API-28",
+      "operationId": "post_auth_login",
+      "request": "Login",
+      "response": "DesktopGrant",
+      "successStatus": "200",
+      "permission": "PUBLIC_LOGIN"
+    },
+    {
+      "id": "API-29",
+      "operationId": "get_auth_web_csrf",
+      "request": null,
+      "response": "Csrf",
+      "successStatus": "200",
+      "permission": "PUBLIC_CSRF_LOGIN"
+    },
+    {
+      "id": "API-30",
+      "operationId": "post_auth_web_login",
+      "request": "Login",
+      "response": "WebGrant",
+      "successStatus": "200",
+      "permission": "PUBLIC_CSRF_LOGIN"
+    },
+    {
+      "id": "API-31",
+      "operationId": "post_auth_logout",
+      "request": "Empty",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "SESSION_SELF"
+    },
+    {
+      "id": "API-32",
+      "operationId": "post_auth_password_change",
+      "request": "PasswordChange",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "SESSION_SELF"
+    },
+    {
+      "id": "API-33",
+      "operationId": "get_auth_sessions",
+      "request": null,
+      "response": "SessionItemPage",
+      "successStatus": "200",
+      "permission": "SESSION_SELF"
+    },
+    {
+      "id": "API-34",
+      "operationId": "delete_auth_sessions_sessionId",
+      "request": null,
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "SESSION_SELF"
+    },
+    {
+      "id": "API-35",
+      "operationId": "post_assets_assetId_canonical_reservations",
+      "request": "CanonicalReserve",
+      "response": "CanonicalReservation",
+      "successStatus": "200",
+      "permission": "CANONICAL_RESERVE"
+    },
+    {
+      "id": "API-36",
+      "operationId": "get_admin_tenants",
+      "request": null,
+      "response": "TenantPage",
+      "successStatus": "200",
+      "permission": "TENANT_LIST"
+    },
+    {
+      "id": "API-37",
+      "operationId": "post_admin_tenants",
+      "request": "TenantCreate",
+      "response": "Tenant",
+      "successStatus": "201",
+      "permission": "PLATFORM_TENANT_CREATE"
+    },
+    {
+      "id": "API-38",
+      "operationId": "get_admin_users",
+      "request": null,
+      "response": "UserPage",
+      "successStatus": "200",
+      "permission": "TENANT_USER_ADMIN"
+    },
+    {
+      "id": "API-39",
+      "operationId": "post_admin_users",
+      "request": "UserCreate",
+      "response": "User",
+      "successStatus": "201",
+      "permission": "TENANT_USER_ADMIN"
+    },
+    {
+      "id": "API-40",
+      "operationId": "post_admin_users_userId_status",
+      "request": "UserStatus",
+      "response": "User",
+      "successStatus": "200",
+      "permission": "ACCOUNT_STATUS_RESET"
+    },
+    {
+      "id": "API-41",
+      "operationId": "post_admin_users_userId_password_reset",
+      "request": "PasswordReset",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "ACCOUNT_STATUS_RESET"
+    },
+    {
+      "id": "API-42",
+      "operationId": "get_admin_roles",
+      "request": null,
+      "response": "RoleItemPage",
+      "successStatus": "200",
+      "permission": "ROLE_CATALOG_READ"
+    },
+    {
+      "id": "API-43",
+      "operationId": "get_admin_permissions",
+      "request": null,
+      "response": "PermissionItemPage",
+      "successStatus": "200",
+      "permission": "ROLE_CATALOG_READ"
+    },
+    {
+      "id": "API-44",
+      "operationId": "post_projects",
+      "request": "ProjectCreate",
+      "response": "Project",
+      "successStatus": "201",
+      "permission": "PROJECT_CREATE"
+    },
+    {
+      "id": "API-45",
+      "operationId": "get_projects_projectId",
+      "request": null,
+      "response": "Project",
+      "successStatus": "200",
+      "permission": "PROJECT_READ"
+    },
+    {
+      "id": "API-46",
+      "operationId": "post_projects_projectId_settings",
+      "request": "ProjectSettings",
+      "response": "Project",
+      "successStatus": "200",
+      "permission": "PROJECT_MANAGE"
+    },
+    {
+      "id": "API-47",
+      "operationId": "get_projects_projectId_members",
+      "request": null,
+      "response": "ProjectMemberPage",
+      "successStatus": "200",
+      "permission": "PROJECT_MEMBER_READ"
+    },
+    {
+      "id": "API-48",
+      "operationId": "post_projects_projectId_members",
+      "request": "ProjectMemberSet",
+      "response": "ProjectMember",
+      "successStatus": "201",
+      "permission": "PROJECT_MEMBER_MANAGE"
+    },
+    {
+      "id": "API-49",
+      "operationId": "post_projects_projectId_members_memberId_revoke",
+      "request": "ProjectRevoke",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "PROJECT_MEMBER_MANAGE"
+    },
+    {
+      "id": "API-50",
+      "operationId": "get_projects_projectId_taxonomies",
+      "request": null,
+      "response": "TaxonomyPage",
+      "successStatus": "200",
+      "permission": "TAXONOMY_READ"
+    },
+    {
+      "id": "API-51",
+      "operationId": "post_projects_projectId_taxonomies",
+      "request": "TaxonomyDraft",
+      "response": "Taxonomy",
+      "successStatus": "201",
+      "permission": "TAXONOMY_MANAGE"
+    },
+    {
+      "id": "API-52",
+      "operationId": "post_projects_projectId_taxonomies_version_publish",
+      "request": "Publish",
+      "response": "Taxonomy",
+      "successStatus": "200",
+      "permission": "TAXONOMY_MANAGE"
+    },
+    {
+      "id": "API-53",
+      "operationId": "get_projects_projectId_profiles",
+      "request": null,
+      "response": "ProfilePage",
+      "successStatus": "200",
+      "permission": "PROFILE_READ"
+    },
+    {
+      "id": "API-54",
+      "operationId": "post_projects_projectId_profiles",
+      "request": "ProfileDraft",
+      "response": "Profile",
+      "successStatus": "201",
+      "permission": "PROFILE_MANAGE"
+    },
+    {
+      "id": "API-55",
+      "operationId": "post_projects_projectId_profiles_version_publish",
+      "request": "Publish",
+      "response": "Profile",
+      "successStatus": "200",
+      "permission": "PROFILE_MANAGE"
+    },
+    {
+      "id": "API-56",
+      "operationId": "post_projects_projectId_tasks",
+      "request": "TaskCreate",
+      "response": "Task",
+      "successStatus": "201",
+      "permission": "TASK_MANAGE"
+    },
+    {
+      "id": "API-57",
+      "operationId": "post_tasks_taskId_assignment",
+      "request": "TaskAssignment",
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_MANAGE"
+    },
+    {
+      "id": "API-58",
+      "operationId": "get_projects_projectId_review_queue",
+      "request": null,
+      "response": "SubmissionStatusPage",
+      "successStatus": "200",
+      "permission": "REVIEW_READ"
+    },
+    {
+      "id": "API-59",
+      "operationId": "get_submissions_submissionId_review_material",
+      "request": null,
+      "response": "ReviewMaterial",
+      "successStatus": "200",
+      "permission": "REVIEW_READ"
+    },
+    {
+      "id": "API-60",
+      "operationId": "get_projects_projectId_audit_events",
+      "request": null,
+      "response": "AuditEventPage",
+      "successStatus": "200",
+      "permission": "AUDIT_READ"
+    },
+    {
+      "id": "API-61",
+      "operationId": "get_projects_projectId_summary",
+      "request": null,
+      "response": "Summary",
+      "successStatus": "200",
+      "permission": "PROJECT_SUMMARY_READ"
+    },
+    {
+      "id": "API-62",
+      "operationId": "post_projects_projectId_groups_groupId_split",
+      "request": "GroupSplit",
+      "response": "Group",
+      "successStatus": "200",
+      "permission": "GROUP_SPLIT_MANAGE"
+    },
+    {
+      "id": "API-63",
+      "operationId": "get_projects_projectId_groups",
+      "request": null,
+      "response": "GroupPage",
+      "successStatus": "200",
+      "permission": "GROUP_READ"
+    },
+    {
+      "id": "API-64",
+      "operationId": "post_assets_assetId_sara_reservations",
+      "request": "SaraReserve",
+      "response": "CanonicalReservation",
+      "successStatus": "200",
+      "permission": "SARA_RESERVE"
+    },
+    {
+      "id": "API-65",
+      "operationId": "post_datasets_datasetId_versions",
+      "request": "DatasetVersionCreate",
+      "response": "DatasetVersion",
+      "successStatus": "201",
+      "permission": "DATASET_BUILD_VALIDATE"
+    },
+    {
+      "id": "API-66",
+      "operationId": "post_datasets_datasetId_versions_version_download_url",
+      "request": "DatasetDownload",
+      "response": "DatasetGrant",
+      "successStatus": "200",
+      "permission": "DATASET_DOWNLOAD"
+    },
+    {
+      "id": "API-67",
+      "operationId": "post_datasets_datasetId_versions_version_quarantine",
+      "request": "DatasetQuarantine",
+      "response": "DatasetVersion",
+      "successStatus": "200",
+      "permission": "DATASET_QUARANTINE"
+    },
+    {
+      "id": "API-68",
+      "operationId": "post_assets_assetId_multipart_start",
+      "request": "MultipartStart",
+      "response": "MultipartSession",
+      "successStatus": "201",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-69",
+      "operationId": "post_assets_assetId_multipart_complete",
+      "request": "MultipartComplete",
+      "response": "AssetStatus",
+      "successStatus": "200",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-70",
+      "operationId": "post_assets_assetId_multipart_abort",
+      "request": "MultipartAbort",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "SOURCE_REGISTER"
+    },
+    {
+      "id": "API-71",
+      "operationId": "post_admin_tenants_tenantId_members",
+      "request": "TenantMemberSet",
+      "response": "TenantMember",
+      "successStatus": "201",
+      "permission": "TENANT_MEMBER_MANAGE"
+    },
+    {
+      "id": "API-72",
+      "operationId": "post_admin_tenants_tenantId_members_memberId_revoke",
+      "request": "Revoke",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "TENANT_MEMBER_MANAGE"
+    },
+    {
+      "id": "API-73",
+      "operationId": "get_admin_users_userId_sessions",
+      "request": null,
+      "response": "SessionItemPage",
+      "successStatus": "200",
+      "permission": "TENANT_SESSION_MANAGE"
+    },
+    {
+      "id": "API-74",
+      "operationId": "post_admin_users_userId_sessions_sessionId_revoke",
+      "request": "Revoke",
+      "response": "Ack",
+      "successStatus": "200",
+      "permission": "TENANT_SESSION_MANAGE"
+    },
+    {
+      "id": "API-75",
+      "operationId": "get_projects_projectId_members_memberId_effective_permissions",
+      "request": null,
+      "response": "EffectivePermissions",
+      "successStatus": "200",
+      "permission": "PROJECT_MEMBER_READ"
+    },
+    {
+      "id": "API-76",
+      "operationId": "get_projects_projectId_submission_inbox",
+      "request": null,
+      "response": "SubmissionStatusPage",
+      "successStatus": "200",
+      "permission": "SUBMISSION_INBOX_READ"
+    },
+    {
+      "id": "API-77",
+      "operationId": "post_tasks_taskId_cancel",
+      "request": "ProjectRevoke",
+      "response": "Task",
+      "successStatus": "200",
+      "permission": "TASK_MANAGE"
+    },
+    {
+      "id": "API-78",
+      "operationId": "post_assets_assetId_quarantine",
+      "request": "SourceQuarantine",
+      "response": "Asset",
+      "successStatus": "200",
+      "permission": "SOURCE_QUARANTINE"
+    },
+    {
+      "id": "API-79",
+      "operationId": "post_submissions_submissionId_review_revoke",
+      "request": "ReviewRevoke",
+      "response": "ReviewResult",
+      "successStatus": "200",
+      "permission": "REVIEW_REVOKE"
+    }
+  ]
+}
