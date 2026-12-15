@@ -39,6 +39,7 @@ def main():
             window.show()
             app.processEvents()
             assert window.isVisible()
+            assert hasattr(window,"sc_toolbar") and hasattr(window,"sc_detect")
             window.close()
     report={"status":"PASS","scope":"FROZEN_MOCK_WINDOW_SMOKE",
             "frozen":bool(getattr(sys,"frozen",False))}
@@ -48,6 +49,13 @@ def main():
         report["torchAbsent"]=all(importlib.util.find_spec(n) is None for n in ("torch","torchvision"))
         report["onnxCpuProvider"]="CPUExecutionProvider" in ort.get_available_providers()
         assert report["torchAbsent"] and report["onnxCpuProvider"]
+        # Verify packaged OpenCV and the production Smart Contour code, not just imports.
+        import numpy as np
+        from backend.studio.smart_contour import proposals,POLICY
+        rgb=np.full((256,256,3),150,np.uint8);rgb[30:225,128]=35
+        rows=proposals(rgb,"CRACK")
+        assert rows and any(m[128,128] for m,_,_ in rows)
+        report["smartContourCV"]={"policy":POLICY,"candidateCount":len(rows),"scope":"SYNTHETIC_CV_ONLY"}
     if a.qualification_input:
         if not onnx: p.error("Native inference requires ONNX-only profile")
         from scripts.qualify_native_onnx import qualify

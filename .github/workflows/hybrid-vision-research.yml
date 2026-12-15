@@ -1,0 +1,95 @@
+name: Hybrid vision research qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [Universal2D]
+    paths:
+      - 'scripts/hybrid_vision_r0.py'
+      - 'scripts/qualify_hybrid_vision.py'
+      - 'scripts/smart_contour.py'
+      - 'scripts/smart_contour_v2.py'
+      - 'backend/studio/smart_contour*.py'
+      - 'desktop/smart_contour_ui.py'
+      - 'desktop/app.py'
+      - 'tests/desktop/test_smart_contour_native.py'
+      - 'scripts/smart_contour_sealed.py'
+      - 'tests/desktop/test_smart_contour_v2.py'
+      - 'tests/desktop/test_smart_contour.py'
+      - 'tests/desktop/test_hybrid_vision_r0.py'
+      - '.github/workflows/hybrid-vision-research.yml'
+permissions:
+  contents: read
+jobs:
+  psnc-research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [sam21-tiny, sam21-tiny-onnx-fp32, efficientsam-fp32, efficientsam-int8]
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5
+          if [[ "${{ matrix.model }}" == sam21-* ]]; then
+            python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+            python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4' onnx==1.17.0
+          fi
+          python -m pip check
+      - run: python -m pytest -q tests/desktop/test_hybrid_vision_r0.py tests/desktop/test_smart_contour.py tests/desktop/test_smart_contour_v2.py tests/desktop/test_smart_contour_native.py -k 'not actual_runtime_smart_contour'
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/psnc.zip
+          key: psnc-14707857-ea5fa4b2b38cf9be498a20af37ceb183
+      - name: Acquire existing frozen PSNC reference
+        run: |
+          if ! test -f /tmp/psnc.zip; then
+            curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 900 -o /tmp/psnc.zip 'https://zenodo.org/records/14707857/files/dataset.zip?download=1'
+          fi
+          echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -
+          python -m scripts.prepare_psnc_reference /tmp/psnc.zip /tmp/mlf-public
+      - name: Provision registry-pinned weights
+        id: provision
+        run: |
+          model="${{ matrix.model }}"
+          if [[ "$model" == sam21-* ]]; then
+            python -m scripts.download_sam_weights tiny /tmp/mlf-weights
+            if [[ "$model" == *onnx* ]]; then
+              python -m scripts.export_sam21_onnx tiny /tmp/mlf-weights/sam2.1_hiera_tiny.pt /tmp/mlf-weights/sam21-tiny-onnx-fp32
+            fi
+          else
+            python -m scripts.download_efficient_weights "$model" /tmp/mlf-weights
+          fi
+      - name: Actual native Smart Contour Qt smoke
+        run: |
+          export MLF_MODELS=/tmp/mlf-weights
+          model="${{ matrix.model }}"
+          if [[ "$model" == sam21-tiny ]]; then model=tiny; fi
+          MLF_SC_ACTUAL_MODEL="$model" python -m pytest -q tests/desktop/test_smart_contour_native.py::test_actual_runtime_smart_contour
+      - name: Actual paired V1/V2 eight-arm research benchmark
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        run: python -m scripts.qualify_hybrid_vision /tmp/mlf-public /tmp/mlf-weights /tmp/hv --source psnc --policy smart-v2 --model "${{ matrix.model }}"
+      - name: Record provenance and results only
+        if: always()
+        run: |
+          mkdir -p /tmp/hv-evidence
+          git rev-parse HEAD > /tmp/hv-evidence/commit.txt
+          python -m pip freeze > /tmp/hv-evidence/dependencies.txt
+          lscpu > /tmp/hv-evidence/cpu.txt
+          if test -f /tmp/hv/report.json; then cp /tmp/hv/report.json /tmp/hv-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-vision-${{ matrix.model }}-${{ github.sha }}
+          path: /tmp/hv-evidence/

@@ -576,9 +576,18 @@ class Studio:
             return ImageIdentity(identifier, asset["canonical_sha"], current["revision"],
                                  asset["width"],asset["height"]), png
 
-    def accept_proposal(self, proposal, *, prompts=None, roi=None):
+    def accept_proposal(self, proposal, *, prompts=None, roi=None, prompt_source=None, concept_prompt=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
+        if prompt_source not in (None,"SMART_CONTOUR_V2","SMART_CONTOUR_V2_EDITED","SMART_CONTOUR_V2_1","SMART_CONTOUR_V2_1_EDITED") or (prompt_source and prompts is None):
+            raise ValueError("Invalid AI prompt source")
         image = proposal.image
+        from .concept_segmentation import ConceptBatch,SAM3_MODEL
+        if concept_prompt is not None:
+            if prompts is not None or roi is not None or prompt_source is not None or proposal.model!=SAM3_MODEL:
+                raise ValueError("Invalid concept acceptance contract")
+            ConceptBatch(image,proposal.category,proposal.model,proposal.model_sha256,concept_prompt,(proposal,)).validate()
+        elif proposal.model==SAM3_MODEL:
+            raise ValueError("Concept prompt required for SAM3 acceptance")
         with transaction(self.db_path, write=True) as db:
             asset = self._asset(db, image.asset_id)
             self.require_project_binding(db, image.asset_id)
@@ -601,11 +610,18 @@ class Studio:
                 if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
                     raise ValueError("ROI mask outside bounds or inconsistent with prompts")
             objects = json.loads(prior["objects_json"]) if prior else []
-            objects.append(proposal.object())
+            obj=proposal.object()
+            if prompt_source or concept_prompt is not None:
+                from .smart_contour_geometry import polygon_or_rle
+                from .geometry import coco_stats
+                from pycocotools import mask as cm
+                mask=cm.decode(coco_stats(obj,image.width,image.height)["rle"])
+                obj=polygon_or_rle(mask,identifier=proposal.proposal_id,category=proposal.category)
+            objects.append(obj)
             checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
             self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
             accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
-            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi)
+            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
             return self._current(db,asset)
 
     def ai_provenance(self, identifier, revision):

@@ -51,6 +51,10 @@ jobs:
       - run: python -c "import cv2; print(cv2.__version__)"
       - name: Mandatory actual project editor controls
         run: python -m pytest -vv -rs tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
+      - name: Mandatory concept request and native developer route (synthetic adapter)
+        run: python -m pytest -q -rs tests/desktop/test_concept_segmentation.py
+      - name: Mandatory Smart Contour native controls and project COCO roundtrip
+        run: python -m pytest -q -rs tests/desktop/test_smart_contour_native.py -k "not actual_runtime_smart_contour"
       - name: Mandatory Team Lead membership and source assignment
         run: python -m pytest -q -rs tests/desktop/test_team_lead.py
       - name: Mandatory independent two-role review smoke

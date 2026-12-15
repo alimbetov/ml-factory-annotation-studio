@@ -15,7 +15,7 @@ def encoded(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
 
 
-def record(db, proposal, revision, accepted, prompts=None, *, roi=None):
+def record(db, proposal, revision, accepted, prompts=None, *, roi=None, prompt_source=None, concept_prompt=None):
     image=proposal.image
     if not all(isinstance(x,str) and 0<len(x)<=128
                for x in (proposal.model,proposal.model_sha256,proposal.proposal_id)):
@@ -34,6 +34,12 @@ def record(db, proposal, revision, accepted, prompts=None, *, roi=None):
                     "box":list(prompts.box) if prompts.box is not None else None}}
     if roi is not None:
         evidence["roi"]=roi
+    if prompt_source is not None:
+        evidence["promptSource"]=prompt_source
+    if concept_prompt is not None:
+        from .concept_segmentation import SAM3_CODE_REVISION
+        evidence["conceptPrompt"]=concept_prompt.evidence(image)
+        evidence["codeRevision"]=SAM3_CODE_REVISION
     raw=encoded(evidence)
     db.execute("INSERT INTO ai_acceptance_events VALUES (?,?,?,?,?)",
                (image.asset_id,revision,proposal.proposal_id,raw.decode("utf-8"),digest(raw)))
