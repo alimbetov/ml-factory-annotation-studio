@@ -34,7 +34,7 @@ class CommitBlocked(ValueError):
 
 class MockOutbox:
     def __init__(self, studio, session, authority):
-        authorize(session)
+        authority.check_member(session)
         if studio.workspace != workspace_for(authority.root, session):
             raise PermissionError("Outbox workspace mismatch")
         self.studio, self.session, self.authority = studio, session, authority
@@ -80,6 +80,7 @@ class MockOutbox:
         return next(r for r in self.jobs() if r["id"] == operation_id)
 
     def stage(self, identifier, revision):
+        self.authority.check_member(self.session)
         with transaction(self.studio.db_path) as db:
             existing = db.execute("SELECT id FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
@@ -162,7 +163,7 @@ class MockOutbox:
 
     def reconcile_receipt(self,operation_id):
         """Explicit reconciliation ONLY. Never create a new receipt or resend a package."""
-        authorize(self.session)
+        self.authority.check_member(self.session)
         with transaction(self.studio.db_path,write=True) as db:
             row=dict(self._row(db,operation_id))
             require(row["state"] in ("COMMIT_UNKNOWN","ACCEPTED"),"Only unknown or accepted operations can reconcile")
@@ -206,7 +207,7 @@ class MockOutbox:
             raise
 
     def _send(self, operation_id, *, after_authority_commit):
-        authorize(self.session)
+        self.authority.check_member(self.session)
         with transaction(self.studio.db_path, write=True) as db:
             row = dict(self._row(db, operation_id))
             require(row["state"] != "CANCELLED", "Cancelled operation")
@@ -279,6 +280,8 @@ class MockOutbox:
                 with transaction(self.authority.db, write=True) as remote:
                     receipt = self._existing(remote, row)
                     if receipt is None:
+                        try:self.authority._check_task_access(remote,self.session,info["taskId"])
+                        except PermissionError as exc:raise CommitBlocked("TASK_ACCESS_REVOKED",str(exc)) from exc
                         if sara is not None and review_workflow.profile_requires_review(db,self.session,row["asset_id"],row["revision"]):
                             try:
                                 expected=review_workflow.local_base_evidence(db,sara["baseImageId"],sara["baseRevision"])

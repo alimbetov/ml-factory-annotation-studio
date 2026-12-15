@@ -55,10 +55,11 @@ def mock_receipts(studio):
 
 
 class DemoEntry(QDialog):
-    def __init__(self, profile=None, settings_path=None):
+    def __init__(self, profile=None, settings_path=None, authority=None):
         super().__init__()
         self.profile = profile if profile is not None else ConnectionProfile()
         self.settings_path = settings_path
+        self.authority=authority
         self.setWindowTitle("ML Factory — вход")
         self.review_mode = False
         self.taxonomy_admin_mode = False
@@ -83,7 +84,7 @@ class DemoEntry(QDialog):
         self.enter = QPushButton("Войти в MOCK и открыть проект")
         self.enter.clicked.connect(self.enter_mock)
         layout.addWidget(self.enter)
-        self.review_button = QPushButton("MOCK · отдельный вход Reviewer")
+        self.review_button = QPushButton("MOCK · Team Lead / Reviewer")
         self.review_button.clicked.connect(self.enter_review)
         layout.addWidget(self.review_button)
         self.admin_button = QPushButton("MOCK · отдельный вход администратора классификатора")
@@ -104,8 +105,9 @@ class DemoEntry(QDialog):
         mock = self.profile.mode == "MOCK"
         self.mode_notice.setText("MOCK · автономная демонстрация · без сети" if mock else
                                  "LIVE · " + self.profile.server_origin + " · вход недоступен до реализации OIDC и контракта API")
-        for widget in (self.user,self.project,self.enter,self.review_button,self.admin_button):
+        for widget in (self.user,self.project,self.review_button,self.admin_button):
             widget.setEnabled(mock)
+        self.enter.setEnabled(mock and self.project.count()>0)
         self.live_button.setEnabled(not mock)
 
     def open_connection_settings(self):
@@ -136,14 +138,14 @@ class DemoEntry(QDialog):
 
     def refresh_projects(self, *_):
         self.project.clear()
-        for project in MockProjectRepository(self.user.currentText()).projects():
-            identifier, label = project.project_id, project.name
-            self.project.addItem(label, identifier)
+        rows=self.authority.projects_for(self.user.currentText()) if self.authority else projects_for(self.user.currentText())
+        for identifier,label in rows:self.project.addItem(label,identifier)
+        if hasattr(self,"enter"):self.enter.setEnabled(self.profile.mode=="MOCK" and self.project.count()>0)
 
     def session(self):
         if self.profile.mode != "MOCK":
             raise PermissionError("LIVE admission is not implemented; MOCK session forbidden")
-        return MockSession(self.user.currentText(), self.project.currentData())
+        return self.authority.session(self.user.currentText(),self.project.currentData()) if self.authority else MockSession(self.user.currentText(), self.project.currentData())
 
 
 class ClientWindow(StudioWindow):
@@ -288,8 +290,8 @@ class ClientWindow(StudioWindow):
         self.project_selector.blockSignals(True)
         try:
             self.project_selector.clear()
-            for project in MockProjectRepository(self.session.user_id).projects():
-                self.project_selector.addItem(project.name or project.project_id,project.project_id)
+            for project_id,project_name in self.authority.projects_for(self.session.user_id):
+                self.project_selector.addItem(project_name,project_id)
             self.project_selector.setCurrentIndex(self.project_selector.findData(self.session.project_id))
             self.project_selector.setToolTip("Текущий проект: "+self.session.project_id)
         finally:
@@ -335,9 +337,9 @@ class ClientWindow(StudioWindow):
         self.reload_project_selector()
         if target==self.session.project_id or target is None:return
         if self._job is not None:return
-        if target not in {p.project_id for p in MockProjectRepository(self.session.user_id).projects()}:
+        if target not in {p for p,_ in self.authority.projects_for(self.session.user_id)}:
             self.show_error(PermissionError("MOCK: проект недоступен"));return
-        candidate=MockSession(self.session.user_id,target)
+        candidate=self.authority.session(self.session.user_id,target)
         try:
             workspace_for(self.authority.root,candidate)
             if QMessageBox.question(self,"Смена проекта",
@@ -454,7 +456,10 @@ class ClientWindow(StudioWindow):
     def _build_incoming(self):
         layout = QVBoxLayout(self.incoming)
         layout.addWidget(self._heading("Входящие материалы / задания"))
-        layout.addWidget(QLabel("MOCK · синтетический каталог PNG/JPEG/MP4"))
+        layout.addWidget(QLabel("MOCK · допущенные общие исходники / назначенные задания"))
+        refresh_catalog=QPushButton("Обновить материалы")
+        refresh_catalog.clicked.connect(self.refresh_catalog)
+        layout.addWidget(refresh_catalog)
         self.query = QLineEdit()
         self.query.setPlaceholderText("Поиск по имени, ID, заданию")
         layout.addWidget(self.query)
@@ -500,7 +505,14 @@ class ClientWindow(StudioWindow):
     def refresh_catalog(self, *_):
         selected = self.selected_source()
         self.catalog.clear()
-        sources = self.authority.list_sources(self.session, self.query.text(), self.media.currentData())
+        try:
+            sources=[]
+            for offset in range(0,10000,100):
+                page=self.authority.list_sources(self.session,self.query.text(),self.media.currentData(),offset=offset,limit=100)
+                sources.extend(page)
+                if len(page)<100:break
+        except (ValueError,PermissionError) as exc:
+            self.lease_label.setText(str(exc));self.selected_lease=None;return
         selected_row = 0
         for i, source in enumerate(sources):
             item = QListWidgetItem(f"{source.name} | {source.media_type} | {source.size} bytes | "
@@ -519,7 +531,9 @@ class ClientWindow(StudioWindow):
             self.lease_label.setText("Нет выбранного задания")
             self.selected_lease = None
             return
-        current = self.task_repository.lease(source.task_id)
+        try:current = self.task_repository.lease(source.task_id)
+        except (ValueError,PermissionError) as exc:
+            self.lease_label.setText(str(exc));self.selected_lease=None;return
         self.selected_lease = {"owner":current.owner,"revision":current.revision,"expires":current.expires}
         lease = self.selected_lease
         active = lease["owner"] and lease["expires"] > self.authority.clock()
@@ -1901,9 +1915,17 @@ class ReviewDialog(QDialog):
         dataset = QPushButton("Dataset Manager · MOCK")
         dataset.clicked.connect(self.open_dataset_manager)
         tools.addWidget(dataset)
+        lead=QPushButton("Управление проектом")
+        lead.clicked.connect(self.open_team_lead)
+        tools.addWidget(lead)
         layout.addLayout(tools)
         self.identity.currentTextChanged.connect(self.reload)
         self.queue.currentItemChanged.connect(self.inspect)
+        self.reload()
+
+    def open_team_lead(self):
+        from desktop.team_lead_dialog import TeamLeadDialog
+        TeamLeadDialog(self.service.authority,self.identity.currentText(),self).exec()
         self.reload()
 
     def open_dataset_manager(self):
@@ -2053,14 +2075,15 @@ def main():
         profile = recovery.profile
     root = Path(os.environ.get("MLF_CLIENT_WORKSPACE",str(Path.home() / "MLF_Client_Mock_R1")))
     while True:
-        entry=DemoEntry(profile,settings_path)
+        authority=open_mock_catalog(root) if profile.mode=="MOCK" else None
+        entry=DemoEntry(profile,settings_path,authority)
         if entry.exec()!=QDialog.DialogCode.Accepted:return 0
         profile=entry.profile
         if profile.mode!="MOCK":
             QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
             return 1
         try:
-            authority=open_mock_catalog(root)
+            if authority is None:authority=open_mock_catalog(root)
             if entry.review_mode:
                 ReviewDialog(authority).exec()
                 continue

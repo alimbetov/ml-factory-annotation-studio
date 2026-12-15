@@ -16,6 +16,8 @@ from backend.studio.mock_video import demo_video
 class MockSession:
     user_id: str
     project_id: str
+    authority_root: Path | None = None
+    replay: bool = False
 
 
 # Deliberately distinct project access; a second annotator shares project A for CAS tests.
@@ -27,13 +29,32 @@ def projects_for(user_id):
     return tuple((p, PROJECTS[p]) for p in MEMBERS.get(user_id, ()))
 
 
+def member_allowed(db,user,project):
+    if user not in MEMBERS or project not in PROJECTS:return False
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_membership'").fetchone():
+        row=db.execute("SELECT active FROM team_membership WHERE project=? AND user_id=?",(project,user)).fetchone()
+        if row is not None:return bool(row["active"])
+    return project in MEMBERS[user]
+
 def authorize(session):
-    if session.project_id not in MEMBERS.get(session.user_id, ()):
-        raise PermissionError("MOCK: проект недоступен")
+    if session.replay:
+        if session.user_id in MEMBERS and session.project_id in PROJECTS:return
+        raise PermissionError("Unknown historical identity")
+    if session.authority_root is not None:
+        with transaction(Path(session.authority_root)/"mock-authority.sqlite3") as db:
+            allowed=member_allowed(db,session.user_id,session.project_id)
+    else:allowed=session.project_id in MEMBERS.get(session.user_id,())
+    if not allowed:raise PermissionError("MOCK: проект недоступен")
 
 
 def workspace_for(root, session):
-    authorize(session)
+    if session.replay:raise PermissionError("Historical session cannot open workspace")
+    root=Path(root).expanduser().resolve()
+    if session.authority_root is not None and Path(session.authority_root).resolve()!=root:raise PermissionError("Foreign authority")
+    if (root/"mock-authority.sqlite3").exists():
+        with transaction(root/"mock-authority.sqlite3") as db:
+            if not member_allowed(db,session.user_id,session.project_id):raise PermissionError("MOCK: проект недоступен")
+    else:authorize(session)
     # Never interpolate arbitrary path segments. Legacy inner project ID stays demo-project.
     key = hashlib.sha256(("MOCK\0" + session.user_id + "\0" + session.project_id).encode()).hexdigest()
     return Path(root).expanduser().resolve() / "scopes" / key
@@ -88,49 +109,91 @@ class MockCatalog:
                 PRIMARY KEY(project,user_id,source_id),
                 UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
 
+        from .team_lead import initialize
+        initialize(self)
         if numeric_taxonomy or mlh915:
             from .numeric_mock import bootstrap
             bootstrap(self,mlh915=mlh915)
 
-    def list_sources(self, session, query="", media="ALL", *, offset=0, limit=20):
-        authorize(session)
-        if offset < 0 or not 1 <= limit <= 100 or media not in ("ALL", "IMAGE", "VIDEO"):
-            raise ValueError("Invalid catalog filter")
-        entries = []
-        for i, (name, mime, data) in enumerate(_fixtures(session.project_id), 1):
-            kind = "video" if mime.startswith("video/") else "image"
-            identifier = f"{session.project_id}-{kind}-{i}"
-            source = Source(identifier, 1, name, mime, hashlib.sha256(data).hexdigest(),
-                            len(data), f"{session.project_id}-task-{i}")
-            if query.casefold() in (name + " " + identifier + " " + source.task_id).casefold() and (media == "ALL" or kind.upper() == media):
-                entries.append(source)
-        return tuple(entries[offset:offset+limit])
+    def session(self,user,project):
+        s=MockSession(user,project,self.root)
+        self.check_member(s)
+        return s
 
-    def _source(self, session, identifier, version):
-        sources = self.list_sources(session)
-        for source in sources:
-            if source.id == identifier and source.version == version:
-                return source
-        if type(version) is int and version == 1 and isinstance(identifier, str) and identifier.startswith("local-image-"):
+    def replay_session(self,user,project):
+        s=MockSession(user,project,self.root,True)
+        authorize(s)
+        return s
+
+    def check_member(self,session,db=None):
+        if session.replay or (session.authority_root is not None and Path(session.authority_root).resolve()!=self.root):
+            raise PermissionError("Foreign or replay session")
+        if db is None:
+            with transaction(self.db) as connection:self.check_member(session,connection)
+        elif not member_allowed(db,session.user_id,session.project_id):
+            raise PermissionError("MOCK: проект недоступен")
+
+    def projects_for(self,user):
+        with transaction(self.db) as db:
+            return tuple((p,n) for p,n in PROJECTS.items() if member_allowed(db,user,p))
+
+    def fixture_sources(self,project):
+        result=[]
+        for i,(name,mime,data) in enumerate(_fixtures(project),1):
+            kind="video" if mime.startswith("video/") else "image"
+            result.append(Source(f"{project}-{kind}-{i}",1,name,mime,hashlib.sha256(data).hexdigest(),len(data),f"{project}-task-{i}"))
+        return tuple(result)
+
+    def _check_task_access(self,db,session,task):
+        self.check_member(session,db)
+        row=db.execute("SELECT state,assignee FROM team_sources WHERE project=? AND task_id=?",(session.project_id,task)).fetchone()
+        if row is not None and (row["state"]!="READY" or row["assignee"] not in (None,session.user_id)):
+            raise PermissionError("MOCK: исходник не допущен или назначен другому сотруднику")
+
+    def list_sources(self,session,query="",media="ALL",*,offset=0,limit=20):
+        self.check_member(session)
+        if offset<0 or not 1<=limit<=100 or media not in ("ALL","IMAGE","VIDEO"):raise ValueError("Invalid catalog filter")
+        from .team_lead import source_descriptor
+        entries={s.id:s for s in self.fixture_sources(session.project_id)}
+        with transaction(self.db) as db:
+            self.check_member(session,db)
+            for row in db.execute("SELECT source_id,task_id,name,media_type,sha,size,state,assignee FROM team_sources WHERE project=? ORDER BY source_id",(session.project_id,)):
+                if row["state"]=="READY" and row["assignee"] in (None,session.user_id):entries[row["source_id"]]=source_descriptor(row)
+                else:entries.pop(row["source_id"],None)
+        selected=[s for s in entries.values() if query.casefold() in (s.name+" "+s.id+" "+s.task_id).casefold()
+            and (media=="ALL" or s.media_type.split("/")[0].upper()==media)]
+        return tuple(selected[offset:offset+limit])
+
+    def _source(self,session,identifier,version):
+        if session.replay:
+            if session.authority_root!=self.root:raise PermissionError("Foreign replay")
+            authorize(session)
+        else:self.check_member(session)
+        if type(version) is not int or version!=1:raise PermissionError("Unknown source version")
+        from .team_lead import source_descriptor
+        with transaction(self.db) as db:
+            row=db.execute("SELECT source_id,task_id,name,media_type,sha,size,state,assignee FROM team_sources WHERE project=? AND source_id=?",(session.project_id,identifier)).fetchone()
+            if row is not None:
+                if not session.replay:self._check_task_access(db,session,row["task_id"])
+                return source_descriptor(row)
+        for source in self.fixture_sources(session.project_id):
+            if source.id==identifier:return source
+        if isinstance(identifier,str) and identifier.startswith("local-image-"):
             from .source_local import lookup
-            return lookup(self, session, identifier)
-        if type(version) is int and version == 1 and isinstance(identifier, str) and identifier.startswith("local-video-"):
+            return lookup(self,session,identifier)
+        if isinstance(identifier,str) and identifier.startswith("local-video-"):
             from .source_local_video import lookup
-            return lookup(self, session, identifier)
+            return lookup(self,session,identifier)
         raise PermissionError("MOCK: неизвестный или недоступный источник/версия")
 
-    def _task(self, session, task):
-        authorize(session)
-        if task in {s.task_id for s in self.list_sources(session)}:
-            return
+    def _task(self,session,task):
         with transaction(self.db) as db:
-            row = db.execute("SELECT 1 FROM mock_local_images WHERE project=? AND user_id=? AND task_id=?",
-                             (session.project_id, session.user_id, task)).fetchone()
-            if row is None:
-                row = db.execute("SELECT 1 FROM mock_local_videos WHERE project=? AND user_id=? AND task_id=?",
-                                 (session.project_id, session.user_id, task)).fetchone()
-        if row is None:
-            raise PermissionError("MOCK: неизвестное задание")
+            self._check_task_access(db,session,task)
+            if db.execute("SELECT 1 FROM team_sources WHERE project=? AND task_id=?",(session.project_id,task)).fetchone():return
+            if task in {s.task_id for s in self.fixture_sources(session.project_id)}:return
+            for table in ("mock_local_images","mock_local_videos"):
+                if db.execute(f"SELECT 1 FROM {table} WHERE project=? AND user_id=? AND task_id=?",(session.project_id,session.user_id,task)).fetchone():return
+        raise PermissionError("MOCK: неизвестное задание")
 
     def lease(self, session, task):
         self._task(session, task)
@@ -144,6 +207,7 @@ class MockCatalog:
         if action not in ("claim", "renew", "release"):
             raise ValueError("Unknown lease action")
         with transaction(self.db, write=True) as db:
+            self._check_task_access(db,session,task)
             row = db.execute("SELECT owner,revision,expires FROM leases WHERE project=? AND task=?",
                              (session.project_id, task)).fetchone()
             owner, rev, expires = tuple(row) if row else (None, 0, 0.0)
@@ -175,11 +239,16 @@ class MockCatalog:
         lease = self.lease(session, source.task_id)
         if lease["owner"] != session.user_id or lease["expires"] <= self.clock():
             raise PermissionError("MOCK: сначала получите активный lease")
-        for name, mime, data in _fixtures(session.project_id):
-            if name == source.name:
-                verify_bytes(source, data)
-                return data
-        raise ValueError("MOCK: fixture missing")
+        return self.source_bytes(session,source)
+
+    def source_bytes(self,session,source):
+        if self._source(session,source.id,source.version)!=source:raise ValueError("Source descriptor mismatch")
+        with transaction(self.db) as db:
+            row=db.execute("SELECT raw FROM team_sources WHERE project=? AND source_id=?",(session.project_id,source.id)).fetchone()
+        data=row["raw"] if row is not None else next((d for n,_,d in _fixtures(session.project_id) if n==source.name),None)
+        if data is None:raise ValueError("MOCK: fixture missing")
+        verify_bytes(source,data)
+        return data
 
 
 def verify_bytes(source, data):

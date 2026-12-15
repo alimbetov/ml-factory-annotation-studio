@@ -306,7 +306,7 @@ def validate(raw, session, authority):
     validate_material(snap,meta["materialCategoryIds"],complete=True)
     original = (registered_video(authority, session, remote) if local_video else
                 registered_raw(authority, session, remote) if local else
-                next(data for name, _, data in _fixtures(session.project_id) if name == remote.name))
+                authority.source_bytes(session,remote))
     require(digest(original) == remote.sha256, "Authority source checksum mismatch")
     if video:
         original = replay_frame(original, remote, frame)

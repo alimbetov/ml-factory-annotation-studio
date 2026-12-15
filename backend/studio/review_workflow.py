@@ -83,9 +83,12 @@ def local_base_evidence(db,asset_id,revision):
                 baseReceiptId=receipt["receiptId"],baseArchiveSha256=row["archive_sha"])
 
 def require_local_approved(db,authority,session,asset_id,revision):
+    authority.check_member(session)
     if not profile_requires_review(db,session,asset_id,revision):return None
     evidence=local_base_evidence(db,asset_id,revision)
     with transaction(authority.db) as remote:
+        task=db.execute("SELECT task_id FROM semantic_outbox WHERE id=?",(evidence["baseOperationId"],)).fetchone()
+        authority._check_task_access(remote,session,task["task_id"])
         return require_approved(remote,session,evidence)
 
 def status_for_work(studio,authority,session,identifier):

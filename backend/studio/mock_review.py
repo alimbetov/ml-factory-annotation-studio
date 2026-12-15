@@ -72,7 +72,7 @@ class MockReview:
         with transaction(self.authority.db) as db:
             row, receipt = self._verified(db, project, user, operation)
             raw = row["archive"]
-        info = validate(raw, MockSession(user,project), self.authority)
+        info = validate(raw, self.authority.replay_session(user,project), self.authority)
         require(info["manifestDigest"] == receipt["manifestDigest"] and info["revision"] == receipt["revision"]
                 and info["assetId"] == receipt["assetId"], "Accepted revision mismatch")
         return receipt, raw

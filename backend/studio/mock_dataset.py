@@ -94,7 +94,7 @@ class MockDatasetRegistry:
         assets = set()
         for user,operation in selections:
             receipt, raw = self.review.preview(reviewer,user,operation)
-            info = validate(raw,MockSession(user,project),self.authority)
+            info = validate(raw,self.authority.replay_session(user,project),self.authority)
             require(info["metadataFormat"] in FORMATS, "Historical local group requires new qualified submission")
             require((user,info["assetId"]) not in assets, "Multiple revisions of one asset")
             assets.add((user,info["assetId"]))
