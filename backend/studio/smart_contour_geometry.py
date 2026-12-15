@@ -10,6 +10,7 @@ def polygon_or_rle(mask,*,identifier="research",category="class-1"):
     base={"id":identifier,"categoryId":category}
     categories={category:category}
     fallback={**base,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
+    if m.size>2_000_000: return fallback
     m=m.astype(bool)
     # Each exposed pixel side is directed clockwise. Multiple loops, touching
     # vertices and holes cannot be represented by a single simple polygon.

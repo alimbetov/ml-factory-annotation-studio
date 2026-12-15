@@ -25,6 +25,11 @@ def install(window,layout):
     window.sc_detect.setToolTip("Найти кандидатов OpenCV; выберите объект и нажмите AI. Не утверждает разметку.")
     window.sc_detect.clicked.connect(lambda:detect(window))
     layout.addWidget(window.sc_detect)
+    window.sc_toolbar=QPushButton("SC")
+    window.sc_toolbar.setObjectName("smart_contour_toolbar")
+    window.sc_toolbar.setToolTip("Smart Contour · открыть AI-инспектор")
+    window.sc_toolbar.clicked.connect(lambda:open_panel(window))
+    window.ai_actions.addWidget(window.sc_toolbar)
     window.sc_select=QComboBox()
     window.sc_select.setObjectName("smart_contour_candidate")
     window.sc_select.setPlaceholderText("Выберите кандидат")
@@ -35,6 +40,15 @@ def install(window,layout):
     for signal in (window.sc_profile.currentIndexChanged,window.sc_sensitivity.valueChanged,
                    window.sc_contrast.toggled,window.sc_search_roi.toggled):
         signal.connect(lambda *_:options_changed(window))
+
+def open_panel(window):
+    window.focus_btn.setChecked(False)
+    window.inspector_btn.setChecked(True)
+    for index in range(window.inspector_tabs.count()):
+        if window.inspector_tabs.tabText(index)=="AI":
+            window.inspector_tabs.setCurrentIndex(index)
+            window.inspector_tabs.widget(index).ensureWidgetVisible(window.sc_detect)
+            break
 
 def reset(window):
     if not hasattr(window,"sc_select"): return
@@ -65,6 +79,7 @@ def allowed(window):
 def update(window):
     if not hasattr(window,"sc_select"): return
     ready=allowed(window)
+    window.sc_toolbar.setEnabled(window.asset is not None and window._job is None)
     window.sc_detect.setEnabled(bool(ready and (not window.sc_search_roi.isChecked() or window.canvas.ai_box)))
     window.sc_select.setEnabled(bool(ready and window.sc_candidates))
 
@@ -86,6 +101,8 @@ def detect(window):
         identity,rows=result
         if (not allowed(window) or window._ai_epoch!=epoch or window.asset["id"]!=identifier
                 or window.asset["revision"]!=revision or window.ai_model.currentData()!=model or window.category.currentData()!=category
+                or window.sc_profile.currentData()!=profile or window.sc_sensitivity.value()!=sensitivity
+                or window.sc_contrast.isChecked()!=contrast or window.sc_search_roi.isChecked()!=(search is not None)
                 or window.studio.get_asset(identifier)["revision"]!=revision):
             window.status.setText("Устаревшие Smart Contour кандидаты отброшены");return
         window.sc_candidates=rows

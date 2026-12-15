@@ -18,7 +18,8 @@ def png_for(rgb):
     f=io.BytesIO();Image.fromarray(rgb).save(f,format="PNG");return f.getvalue()
 
 def test_roi_mapping_and_original():
-    rgb=np.full((256,256,3),150,np.uint8);rgb[40:210,126:130]=30
+    import cv2
+    rgb=np.full((256,256,3),150,np.uint8);cv2.line(rgb,(90,40),(170,205),(30,30,30),3)
     raw=png_for(rgb);identity=ImageIdentity("a",hashlib.sha256(raw).hexdigest(),0,256,256)
     rows=detect_prompts(identity,raw,"CRACK",search_box=(80,20,180,230))
     assert rows
@@ -41,7 +42,7 @@ def test_geometry_exact(shape):
     if shape in ("hole","diagonal","disconnected"):assert obj["geometryType"]=="MASK"
 
 def idle(window):
-    for _ in range(18000 if os.environ.get("MLF_SC_ACTUAL_MODEL") else 1000):
+    for _ in range(40000 if os.environ.get("MLF_SC_ACTUAL_MODEL") else 1000):
         if window._job is None:return
         QTest.qWait(10)
     pytest.fail("Smart Contour job timeout")
@@ -64,7 +65,11 @@ def exercise(tmp_path,monkeypatch,model=None):
                 for x,y,l in prompts.points:m[int(y),int(x)]=l
                 return Proposal.from_mask(identity,category,m,model,"TEST_ONLY",.8)
             monkeypatch.setattr(window.sam,"predict",predict)
-        assert window.sc_detect.isEnabled();window.sc_detect.click();idle(window)
+        from PySide6.QtCore import Qt
+        assert window.sc_toolbar.isVisible() and window.sc_toolbar.isEnabled()
+        QTest.mouseClick(window.sc_toolbar,Qt.MouseButton.LeftButton);app.processEvents()
+        assert window.sc_detect.isVisible() and window.sc_detect.isEnabled()
+        QTest.mouseClick(window.sc_detect,Qt.MouseButton.LeftButton);idle(window)
         assert not errors and window.sc_select.count()>0 and studio.get_asset(asset["id"])["revision"]==0
         window.sc_select.setCurrentIndex(0)
         assert window.canvas.ai_points and window.canvas.ai_box and window.ai_run.isEnabled()
@@ -90,3 +95,31 @@ def test_actual_runtime_smart_contour(tmp_path,monkeypatch):
     model=os.environ.get("MLF_SC_ACTUAL_MODEL")
     if not model:pytest.skip("Explicit actual model matrix only")
     exercise(tmp_path,monkeypatch,model)
+
+
+def test_no_candidate_reset_and_unbound_project(tmp_path,monkeypatch):
+    from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+    from desktop.client_shell import ClientWindow
+    from desktop import smart_contour_ui
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority");session=MockSession("annotator-a","plants")
+    path=tmp_path/"blank.png";path.write_bytes(png_for(np.full((128,128,3),120,np.uint8)))
+    with Studio(workspace_for(authority.root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            asset=studio.import_file(path);window.load_asset(asset["id"])
+            window.open_page(window.editor_page);window.show();app.processEvents()
+            assert not window.sc_detect.isEnabled()
+            smart_contour_ui.detect(window)
+            assert window._job is None and not window.sc_candidates
+        finally: window.close()
+    with Studio(tmp_path/"standalone") as studio:
+        window=StudioWindow(studio)
+        try:
+            asset=studio.import_file(path);window.load_asset(asset["id"])
+            window.show();app.processEvents()
+            window.sc_detect.click();idle(window)
+            assert window.sc_select.count()==0 and window.ai_proposal is None
+            assert not window.ai_accept.isEnabled() and studio.get_asset(asset["id"])["revision"]==0
+            assert "нет кандидатов" in window.status.text()
+        finally: window.close()

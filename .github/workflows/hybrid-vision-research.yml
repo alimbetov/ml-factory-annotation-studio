@@ -60,6 +60,7 @@ jobs:
           echo 'ea5fa4b2b38cf9be498a20af37ceb183  /tmp/psnc.zip' | md5sum -c -
           python -m scripts.prepare_psnc_reference /tmp/psnc.zip /tmp/mlf-public
       - name: Provision registry-pinned weights
+        id: provision
         run: |
           model="${{ matrix.model }}"
           if [[ "$model" == sam21-* ]]; then
@@ -77,7 +78,7 @@ jobs:
           if [[ "$model" == sam21-tiny ]]; then model=tiny; fi
           MLF_SC_ACTUAL_MODEL="$model" python -m pytest -q tests/desktop/test_smart_contour_native.py::test_actual_runtime_smart_contour
       - name: Actual paired V1/V2 eight-arm research benchmark
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
         run: python -m scripts.qualify_hybrid_vision /tmp/mlf-public /tmp/mlf-weights /tmp/hv --source psnc --policy smart-v2 --model "${{ matrix.model }}"
       - name: Record provenance and results only
         if: always()
