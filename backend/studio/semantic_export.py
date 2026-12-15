@@ -62,6 +62,14 @@ def export_semantic_revision(studio, identifier, expected_revision):
         taxonomy_raw = db.execute("""SELECT payload FROM project_taxonomy_snapshots
             WHERE project_id=? AND taxonomy_id=? AND version=?""",
             (pinned["project_id"], pinned["taxonomy_id"], pinned["version"])).fetchone()[0]
+        from .category_wire import adapter_for
+        from .project_taxonomy import Descriptor
+        adapter = adapter_for(Descriptor(pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"],len(taxonomy_raw)),taxonomy_raw)
+        if adapter is not None:
+            metadata["format"] = "MLF_LOCAL_SEMANTIC_PREVIEW_CODE_TITLE_2"
+            metadata["materialClassification"] = adapter.encode_material(metadata["materialClassification"]["categoryIds"])
+            for instance in metadata["instances"]:
+                instance.update(adapter.reference(instance.pop("categoryId"),"INSTANCE"))
         payload = {path: asset["canonical_blob"], "instances.json": json_bytes(coco, ascii_only=True),
                    "metadata.json": json_bytes(metadata), "taxonomy.json": taxonomy_raw,
                    "qc-preflight.json": json_bytes(report)}

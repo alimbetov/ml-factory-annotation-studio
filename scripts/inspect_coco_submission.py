@@ -114,8 +114,9 @@ def inspect_submission(raw):
     api=COCO(); api.dataset=c; api.createIndex()
     # Studio wire profile projects instances in list order. Compare actual decoded
     # pixels to a separately decoded annotation geometry, not Studio coco_for.
+    from scripts.category_wire_independent import instance_category
     for instance,ann in zip(instances,annotations):
-        require(instance["categoryId"] in cats and ann["category_id"]==cats[instance["categoryId"]]["cocoId"] and
+        require(ann["category_id"]==instance_category(a,instance,t) and
                 type(instance["iscrowd"]) is int and instance["iscrowd"]==0,"Instance class")
         g=instance["geometry"]
         if g["type"]=="POLYGON":

@@ -1663,7 +1663,10 @@ class ReviewDialog(QDialog):
             receipt, raw = self.service.preview(identity, row["userId"], row["operationId"])
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 annotation = json.loads(z.read("annotation.json"))
-                _, taxonomy = descriptor_from_bytes(z.read("taxonomy.json"))
+                taxonomy_raw = z.read("taxonomy.json")
+                descriptor, taxonomy = descriptor_from_bytes(taxonomy_raw)
+                from backend.studio.category_wire import decode_package
+                annotation, _ = decode_package(descriptor,taxonomy_raw,annotation,json.loads(z.read("metadata.json")))
                 classes = {c["categoryId"]:c for c in taxonomy["categories"] if c["cocoId"] is not None}
                 objects = [geometry_local(o) for o in annotation["instances"]]
                 self.image.categories = {key:c["name"] for key,c in classes.items()}
@@ -1765,7 +1768,7 @@ def main():
             QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
             return 1
         try:
-            authority=MockCatalog(root)
+            authority=MockCatalog(root,numeric_taxonomy=os.environ.get("MLF_NUMERIC_MOCK")=="1")
             if entry.review_mode:
                 ReviewDialog(authority).exec()
                 continue

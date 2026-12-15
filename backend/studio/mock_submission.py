@@ -170,6 +170,10 @@ def build(studio, session, authority, identifier, revision):
             replay(original, preparation, image, asset["canonical_blob"])
         else:
             meta.update(format=SARA_FORMAT,sara=sara)
+        from .category_wire import adapter_for, encode_package
+        adapter = adapter_for(descriptor, taxonomy)
+        if adapter is not None:
+            ann, meta = encode_package(adapter, ann, meta)
         payload = {"annotation.json":json_bytes(ann), "instances.coco.json":json_bytes(coco_for(image, rows, objects), ascii_only=True),
                    "metadata.json":json_bytes(meta), "taxonomy.json":taxonomy, "qc-report.json":json_bytes(report),
                    "images/canonical.png":asset["canonical_blob"]}
@@ -225,6 +229,8 @@ def validate(raw, session, authority):
     rows = instance_rows(snap)
     a = strict_json(payload["annotation.json"])
     meta = strict_json(payload["metadata.json"])
+    from .category_wire import decode_package
+    a, meta = decode_package(descriptor,payload["taxonomy.json"],a,meta)
     wire_format=meta.get("format")
     sara=None
     if wire_format==SARA_FORMAT:
@@ -316,7 +322,8 @@ def validate(raw, session, authority):
     attributes = meta.get("attributes",{"material":{},"instances":{}})
     typed_attributes.check_payload(snap,meta["materialCategoryIds"],objects,attributes,complete=True)
     validate_disposition(snap,a["imageDisposition"],objects)
-    require(strict_json(payload["instances.coco.json"]) == coco_for(image, rows, objects), "COCO semantic mismatch")
+    from .category_code_adapter import same_json
+    require(same_json(strict_json(payload["instances.coco.json"]), coco_for(image, rows, objects)), "COCO semantic mismatch")
     report = strict_json(payload["qc-report.json"])
     require(report["assetId"] == image["imageId"] and report["revision"] == a["revision"]
             and report["mode"] == "MOCK" and report["preflightPassed"] is True

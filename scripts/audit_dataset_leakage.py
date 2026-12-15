@@ -270,7 +270,8 @@ def audit_archive(path,threshold=5,*,observation_manifest=None,require_observati
             expected=ann["instances"]
             require(len(actual)==len(expected),"COCO instance count mismatch")
             for obj,wire in zip(actual,expected,strict=True):
-                require(obj["category_id"]==category_mapping[wire["categoryId"]] and obj["iscrowd"]==wire["iscrowd"]==0,
+                from scripts.category_wire_independent import instance_category
+                require(obj["category_id"]==instance_category(ann,wire,taxonomy) and obj["iscrowd"]==wire["iscrowd"]==0,
                         "COCO category mismatch")
                 g=wire["geometry"]
                 if g["type"]=="POLYGON":

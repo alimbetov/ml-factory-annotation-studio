@@ -63,7 +63,7 @@ def _fixtures(project):
 
 class MockCatalog:
     """Shared durable lease authority, deterministic image fixtures, no networking."""
-    def __init__(self, root, *, clock=time.time):
+    def __init__(self, root, *, clock=time.time, numeric_taxonomy=False):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / "mock-authority.sqlite3"
@@ -85,6 +85,10 @@ class MockCatalog:
                 sha TEXT NOT NULL, size INTEGER NOT NULL, raw BLOB NOT NULL,
                 PRIMARY KEY(project,user_id,source_id),
                 UNIQUE(project,user_id,local_source_id), UNIQUE(project,task_id))""")
+
+        if numeric_taxonomy:
+            from .numeric_mock import bootstrap
+            bootstrap(self)
 
     def list_sources(self, session, query="", media="ALL", *, offset=0, limit=20):
         authorize(session)

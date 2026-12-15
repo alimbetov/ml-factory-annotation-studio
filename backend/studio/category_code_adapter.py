@@ -9,7 +9,6 @@ import re
 from .project_taxonomy import parse_snapshot
 from .semantic_binding import validate_material, instance_rows
 from .typed_attributes import check_payload
-from .mock_submission import geometry_local, coco_for
 from .geometry import validate_objects
 
 CODE = re.compile(r"(?!000)[0-9]{3}(?:000000|(?!000)[0-9]{3}[0-9]{3})\Z")
@@ -67,6 +66,18 @@ class CategoryCodeAdapter:
                 and reference["category_title"] == c["name"], "Category title mismatch")
         return c["categoryId"]
 
+    @staticmethod
+    def _geometry(instance):
+        require(type(instance.get("iscrowd")) is int and instance["iscrowd"] == 0, "Unsupported iscrowd")
+        geometry = instance.get("geometry")
+        require(isinstance(geometry,dict), "Invalid geometry")
+        if geometry.get("type") == "POLYGON":
+            require(set(geometry) == {"type","components"} and isinstance(geometry["components"],list)
+                    and len(geometry["components"]) == 1, "Unsupported polygon")
+        else:
+            require(geometry.get("type") == "MASK_RLE" and set(geometry) == {"type","encoding","size","counts"}
+                    and geometry["encoding"] == "COCO_COMPRESSED_RLE", "Unsupported geometry")
+
     def _annotation(self, annotation, version):
         require(isinstance(annotation, dict) and set(annotation) == {
             "schemaVersion", "annotationId", "revision", "projectId", "image",
@@ -85,6 +96,7 @@ class CategoryCodeAdapter:
         for i in result["instances"]:
             require(isinstance(i, dict) and set(i) == {"instanceId", "categoryId", "iscrowd", "geometry"},
                     "Unsupported v1 instance fields")
+            self._geometry(i)
             i.update(self.reference(i.pop("categoryId"), "INSTANCE"))
         return result
 
@@ -95,6 +107,7 @@ class CategoryCodeAdapter:
             require(isinstance(i, dict) and set(i) == {
                 "instanceId", "category_code", "category_title", "iscrowd", "geometry"},
                 "Unsupported v2 instance fields")
+            self._geometry(i)
             i["categoryId"] = self.resolve({k: i.pop(k) for k in ("category_code", "category_title")},
                                            "INSTANCE")
         return result
@@ -117,6 +130,7 @@ class CategoryCodeAdapter:
 
     def validate_semantics(self, annotation, material, attributes, coco, *, taxonomy_id, taxonomy_sha256):
         """Candidate semantic gate; not a full package, image, QC or auth validator."""
+        from .mock_submission import geometry_local, coco_for
         require(taxonomy_id == self.descriptor.taxonomy_id
                 and taxonomy_sha256 == self.descriptor.sha256, "Pinned taxonomy mismatch")
         ann = self.decode_annotation(annotation)

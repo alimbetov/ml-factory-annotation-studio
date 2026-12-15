@@ -186,17 +186,8 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
         },
-        "sourceInstanceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
-        },
         "iscrowd": {
-          "enum": [
-            0,
-            1
-          ]
+          "const": 0
         },
         "geometry": {
           "oneOf": [
@@ -205,9 +196,6 @@
             },
             {
               "$ref": "#/$defs/rle"
-            },
-            {
-              "$ref": "#/$defs/bbox"
             }
           ]
         },
@@ -250,7 +238,8 @@
                 "type": "number"
               }
             }
-          }
+          },
+          "maxItems": 1
         }
       }
     },
@@ -283,43 +272,6 @@
         "counts": {
           "type": "string",
           "minLength": 1
-        }
-      }
-    },
-    "bbox": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "xywh"
-      ],
-      "properties": {
-        "type": {
-          "const": "BBOX"
-        },
-        "xywh": {
-          "type": "array",
-          "minItems": 4,
-          "maxItems": 4,
-          "prefixItems": [
-            {
-              "type": "number",
-              "minimum": 0
-            },
-            {
-              "type": "number",
-              "minimum": 0
-            },
-            {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            {
-              "type": "number",
-              "exclusiveMinimum": 0
-            }
-          ],
-          "items": false
         }
       }
     }
