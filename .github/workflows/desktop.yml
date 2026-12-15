@@ -71,6 +71,8 @@ jobs:
         run: python -m pytest -q -rs tests/desktop/test_source_family_submission.py
       - name: Mandatory SARA manual fixture qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_manual_fixture.py
+      - name: Mandatory temporal video preview and CV2D lifecycle (injected runtime)
+        run: python -m pytest -q -rs tests/desktop/test_video_preview_ui.py tests/desktop/test_universal2d_video_preview.py
       - name: Mandatory video ROI SARA regression
         run: python -m pytest -q -rs tests/desktop/test_local_video.py::test_qt_video_import_roi_sara_coco_backup_and_reopen
       - name: Mandatory strict preparation and semantic policy

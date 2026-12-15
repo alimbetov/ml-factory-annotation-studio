@@ -1,0 +1,97 @@
+"""Opt-in candidate route in existing ClientWindow; no separate annotation editor."""
+import os
+import sys
+from pathlib import Path
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage,QColor,QPixmap,QPainter
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QComboBox,QPushButton,QInputDialog,QMessageBox
+from pycocotools import mask as cm
+from backend.studio.segmentation import Prompts
+from backend.studio.geometry import coco_stats
+from backend.studio.cv2d_video_preview import forward_ids,read_frame,accept_frame
+
+def enabled():
+    return not getattr(sys,"frozen",False) and os.environ.get("MLF_VIDEO_DEV")=="1"
+
+def pack_config():
+    if not enabled():raise PermissionError("Video candidate disabled")
+    pack=os.environ.get("MLF_VIDEO_PACK");params=os.environ.get("MLF_VIDEO_PARAMETERS")
+    if not pack or not params:raise ValueError("Set MLF_VIDEO_PACK and MLF_VIDEO_PARAMETERS to verified local files")
+    return Path(pack),Path(params)
+
+def idle(window):
+    return (window.asset is not None and window._job is None and not window.dirty
+            and not window.canvas.pending and not window.canvas.stroke and window.canvas._vertex_drag is None
+            and window.canvas.ai_corner is None and not window.canvas.edit_block_reason)
+
+class ReviewDialog(QDialog):
+    def __init__(self,window,results):
+        super().__init__(window);self.window=window;self.results=results
+        self.setWindowTitle("Universal2D · Video AI Preview (candidate)")
+        layout=QVBoxLayout(self)
+        note=QLabel("Маски — предложения AI. Выберите один кадр для сохранения в DRAFT. Потерянный объект не восстанавливается автоматически.")
+        note.setWordWrap(True);layout.addWidget(note)
+        self.frames=QComboBox();self.image=QLabel();self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for i,(frame,tracks) in enumerate(results):
+            self.frames.addItem(f"Кадр {frame.decoded_index} · "+("LOST" if tracks["track1"] is None else "AI proposal"),i)
+        layout.addWidget(self.frames);layout.addWidget(self.image)
+        self.accept_btn=QPushButton("Сохранить выбранную маску как DRAFT")
+        self.accept_btn.clicked.connect(self.accept);layout.addWidget(self.accept_btn)
+        cancel=QPushButton("Закрыть без изменений");cancel.clicked.connect(self.reject);layout.addWidget(cancel)
+        self.frames.currentIndexChanged.connect(self.refresh);self.resize(780,620);self.refresh()
+    def selected(self):
+        frame,tracks=self.results[self.frames.currentData()]
+        return frame,tracks["track1"]
+    def refresh(self,*_):
+        frame,proposal=self.selected()
+        raw=self.window.studio.get_image(frame.identity.asset_id)
+        import hashlib
+        if hashlib.sha256(raw).hexdigest()!=frame.identity.sha256:
+            self.image.setText("Исходный кадр изменился");self.accept_btn.setEnabled(False);return
+        image=QImage.fromData(raw,"PNG")
+        if proposal is not None:
+            w,h=frame.identity.width,frame.identity.height
+            pixels=np.ascontiguousarray(cm.decode(coco_stats(proposal.object(),w,h)["rle"]),dtype=np.uint8)
+            overlay=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
+            overlay.setColorTable([QColor(0,0,0,0).rgba(),QColor(80,160,255,145).rgba()])
+            image=image.convertToFormat(QImage.Format.Format_ARGB32)
+            painter=QPainter(image);painter.drawImage(0,0,overlay);painter.end()
+        self.image.setPixmap(QPixmap.fromImage(image).scaled(720,440,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+        self.accept_btn.setEnabled(proposal is not None)
+
+def run(window):
+    if not enabled() or not idle(window):return
+    try:
+        window._ai_timer.stop()
+        pack,parameters=pack_config()
+        identifier=window.asset["id"];revision=window.asset["revision"]
+        category=window.category.currentData()
+        prompt=Prompts(tuple(window.canvas.ai_points),window.canvas.ai_box)
+        # Whole canonical frame only, not ROI inference or modified source pixels.
+        if window.ai_roi.isChecked():raise ValueError("Отключите локальный AI ROI для видеотрекинга")
+        prompt.arrays(window.studio.segmentation_input(identifier)[0])
+        count,ok=QInputDialog.getInt(window,"SAM 2.1 Video","Число кадров, включая ключевой (2–16):",4,2,16)
+        if not ok:return
+        def operation(control):
+            ids=forward_ids(window.studio,identifier,count)
+            return window.sam.preview_video(window.studio,window.session,window.authority,pack,parameters,ids,{"track1":(category,prompt)},control)
+        def success(results):
+            if not idle(window) or (window.asset["id"],window.asset["revision"])!=(identifier,revision):return
+            dialog=ReviewDialog(window,results)
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            frame,proposal=dialog.selected()
+            if proposal is None:return
+            if QMessageBox.question(window,"Video AI","Сохранить только выбранную маску как новый черновик?")!=QMessageBox.StandardButton.Yes:return
+            def persist(control):
+                control.checkpoint()
+                # Existing publication boundary disables cancellation before draft write.
+                control.publish()
+                return accept_frame(window.studio,window.session,window.authority,frame,proposal,confirmed=True)
+            def saved(asset):
+                window.open_page(window.editor_page);window.load_asset(asset["id"])
+                window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
+                window.status.setText("Video AI: DRAFT сохранён. Требуется ручная проверка и QC.")
+            window.start_job("Video AI · DRAFT…",persist,saved,cancellable=False)
+        window.start_job("SAM 2.1 Video CPU…",operation,success)
+    except Exception as exc:window.show_error(exc)

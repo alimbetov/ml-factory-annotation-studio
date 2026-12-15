@@ -43,6 +43,22 @@ def _serve_concept(conn,config):
         except (EOFError,BrokenPipeError,OSError):pass
     finally:conn.close()
 
+def _serve_video(conn,pack,parameters,source_sha,count,seeds):
+    try:
+        from backend.studio.video_onnx_cpu import VideoEngine,ForwardSession,PARAMETERS_SHA
+        engine=VideoEngine(pack,parameters,PARAMETERS_SHA)
+        session=ForwardSession(engine,source_sha,count,seeds)
+        conn.send(("ready",engine.fingerprint))
+        while True:
+            request=conn.recv()
+            if request is None:return
+            conn.send(("ok",session.predict_frame(*request)))
+    except (EOFError,BrokenPipeError):pass
+    except Exception as exc:
+        try:conn.send(("error",str(exc)))
+        except (EOFError,BrokenPipeError,OSError):pass
+    finally:conn.close()
+
 class SamProcess:
     def __init__(self):
         self.process=None;self.conn=None;self.key=None
@@ -127,3 +143,32 @@ class SamProcess:
         except BaseException:
             self.close()
             raise
+
+
+    def preview_video(self,studio,session,authority,pack,parameters,identifiers,seeds,control):
+        """Use the existing serialized cancellable subprocess; no resident video model."""
+        from backend.studio.cv2d_video_preview import preview
+        from backend.studio.video_onnx_cpu import model_fingerprint
+        owner=self
+        self.close()
+        class RemoteSession:
+            def __init__(self,unused,source_sha,count,tracks):
+                ctx=mp.get_context("spawn");parent,child=ctx.Pipe()
+                owner.conn=parent
+                owner.process=ctx.Process(target=_serve_video,args=(child,str(pack),str(parameters),source_sha,count,tracks),daemon=True)
+                try:owner.process.start()
+                finally:child.close()
+                if owner._receive(control,180)!=("ready",model_fingerprint()):
+                    raise ValueError("VIDEO_PACK_HANDSHAKE")
+            def predict_frame(self,source_sha,pts,identity,png):
+                control.checkpoint()
+                owner.conn.send((source_sha,pts,identity,png))
+                status,result=owner._receive(control,180)
+                if status!="ok" or not isinstance(result,dict):raise ValueError("VIDEO_WORKER_RESPONSE")
+                if any(p is not None and p.model_sha256!=model_fingerprint() for p in result.values()):
+                    raise ValueError("VIDEO_WORKER_FINGERPRINT")
+                return result
+        try:
+            return preview(studio,session,authority,None,identifiers,seeds,checkpoint=control.checkpoint,
+                           progress=control.progress,session_factory=RemoteSession)
+        finally:self.close()

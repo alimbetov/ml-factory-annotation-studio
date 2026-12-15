@@ -30,6 +30,9 @@ CONSTANTS_SHA="292eac72e80431c796041b4d550405b1b4648e8ef25a7c265ad58859315c8b7b"
 # Observed extraction from pinned official Meta checkpoint, actual run 49619289336.
 PARAMETERS_SHA="e994f67b427c4e93719905a0f46d45bcebd9ce05cf28fbd508cf52cec621f0da"
 
+def model_fingerprint():
+    return hashlib.sha256(("".join(GRAPH_SHA.values())+CONSTANTS_SHA+PARAMETERS_SHA).encode()).hexdigest()
+
 def sha_file(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 
@@ -123,7 +126,7 @@ class VideoEngine:
             self.tpos=checked_array(data["tpos"],(7,64)).copy()
             self.weight=checked_array(data["pointer_weight"],(64,256)).copy()
             self.bias=checked_array(data["pointer_bias"],(64,)).copy()
-        self.fingerprint=hashlib.sha256(("".join(GRAPH_SHA.values())+CONSTANTS_SHA+parameter_sha256).encode()).hexdigest()
+        self.fingerprint=model_fingerprint()
         self.sessions={}
         for name in GRAPH_SHA:
             opts=ort.SessionOptions();opts.intra_op_num_threads=threads;opts.inter_op_num_threads=1

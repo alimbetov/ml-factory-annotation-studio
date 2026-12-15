@@ -184,6 +184,12 @@ class ClientWindow(StudioWindow):
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
         self.family_editor_btn.clicked.connect(self.open_editor_family)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.family_editor_btn)
+        from desktop import video_preview_ui
+        self.video_preview_btn=QPushButton("Video AI · Preview (candidate)")
+        self.video_preview_btn.setObjectName("video_ai_preview")
+        self.video_preview_btn.setVisible(video_preview_ui.enabled())
+        self.video_preview_btn.clicked.connect(lambda:video_preview_ui.run(self))
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.video_preview_btn)
         editor = self.takeCentralWidget()
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -462,6 +468,9 @@ class ClientWindow(StudioWindow):
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
         super().update_state()
+        if hasattr(self,"video_preview_btn"):
+            from desktop import video_preview_ui
+            self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
         self.export_btn.setEnabled(False)
         self.submit_btn.setEnabled(False)
         if unbound:

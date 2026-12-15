@@ -30,7 +30,8 @@ def test_registered_video_preview_and_explicit_cv2d_review(tmp_path,origin):
     from backend.studio.service import DesktopStudio
     from backend.studio.source_local_video import register
     from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
-    from backend.studio.cv2d_video_preview import preview,read_frame
+    from backend.studio.cv2d_video_preview import preview,read_frame,accept_frame,forward_ids
+    from backend.studio.video_onnx_cpu import model_fingerprint
     from backend.studio.segmentation import Prompts
     from backend.studio.cv2d_task_policy import build_policy
     from backend.studio.cv2d_policy_authority import publish
@@ -63,7 +64,7 @@ def test_registered_video_preview_and_explicit_cv2d_review(tmp_path,origin):
         before=[studio.get_asset(x) for x in ids]
         original=[studio.get_image(x) for x in ids]
         class Engine:
-            fingerprint="a"*64
+            fingerprint=model_fingerprint()
             def encode(self,identity,png):
                 assert png in original
                 return identity
@@ -72,6 +73,7 @@ def test_registered_video_preview_and_explicit_cv2d_review(tmp_path,origin):
                 mask[5:15,5+index:15+index]=1
                 return mask,.9,1.
         seeds={"track1":("PL-DAMAGE",Prompts(((8.,8.,1),)))}
+        assert forward_ids(studio,ids[0],2)==tuple(ids)
         results=preview(studio,session,authority,Engine(),ids,seeds)
         assert [studio.get_asset(x) for x in ids]==before
         assert len(results)==2 and results[0][0].source_sha==source.sha256
@@ -81,15 +83,20 @@ def test_registered_video_preview_and_explicit_cv2d_review(tmp_path,origin):
             preview(studio,session,authority,Engine(),ids[::-1],seeds)
         with pytest.raises(ValueError,match="VIDEO_CATEGORY_NOT_ASSIGNABLE"):
             preview(studio,session,authority,Engine(),ids,{"x":("unknown",Prompts(((8.,8.,1),)))})
-        # Explicit simulated human selection uses the existing geometry save,
+        # Explicit simulated human selection uses existing AI acceptance/provenance,
         # never auto-accepts the AI preview or claims actual temporal inference.
         frame,proposals=results[1];prop=proposals["track1"]
-        draft=studio.save(frame.identity.asset_id,frame.identity.revision,[prop.object()])
+        with pytest.raises(PermissionError,match="CONFIRMATION_REQUIRED"):
+            accept_frame(studio,session,authority,frame,prop)
+        draft=accept_frame(studio,session,authority,frame,prop,confirmed=True)
+        assert studio.ai_provenance(draft["id"],draft["revision"])[0]["matchesAcceptedObject"]
         assert draft["status"]=="DRAFT" and draft["revision"]==frame.identity.revision+1
         with pytest.raises(ValueError,match="VIDEO_EMPTY_DRAFT_REQUIRED"):
             read_frame(studio,session,authority,frame.identity.asset_id)
+        from backend.studio.project_taxonomy import parse_snapshot
+        code=next(c["code"] for c in parse_snapshot(d,t)["categories"] if c["categoryId"]=="PL-DAMAGE")
         policy=build_policy(d,t,"INSTANCE_SEGMENTATION",domain="damage",selection_mode="EXACT",
-                            category_code="002002000",guideline_version="1",guideline_text="Review each mask.")
+                            category_code=code,guideline_version="1",guideline_text="Review each mask.")
         publish(authority,"taxonomy-admin-plants",policy)
         saved=save_task_draft(studio,session,authority,draft["id"],draft["revision"],
                              [(policy,digest(policy),{"objectCoverage":"COMPLETE","negativeConfirmed":False})])
