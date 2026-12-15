@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, QStandardPaths
 from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
 from backend.studio.db import PROJECT_ID, transaction
-from backend.studio.mock_catalog import (MockSession, MockCatalog, MEMBERS, PROJECTS, projects_for,
+from backend.studio.mock_catalog import (MockSession, MockCatalog, open_mock_catalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_qc import inspect_revision
@@ -718,8 +718,11 @@ class ClientWindow(StudioWindow):
     def _accept_taxonomy(self, descriptor, snapshot):
         self.taxonomy_descriptor = descriptor
         self.project_taxonomy = snapshot
+        from backend.studio.mlh915 import mock_profile
+        code_profile = mock_profile(descriptor.project_id,descriptor.taxonomy_id)
+        profile_label = f"mlH915 / {code_profile}" if code_profile else "Исторический профиль"
         self.taxonomy_state.setText(
-            f"Проект: {descriptor.project_id} | {snapshot['displayName']} | v{descriptor.version} | SHA-256 {descriptor.sha256}")
+            f"Проект: {descriptor.project_id} | {snapshot['displayName']} | {profile_label} | v{descriptor.version} | SHA-256 {descriptor.sha256}")
         self.refresh_taxonomy_view()
 
     def download_taxonomy(self):
@@ -1768,8 +1771,7 @@ def main():
             QMessageBox.warning(None,"LIVE","Серверный вход пока не реализован. MOCK не запущен.")
             return 1
         try:
-            authority=MockCatalog(root,numeric_taxonomy=os.environ.get("MLF_NUMERIC_MOCK")=="1",
-                                  mlh915=os.environ.get("MLF_MLH915_MOCK")=="1")
+            authority=open_mock_catalog(root)
             if entry.review_mode:
                 ReviewDialog(authority).exec()
                 continue

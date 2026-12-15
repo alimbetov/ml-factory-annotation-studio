@@ -39,7 +39,8 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
     local=origin.startswith("LOCAL")
     video=origin.endswith("VIDEO")
     if video:require_ffmpeg()
-    authority=MockCatalog(tmp_path/"authority",mlh915=mlh915)
+    from backend.studio.mock_catalog import open_mock_catalog
+    authority=(open_mock_catalog(tmp_path/"authority",{}) if mlh915 else MockCatalog(tmp_path/"authority"))
     session=MockSession("annotator-a","plants")
     workspace=workspace_for(authority.root,session)
     reviewer="reviewer-plants"

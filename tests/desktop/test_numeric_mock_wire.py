@@ -5,7 +5,7 @@ import json
 import zipfile
 import pytest
 from PIL import Image
-from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for,open_mock_catalog
 from backend.studio.mock_intake import MockIntake
 from backend.studio.mock_outbox import MockOutbox
 from backend.studio.mock_review import MockReview
@@ -40,7 +40,8 @@ def rehash_document(package,path,change):
 
 @pytest.mark.parametrize("mlh915",[False,True])
 def test_numeric_mock_full_base_exchange(tmp_path,mlh915):
-    authority=MockCatalog(tmp_path/"authority",numeric_taxonomy=not mlh915,mlh915=mlh915)
+    authority=(open_mock_catalog(tmp_path/"authority",{}) if mlh915 else
+               MockCatalog(tmp_path/"authority",numeric_taxonomy=True))
     session=MockSession("annotator-a","plants")
     descriptor,raw=TaxonomyAuthority(authority).current(session)
     assert descriptor.taxonomy_id==("plants-mlh915-h9-333-taxonomy" if mlh915 else "plants-numeric-taxonomy")

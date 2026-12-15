@@ -124,3 +124,8 @@ a complete security assessment. Meta SAM2 code/checkpoints are Apache-2.0
 (https://github.com/facebookresearch/sam2); separately review redistributed
 derived graphs, notices, fixtures, and Qt LGPL/commercial distribution duties.
 No public model redistribution enabled.
+
+
+### Standard MOCK category profile
+
+New Client Shell workspace roots automatically seed both project taxonomies with mlH915 H9_333_V1; no environment flag is needed. A pre-existing authority database or scoped workspace is reopened without recoding. To see the new default while preserving old annotations, launch with a new --client-workspace path. MLF_MLH915_MOCK=1 remains an explicit compatibility opt-in; MLF_NUMERIC_MOCK=1 and MLF_LEGACY_MOCK=1 are diagnostic historic modes, mutually exclusive. The explicit legacy flag requires a fresh root. Unset diagnostic flags for normal startup. Existing projects, category counts and algorithms are unchanged. LIVE remains unavailable.

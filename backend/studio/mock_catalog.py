@@ -217,3 +217,34 @@ def mapping_hook(session, source):
         db.execute("INSERT INTO mock_source_mapping VALUES (?,?,?,?,?,?)",
                    (session.project_id, session.user_id, source.id, source.version, actual_sha, asset_id))
     return insert
+
+
+def open_mock_catalog(root, environ=None):
+    """Production desktop MOCK entry: H9 mlH915 for new roots; preserve old authorities.
+
+    The low-level MockCatalog constructor remains explicit for historic regression fixtures.
+    Never infer a new profile from the values in an existing taxonomy.
+    """
+    import os
+    environ = os.environ if environ is None else environ
+    flags = ("MLF_NUMERIC_MOCK", "MLF_MLH915_MOCK", "MLF_LEGACY_MOCK")
+    for flag in flags:
+        if flag in environ and environ[flag] not in ("", "0", "1"):
+            raise ValueError("Invalid MOCK profile flag: " + flag)
+    selected = [flag for flag in flags if environ.get(flag) == "1"]
+    if len(selected) > 1:
+        raise ValueError("Choose exactly one explicit MOCK profile")
+    root = Path(root).expanduser().resolve()
+    if selected == ["MLF_NUMERIC_MOCK"]:
+        return MockCatalog(root, numeric_taxonomy=True)
+    if selected == ["MLF_MLH915_MOCK"]:
+        return MockCatalog(root, mlh915=True)
+    if selected == ["MLF_LEGACY_MOCK"]:
+        # A diagnostic legacy fixture, only for a fresh root; never reinterpret existing data.
+        if (root / "mock-authority.sqlite3").exists() or (root / "scopes").exists():
+            raise ValueError("Explicit legacy MOCK requires a fresh workspace; reopen without flags")
+        return MockCatalog(root)
+    # A pre-existing authority or scoped local workspace must not be silently recoded.
+    # Default seeding is restricted to genuinely new desktop workspace roots.
+    existing = (root / "mock-authority.sqlite3").exists() or (root / "scopes").exists()
+    return MockCatalog(root, mlh915=not existing)
