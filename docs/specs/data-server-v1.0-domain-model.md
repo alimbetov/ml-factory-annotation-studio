@@ -26,9 +26,9 @@ Status: DESIGN, not DDL. Companion [TZ](data-server-v1.0.md), [API](../contracts
 | group_assignment | project,group_id,policy_version,split,revision | one active split per group |
 | source_asset | project,id,origin,rights,group_id | observation identity distinct from content dedup |
 | source_version | source_id,version,sha,size,media,verification,object_ref | immutable; VERIFIED_BYTES or CLIENT_DECLARED_REFERENCE |
-| task | project,id,status,assignee,expected_revision,context_version | CAS lifecycle |
+| task | project,id,status,assignee,assignment_revision,context_version | CAS lifecycle; assignment revision separate from lease renewal |
 | task_source | task_id,source_id,source_version | exact authorized references |
-| task_lease | task_id,lease_id,owner,revision,expires_at,revoked_at | at most one active owner, server time |
+| task_lease | task_id,lease_id (generation),owner,lease_revision,expires_at,revoked_at | at most one active owner; renew same generation; server time |
 | video_frame | source_version_id,stream,decoded_index,pts,time_base,frame_sha,status | exact source reference; no FPS approximation |
 | canonical_image | project,id,source_version_id,group_id | stable authority ID |
 | canonical_version | image_id,version,sha,w,h,size,object_ref,preparation_run_id | immutable bytes/dimensions |
@@ -51,6 +51,7 @@ Status: DESIGN, not DDL. Companion [TZ](data-server-v1.0.md), [API](../contracts
 | dataset_item | dataset_version_id,canonical_version,annotation_revision,group,split,sha | exact approved versions; unique image/version as policy |
 | dataset_quality | dataset_version_id,validation_report,eligibility,reason | authority-issued READY only |
 | audit_event | id,scope,actor,action,entity/version,correlation,time,outcome | append-only, redaction |
+| validation_job | submission_id,initiating_session_id,input_sha,deadline,attempt,state | unique submission, durable bounded retry; no raw credential |
 | reconciliation_job | kind,object/operation,attempt,next_at,status | bounded retry and orphan cleanup |
 | training_job/model_version | dataset_version,digest,adapter,recipe,seed,metrics/artifacts | P1 only |
 
@@ -98,10 +99,10 @@ Indexes: scoped catalog (tenant/project/status/id), task assignment/lease expiry
 | Canonical reservation | RESERVED → CONSUMED or EXPIRED/CANCELLED | scope + exact intent; no publish on reserve |
 | Upload | STAGED → UPLOADING → VERIFYING → VERIFIED / REJECTED / EXPIRED | scoped grants; actual checks |
 | Submission | STAGED → VERIFYING → ACCEPTED or REJECTED/CONFLICT/EXPIRED | complete + independent checks + atomic receipt; client UNRESOLVED not server rejection |
-| Review | PENDING_REVIEW → APPROVED / CHANGES_REQUESTED / REJECTED | independent reviewer exact receipt/revision; no self review; rework new revision |
+| Review | PENDING_REVIEW → APPROVED / CHANGES_REQUESTED / REJECTED; APPROVED → REVOKED | independent reviewer exact receipt/revision; no self review; rework new revision; revoke reason and eligibility block |
 | Group assignment | UNASSIGNED → TRAIN/VAL/TEST (new version on change) | manager policy and impact check; existing snapshot not silently mutated |
 | SARA | LOCAL_DRAFT → RESERVED → TECH_ACCEPTED → REVIEW_APPROVED or REJECTED | B only; approved base + TRAIN + source replay + coverage, separate review |
-| Dataset version | DRAFT/BUILDING → VALIDATING → READY or REJECTED → QUARANTINED as applicable | exact reviewed refs, rights/quality/leakage; revoke eligibility without modifying manifest |
+| Dataset version | DRAFT → BUILDING → VALIDATING → READY or REJECTED; READY → QUARANTINED | exact reviewed refs, rights/quality/leakage; revoke eligibility without modifying manifest; rebuild new version |
 | Training job (P1) | QUEUED → RUNNING → SUCCEEDED/FAILED/CANCELLED | approved immutable READY dataset & authorised adapter; no arbitrary code |
 
 State names are logical design; freeze wire enums and mapping to existing ACCEPTED/REGISTERED/STAGED before generated clients. No implied auto transition between technical receipt, review and READY. Quarantine can make existing snapshot unavailable for future training while retaining immutable evidence; running job revocation policy P1.
@@ -115,3 +116,22 @@ RustFS logical zones raw/frames/canonical/staging/annotations/augmented/datasets
 ## 4. SARA, dataset and semantic validation
 
 SARA only original source-backed fixed output dimensions with scale/center contract A/B/C/D from Desktop v1.8. Reject source-outside interpolation support, clipped or incomplete edge objects, altered topology/small holes/components, synthetic fill, implicit shift/resize, duplicate recipe/geometry under policy. Verify exact original bytes and profile/engine version, base receipt+approved revision, current TRAIN group and source lineage, inverse transform, replay output/image/geometry, inherited instance ID/category, full coverage review, new object/corrected contour evidence. Source and output coordinate spaces never confused. Independent pycocotools consumer decodes RLE [H,W], polygon raster, area/bbox and image/category refs; reject semantic mismatch even if attacker recomputes checksums. Human review necessary; geometry checks not biological correctness. No SARA in VAL/TEST, no reference-only raw if exact replay unavailable. Group links transitive over source, video, subject/observation as policy; duplicate/near-duplicate candidates reviewed before READY. Split changes create new version or quarantine, no leakage via different client group IDs. Dataset materialization verifies every included file and exact approved revision; independent report includes counts, defects and eligibility. Training P1 consumes only authority-issued READY dataset + manifest digest, no Desktop split control.
+
+## 5. Transaction and concurrency invariants R0.1
+
+| Race | Required linearization / guard |
+|---|---|
+| Two claimers | task lock/CAS + unique active lease generation; one winner |
+| Lease renew vs validation | same leaseId, current expiry checked; renewal counter not compared to frozen reservation at final commit |
+| Reassign/cancel vs commit | task assignment revision and lease generation locked/rechecked; only one valid transition |
+| Two canonical reservations/revisions | unique intent plus annotation revision allocation constraint, expected previous revision; no reuse of published ID |
+| Two completes same key | unique validation_job(submission_id), idempotent state/read; no duplicate receipt |
+| Same key different digest | reject before mutation; immutable intent |
+| Session revoke vs complete/review | current session/credential version and scope rechecked under consistent transaction lock ordering; after revoke commit no new final publication |
+| Approval revoke/source quarantine vs dataset READY | lock/version eligibility dependencies and final guard; deny READY/serve/training after revoke; immutable manifest unchanged |
+| Cleanup vs publish | staging/published object reference and active job lock/reachability, grace; no delete of object used by in-flight commit |
+| Lost response | historical receipt read with current authority independent of old lease/session; never infer rollback |
+
+Define deterministic transaction lock order at R0-FINAL: tenant membership/account/session → project/context → task/lease → reservation/submission → image/annotation → review → group/dataset eligibility; no long storage IO under DB lock. Validate via actual PostgreSQL concurrent transactions. Session token hash lookup unique, idle update uses bounded monotonic server timestamps capped by absolute expiry, cannot revive expired/revoked session. Separate platform bootstrap assignment and tenant member revocation rules. Account global status differs from tenant membership status. No physical deletion of tenant/project or immutable references in A. Source quarantine status separate from byte verification, historical data retained by policy, no new grant. Review REVOKED invalidates eligibility of exact revision, not receipt. Dataset eligibility derived from current authoritative dependency state; stale cached READY never sufficient.
+
+New validation job committed with VERIFYING status; worker rechecks initiator session, lease generation and task/context before final DB commit, deadline bounded by reservation; terminal conflict/expiry preserves original byte evidence, no new idempotency intent automatically. Distinct technical receipt and review tables are normative. Formal DDL must implement scoped composite foreign keys, unique constraints, check constraints/state transitions and migration/rollback strategy, not merely ORM annotations.

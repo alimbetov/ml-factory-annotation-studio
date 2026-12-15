@@ -77,3 +77,33 @@ Server integration is not a substitute for Desktop standalone 432 visual checks,
 | R9 | Training Factory integration | P1 |
 
 Release evidence: immutable commit SHA, workflow run/attempt/job IDs, artifact digest, exact required suite inventory and expected counts, actual PG/RustFS/HTTPS configuration with redacted version fingerprints, no hidden skipped/cancelled required jobs. For rerun preserve attempt provenance; no mixing SHA. Contract changes require coordinated version + cross-repo admission, not blanket green from mocks. R0 documents do not mark server code, tests, installer, or runtime delivered.
+
+## 4. R0.1 additional negative/consistency controls (refinement of existing scope)
+
+| ID | Required evidence | Phase |
+|---|---|---|
+| DS-G23 | Platform bootstrap, tenant admin assignment/revoke, last-admin invariant, project role delegation, no self-escalation, scoped session revoke and effective permission preview | A |
+| DS-G24 | Version header missing/unsupported, strict DTO parity, no legacy auto fallback, explicit tenant login, CSRF pre/post-auth and channel mismatch | A |
+| DS-G25 | Same lease generation renewed during validation, assignment/revoke/cancel/expiry race, one durable job, 202 VERIFYING not receipt, final session checks | A |
+| DS-G26 | Local authorised intake with no preexisting source, reference-only zero-byte receipt, updated task revision, unavailable original clearly marked; deny replay-required eligibility | A |
+| DS-G27 | Manager inbox vs own history, immutable review revoke, source quarantine, prior grant expiry caveat, no new grants/commit after revoke | A |
+| DS-G28 | Review/source revoke vs READY and new dataset grants, transitive dependent quarantine, no immutable manifest change | B |
+
+These six cases refine already-required IAM/transfer/review/dataset behavior; no new product area. Total 28 GAZ: A 22, B 5, P1 1. Every API row in traceability JSON links at least one DS-F, DS-G and permission policy; all 16 requirements (P1 training explicitly deferred from API inventory) and WEB groups traced. Static checks do not prove actual behavior; use per-operation FAS 14 controls and explicit N/A rationale.
+
+## 5. R0-FINAL readiness gates
+
+| Gate | Exit evidence | Status |
+|---|---|---|
+| DF-01 | Owner decisions incl A/B scope, fixed role templates, local session, limits and retention | OPEN |
+| DF-02 | Exact operation inventory and permissions/lifecycle/channel matrix, no orphan Web action | DESIGN REVIEWED |
+| DF-03 | Formal versioned OpenAPI and strict metadata/receipt/auth/error DTO, generated contract fixtures | OPEN |
+| DF-04 | Physical PostgreSQL DDL/Liquibase, FK/unique/index/state and transaction design | OPEN |
+| DF-05 | Golden cross-language Java/Python/TypeScript wire and COCO vectors, negative fixtures | OPEN |
+| DF-06 | Selected dependency/runtime versions, licenses, supported security baseline, reproducible Compose design | OPEN |
+| DF-07 | RustFS staging/protected publication and validator isolation protocol, resource limits and recovery design | OPEN |
+| DF-08 | Legacy reuse provenance/qualification plan; full candidate review before code transfer | OPEN |
+| DF-09 | Static requirement/API/page/GAZ trace coverage, no duplicate method+path/ID; explicit deferred P1 | DESIGN CHECKED |
+| DF-10 | Owner review of residual risk and freeze commit; no runtime PASS claim | OPEN |
+
+R0.1 consistency revision is not R0-FINAL. No formal OpenAPI/DDL implementation yet. Quality rules prohibit claiming FAS accepted from authored documentation or fixture-only test. Actual CI at this docs-only SHA may rerun existing Desktop jobs; old PASS pertains to old SHA. Do not use known autonomous ML FAIL as technical server blocker, nor suppress it.

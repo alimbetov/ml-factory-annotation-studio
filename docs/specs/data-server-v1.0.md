@@ -1,6 +1,6 @@
 # ML Factory Data Server — Техническое задание v1.0 Revised
 
-Дата: 2026-12-14. Пакет MLF-DS-GAZ-DESIGN-R0. Статус: DESIGN BASELINE / IMPLEMENTATION OPEN.
+Дата: 2026-12-14. Пакет MLF-DS-GAZ-DESIGN-R0. Статус: DESIGN BASELINE R0.1 / IMPLEMENTATION OPEN. Ревизия согласованности: 2026-12-15.
 Исходная ревизия Annotation Studio: df9c72efdfc13ba8949b2ee20e3be2d073d438bf.
 Владелец выбрал: новый сервер с выборочным использованием двух Java-доноров, React + TypeScript вместо Vaadin, без Keycloak и OAuth2 Resource Server на первом этапе. Остальные параметры этого ТЗ — проектные решения для согласования R0-FINAL, не свидетельство выполненной реализации.
 
@@ -16,6 +16,7 @@
 - [Логическая модель и lifecycle](data-server-v1.0-domain-model.md).
 - [Матрица доноров](../reviews/data-server-v1.0-legacy-reuse.md).
 - [FAS/GAZ и этапы приёмки](data-server-v1.0-acceptance.md).
+- [Сквозная матрица API, permissions и acceptance](../contracts/data-server-v1.0-traceability.json), [отчёт ревизии R0.1](../reviews/data-server-v1.0-consistency-r0.1.md).
 - [Desktop v1.8](annotation-studio-v1.8.md), [LIVE exchange v1.6](../contracts/live-exchange-contract-v1.6.md), [package semantics v2](../contracts/package-semantic-contract-v2.md), [SARA admission](../contracts/live-sara-admission-proposal.md), [Assisted Seal](../reviews/final-assisted-seal.md).
 
 Приоритет: для будущего Data Server v1.0 и согласования Desktop LIVE обязательный OIDC заменяется явной built-in session auth. Все прочие инварианты v1.6/v1.8 и пакетов 1.0.0/2.0.0 действуют, если здесь явно не уточнены. Исторические OIDC/PKCE документы и тесты остаются доказательством прежнего эксперимента, но не требованием v1.0. Никакой автоматический fallback OIDC → пароль. Не изменять утверждённый Desktop runtime, модель SAM, SARA-only или исходный красный Quality Gate.
@@ -28,7 +29,7 @@
 
 ## 3. Архитектура и стек
 
-Java 21, поддерживаемая и совместимая версия Spring Boot (пин в R0-FINAL), Spring MVC, Spring Security Core/Web, Jakarta Validation, JPA/Hibernate, PostgreSQL, Liquibase, MapStruct по необходимости, Actuator/Micrometer, MinIO Java SDK либо другой проверенный S3-compatible adapter к RustFS. Точные версии, лицензии, SBOM и vulnerability gate обязательны до реализации релиза; не копировать устаревшие версии доноров. Modular Monolith с явными domain/application/infrastructure/web границами, без циклических межмодульных зависимостей (ArchUnit). REST Controllers только DTO/validation/authz delegation; транзакции в application services; entity не сериализуется в API.
+Java 21, поддерживаемая и совместимая версия Spring Boot (пин в R0-FINAL), Spring MVC, Spring Security Core/Web, Jakarta Validation, JPA/Hibernate, PostgreSQL, Liquibase, MapStruct по необходимости, Actuator/Micrometer, MinIO Java SDK либо другой проверенный S3-compatible adapter к RustFS. Точные версии и базовая проверка совместимости/лицензий обязательны до R1; SBOM и vulnerability gate обязательны для каждого релизного кандидата; не копировать устаревшие версии доноров. Modular Monolith с явными domain/application/infrastructure/web границами, без циклических межмодульных зависимостей (ArchUnit). REST Controllers только DTO/validation/authz delegation; транзакции в application services; entity не сериализуется в API.
 
 React + TypeScript, Vite, React Router, TanStack Query, Material UI, React Hook Form/Zod, OpenAPI-generated client, Vitest/Playwright (предлагаемый baseline, pin после compatibility review). Web и REST через один HTTPS origin (Nginx), backend и PostgreSQL во внутренней сети. RustFS signed URL доступен только по заранее разрешённому HTTPS origin (может быть отдельный hostname; без forwarding bearer/cookie). В MVP нет Vaadin, Keycloak, OAuth2 Resource Server, JWT signer, Redis, Kafka, Eureka, Kubernetes. Docker Compose: web/reverse proxy, backend, postgres, rustfs, bounded validation execution; Training Worker не обязательный контейнер P0-A.
 
@@ -38,7 +39,7 @@ Java authority проверяет schema/identity/authorization/state и хра�
 
 | ID | Модуль | Требование |
 |---|---|---|
-| DS-F01 | IAM | Admin provisioning, tenant/project membership, роли/permissions, session lifecycle, запрет self-registration |
+| DS-F01 | IAM | Admin provisioning, tenant/project membership, статические шаблоны ролей/permissions, session lifecycle, запрет self-registration |
 | DS-F02 | Project | Создание, настройка, закрытие без удаления истории; versioned context |
 | DS-F03 | Taxonomy | Стабильные categoryId/cocoId, instance/material classes, typed attributes, version publish/diff; без silent relabel |
 | DS-F04 | Profiles | Immutable preparation, video, SARA, QC, raw/offline/group/split policies; версии и SHA |
@@ -57,13 +58,13 @@ Java authority проверяет schema/identity/authorization/state и хра�
 
 ## 5. IAM / Security
 
-Built-in IAM. Spring Security AuthenticationManager + DaoAuthenticationProvider/UserDetailsService + PasswordEncoder BCrypt (cost измерить на целевом сервере; ограничение BCrypt 72 UTF-8 байта, без тихой обрезки; policy и rate limit). Пароли никогда не логировать; никаких встроенных/default паролей. Первый Admin через одноразовую защищённую bootstrap процедуру, не публичный register. Reset пароля через admin-authorised workflow с forced change и отзывом сессий. Уникальный нормализованный login и tenant membership; если несколько tenant, пользователь явно выбирает авторизованный tenant (без раскрытия membership до успешной проверки credentials). Сессия привязана к user/tenant/clientType/serverInstanceId, project — проверяется на каждом запросе.
+Built-in IAM. Spring Security AuthenticationManager + DaoAuthenticationProvider/UserDetailsService + PasswordEncoder BCrypt (cost измерить на целевом сервере; ограничение BCrypt 72 UTF-8 байта, без тихой обрезки; policy и rate limit). Пароли никогда не логировать; никаких встроенных/default паролей. Первый Admin через одноразовую защищённую bootstrap процедуру, не публичный register. Reset пароля через admin-authorised workflow с forced change и отзывом сессий. Уникальный нормализованный login и tenant membership; tenantCode обязателен для входа; Desktop может сохранять несекретный код последнего tenant, Web вводит его явно. Не выдавать список membership до проверки credentials. PLATFORM_ADMIN использует выделенный служебный tenant без доступа к материалам по умолчанию. Сессия привязана к user/tenant/clientType/serverInstanceId, project — проверяется на каждом запросе.
 
 Opaque Session Token: 32 случайных байта SecureRandom, base64url без padding; хранить только lowercase SHA-256 токена, уникальный индекс, server timestamps issued/lastSeen/idleExpires/absoluteExpires/revokedAt. Не возвращать токен в истории сессий. Проверка active user/tenant/session и актуальных effective permissions при каждом запросе; revoke/password change/block немедленно после commit для новых запросов; повторная проверка в транзакции на критическом complete/review/claim. Idle 30 мин, absolute 12 ч (предлагаемые конфигурируемые defaults), без refresh token в v1.0. Re-login сохраняет outbox и требует проверки scope. При logout без сети очистить локальный credential, не утверждать remote revoke; revoke через повторный вход или администратор. Session list содержит только безопасный id, clientType, времена, revoke status. Rate limit по login/IP + общие лимиты, одинаковая ошибка для неверного пароля/неизвестного пользователя, аудит попыток без секретов.
 
 Desktop: отдельный unauthenticated HTTPS JSON login transport только на заранее настроенный origin; после login Bearer, пароль не сохраняется, token memory by default; OS Keychain opt-in только после native qualification, без plaintext fallback. Нет cookie, нет автоматической передачи токена storage/redirect. Web: same-origin Secure HttpOnly SameSite cookie (__Host- prefix, Path=/, без Domain), отдельный CSRF bootstrap до login и новый CSRF token после login, проверка CSRF на все unsafe cookie requests, включая login/logout/password. Browser не получает Bearer token в JSON, не хранит его в localStorage. Explicit channel matching; не принимать одновременно cookie и bearer; cookie не авторизует desktop-only routes; deny by default, никакого global csrf.disable(). CORS закрыт по умолчанию, TLS hostname/system trust, no downgrade. Auth secrets из protected env/secret mount, не в Git. OIDC сохранён как будущий adapter, не обязателен.
 
-Роли: TENANT_ADMIN (users/members/roles), PROJECT_MANAGER (project/taxonomy/profile/source/task/group/dataset), ANNOTATOR (assigned source, claim, local registration if granted, submit), REVIEWER (authorised queue/decision), ML_ENGINEER (read approved/snapshot, create/validate when granted, training P1). Роль — набор атомарных permissions, scoped membership; администратор не автоматически reviewer. Effective permissions = active user/session + tenant membership + project role/permission + resource scope + lifecycle predicate. Author cannot review own revision даже при совмещении ролей; overrides только отдельной утверждённой policy, отсутствуют в v1.0. Audit/security events append-only; UI visibility не заменяет authorization.
+Роли: PLATFORM_ADMIN (создание tenant и назначение первоначального TENANT_ADMIN, без неявного доступа к материалам), TENANT_ADMIN (users/members/roles), PROJECT_MANAGER (project/taxonomy/profile/source/task/group/dataset), ANNOTATOR (assigned source, claim, local registration if granted, submit), REVIEWER (authorised queue/decision), ML_ENGINEER (read approved/snapshot, create/validate when granted, training P1). Роль — набор атомарных permissions, scoped membership; администратор не автоматически reviewer. Effective permissions = active user/session + tenant membership + project role/permission + resource scope + lifecycle predicate. Author cannot review own revision даже при совмещении ролей; overrides только отдельной утверждённой policy, отсутствуют в v1.0. Audit/security events append-only; UI visibility не заменяет authorization.
 
 ## 6. Взаимодействие Desktop / Web / Server
 
@@ -109,4 +110,37 @@ DB migrations forward reproducible on empty and upgrade DB; backup/restore inclu
 
 ## 9. Deliverables and acceptance
 
-R0 design artifacts are this document and five companion references. R0-FINAL requires review of proposed choices (session defaults, roles, caps, profile formats, DTO versioning, storage/validator runtime, dependency versions, group policy, retention), formal OpenAPI + metadata schema + DDL + fixtures and cross-consumer parity. No code generation before wire freeze. Existing OpenAPI v0.1.0-draft and JSON schemas not changed by this specification. R1 implementation only after R0-FINAL decision. All LIVE gates remain HOLD; no claims of server execution from mocks. Acceptance matrix defines actual evidence. Desktop standalone UAT/pilot remains independent and may proceed without server under LOCAL/MOCK labels.
+R0 design artifacts are the linked specification, API/domain/desktop/reuse/acceptance documents and traceability registry; consistency audit R0.1 records the current design checks. R0-FINAL requires review of proposed choices (session defaults, roles, caps, profile formats, DTO versioning, storage/validator runtime, dependency versions, group policy, retention), formal OpenAPI + metadata schema + DDL + fixtures and cross-consumer parity. No code generation before wire freeze. Existing OpenAPI v0.1.0-draft and JSON schemas not changed by this specification. R1 implementation only after R0-FINAL decision. All LIVE gates remain HOLD; no claims of server execution from mocks. Acceptance matrix defines actual evidence. Desktop standalone UAT/pilot remains independent and may proceed without server under LOCAL/MOCK labels.
+
+## 10. R0.1 — согласованные правила качества и ограничения
+
+### 10.1. Бизнес-инварианты (обязательные, идентификаторы стабильны)
+
+| ID | Правило |
+|---|---|
+| INV-01 | Каждый доступ scoped по actor, tenant, project и ресурсу; запрос по ID не является полномочием. |
+| INV-02 | Сервер владеет source/canonical/annotation ID, version, task lease, review, split и eligibility; клиентские UUID/hash/roles не authority. |
+| INV-03 | Accepted bytes и receipt immutable; workflow/review/eligibility отдельно, любое редактирование — новая ревизия. |
+| INV-04 | Один активный lease generation на task; renewal того же lease не инвалидирует reservation; reassignment/release/expiry инвалидирует право нового commit. |
+| INV-05 | Same key + same immutable intent = same operation/result; same key + different intent = conflict; ambiguous response не является rollback. |
+| INV-06 | ACCEPTED не равно APPROVED; author не reviewer; REVOKED approval сохраняет историю и снимает eligibility. |
+| INV-07 | Фактические SHA-256, size, media, canonical dimensions и geometry проверяются независимо; незавершённый validator не PASS. |
+| INV-08 | Только SARA, оригинал + fixed dimensions + preservation + human coverage; approved parent и TRAIN; никакого VAL/TEST augmentation. |
+| INV-09 | Group lineage транзитивна, split только server-owned; dataset snapshot immutable, READY требует independent validation. |
+| INV-10 | LOCAL/MOCK/LIVE разделены; offline draft не даёт право publish; reauth и context drift не удаляют материал. |
+| INV-11 | Bearer Desktop и cookie Web разделены; CSRF, session expiry, revoke, no plaintext credentials; нет automatic OIDC downgrade. |
+| INV-12 | Production/standalone/ML/technical qualification разные gates; negative autonomous benchmark не скрывается. |
+
+### 10.2. Граница продукта и действия Web
+
+P0-A включает все 16 групп WEB-01–16, но WEB-06 показывает фиксированные шаблоны ролей и позволяет их назначать через membership, без редактора произвольных permission sets. WEB-07 archive — явное CAS изменение project status через settings; archived project read-only по правам, без новых task/upload/commit. WEB-09/10 edit создаёт новый draft с новым идентификатором версии, publish связывает immutable exact bytes; просмотр diff на клиенте из двух разрешённых версий. WEB-11 source quarantine, WEB-12 cancel, WEB-13 manager inbox отдельно от own history; WEB-03 admin sessions только в своём tenant; WEB-15 отзыв approval доступен уполномоченному reviewer с обязательной причиной и без изменения принятого пакета. P0-B включает WEB-17–19. WEB-20 остаётся P1. Нет нового функционального направления.
+
+Управление tenant membership только PLATFORM_ADMIN при первоначальном назначении tenant admin либо TENANT_ADMIN в собственном tenant в пределах делегируемых ролей; нельзя назначать PLATFORM_ADMIN, создавать произвольные права, изменять собственные полномочия или лишать последнего активного tenant admin без безопасного replacement. PROJECT_MANAGER назначает только допустимые project roles внутри текущего проекта и существующей tenant membership, без самоэскалации. Отзыв membership закрывает доступ и lease; для multi-tenant user блокировка tenant membership не равна глобальному user block. Глобальный user block/reset credentials — PLATFORM_ADMIN или ограниченная админ-политика для аккаунта, принадлежащего ровно одному tenant; прочие случаи блокируются или направляются platform admin. Встроенный bootstrap — единственный способ создания первого PLATFORM_ADMIN; в P0 нет API назначения этой роли.
+
+### 10.3. Версионирование, операционные параметры и критерии
+
+Выбран проектный контракт: /v1 + обязательный X-MLF-Contract-Version: 1.0 для будущего LIVE. Исторический fixture API не deployed; сохраняется отдельным baseline, не обещается совместимость старого клиента без обновления. Строгое согласование DTO до включения LIVE. Подробности в API-design. Не создавать второй источник истины по enum/permission: traceability registry — проектный инвентарь, formal OpenAPI и миграции должны быть сгенерированы/сверены после R0-FINAL.
+
+Предлагаемые измеримые defaults для R0-FINAL: signed grant 10 min, lease 15 min renewable, reservation 60 min max без автоматического продления, idempotency/receipt lookup минимум 7 days (offline drafts не более 7 days по policy; receipts сохраняются по lifecycle, а ключи не переиспользуются после expiry — tombstone/expired state), stage cleanup grace 24 h после terminal expiry и отсутствия активного worker/ref, max 100 items/page, A cap 512 MiB total, JSON 4 MiB package document; отдельно согласовать API body limit с текущим transport. Не трактовать эти значения как проверенную производительность. Validation queue bounded; complete returns accepted-for-processing status, no final receipt until DB commit. Завершение A требует реально утверждённых 4 origin flows (не только registration), B — SARA и dataset independent proof, включая реальное large-video multipart. No production claim from A.
+
+Performance baseline предложен для проверки: 10 simultaneous authenticated users, 10k source records/project, 1k pending tasks, 100-item page, 1k measured requests after warmup; p95 <=200ms для metadata reads (no upload/validation). Record hardware/storage/DB versions, actual latency/errors/throughput; 0 unexpected errors. RPO/RTO, legal retention, raw rights, validation sandbox runtime, B file sizes and workload remain explicit owner decisions at freeze; default no use of real sensitive data before sign-off.

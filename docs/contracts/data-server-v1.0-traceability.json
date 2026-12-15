@@ -1,0 +1,2395 @@
+{
+  "schemaVersion": "0.1-design",
+  "sourceSpecRevision": "646efbe964767cf207c12df8dd9202052302fa46",
+  "status": "DESIGN_ONLY_NOT_RUNTIME",
+  "counts": {
+    "existing": 27,
+    "proposed": 52,
+    "total": 79,
+    "phaseA": 66,
+    "phaseB": 13,
+    "requirements": 16,
+    "webPageGroups": 20,
+    "gaz": 28,
+    "fasControls": 14
+  },
+  "policyNotes": [
+    "Permissions are candidate policy identifiers; not granted solely by role. Formal role/action assignment and resource predicates at freeze.",
+    "BOTH means cookie Web or bearer Desktop allowed subject to permission/scope, never both credentials at once.",
+    "WEB page lists direct API actions only; global session/context inherited. P1 training explicitly deferred.",
+    "All business operations also require FAS-01..14 with justified N/A; GAZ crosscutting tests apply in addition to listed cases.",
+    "DS-F14 audit and DS-F15 Web are crosscutting; DS-G22 P1 no current endpoint."
+  ],
+  "operations": [
+    {
+      "id": "API-01",
+      "operationId": "session",
+      "method": "GET",
+      "path": "/v1/session",
+      "module": "iam",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SESSION_READ",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G04",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-02",
+      "operationId": "projects",
+      "method": "GET",
+      "path": "/v1/projects",
+      "module": "project",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "PROJECT_CONTEXT_READ",
+      "requirements": [
+        "DS-F01",
+        "DS-F02",
+        "DS-F03",
+        "DS-F04"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G05",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-03",
+      "operationId": "context",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/context",
+      "module": "project",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "PROJECT_CONTEXT_READ",
+      "requirements": [
+        "DS-F01",
+        "DS-F02",
+        "DS-F03",
+        "DS-F04"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G05",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-04",
+      "operationId": "tasks",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/tasks",
+      "module": "task",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "TASK_READ",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G06"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-05",
+      "operationId": "task",
+      "method": "GET",
+      "path": "/v1/tasks/{taskId}",
+      "module": "task",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "TASK_READ",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G06"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-06",
+      "operationId": "claim",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/claim",
+      "module": "task",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "TASK_LEASE_OWN",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-07",
+      "operationId": "renew",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/renew",
+      "module": "task",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "TASK_LEASE_OWN",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-08",
+      "operationId": "release",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/release",
+      "module": "task",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "TASK_LEASE_OWN",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-09",
+      "operationId": "assets",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/assets",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_READ",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G07",
+        "DS-G08",
+        "DS-G11"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-10",
+      "operationId": "registerAsset",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/assets",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F06",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G09",
+        "DS-G10",
+        "DS-G11",
+        "DS-G13",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-11",
+      "operationId": "asset",
+      "method": "GET",
+      "path": "/v1/assets/{assetId}",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_READ",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G07",
+        "DS-G08",
+        "DS-G11"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-12",
+      "operationId": "downloadUrl",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/download-url",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_READ",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G07",
+        "DS-G08",
+        "DS-G11"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-13",
+      "operationId": "assetUploadUrls",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/upload-urls",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F06",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G09",
+        "DS-G10",
+        "DS-G11",
+        "DS-G13",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-14",
+      "operationId": "assetUploadStatus",
+      "method": "GET",
+      "path": "/v1/assets/{assetId}/upload-status",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F06",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G09",
+        "DS-G10",
+        "DS-G11",
+        "DS-G13",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-15",
+      "operationId": "completeAsset",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/complete",
+      "module": "source",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F06",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G09",
+        "DS-G10",
+        "DS-G11",
+        "DS-G13",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-16",
+      "operationId": "annotations",
+      "method": "GET",
+      "path": "/v1/images/{imageId}/annotations",
+      "module": "annotation",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "ANNOTATION_READ",
+      "requirements": [
+        "DS-F08",
+        "DS-F11"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G14",
+        "DS-G15"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-17",
+      "operationId": "reserveSubmission",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/submissions",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_WRITE_OWN",
+      "requirements": [
+        "DS-F08",
+        "DS-F09",
+        "DS-F10"
+      ],
+      "gaz": [
+        "DS-G11",
+        "DS-G12",
+        "DS-G13",
+        "DS-G14",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-18",
+      "operationId": "submissionHistory",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/submissions",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_READ_OWN",
+      "requirements": [
+        "DS-F09"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G13",
+        "DS-G15"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-19",
+      "operationId": "submissionUploadUrls",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/upload-urls",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_WRITE_OWN",
+      "requirements": [
+        "DS-F08",
+        "DS-F09",
+        "DS-F10"
+      ],
+      "gaz": [
+        "DS-G11",
+        "DS-G12",
+        "DS-G13",
+        "DS-G14",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-20",
+      "operationId": "submissionUploadStatus",
+      "method": "GET",
+      "path": "/v1/submissions/{submissionId}/upload-status",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_WRITE_OWN",
+      "requirements": [
+        "DS-F08",
+        "DS-F09",
+        "DS-F10"
+      ],
+      "gaz": [
+        "DS-G11",
+        "DS-G12",
+        "DS-G13",
+        "DS-G14",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-21",
+      "operationId": "completeSubmission",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/complete",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_WRITE_OWN",
+      "requirements": [
+        "DS-F08",
+        "DS-F09",
+        "DS-F10"
+      ],
+      "gaz": [
+        "DS-G11",
+        "DS-G12",
+        "DS-G13",
+        "DS-G14",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-22",
+      "operationId": "submission",
+      "method": "GET",
+      "path": "/v1/submissions/{submissionId}",
+      "module": "submission",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "SUBMISSION_READ_OWN",
+      "requirements": [
+        "DS-F09"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G13",
+        "DS-G15"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-23",
+      "operationId": "review",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review",
+      "module": "review",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "REVIEW_DECIDE",
+      "requirements": [
+        "DS-F11"
+      ],
+      "gaz": [
+        "DS-G15",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-24",
+      "operationId": "datasets",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/datasets",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_READ",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-25",
+      "operationId": "createDataset",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/datasets",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_BUILD_VALIDATE",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-26",
+      "operationId": "datasetVersion",
+      "method": "GET",
+      "path": "/v1/datasets/{datasetId}/versions/{version}",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_READ",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-27",
+      "operationId": "validateDataset",
+      "method": "POST",
+      "path": "/v1/datasets/{datasetId}/validate",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_BUILD_VALIDATE",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-28",
+      "operationId": "post_auth_login",
+      "method": "POST",
+      "path": "/v1/auth/login",
+      "module": "iam",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "PUBLIC_LOGIN",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-29",
+      "operationId": "get_auth_web_csrf",
+      "method": "GET",
+      "path": "/v1/auth/web/csrf",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PUBLIC_CSRF_LOGIN",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G03",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-30",
+      "operationId": "post_auth_web_login",
+      "method": "POST",
+      "path": "/v1/auth/web/login",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PUBLIC_CSRF_LOGIN",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G03",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-31",
+      "operationId": "post_auth_logout",
+      "method": "POST",
+      "path": "/v1/auth/logout",
+      "module": "iam",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SESSION_SELF",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G03",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-32",
+      "operationId": "post_auth_password_change",
+      "method": "POST",
+      "path": "/v1/auth/password/change",
+      "module": "iam",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SESSION_SELF",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G03",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-33",
+      "operationId": "get_auth_sessions",
+      "method": "GET",
+      "path": "/v1/auth/sessions",
+      "module": "iam",
+      "phase": "A",
+      "channel": "BOTH",
+      "permission": "SESSION_SELF",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G03",
+        "DS-G24"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-34",
+      "operationId": "delete_auth_sessions_sessionId",
+      "method": "DELETE",
+      "path": "/v1/auth/sessions/{sessionId}",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "SESSION_SELF",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G03",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-35",
+      "operationId": "post_assets_assetId_canonical_reservations",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/canonical-reservations",
+      "module": "canonical",
+      "phase": "A",
+      "channel": "DESKTOP",
+      "permission": "CANONICAL_RESERVE",
+      "requirements": [
+        "DS-F05",
+        "DS-F06",
+        "DS-F08"
+      ],
+      "gaz": [
+        "DS-G12",
+        "DS-G25",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-36",
+      "operationId": "get_admin_tenants",
+      "method": "GET",
+      "path": "/v1/admin/tenants",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_LIST",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-37",
+      "operationId": "post_admin_tenants",
+      "method": "POST",
+      "path": "/v1/admin/tenants",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PLATFORM_TENANT_CREATE",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G01",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-38",
+      "operationId": "get_admin_users",
+      "method": "GET",
+      "path": "/v1/admin/users",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_USER_ADMIN",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-39",
+      "operationId": "post_admin_users",
+      "method": "POST",
+      "path": "/v1/admin/users",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_USER_ADMIN",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-40",
+      "operationId": "post_admin_users_userId_status",
+      "method": "POST",
+      "path": "/v1/admin/users/{userId}/status",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "ACCOUNT_STATUS_RESET",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-41",
+      "operationId": "post_admin_users_userId_password_reset",
+      "method": "POST",
+      "path": "/v1/admin/users/{userId}/password-reset",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "ACCOUNT_STATUS_RESET",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-42",
+      "operationId": "get_admin_roles",
+      "method": "GET",
+      "path": "/v1/admin/roles",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "ROLE_CATALOG_READ",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-43",
+      "operationId": "get_admin_permissions",
+      "method": "GET",
+      "path": "/v1/admin/permissions",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "ROLE_CATALOG_READ",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-44",
+      "operationId": "post_projects",
+      "method": "POST",
+      "path": "/v1/projects",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_CREATE",
+      "requirements": [
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-45",
+      "operationId": "get_projects_projectId",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_READ",
+      "requirements": [
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-46",
+      "operationId": "post_projects_projectId_settings",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/settings",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_MANAGE",
+      "requirements": [
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-47",
+      "operationId": "get_projects_projectId_members",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/members",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_MEMBER_READ",
+      "requirements": [
+        "DS-F01",
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-48",
+      "operationId": "post_projects_projectId_members",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/members",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_MEMBER_MANAGE",
+      "requirements": [
+        "DS-F01",
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-49",
+      "operationId": "post_projects_projectId_members_memberId_revoke",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/members/{memberId}/revoke",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_MEMBER_MANAGE",
+      "requirements": [
+        "DS-F01",
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-50",
+      "operationId": "get_projects_projectId_taxonomies",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/taxonomies",
+      "module": "taxonomy",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TAXONOMY_READ",
+      "requirements": [
+        "DS-F03"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-51",
+      "operationId": "post_projects_projectId_taxonomies",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/taxonomies",
+      "module": "taxonomy",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TAXONOMY_MANAGE",
+      "requirements": [
+        "DS-F03"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-52",
+      "operationId": "post_projects_projectId_taxonomies_version_publish",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/taxonomies/{version}/publish",
+      "module": "taxonomy",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TAXONOMY_MANAGE",
+      "requirements": [
+        "DS-F03"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-53",
+      "operationId": "get_projects_projectId_profiles",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/profiles",
+      "module": "profile",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROFILE_READ",
+      "requirements": [
+        "DS-F04"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-54",
+      "operationId": "post_projects_projectId_profiles",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/profiles",
+      "module": "profile",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROFILE_MANAGE",
+      "requirements": [
+        "DS-F04"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-55",
+      "operationId": "post_projects_projectId_profiles_version_publish",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/profiles/{version}/publish",
+      "module": "profile",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROFILE_MANAGE",
+      "requirements": [
+        "DS-F04"
+      ],
+      "gaz": [
+        "DS-G05",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-56",
+      "operationId": "post_projects_projectId_tasks",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/tasks",
+      "module": "task",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TASK_MANAGE",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G16",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-57",
+      "operationId": "post_tasks_taskId_assignment",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/assignment",
+      "module": "task",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TASK_MANAGE",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G16",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-58",
+      "operationId": "get_projects_projectId_review_queue",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/review-queue",
+      "module": "review",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "REVIEW_READ",
+      "requirements": [
+        "DS-F10",
+        "DS-F11"
+      ],
+      "gaz": [
+        "DS-G14",
+        "DS-G15",
+        "DS-G16",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-59",
+      "operationId": "get_submissions_submissionId_review_material",
+      "method": "GET",
+      "path": "/v1/submissions/{submissionId}/review-material",
+      "module": "review",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "REVIEW_READ",
+      "requirements": [
+        "DS-F10",
+        "DS-F11"
+      ],
+      "gaz": [
+        "DS-G14",
+        "DS-G15",
+        "DS-G16",
+        "DS-G26"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-60",
+      "operationId": "get_projects_projectId_audit_events",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/audit-events",
+      "module": "audit",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "AUDIT_READ",
+      "requirements": [
+        "DS-F14"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G17"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-61",
+      "operationId": "get_projects_projectId_summary",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/summary",
+      "module": "project",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_SUMMARY_READ",
+      "requirements": [
+        "DS-F02",
+        "DS-F15"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G16"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-62",
+      "operationId": "post_projects_projectId_groups_groupId_split",
+      "method": "POST",
+      "path": "/v1/projects/{projectId}/groups/{groupId}/split",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "GROUP_SPLIT_MANAGE",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G19",
+        "DS-G20",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-63",
+      "operationId": "get_projects_projectId_groups",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/groups",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "GROUP_READ",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-64",
+      "operationId": "post_assets_assetId_sara_reservations",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/sara-reservations",
+      "module": "augmentation",
+      "phase": "B",
+      "channel": "DESKTOP",
+      "permission": "SARA_RESERVE",
+      "requirements": [
+        "DS-F12"
+      ],
+      "gaz": [
+        "DS-G19",
+        "DS-G21"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-65",
+      "operationId": "post_datasets_datasetId_versions",
+      "method": "POST",
+      "path": "/v1/datasets/{datasetId}/versions",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_BUILD_VALIDATE",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-66",
+      "operationId": "post_datasets_datasetId_versions_version_download_url",
+      "method": "POST",
+      "path": "/v1/datasets/{datasetId}/versions/{version}/download-url",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_DOWNLOAD",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G21",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-67",
+      "operationId": "post_datasets_datasetId_versions_version_quarantine",
+      "method": "POST",
+      "path": "/v1/datasets/{datasetId}/versions/{version}/quarantine",
+      "module": "dataset",
+      "phase": "B",
+      "channel": "WEB",
+      "permission": "DATASET_QUARANTINE",
+      "requirements": [
+        "DS-F13"
+      ],
+      "gaz": [
+        "DS-G20",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-68",
+      "operationId": "post_assets_assetId_multipart_start",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/start",
+      "module": "storage",
+      "phase": "B",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G18"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-69",
+      "operationId": "post_assets_assetId_multipart_complete",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/complete",
+      "module": "storage",
+      "phase": "B",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G18"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-70",
+      "operationId": "post_assets_assetId_multipart_abort",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/multipart/abort",
+      "module": "storage",
+      "phase": "B",
+      "channel": "BOTH",
+      "permission": "SOURCE_REGISTER",
+      "requirements": [
+        "DS-F05",
+        "DS-F07"
+      ],
+      "gaz": [
+        "DS-G18"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-71",
+      "operationId": "post_admin_tenants_tenantId_members",
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/members",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_MEMBER_MANAGE",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-72",
+      "operationId": "post_admin_tenants_tenantId_members_memberId_revoke",
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/members/{memberId}/revoke",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_MEMBER_MANAGE",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-73",
+      "operationId": "get_admin_users_userId_sessions",
+      "method": "GET",
+      "path": "/v1/admin/users/{userId}/sessions",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_SESSION_MANAGE",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-74",
+      "operationId": "post_admin_users_userId_sessions_sessionId_revoke",
+      "method": "POST",
+      "path": "/v1/admin/users/{userId}/sessions/{sessionId}/revoke",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TENANT_SESSION_MANAGE",
+      "requirements": [
+        "DS-F01"
+      ],
+      "gaz": [
+        "DS-G02",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-75",
+      "operationId": "get_projects_projectId_members_memberId_effective_permissions",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/members/{memberId}/effective-permissions",
+      "module": "iam",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "PROJECT_MEMBER_READ",
+      "requirements": [
+        "DS-F01",
+        "DS-F02"
+      ],
+      "gaz": [
+        "DS-G04",
+        "DS-G23"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-76",
+      "operationId": "get_projects_projectId_submission_inbox",
+      "method": "GET",
+      "path": "/v1/projects/{projectId}/submission-inbox",
+      "module": "review",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "SUBMISSION_INBOX_READ",
+      "requirements": [
+        "DS-F09",
+        "DS-F11",
+        "DS-F15"
+      ],
+      "gaz": [
+        "DS-G16",
+        "DS-G27"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-77",
+      "operationId": "post_tasks_taskId_cancel",
+      "method": "POST",
+      "path": "/v1/tasks/{taskId}/cancel",
+      "module": "task",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "TASK_MANAGE",
+      "requirements": [
+        "DS-F06"
+      ],
+      "gaz": [
+        "DS-G06",
+        "DS-G16",
+        "DS-G25"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-78",
+      "operationId": "post_assets_assetId_quarantine",
+      "method": "POST",
+      "path": "/v1/assets/{assetId}/quarantine",
+      "module": "source",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "SOURCE_QUARANTINE",
+      "requirements": [
+        "DS-F05",
+        "DS-F07",
+        "DS-F14"
+      ],
+      "gaz": [
+        "DS-G11",
+        "DS-G27",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "API-79",
+      "operationId": "post_submissions_submissionId_review_revoke",
+      "method": "POST",
+      "path": "/v1/submissions/{submissionId}/review/revoke",
+      "module": "review",
+      "phase": "A",
+      "channel": "WEB",
+      "permission": "REVIEW_REVOKE",
+      "requirements": [
+        "DS-F11",
+        "DS-F14"
+      ],
+      "gaz": [
+        "DS-G15",
+        "DS-G27",
+        "DS-G28"
+      ],
+      "status": "DESIGN_ONLY"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "DS-F01",
+      "operations": [
+        "API-01",
+        "API-02",
+        "API-03",
+        "API-28",
+        "API-29",
+        "API-30",
+        "API-31",
+        "API-32",
+        "API-33",
+        "API-34",
+        "API-36",
+        "API-37",
+        "API-38",
+        "API-39",
+        "API-40",
+        "API-41",
+        "API-42",
+        "API-43",
+        "API-47",
+        "API-48",
+        "API-49",
+        "API-71",
+        "API-72",
+        "API-73",
+        "API-74",
+        "API-75"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F02",
+      "operations": [
+        "API-02",
+        "API-03",
+        "API-44",
+        "API-45",
+        "API-46",
+        "API-47",
+        "API-48",
+        "API-49",
+        "API-61",
+        "API-75"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F03",
+      "operations": [
+        "API-02",
+        "API-03",
+        "API-50",
+        "API-51",
+        "API-52"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F04",
+      "operations": [
+        "API-02",
+        "API-03",
+        "API-53",
+        "API-54",
+        "API-55"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F05",
+      "operations": [
+        "API-09",
+        "API-10",
+        "API-11",
+        "API-12",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-35",
+        "API-68",
+        "API-69",
+        "API-70",
+        "API-78"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F06",
+      "operations": [
+        "API-04",
+        "API-05",
+        "API-06",
+        "API-07",
+        "API-08",
+        "API-10",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-35",
+        "API-56",
+        "API-57",
+        "API-77"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F07",
+      "operations": [
+        "API-09",
+        "API-10",
+        "API-11",
+        "API-12",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-68",
+        "API-69",
+        "API-70",
+        "API-78"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F08",
+      "operations": [
+        "API-16",
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-35"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F09",
+      "operations": [
+        "API-17",
+        "API-18",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-22",
+        "API-76"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F10",
+      "operations": [
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-58",
+        "API-59"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F11",
+      "operations": [
+        "API-16",
+        "API-23",
+        "API-58",
+        "API-59",
+        "API-76",
+        "API-79"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F12",
+      "operations": [
+        "API-64"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F13",
+      "operations": [
+        "API-24",
+        "API-25",
+        "API-26",
+        "API-27",
+        "API-62",
+        "API-63",
+        "API-65",
+        "API-66",
+        "API-67"
+      ],
+      "crosscutting": false,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F14",
+      "operations": [
+        "API-60",
+        "API-78",
+        "API-79"
+      ],
+      "crosscutting": true,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F15",
+      "operations": [
+        "API-61",
+        "API-76"
+      ],
+      "crosscutting": true,
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "DS-F16",
+      "operations": [],
+      "crosscutting": false,
+      "status": "DEFERRED_P1"
+    }
+  ],
+  "webPages": [
+    {
+      "id": "WEB-01",
+      "phase": "A",
+      "operations": [
+        "API-28",
+        "API-29",
+        "API-30",
+        "API-01"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-02",
+      "phase": "A",
+      "operations": [
+        "API-01",
+        "API-31",
+        "API-32"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-03",
+      "phase": "A",
+      "operations": [
+        "API-33",
+        "API-34",
+        "API-73",
+        "API-74"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-04",
+      "phase": "A",
+      "operations": [
+        "API-61"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-05",
+      "phase": "A",
+      "operations": [
+        "API-36",
+        "API-37",
+        "API-38",
+        "API-39",
+        "API-40",
+        "API-41",
+        "API-71",
+        "API-72"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-06",
+      "phase": "A",
+      "operations": [
+        "API-42",
+        "API-43",
+        "API-48",
+        "API-71",
+        "API-75"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-07",
+      "phase": "A",
+      "operations": [
+        "API-02",
+        "API-44",
+        "API-45",
+        "API-46"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-08",
+      "phase": "A",
+      "operations": [
+        "API-47",
+        "API-48",
+        "API-49",
+        "API-75"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-09",
+      "phase": "A",
+      "operations": [
+        "API-50",
+        "API-51",
+        "API-52"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-10",
+      "phase": "A",
+      "operations": [
+        "API-53",
+        "API-54",
+        "API-55"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-11",
+      "phase": "A",
+      "operations": [
+        "API-09",
+        "API-10",
+        "API-11",
+        "API-12",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-56",
+        "API-78"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-12",
+      "phase": "A",
+      "operations": [
+        "API-04",
+        "API-05",
+        "API-56",
+        "API-57",
+        "API-77"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-13",
+      "phase": "A",
+      "operations": [
+        "API-76"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-14",
+      "phase": "A",
+      "operations": [
+        "API-58"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-15",
+      "phase": "A",
+      "operations": [
+        "API-59",
+        "API-23",
+        "API-79"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-16",
+      "phase": "A",
+      "operations": [
+        "API-60"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-17",
+      "phase": "B",
+      "operations": [
+        "API-62",
+        "API-63"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-18",
+      "phase": "B",
+      "operations": [
+        "API-24",
+        "API-25",
+        "API-26",
+        "API-27",
+        "API-65",
+        "API-66",
+        "API-67"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-19",
+      "phase": "B",
+      "operations": [
+        "API-59",
+        "API-67",
+        "API-78",
+        "API-79"
+      ],
+      "status": "DESIGN_ONLY"
+    },
+    {
+      "id": "WEB-20",
+      "phase": "P1",
+      "operations": [],
+      "status": "DEFERRED_P1"
+    }
+  ],
+  "gaz": [
+    {
+      "id": "DS-G01",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-37"
+      ]
+    },
+    {
+      "id": "DS-G02",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-01",
+        "API-28",
+        "API-31",
+        "API-32",
+        "API-33",
+        "API-40",
+        "API-41",
+        "API-73",
+        "API-74"
+      ]
+    },
+    {
+      "id": "DS-G03",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-29",
+        "API-30",
+        "API-31",
+        "API-32",
+        "API-33",
+        "API-34"
+      ]
+    },
+    {
+      "id": "DS-G04",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-01",
+        "API-02",
+        "API-03",
+        "API-04",
+        "API-05",
+        "API-09",
+        "API-11",
+        "API-12",
+        "API-16",
+        "API-18",
+        "API-22",
+        "API-36",
+        "API-38",
+        "API-39",
+        "API-42",
+        "API-43",
+        "API-44",
+        "API-45",
+        "API-47",
+        "API-48",
+        "API-49",
+        "API-60",
+        "API-61",
+        "API-71",
+        "API-72",
+        "API-75"
+      ]
+    },
+    {
+      "id": "DS-G05",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-02",
+        "API-03",
+        "API-46",
+        "API-50",
+        "API-51",
+        "API-52",
+        "API-53",
+        "API-54",
+        "API-55"
+      ]
+    },
+    {
+      "id": "DS-G06",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-04",
+        "API-05",
+        "API-06",
+        "API-07",
+        "API-08",
+        "API-56",
+        "API-57",
+        "API-77"
+      ]
+    },
+    {
+      "id": "DS-G07",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-09",
+        "API-11",
+        "API-12"
+      ]
+    },
+    {
+      "id": "DS-G08",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-09",
+        "API-11",
+        "API-12"
+      ]
+    },
+    {
+      "id": "DS-G09",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-10",
+        "API-13",
+        "API-14",
+        "API-15"
+      ]
+    },
+    {
+      "id": "DS-G10",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-10",
+        "API-13",
+        "API-14",
+        "API-15"
+      ]
+    },
+    {
+      "id": "DS-G11",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-09",
+        "API-10",
+        "API-11",
+        "API-12",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-78"
+      ]
+    },
+    {
+      "id": "DS-G12",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-35"
+      ]
+    },
+    {
+      "id": "DS-G13",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-10",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-17",
+        "API-18",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-22"
+      ]
+    },
+    {
+      "id": "DS-G14",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-16",
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-58",
+        "API-59"
+      ]
+    },
+    {
+      "id": "DS-G15",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-16",
+        "API-18",
+        "API-22",
+        "API-23",
+        "API-58",
+        "API-59",
+        "API-79"
+      ]
+    },
+    {
+      "id": "DS-G16",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-23",
+        "API-44",
+        "API-45",
+        "API-46",
+        "API-50",
+        "API-51",
+        "API-52",
+        "API-53",
+        "API-54",
+        "API-55",
+        "API-56",
+        "API-57",
+        "API-58",
+        "API-59",
+        "API-61",
+        "API-76",
+        "API-77"
+      ]
+    },
+    {
+      "id": "DS-G17",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-60"
+      ]
+    },
+    {
+      "id": "DS-G18",
+      "phase": "B",
+      "status": "OPEN",
+      "operations": [
+        "API-68",
+        "API-69",
+        "API-70"
+      ]
+    },
+    {
+      "id": "DS-G19",
+      "phase": "B",
+      "status": "OPEN",
+      "operations": [
+        "API-62",
+        "API-64"
+      ]
+    },
+    {
+      "id": "DS-G20",
+      "phase": "B",
+      "status": "OPEN",
+      "operations": [
+        "API-24",
+        "API-25",
+        "API-26",
+        "API-27",
+        "API-62",
+        "API-63",
+        "API-65",
+        "API-66",
+        "API-67"
+      ]
+    },
+    {
+      "id": "DS-G21",
+      "phase": "B",
+      "status": "OPEN",
+      "operations": [
+        "API-24",
+        "API-25",
+        "API-26",
+        "API-27",
+        "API-64",
+        "API-65",
+        "API-66"
+      ]
+    },
+    {
+      "id": "DS-G22",
+      "phase": "P1",
+      "status": "OPEN",
+      "operations": []
+    },
+    {
+      "id": "DS-G23",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-34",
+        "API-36",
+        "API-37",
+        "API-38",
+        "API-39",
+        "API-40",
+        "API-41",
+        "API-42",
+        "API-43",
+        "API-46",
+        "API-47",
+        "API-48",
+        "API-49",
+        "API-71",
+        "API-72",
+        "API-73",
+        "API-74",
+        "API-75"
+      ]
+    },
+    {
+      "id": "DS-G24",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-01",
+        "API-02",
+        "API-03",
+        "API-28",
+        "API-29",
+        "API-30",
+        "API-31",
+        "API-32",
+        "API-33"
+      ]
+    },
+    {
+      "id": "DS-G25",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-06",
+        "API-07",
+        "API-08",
+        "API-17",
+        "API-19",
+        "API-20",
+        "API-21",
+        "API-35",
+        "API-56",
+        "API-57",
+        "API-77"
+      ]
+    },
+    {
+      "id": "DS-G26",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-10",
+        "API-13",
+        "API-14",
+        "API-15",
+        "API-35",
+        "API-58",
+        "API-59"
+      ]
+    },
+    {
+      "id": "DS-G27",
+      "phase": "A",
+      "status": "OPEN",
+      "operations": [
+        "API-76",
+        "API-78",
+        "API-79"
+      ]
+    },
+    {
+      "id": "DS-G28",
+      "phase": "B",
+      "status": "OPEN",
+      "operations": [
+        "API-25",
+        "API-27",
+        "API-62",
+        "API-63",
+        "API-66",
+        "API-67",
+        "API-78",
+        "API-79"
+      ]
+    }
+  ]
+}
