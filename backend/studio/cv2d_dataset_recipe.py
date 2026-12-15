@@ -212,6 +212,7 @@ def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,che
     validate_snapshot_inventory(manifest)
     manifest.update(schemaVersion=SNAPSHOT,policySha256=policy_sha,recipe=value,planSha256=expected_plan_sha,
                     taskProfile=plan["taskProfile"],excluded=plan["excluded"],strata=plan["strata"])
+    validate_frozen(manifest)
     raw=canonical(manifest);sha=digest(raw)
     with transaction(registry.authority.db,write=True) as db:
         current=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
@@ -225,3 +226,34 @@ def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,che
         before_commit()
         db.execute("INSERT INTO mock_dataset_versions VALUES (?,?,?,?,?)",(project,dataset_id,previous+1,raw,sha))
     return {"manifest":manifest,"manifestSha256":sha}
+
+
+def validate_frozen(manifest):
+    """Read-side strict candidate envelope; recompute the exact preview digest."""
+    extra={"policySha256","recipe","planSha256","taskProfile","excluded","strata"}
+    require(isinstance(manifest,dict) and manifest.get("schemaVersion")==SNAPSHOT
+            and extra<=set(manifest),"RECIPE_SNAPSHOT_FIELDS")
+    base={k:v for k,v in manifest.items() if k not in extra}
+    base["schemaVersion"]="MOCK_DATASET_SNAPSHOT_1"
+    validate_snapshot_inventory(base)
+    value=validate_recipe(manifest["recipe"])
+    require(value["ratios"]!={"TRAIN":100,"VAL":0,"TEST":0},"RECIPE_COLLECTION_SNAPSHOT")
+    from .cv2d_task_policy import PROFILES
+    require(manifest["taskProfile"] in PROFILES and isinstance(manifest["policySha256"],str)
+            and SHA.fullmatch(manifest["policySha256"]) and isinstance(manifest["planSha256"],str)
+            and SHA.fullmatch(manifest["planSha256"]),"RECIPE_SNAPSHOT_POLICY")
+    require(isinstance(manifest["excluded"],list) and all(isinstance(e,dict) and set(e)=={"userId","operationId","reason"}
+            and all(isinstance(v,str) for v in e.values()) for e in manifest["excluded"]),"RECIPE_EXCLUSIONS")
+    strata=manifest["strata"]
+    require(isinstance(strata,dict) and set(strata)==set(SPLITS) and all(isinstance(v,dict) and
+            all(isinstance(k,str) and type(n) is int and n>0 for k,n in v.items()) for v in strata.values()),"RECIPE_STRATA")
+    items=manifest["items"]
+    counts={s:sum(i["split"]==s for i in items) for s in SPLITS}
+    require(all(bool(counts[s])==bool(value["ratios"][s]) for s in SPLITS),"RECIPE_EMPTY_OR_UNREQUESTED_SPLIT")
+    plan={"schemaVersion":"CV2D_RECIPE_PLAN_1","projectId":manifest["projectId"],"datasetId":manifest["datasetId"],
+          "expectedVersion":manifest["version"]-1,"policySha256":manifest["policySha256"],
+          "taxonomySha256":manifest["taxonomySha256"],"taskProfile":manifest["taskProfile"],
+          "recipe":value,"collectionOnly":False,"poolCount":len(items),"items":items,"excluded":manifest["excluded"],
+          "counts":counts,"strata":strata,"warnings":[],"trainingEligible":False}
+    require(digest(canonical(plan))==manifest["planSha256"],"RECIPE_SNAPSHOT_PLAN_DIGEST")
+    return manifest

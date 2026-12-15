@@ -177,11 +177,14 @@ class MockDatasetRegistry:
             manifest = json.loads(row["manifest"])
             require(manifest["projectId"] == project and manifest["datasetId"] == dataset_id
                     and manifest["version"] == version, "Dataset snapshot identity mismatch")
+            from .cv2d_dataset_recipe import SNAPSHOT,validate_frozen
+            if manifest["schemaVersion"]==SNAPSHOT:validate_frozen(manifest)
             return {"manifest":manifest,"manifestSha256":row["manifest_sha"]}
 
     def require_train_parent(self, reviewer, dataset_id, version, user, operation):
         """Admission predicate for future augmentation publication; no output is generated."""
         snapshot = self.get(reviewer,dataset_id,version)["manifest"]
+        require(snapshot["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1","CV2D SARA dataset admission not qualified")
         project = snapshot["projectId"]
         items = [i for i in snapshot["items"] if i["userId"] == user and i["operationId"] == operation]
         require(len(items) == 1 and items[0]["split"] == "TRAIN", "Approved TRAIN parent required")

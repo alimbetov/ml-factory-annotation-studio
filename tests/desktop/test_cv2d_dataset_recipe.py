@@ -58,3 +58,64 @@ def test_actual_reviewed_pool_freeze_and_legacy_export_block(tmp_path):
         assert plan["warnings"]
         with pytest.raises(ValueError,match="STALE_PREVIEW"):reg.freeze_recipe(reviewer,"recipe",value,digest(p),"0"*64)
         with pytest.raises(ValueError,match="EMPTY_SPLIT"):reg.freeze_recipe(reviewer,"recipe",value,digest(p),plan["planSha256"])
+
+
+def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
+    from PIL import Image
+    from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+    from backend.studio.service import Studio
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
+    from backend.studio.cv2d_task_policy import build_policy
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.cv2d_revision_draft import save_task_draft
+    from backend.studio.source_local import register
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.mock_review import MockReview
+    from backend.studio.mock_dataset import MockDatasetRegistry
+    from backend.studio.mock_dataset_export import build
+    from backend.studio.training_class_mapping import digest
+    from backend.studio.db import transaction
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    reviewer="reviewer-plants"
+    with Studio(workspace_for(authority.root,session)) as studio:
+        MockIntake(studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
+        p=build_policy(d,t,"CLASSIFICATION",domain="material",classification_mode="MULTI_LABEL",guideline_version="1",guideline_text="Review leaf.")
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        assert sha==digest(p)
+        out=MockOutbox(studio,session,authority);review=MockReview(authority)
+        for i in range(3):
+            path=tmp_path/f"source-{i}.png";Image.new("RGB",(64,48),(10+i*30,20,30)).save(path)
+            asset=studio.import_file(path);identifier=asset["id"]
+            studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
+            source=register(studio,session,authority,identifier,confirmed=True)
+            authority.change_lease(session,source.task_id,0,"claim")
+            draft=studio.save(identifier,0,[])
+            saved=save_task_draft(studio,session,authority,identifier,draft["revision"],
+                [(p,sha,{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})])
+            job=out.stage_cv2d(identifier,saved["asset"]["revision"])
+            receipt=out.send(job["id"])
+            review.claim(reviewer,session.user_id,job["id"],receipt["receiptId"],cv2d=True)
+            review.decide(reviewer,session.user_id,job["id"],receipt["receiptId"],"APPROVED","",cv2d=True)
+        reg=MockDatasetRegistry(authority)
+        value=recipe(34,33,33,42)
+        pool=reg.preview_recipe(reviewer,"candidate",recipe(),sha)
+        assert pool["counts"]=={"TRAIN":3,"VAL":0,"TEST":0}
+        plan=reg.preview_recipe(reviewer,"candidate",value,sha)
+        assert plan["counts"]=={"TRAIN":1,"VAL":1,"TEST":1}
+        snapshot=reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"])
+        assert snapshot==reg.get(reviewer,"candidate",1)
+        assert snapshot["manifest"]["trainingEligible"] is False
+        with pytest.raises(ValueError,match="export contract"):build(reg,reviewer,"candidate",1)
+        with transaction(authority.db) as db:
+            assert db.execute("SELECT count(*) FROM mock_dataset_group_splits").fetchone()[0]==3
+        plan2=reg.preview_recipe(reviewer,"candidate",recipe(34,33,33,99),sha)
+        assert plan2["items"]==plan["items"]
+        with pytest.raises(ValueError,match="STALE_PREVIEW"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"])
+        second=reg.freeze_recipe(reviewer,"candidate",recipe(34,33,33,99),sha,plan2["planSha256"])
+        assert second["manifest"]["version"]==2
+        assert reg.get(reviewer,"candidate",1)==snapshot
