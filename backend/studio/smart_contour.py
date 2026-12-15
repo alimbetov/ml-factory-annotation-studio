@@ -2,7 +2,7 @@
 import cv2 as cv
 import numpy as np
 
-POLICY = 'SC_GEOMETRY_V2'
+POLICY = 'SC_GEOMETRY_V2_1'
 PROFILES = ('CRACK', 'SPOT', 'SILHOUETTE', 'UNIVERSAL')
 
 
@@ -75,7 +75,9 @@ def proposals(rgb, profile='UNIVERSAL', sensitivity=1., *, adaptive_contrast=Tru
             binary=cv.morphologyEx(binary.astype(np.uint8),cv.MORPH_CLOSE,np.ones((3,3),np.uint8))>0
             for m,(_,_,bw,bh,area) in _components(binary):
                 if area<max(15,28*scale**2) or max(bw,bh)<max(12,24*scale): continue
-                if area/(bw*bh)>.70 or np.quantile(raw[m],.75)<threshold*.9: continue
+                # Long narrow axis-aligned ridges can fill their bounding box.
+                # Keep the compact-region veto only for non-elongated components.
+                if (area/(bw*bh)>.70 and max(bw,bh)/min(bw,bh)<4.) or np.quantile(raw[m],.75)<threshold*.9: continue
                 # Local crop keeps thinning bounded even on large images.
                 ys,xs=np.where(m); crop=m[ys.min():ys.max()+1,xs.min():xs.max()+1]; sk,_,_=skeleton_graph(crop)
                 if sk.sum()<max(12,20*scale) or area/max(1,sk.sum())>12*scale: continue

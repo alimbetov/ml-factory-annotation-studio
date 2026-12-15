@@ -578,7 +578,7 @@ class Studio:
 
     def accept_proposal(self, proposal, *, prompts=None, roi=None, prompt_source=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
-        if prompt_source not in (None,"SMART_CONTOUR_V2","SMART_CONTOUR_V2_EDITED") or (prompt_source and prompts is None):
+        if prompt_source not in (None,"SMART_CONTOUR_V2","SMART_CONTOUR_V2_EDITED","SMART_CONTOUR_V2_1","SMART_CONTOUR_V2_1_EDITED") or (prompt_source and prompts is None):
             raise ValueError("Invalid AI prompt source")
         image = proposal.image
         with transaction(self.db_path, write=True) as db:

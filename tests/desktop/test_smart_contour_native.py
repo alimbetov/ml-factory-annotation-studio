@@ -79,7 +79,7 @@ def exercise(tmp_path,monkeypatch,model=None):
         window.ai_accept.click()
         assert not errors and window.asset["revision"]==1 and window.asset["status"]=="DRAFT"
         evidence=studio.ai_provenance(asset["id"],1)[0]
-        assert evidence["promptSource"]=="SMART_CONTOUR_V2" and evidence["matchesAcceptedObject"]
+        assert evidence["promptSource"]=="SMART_CONTOUR_V2_1" and evidence["matchesAcceptedObject"]
         assert studio.get_image(asset["id"])==original and window.sc_select.count()==0
         window.load_asset(asset["id"])
         assert len(window.canvas.objects)==1
@@ -123,3 +123,100 @@ def test_no_candidate_reset_and_unbound_project(tmp_path,monkeypatch):
             assert not window.ai_accept.isEnabled() and studio.get_asset(asset["id"])["revision"]==0
             assert "нет кандидатов" in window.status.text()
         finally: window.close()
+
+
+@pytest.mark.parametrize("orientation",["vertical","horizontal","diagonal"])
+@pytest.mark.parametrize("width",[1,2,3,5])
+@pytest.mark.parametrize("value",[35,235])
+def test_axis_aligned_thin_crack_recovery(orientation,width,value):
+    import cv2 as cv
+    from backend.studio.smart_contour import proposals
+    rgb=np.full((256,256,3),150,np.uint8); gt=np.zeros((256,256),np.uint8)
+    p,q={"vertical":((128,30),(128,225)),"horizontal":((30,128),(225,128)),
+         "diagonal":((50,40),(205,215))}[orientation]
+    cv.line(gt,p,q,1,width); rgb[gt>0]=value
+    rows=proposals(rgb,"CRACK")
+    assert rows
+    union=np.logical_or.reduce([m for m,_,_ in rows])
+    assert np.count_nonzero(union & gt.astype(bool))/gt.sum()>=.95
+
+def test_project_bound_smart_contour_edit_export(tmp_path,monkeypatch):
+    import copy,json,zipfile
+    from PySide6.QtCore import Qt
+    from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+    from backend.studio.project_taxonomy import fixture_snapshot
+    from backend.studio.service import DesktopStudio
+    from backend.studio.preparation import Recipe
+    from backend.studio.semantic_export import export_semantic_revision
+    from desktop.client_shell import ClientWindow
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority"); session=MockSession("annotator-a","plants")
+    with DesktopStudio(workspace_for(authority.root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        errors=[];monkeypatch.setattr(window,"show_error",lambda error:errors.append(str(error)))
+        try:
+            window.resize(1400,850);window.show();window.open_page(window.editor_page);app.processEvents()
+            rgb=np.full((320,320,3),180,np.uint8);rgb[87:232,107:212]=40
+            path=tmp_path/"source.png";path.write_bytes(png_for(rgb))
+            root=studio.import_file(path);root_bytes=studio.get_image(root["id"])
+            window.load_asset(root["id"]);assert not window.sc_detect.isEnabled()
+            desc,raw=fixture_snapshot(session)
+            window._accept_taxonomy(desc,window.taxonomy_cache.store(desc,raw))
+            studio.bind_project_taxonomy(window.taxonomy_cache,desc,root["id"],["PL-LEAF"])
+            base=studio.prepare_image(root["id"],0,Recipe(crop=(32,32,256,256)))
+            studio.set_material_categories(window.taxonomy_cache,base["id"],base["revision"],["PL-LEAF"])
+            window.load_asset(base["id"])
+            initial=window.asset["revision"]; canonical=studio.get_image(base["id"])
+            window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
+            assert window.category.currentData()=="PL-DAMAGE"
+            window.sc_profile.setCurrentIndex(window.sc_profile.findData("SILHOUETTE"))
+            # Actual CV and Qt; deterministic model stub is explicitly not a SAM quality test.
+            def predict(model,checkpoint,identity,png,category,prompts,refine,control):
+                mask=np.zeros((identity.height,identity.width),np.uint8);mask[55:200,75:180]=1
+                # A rectangle fixture must already satisfy the automatic points;
+                # do not modify ground truth to make the test pass.
+                from backend.studio.segmentation import consistent_mask
+                assert consistent_mask(mask,identity,prompts)
+                return Proposal.from_mask(identity,category,mask,model,"TEST_ONLY",.8)
+            monkeypatch.setattr(window.sam,"predict",predict)
+            QTest.mouseClick(window.sc_toolbar,Qt.MouseButton.LeftButton)
+            QTest.mouseClick(window.sc_detect,Qt.MouseButton.LeftButton);idle(window)
+            assert not errors and window.sc_select.count()>0
+            assert studio.get_asset(base["id"])["revision"]==initial
+            window.sc_select.setCurrentIndex(0)
+            window.ai_run.click();idle(window)
+            assert not errors and window.ai_proposal is not None
+            window.ai_reject.click();assert window.ai_proposal is None
+            assert not window.ai_accept.isEnabled() and studio.get_asset(base["id"])["revision"]==initial
+            window.sc_detect.click();idle(window);window.sc_select.setCurrentIndex(0)
+            window.ai_run.click();idle(window);window.ai_accept.click()
+            assert not errors and window.asset["revision"]==initial+1 and window.asset["status"]=="DRAFT"
+            obj=window.canvas.objects[0];assert obj["categoryId"]=="PL-DAMAGE" and "maskRle" not in obj
+            evidence=studio.ai_provenance(base["id"],initial+1)[0]
+            assert evidence["promptSource"]=="SMART_CONTOUR_V2_1" and evidence["matchesAcceptedObject"]
+            window.object_list.setCurrentRow(0);window.select_tool("MOVE")
+            original=copy.deepcopy(window.canvas.objects)
+            vertex=original[0]["points"][0]
+            window.canvas.move_vertex(0,[vertex[0]+2,vertex[1]+2])
+            edited=copy.deepcopy(window.canvas.objects);assert edited!=original and window.dirty
+            window.undo_btn.click();assert window.canvas.objects==original
+            window.redo_btn.click();assert window.canvas.objects==edited
+            window.save_btn.click();assert not errors and window.asset["objects"]==edited
+            window.approve_btn.click();assert not errors and window.asset["status"]=="APPROVED"
+            revision=window.asset["revision"]
+            archive=export_semantic_revision(studio,base["id"],revision)
+            with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                coco=json.loads(z.read("instances.json"));meta=json.loads(z.read("metadata.json"))
+                assert z.read("images/"+base["id"]+".png")==canonical
+            ann=coco["annotations"][0];assert len(coco["annotations"])==1 and ann["category_id"]==2
+            encoded=cm.merge(cm.frPyObjects(ann["segmentation"],256,256))
+            expected=coco_stats(edited[0],256,256)
+            assert np.array_equal(cm.decode(encoded),cm.decode(expected["rle"]))
+            assert ann["area"]==expected["area"] and ann["bbox"]==expected["bbox"]
+            assert meta["annotationRevision"]==revision and meta["serverAccepted"] is False
+            assert studio.get_image(root["id"])==root_bytes and studio.get_image(base["id"])==canonical
+            window.load_asset(base["id"]);assert window.canvas.objects==edited
+        finally:
+            if window._job:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.dirty=False;window.close()

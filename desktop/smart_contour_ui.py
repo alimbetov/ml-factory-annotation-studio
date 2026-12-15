@@ -66,9 +66,10 @@ def options_changed(window):
         window.update_state()
 
 def manual_prompt_changed(window):
-    if getattr(window,"sc_source",None):
+    source=getattr(window,"sc_source",None)
+    if source or getattr(window,"sc_candidates",()):
         reset(window)
-        window.sc_source="SMART_CONTOUR_V2_EDITED"
+        if source: window.sc_source="SMART_CONTOUR_V2_1_EDITED"
 
 def allowed(window):
     return (window.asset is not None and window._job is None and not window.dirty
@@ -122,6 +123,6 @@ def select(window,index):
     window.ai_proposal=window.ai_refine=None;window.ai_roi_evidence=None
     window.canvas.ai_preview=QImage();window.canvas.ai_corner=None
     window.canvas.ai_points=list(prompts.points);window.canvas.ai_box=prompts.box
-    window.sc_source="SMART_CONTOUR_V2"
+    window.sc_source="SMART_CONTOUR_V2_1"
     window.canvas.update();window.update_state()
     window.status.setText("Smart Contour: точки и рамка готовы. Нажмите AI; проверьте результат.")
