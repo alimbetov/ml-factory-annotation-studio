@@ -46,3 +46,31 @@ def test_no_transition_in_reach():
     rgb[:,170:]=255
     result=refine_radial(obj,png(rgb),200,200)
     assert result["moved"]==0
+
+
+@pytest.mark.parametrize("radius,direction,moved",[
+    (65,"INWARD",16),(65,"OUTWARD",0),
+    (42,"OUTWARD",16),(42,"INWARD",0),
+    (65,"BOTH",16),(42,"BOTH",16)])
+def test_direction_is_strict(radius,direction,moved):
+    y,x=np.indices((200,200))
+    rgb=np.full((200,200,3),[180,180,180],dtype=np.uint8)
+    rgb[(x+.5-100)**2+(y+.5-100)**2<50**2]=[35,95,45]
+    obj={"id":"p","categoryId":"c","points":circle(radius)}
+    result=refine_radial(obj,png(rgb),200,200,direction=direction)
+    assert result["direction"]==direction and result["moved"]==moved
+    if not moved:
+        assert result["points"]==obj["points"]
+    else:
+        distances=np.linalg.norm(np.asarray(result["points"])-100,axis=1)
+        assert np.max(np.abs(distances-50))<=2
+        if direction=="INWARD":
+            assert np.all(distances<=radius+1e-8)
+        if direction=="OUTWARD":
+            assert np.all(distances>=radius-1e-8)
+
+
+def test_invalid_direction():
+    obj={"id":"p","categoryId":"c","points":circle(60)}
+    with pytest.raises(ValueError,match="direction"):
+        refine_radial(obj,png(np.zeros((200,200,3),np.uint8)),200,200,direction="REVERSE")

@@ -352,10 +352,12 @@ def test_ai_polygon_preview_confirm_reject(editor,monkeypatch):
     assert canvas.objects==original
 
 
-def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch):
+@pytest.mark.parametrize("mode,expand",[
+    ("К центру (сжать)",False),("От центра (расширить)",True),("В обе стороны",True)])
+def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch,mode,expand):
     from PIL import Image
     import io
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QMessageBox,QInputDialog
     window,errors=editor
     rectangle(window)
     canvas=window.canvas
@@ -363,7 +365,10 @@ def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch):
     # Synthetic image aligned with a slightly larger rectangular boundary.
     identity, _=window.studio.segmentation_input(window.asset["id"])
     pixels=np.full((identity.height,identity.width,3),180,dtype=np.uint8)
-    pixels[170:390,170:430]=[20,80,20]
+    if expand:
+        pixels[170:390,170:430]=[20,80,20]
+    else:
+        pixels[190:370,190:410]=[20,80,20]
     data=io.BytesIO()
     Image.fromarray(pixels).save(data,format="PNG")
     monkeypatch.setattr(window.studio,"segmentation_input",lambda _: (identity,data.getvalue()))
@@ -374,12 +379,36 @@ def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch):
         assert canvas.objects==original and canvas.contour_preview is not None
         return QMessageBox.StandardButton.Yes
     monkeypatch.setattr(QMessageBox,"question",question)
+    choices=[]
+    def choose(*args):
+        choices.extend(args[3])
+        return mode,True
+    monkeypatch.setattr(QInputDialog,"getItem",choose)
     press(window.contour_contrast_btn)
+    assert choices==["К центру (сжать)","От центра (расширить)","В обе стороны"]
     for _ in range(1000):
         if window._job is None:break
         QTest.qWait(10)
     assert window._job is None and not errors
     assert canvas.objects!=original and canvas.contour_preview is None
     assert len(canvas.objects[0]["points"])==4
+    before=np.asarray(original[0]["points"])
+    after=np.asarray(canvas.objects[0]["points"])
+    center=before.mean(axis=0)
+    dot=((after-before)*(before-center)).sum(axis=1)
+    if mode=="К центру (сжать)":
+        assert np.all(dot<=1e-8) and np.any(dot<0)
+    elif mode=="От центра (расширить)":
+        assert np.all(dot>=-1e-8) and np.any(dot>0)
     press(window.undo_btn)
     assert canvas.objects==original
+
+
+def test_contrast_direction_dialog_cancel(editor,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    window,errors=editor
+    rectangle(window)
+    original=copy.deepcopy(window.canvas.objects)
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *args:("",False))
+    press(window.contour_contrast_btn)
+    assert window._job is None and window.canvas.objects==original and not errors

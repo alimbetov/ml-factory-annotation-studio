@@ -1024,7 +1024,7 @@ class StudioWindow(QMainWindow):
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.midpoints_btn)+1,self.contour_ai_btn)
         self.contour_contrast_btn = QToolButton(self.tool_rail)
         self.contour_contrast_btn.setObjectName("contrast_refine_polygon")
-        self.contour_contrast_btn.setToolTip("Контрастный контур: радиальный поиск границ без весов AI")
+        self.contour_contrast_btn.setToolTip("Контрастный контур: к центру / от центра / в обе стороны (без весов)")
         icon_button(self.contour_contrast_btn,"RADIAL",label="Контрастный контур (без весов)")
         self.contour_contrast_btn.setEnabled(False)
         self.contour_contrast_btn.clicked.connect(self.refine_polygon_contrast)
@@ -1930,6 +1930,13 @@ class StudioWindow(QMainWindow):
         if not self.can_refine_polygon():
             return
         from backend.studio.radial_refinement import refine_radial
+        modes={"К центру (сжать)":"INWARD","От центра (расширить)":"OUTWARD",
+               "В обе стороны":"BOTH"}
+        label,ok=QInputDialog.getItem(self,"Контрастный контур","Направление поиска:",
+                                     list(modes),0,False)
+        if not ok or label not in modes or not self.can_refine_polygon():
+            return
+        direction=modes[label]
         self.clear_ai()
         epoch=self._ai_epoch
         identifier,revision=self.asset["id"],self.asset["revision"]
@@ -1945,19 +1952,20 @@ class StudioWindow(QMainWindow):
             identity,png=self.studio.segmentation_input(identifier)
             if identity.revision!=revision:
                 raise ValueError("Stale contrast input")
-            return refine_radial(snapshot[index],png,identity.width,identity.height,control.checkpoint)
+            return refine_radial(snapshot[index],png,identity.width,identity.height,control.checkpoint,
+                                 direction=direction)
         def success(result):
             if not current():
                 self.status.setText("Устаревшее контрастное уточнение отброшено")
                 return
             if not result["moved"]:
-                self.status.setText("Контур сохранён: безопасных контрастных переходов не найдено")
+                self.status.setText(f"{label}: контур сохранён, безопасных переходов не найдено")
                 return
             self.canvas.contour_preview=result["points"]
             self.canvas.update()
             try:
                 answer=QMessageBox.question(self,"Контрастный контур",
-                    f"Оранжевый пунктир — предложение. Перемещено: {result['moved']} вершин; "
+                    f"Режим: {label}. Оранжевый пунктир — предложение. Перемещено: {result['moved']} вершин; "
                     f"максимум: {result['maxShift']:.1f} px. Применить?")
                 if answer==QMessageBox.StandardButton.Yes and current():
                     self.canvas.edit_vertices(result["points"])
