@@ -4,10 +4,10 @@ Status: design acceptance plan, all actual server gates OPEN. Baseline df9c72efd
 
 ## 1. Per-operation FAS
 
-Each frozen operationId is entered in a machine-readable acceptance registry with owner module, phase, contract version, method/path, positive/negative scenarios, evidence refs, exact backend+desktop+frontend SHA, run/attempt/job/artifact IDs, skip reason if applicable. Every control PASS or explicitly justified N/A (not silently omitted); missing evidence OPEN. No percentage inferred from authored tests.
+Each frozen operationId is entered in a machine-readable acceptance registry with owner module, phase, contract version, method/path, positive/negative scenarios, evidence refs, exact Data Server (backend + Vaadin) and Desktop SHA, run/attempt/job/artifact IDs, skip reason if applicable. Every control PASS or explicitly justified N/A (not silently omitted); missing evidence OPEN. No percentage inferred from authored tests.
 | ID | Required proof |
 |---|---|
-| FAS-01 | Formal OpenAPI + Java/Jackson/Python/TypeScript DTO parity including nullability, unknown fields, strict JSON, errors |
+| FAS-01 | Desktop OpenAPI + Java/Jackson/Python DTO parity or typed Vaadin application-command parity including nullability, unknown fields, strict JSON, errors |
 | FAS-02 | Actual Spring MVC runtime/controller routing |
 | FAS-03 | Actual login/session/cookie/bearer, expiry/revoke, wrong credentials |
 | FAS-04 | Effective permission allow/deny and lifecycle predicates |
@@ -19,7 +19,7 @@ Each frozen operationId is entered in a machine-readable acceptance registry wit
 | FAS-10 | Concurrent competing requests, race winner, no duplicate |
 | FAS-11 | Actual RustFS grants/bytes/immutability/reconciliation where relevant |
 | FAS-12 | Audit identity/correlation/provenance, no secret logs |
-| FAS-13 | Desktop real consumer or Web Playwright actual backend, as applicable |
+| FAS-13 | Desktop real consumer or Vaadin Playwright actual application services, as applicable |
 | FAS-14 | Fresh exact-SHA evidence, deterministic provenance, required jobs noncancelled; explicit attempt history |
 
 ## 2. Cross-domain actual GAZ scenarios
@@ -28,7 +28,7 @@ Each frozen operationId is entered in a machine-readable acceptance registry wit
 |---|---|---|
 | DS-G01 | Fresh compose + migrations + bootstrap without default passwords; actual HTTPS and health | A |
 | DS-G02 | Desktop login, wrong password, expiry, re-login, logout/revoke, blocked user/password change, no credential logs | A |
-| DS-G03 | Web same-origin login with CSRF, cookie flags, cross-site rejection, mixed credentials rejected, Playwright login/logout | A |
+| DS-G03 | Vaadin native same-origin login with CSRF, cookie flags, fixation protection, cross-site rejection, cookie rejected by Desktop REST, Playwright login/logout | A |
 | DS-G04 | Tenant/project isolation across session, catalog, tasks, source, grants, receipts, review | A |
 | DS-G05 | Taxonomy/profile publish, stale context, typed attributes and stable category IDs, re-review | A |
 | DS-G06 | Concurrent claim/renew/release, stale ETag, expiry and revoked membership at complete | A |
@@ -65,12 +65,12 @@ Server integration is not a substitute for Desktop standalone 432 visual checks,
 | R0.10 | Domain state machines | DESIGN |
 | R0.11 | FAS/GAZ matrix | AUTHORED |
 | R0-FINAL | Owner review, formal versioned OpenAPI/metadata schema, DDL, exact dependency pins/license/limits, consumer fixture baseline | OPEN |
-| R1 | New repo, Java/React/Compose CI foundation | NEXT after R0-FINAL |
+| R1 | New repo, Java/Vaadin/Compose CI foundation | NEXT after R0-FINAL |
 | R2 | Built-in IAM + Project/Taxonomy/Profile | A |
 | R3 | Source/Task/RustFS | A |
 | R4 | Canonical identity + LIVE initialization | A |
 | R5 | Submission/Validation/Receipt | A |
-| R6 | Independent Review/Rework + React administrative flows | A |
+| R6 | Independent Review/Rework + Vaadin administrative flows | A |
 | R6-RQ | Four-origin actual Base Exchange and A qualification | A |
 | R7 | Group/SARA/Dataset + large video | B |
 | R8 | Actual cross-repo LIVE qualification, physical UAT and pilot | B |
@@ -99,7 +99,7 @@ These six cases refine already-required IAM/transfer/review/dataset behavior; no
 | DF-02 | Exact operation inventory and permissions/lifecycle/channel matrix, no orphan Web action | DESIGN REVIEWED |
 | DF-03 | Formal versioned OpenAPI and strict metadata/receipt/auth/error DTO, generated contract fixtures | OPEN |
 | DF-04 | Physical PostgreSQL DDL/Liquibase, FK/unique/index/state and transaction design | OPEN |
-| DF-05 | Golden cross-language Java/Python/TypeScript wire and COCO vectors, negative fixtures | OPEN |
+| DF-05 | Golden Java/Python Desktop wire and COCO vectors + Vaadin Java command parity, negative fixtures | OPEN |
 | DF-06 | Selected dependency/runtime versions, licenses, supported security baseline, reproducible Compose design | OPEN |
 | DF-07 | RustFS staging/protected publication and validator isolation protocol, resource limits and recovery design | OPEN |
 | DF-08 | Legacy reuse provenance/qualification plan; full candidate review before code transfer | OPEN |
@@ -113,3 +113,7 @@ R0.1 post-commit reconciliation: candidate role-to-permission matrix added, all 
 ## R0.2 ML audit refinements (existing scenario IDs)
 
 DS-G06/25: Web manager claim/renew/release SOURCE_IMPORT only; reject manager annotation claim and Desktop server-import claim. One task has one source version and one accepted canonical submission per review cycle; multiple frames require distinct tasks; rework new revision. DS-G07/08: actual Web server original ingest with verified bytes and completed import task before Desktop retrieval. DS-G09/10/26: local intake remains open after source receipt; reference-only zero files; original source never falsely marked verified. DS-G13/25: historical status and duplicate committed result after lease expiry, current scope required; job actor bound to submission and session. DS-G15: PENDING_REVIEW version zero, decision versions positive. DS-G04/23: admin without project role can obtain empty authorized list, never project context. All actual tests OPEN.
+
+## Vaadin qualification amendment
+
+FAS and GAZ cover 79 logical operation IDs, but REST FAS applied to 31 candidate Desktop routes; native Vaadin actions qualify through same Java application service and actual browser where relevant. API-29/30 are framework security actions, not JSON API endpoints. Formal per-operation evidence distinguishes adapter and justified N/A (HTTP-specific controls for pure service actions), no skipped authorization/lifecycle/storage checks. DS-G03/24: native session fixation rotation, framework CSRF, forced password change, expiry/revocation, two filter chains, browser cookie cannot authorize /v1, WEB registry credential cannot act as Bearer; DS-G16/27: actual Vaadin UI flows, scope/stale state, streaming upload/reviewer overlay. 20 pages unchanged, 19 in-scope. TypeScript product client parity removed; Java/Jackson/Python wire fixtures still required. DF-03/05/06 remain OPEN; no actual tests claimed.

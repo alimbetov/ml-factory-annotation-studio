@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "ML Factory Data Server v1.0 — R0.2 candidate",
+    "title": "ML Factory Data Server v1.0 — full R0.2 historical operation candidate",
     "version": "1.0.0-design.2.1",
-    "description": "Design candidate; not deployed, not a replacement of Desktop fixture OpenAPI. Mandatory contract header 1.0. Semantic validation, permission predicates and state transitions are normative in design docs. No actual runtime qualification."
+    "description": "Historical 79-route design inventory retained for business traceability; superseded for mandatory runtime REST admission by data-server-v1.0-desktop-openapi-r0.2.json and Vaadin architecture decision. Browser cookie REST routes not admitted in MVP. Not deployed."
   },
   "servers": [
     {
@@ -313,7 +313,8 @@
           "DS-G02",
           "DS-G04",
           "DS-G24"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/projects": {
@@ -640,7 +641,8 @@
           "DS-G05",
           "DS-G24"
         ],
-        "description": "All active session users may list authorized project metadata; no membership yields empty page; does not grant project context."
+        "description": "All active session users may list authorized project metadata; no membership yields empty page; does not grant project context.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       },
       "post": {
         "operationId": "post_projects",
@@ -958,7 +960,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/context": {
@@ -1275,7 +1278,8 @@
           "DS-G05",
           "DS-G24"
         ],
-        "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access."
+        "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/projects/{projectId}/tasks": {
@@ -1605,7 +1609,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G06"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       },
       "post": {
         "operationId": "post_projects_projectId_tasks",
@@ -1932,7 +1937,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/tasks/{taskId}": {
@@ -2250,7 +2256,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G06"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/tasks/{taskId}/claim": {
@@ -2597,7 +2604,8 @@
             }
           }
         },
-        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/tasks/{taskId}/renew": {
@@ -2944,7 +2952,8 @@
             }
           }
         },
-        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/tasks/{taskId}/release": {
@@ -3291,7 +3300,8 @@
             }
           }
         },
-        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS."
+        "description": "Desktop ANNOTATOR may own assigned annotation/intake/SARA task; Web PROJECT_MANAGER may own SOURCE_IMPORT only. Mandatory active membership, assignment, correct generation and CAS.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/projects/{projectId}/assets": {
@@ -3624,7 +3634,8 @@
           "DS-G07",
           "DS-G08",
           "DS-G11"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       },
       "post": {
         "operationId": "registerAsset",
@@ -3959,7 +3970,8 @@
             }
           }
         },
-        "description": "Web manager SOURCE_IMPORT requires SERVER_* and UPLOADED; Desktop annotator INTAKE requires LOCAL_* per raw policy. Exactly one source per intake task. Origin is determined by ingress route/channel and checked, never trusted alone."
+        "description": "Web manager SOURCE_IMPORT requires SERVER_* and UPLOADED; Desktop annotator INTAKE requires LOCAL_* per raw policy. Exactly one source per intake task. Origin is determined by ingress route/channel and checked, never trusted alone.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}": {
@@ -4282,7 +4294,8 @@
           "DS-G07",
           "DS-G08",
           "DS-G11"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/download-url": {
@@ -4616,7 +4629,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/upload-urls": {
@@ -4952,7 +4966,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/upload-status": {
@@ -5270,7 +5285,8 @@
           "DS-G13",
           "DS-G26"
         ],
-        "description": "Own scoped registration status and historical receipt remain readable after old lease expiry if current authority permits; no new grants or mutation."
+        "description": "Own scoped registration status and historical receipt remain readable after old lease expiry if current authority permits; no new grants or mutation.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/complete": {
@@ -5606,7 +5622,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/images/{imageId}/annotations": {
@@ -5938,7 +5955,8 @@
           "DS-G04",
           "DS-G14",
           "DS-G15"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/projects/{projectId}/submissions": {
@@ -6270,7 +6288,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       },
       "get": {
         "operationId": "submissionHistory",
@@ -6596,7 +6615,8 @@
           "DS-G04",
           "DS-G13",
           "DS-G15"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/submissions/{submissionId}/upload-urls": {
@@ -6928,7 +6948,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/submissions/{submissionId}/upload-status": {
@@ -7242,7 +7263,8 @@
           "DS-G13",
           "DS-G14",
           "DS-G25"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/submissions/{submissionId}/complete": {
@@ -7597,7 +7619,8 @@
             }
           }
         },
-        "description": "Replay of an already committed identical intent returns existing receipt after current scoped read authorization even if prior lease/session expired; first/new commit requires active authority and lease. No automatic reauthorization."
+        "description": "Replay of an already committed identical intent returns existing receipt after current scoped read authorization even if prior lease/session expired; first/new commit requires active authority and lease. No automatic reauthorization.",
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/submissions/{submissionId}": {
@@ -7907,7 +7930,8 @@
           "DS-G04",
           "DS-G13",
           "DS-G15"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/submissions/{submissionId}/review": {
@@ -8244,7 +8268,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/datasets": {
@@ -8571,7 +8596,8 @@
         "x-mlf-gaz": [
           "DS-G20",
           "DS-G21"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "createDataset",
@@ -8898,7 +8924,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}": {
@@ -9215,7 +9242,8 @@
         "x-mlf-gaz": [
           "DS-G20",
           "DS-G21"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/datasets/{datasetId}/validate": {
@@ -9553,7 +9581,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/auth/login": {
@@ -9860,7 +9889,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/auth/web/csrf": {
@@ -10163,7 +10193,8 @@
         "x-mlf-gaz": [
           "DS-G03",
           "DS-G24"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/auth/web/login": {
@@ -10481,7 +10512,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/auth/logout": {
@@ -10803,7 +10835,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/auth/password/change": {
@@ -11119,7 +11152,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/auth/sessions": {
@@ -11442,7 +11476,8 @@
           "DS-G02",
           "DS-G03",
           "DS-G24"
-        ]
+        ],
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/auth/sessions/{sessionId}": {
@@ -11752,7 +11787,8 @@
         "x-mlf-gaz": [
           "DS-G03",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/assets/{assetId}/canonical-reservations": {
@@ -12091,7 +12127,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/admin/tenants": {
@@ -12410,7 +12447,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "post_admin_tenants",
@@ -12728,7 +12766,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/users": {
@@ -13047,7 +13086,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "post_admin_users",
@@ -13365,7 +13405,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/users/{userId}/status": {
@@ -13702,7 +13743,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/users/{userId}/password-reset": {
@@ -14039,7 +14081,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/roles": {
@@ -14358,7 +14401,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/permissions": {
@@ -14677,7 +14721,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}": {
@@ -14986,7 +15031,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G16"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/settings": {
@@ -15324,7 +15370,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/members": {
@@ -15652,7 +15699,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "post_projects_projectId_members",
@@ -15988,7 +16036,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/members/{memberId}/revoke": {
@@ -16334,7 +16383,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/taxonomies": {
@@ -16677,7 +16727,8 @@
         "x-mlf-gaz": [
           "DS-G05",
           "DS-G16"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "post_projects_projectId_taxonomies",
@@ -17003,7 +17054,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/taxonomies/{version}/publish": {
@@ -17348,7 +17400,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/profiles": {
@@ -17691,7 +17744,8 @@
         "x-mlf-gaz": [
           "DS-G05",
           "DS-G16"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       },
       "post": {
         "operationId": "post_projects_projectId_profiles",
@@ -18017,7 +18071,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/profiles/{version}/publish": {
@@ -18362,7 +18417,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/tasks/{taskId}/assignment": {
@@ -18700,7 +18756,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/review-queue": {
@@ -19030,7 +19087,8 @@
           "DS-G15",
           "DS-G16",
           "DS-G26"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/submissions/{submissionId}/review-material": {
@@ -19342,7 +19400,8 @@
           "DS-G15",
           "DS-G16",
           "DS-G26"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/audit-events": {
@@ -19669,7 +19728,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G17"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/summary": {
@@ -19979,7 +20039,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G16"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/groups/{groupId}/split": {
@@ -20325,7 +20386,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/groups": {
@@ -20660,7 +20722,8 @@
         "x-mlf-gaz": [
           "DS-G20",
           "DS-G28"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/assets/{assetId}/sara-reservations": {
@@ -20996,7 +21059,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/datasets/{datasetId}/versions": {
@@ -21324,7 +21388,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}/download-url": {
@@ -21661,7 +21726,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/datasets/{datasetId}/versions/{version}/quarantine": {
@@ -22006,7 +22072,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/assets/{assetId}/multipart/start": {
@@ -22337,7 +22404,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/multipart/complete": {
@@ -22668,7 +22736,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/assets/{assetId}/multipart/abort": {
@@ -22999,7 +23068,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "DESKTOP_CANDIDATE_SEPARATE_CONTRACT"
       }
     },
     "/v1/admin/tenants/{tenantId}/members": {
@@ -23336,7 +23406,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/tenants/{tenantId}/members/{memberId}/revoke": {
@@ -23681,7 +23752,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/users/{userId}/sessions": {
@@ -24008,7 +24080,8 @@
         "x-mlf-gaz": [
           "DS-G02",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/admin/users/{userId}/sessions/{sessionId}/revoke": {
@@ -24353,7 +24426,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/members/{memberId}/effective-permissions": {
@@ -24671,7 +24745,8 @@
         "x-mlf-gaz": [
           "DS-G04",
           "DS-G23"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/projects/{projectId}/submission-inbox": {
@@ -25008,7 +25083,8 @@
         "x-mlf-gaz": [
           "DS-G16",
           "DS-G27"
-        ]
+        ],
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/tasks/{taskId}/cancel": {
@@ -25346,7 +25422,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/assets/{assetId}/quarantine": {
@@ -25686,7 +25763,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     },
     "/v1/submissions/{submissionId}/review/revoke": {
@@ -26025,7 +26103,8 @@
               }
             }
           }
-        }
+        },
+        "x-mlf-rest-admission": "NOT_EXPOSED_MVP"
       }
     }
   },

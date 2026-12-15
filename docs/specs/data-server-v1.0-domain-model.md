@@ -139,3 +139,7 @@ New validation job committed with VERIFYING status; worker rechecks initiator se
 ## 6. R0.2 ML-specific cardinality
 
 SOURCE_IMPORT is a source-free manager task (Web) closed atomically at verified raw receipt, lease consumed; INTAKE is a source-free annotator task (Desktop) links one registered source, increments assignment revision and continues. task_source unique per task: one exact source version. A video may have many tasks (one canonical frame submission per task per review cycle); reservation binds frame PTS. Review rework creates new revision with explicit lease. No batch completion from a single frame. Source registration persists declared origin/display name/media/rights and stable receipt ID/time/revision; receipt immutable by service rules. Validation job actor composite FK to both submission and initiating session prevents binding job to different user's session. Historical reads require current scope but no active old lease. Runtime transactional enforcement remains open.
+
+## 7. Vaadin session alignment
+
+No new tables: iam_session client_type distinguishes WEB vs DESKTOP. WEB row binds native HttpSession to a random internal credential kept server-side; DB stores only hash, no external bearer. Desktop filter rejects WEB credentials. Native session revocation, expiry, credential-version/membership recheck and final commit authority required. Domain services share same constraints independent of adapter. See [Vaadin decision](data-server-v1.0-vaadin-architecture.md).

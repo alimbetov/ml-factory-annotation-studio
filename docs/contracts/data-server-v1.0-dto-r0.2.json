@@ -1,5 +1,5 @@
 {
-  "status": "CANDIDATE_NOT_FROZEN",
+  "status": "HISTORICAL_FULL_INVENTORY_NOT_MANDATORY_REST",
   "sourceRevision": "1b1fa69927cd1c9348d025c84fadc0b99922be61",
   "operationCount": 79,
   "schemaCount": 123,
@@ -10,7 +10,8 @@
       "request": null,
       "response": "Session",
       "successStatus": "200",
-      "permission": "SESSION_READ"
+      "permission": "SESSION_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-02",
@@ -18,7 +19,8 @@
       "request": null,
       "response": "ProjectPage",
       "successStatus": "200",
-      "permission": "PROJECT_CONTEXT_READ"
+      "permission": "PROJECT_CONTEXT_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-03",
@@ -26,7 +28,8 @@
       "request": null,
       "response": "Context",
       "successStatus": "200",
-      "permission": "PROJECT_CONTEXT_READ"
+      "permission": "PROJECT_CONTEXT_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-04",
@@ -34,7 +37,8 @@
       "request": null,
       "response": "TaskPage",
       "successStatus": "200",
-      "permission": "TASK_READ"
+      "permission": "TASK_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-05",
@@ -42,7 +46,8 @@
       "request": null,
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_READ"
+      "permission": "TASK_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-06",
@@ -50,7 +55,8 @@
       "request": "Claim",
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_LEASE_OWN"
+      "permission": "TASK_LEASE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-07",
@@ -58,7 +64,8 @@
       "request": "LeaseMutation",
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_LEASE_OWN"
+      "permission": "TASK_LEASE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-08",
@@ -66,7 +73,8 @@
       "request": "LeaseMutation",
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_LEASE_OWN"
+      "permission": "TASK_LEASE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-09",
@@ -74,7 +82,8 @@
       "request": null,
       "response": "AssetPage",
       "successStatus": "200",
-      "permission": "SOURCE_READ"
+      "permission": "SOURCE_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-10",
@@ -82,7 +91,8 @@
       "request": "RegisterAsset",
       "response": "AssetReservation",
       "successStatus": "201",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-11",
@@ -90,7 +100,8 @@
       "request": null,
       "response": "Asset",
       "successStatus": "200",
-      "permission": "SOURCE_READ"
+      "permission": "SOURCE_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-12",
@@ -98,7 +109,8 @@
       "request": "DownloadRequest",
       "response": "DownloadGrant",
       "successStatus": "200",
-      "permission": "SOURCE_READ"
+      "permission": "SOURCE_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-13",
@@ -106,7 +118,8 @@
       "request": "UploadRequest",
       "response": "UploadGrants",
       "successStatus": "200",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-14",
@@ -114,7 +127,8 @@
       "request": null,
       "response": "AssetStatus",
       "successStatus": "200",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-15",
@@ -122,7 +136,8 @@
       "request": "CompleteAsset",
       "response": "AssetReceipt",
       "successStatus": "200",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-16",
@@ -130,7 +145,8 @@
       "request": null,
       "response": "AnnotationRefPage",
       "successStatus": "200",
-      "permission": "ANNOTATION_READ"
+      "permission": "ANNOTATION_READ",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-17",
@@ -138,7 +154,8 @@
       "request": "ReserveSubmission",
       "response": "SubmissionReservation",
       "successStatus": "201",
-      "permission": "SUBMISSION_WRITE_OWN"
+      "permission": "SUBMISSION_WRITE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-18",
@@ -146,7 +163,8 @@
       "request": null,
       "response": "SubmissionStatusPage",
       "successStatus": "200",
-      "permission": "SUBMISSION_READ_OWN"
+      "permission": "SUBMISSION_READ_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-19",
@@ -154,7 +172,8 @@
       "request": "UploadRequest",
       "response": "UploadGrants",
       "successStatus": "200",
-      "permission": "SUBMISSION_WRITE_OWN"
+      "permission": "SUBMISSION_WRITE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-20",
@@ -162,7 +181,8 @@
       "request": null,
       "response": "SubmissionStatus",
       "successStatus": "200",
-      "permission": "SUBMISSION_READ_OWN"
+      "permission": "SUBMISSION_READ_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-21",
@@ -170,7 +190,8 @@
       "request": "CompleteSubmission",
       "response": "ValidationPending",
       "successStatus": "202",
-      "permission": "SUBMISSION_WRITE_OWN"
+      "permission": "SUBMISSION_WRITE_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-22",
@@ -178,7 +199,8 @@
       "request": null,
       "response": "SubmissionStatus",
       "successStatus": "200",
-      "permission": "SUBMISSION_READ_OWN"
+      "permission": "SUBMISSION_READ_OWN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-23",
@@ -186,7 +208,8 @@
       "request": "ReviewRequest",
       "response": "ReviewResult",
       "successStatus": "200",
-      "permission": "REVIEW_DECIDE"
+      "permission": "REVIEW_DECIDE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-24",
@@ -194,7 +217,8 @@
       "request": null,
       "response": "DatasetPage",
       "successStatus": "200",
-      "permission": "DATASET_READ"
+      "permission": "DATASET_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-25",
@@ -202,7 +226,8 @@
       "request": "DatasetCreate",
       "response": "DatasetVersion",
       "successStatus": "201",
-      "permission": "DATASET_BUILD_VALIDATE"
+      "permission": "DATASET_BUILD_VALIDATE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-26",
@@ -210,7 +235,8 @@
       "request": null,
       "response": "DatasetVersion",
       "successStatus": "200",
-      "permission": "DATASET_READ"
+      "permission": "DATASET_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-27",
@@ -218,7 +244,8 @@
       "request": "DatasetValidate",
       "response": "DatasetVersion",
       "successStatus": "200",
-      "permission": "DATASET_BUILD_VALIDATE"
+      "permission": "DATASET_BUILD_VALIDATE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-28",
@@ -226,7 +253,8 @@
       "request": "Login",
       "response": "DesktopGrant",
       "successStatus": "200",
-      "permission": "PUBLIC_LOGIN"
+      "permission": "PUBLIC_LOGIN",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-29",
@@ -234,7 +262,8 @@
       "request": null,
       "response": "Csrf",
       "successStatus": "200",
-      "permission": "PUBLIC_CSRF_LOGIN"
+      "permission": "PUBLIC_CSRF_LOGIN",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-30",
@@ -242,7 +271,8 @@
       "request": "Login",
       "response": "WebGrant",
       "successStatus": "200",
-      "permission": "PUBLIC_CSRF_LOGIN"
+      "permission": "PUBLIC_CSRF_LOGIN",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-31",
@@ -250,7 +280,8 @@
       "request": "Empty",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "SESSION_SELF"
+      "permission": "SESSION_SELF",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-32",
@@ -258,7 +289,8 @@
       "request": "PasswordChange",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "SESSION_SELF"
+      "permission": "SESSION_SELF",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-33",
@@ -266,7 +298,8 @@
       "request": null,
       "response": "SessionItemPage",
       "successStatus": "200",
-      "permission": "SESSION_SELF"
+      "permission": "SESSION_SELF",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-34",
@@ -274,7 +307,8 @@
       "request": null,
       "response": "Ack",
       "successStatus": "200",
-      "permission": "SESSION_SELF"
+      "permission": "SESSION_SELF",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-35",
@@ -282,7 +316,8 @@
       "request": "CanonicalReserve",
       "response": "CanonicalReservation",
       "successStatus": "200",
-      "permission": "CANONICAL_RESERVE"
+      "permission": "CANONICAL_RESERVE",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-36",
@@ -290,7 +325,8 @@
       "request": null,
       "response": "TenantPage",
       "successStatus": "200",
-      "permission": "TENANT_LIST"
+      "permission": "TENANT_LIST",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-37",
@@ -298,7 +334,8 @@
       "request": "TenantCreate",
       "response": "Tenant",
       "successStatus": "201",
-      "permission": "PLATFORM_TENANT_CREATE"
+      "permission": "PLATFORM_TENANT_CREATE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-38",
@@ -306,7 +343,8 @@
       "request": null,
       "response": "UserPage",
       "successStatus": "200",
-      "permission": "TENANT_USER_ADMIN"
+      "permission": "TENANT_USER_ADMIN",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-39",
@@ -314,7 +352,8 @@
       "request": "UserCreate",
       "response": "User",
       "successStatus": "201",
-      "permission": "TENANT_USER_ADMIN"
+      "permission": "TENANT_USER_ADMIN",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-40",
@@ -322,7 +361,8 @@
       "request": "UserStatus",
       "response": "User",
       "successStatus": "200",
-      "permission": "ACCOUNT_STATUS_RESET"
+      "permission": "ACCOUNT_STATUS_RESET",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-41",
@@ -330,7 +370,8 @@
       "request": "PasswordReset",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "ACCOUNT_STATUS_RESET"
+      "permission": "ACCOUNT_STATUS_RESET",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-42",
@@ -338,7 +379,8 @@
       "request": null,
       "response": "RoleItemPage",
       "successStatus": "200",
-      "permission": "ROLE_CATALOG_READ"
+      "permission": "ROLE_CATALOG_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-43",
@@ -346,7 +388,8 @@
       "request": null,
       "response": "PermissionItemPage",
       "successStatus": "200",
-      "permission": "ROLE_CATALOG_READ"
+      "permission": "ROLE_CATALOG_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-44",
@@ -354,7 +397,8 @@
       "request": "ProjectCreate",
       "response": "Project",
       "successStatus": "201",
-      "permission": "PROJECT_CREATE"
+      "permission": "PROJECT_CREATE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-45",
@@ -362,7 +406,8 @@
       "request": null,
       "response": "Project",
       "successStatus": "200",
-      "permission": "PROJECT_READ"
+      "permission": "PROJECT_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-46",
@@ -370,7 +415,8 @@
       "request": "ProjectSettings",
       "response": "Project",
       "successStatus": "200",
-      "permission": "PROJECT_MANAGE"
+      "permission": "PROJECT_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-47",
@@ -378,7 +424,8 @@
       "request": null,
       "response": "ProjectMemberPage",
       "successStatus": "200",
-      "permission": "PROJECT_MEMBER_READ"
+      "permission": "PROJECT_MEMBER_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-48",
@@ -386,7 +433,8 @@
       "request": "ProjectMemberSet",
       "response": "ProjectMember",
       "successStatus": "201",
-      "permission": "PROJECT_MEMBER_MANAGE"
+      "permission": "PROJECT_MEMBER_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-49",
@@ -394,7 +442,8 @@
       "request": "ProjectRevoke",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "PROJECT_MEMBER_MANAGE"
+      "permission": "PROJECT_MEMBER_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-50",
@@ -402,7 +451,8 @@
       "request": null,
       "response": "TaxonomyPage",
       "successStatus": "200",
-      "permission": "TAXONOMY_READ"
+      "permission": "TAXONOMY_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-51",
@@ -410,7 +460,8 @@
       "request": "TaxonomyDraft",
       "response": "Taxonomy",
       "successStatus": "201",
-      "permission": "TAXONOMY_MANAGE"
+      "permission": "TAXONOMY_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-52",
@@ -418,7 +469,8 @@
       "request": "Publish",
       "response": "Taxonomy",
       "successStatus": "200",
-      "permission": "TAXONOMY_MANAGE"
+      "permission": "TAXONOMY_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-53",
@@ -426,7 +478,8 @@
       "request": null,
       "response": "ProfilePage",
       "successStatus": "200",
-      "permission": "PROFILE_READ"
+      "permission": "PROFILE_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-54",
@@ -434,7 +487,8 @@
       "request": "ProfileDraft",
       "response": "Profile",
       "successStatus": "201",
-      "permission": "PROFILE_MANAGE"
+      "permission": "PROFILE_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-55",
@@ -442,7 +496,8 @@
       "request": "Publish",
       "response": "Profile",
       "successStatus": "200",
-      "permission": "PROFILE_MANAGE"
+      "permission": "PROFILE_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-56",
@@ -450,7 +505,8 @@
       "request": "TaskCreate",
       "response": "Task",
       "successStatus": "201",
-      "permission": "TASK_MANAGE"
+      "permission": "TASK_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-57",
@@ -458,7 +514,8 @@
       "request": "TaskAssignment",
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_MANAGE"
+      "permission": "TASK_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-58",
@@ -466,7 +523,8 @@
       "request": null,
       "response": "SubmissionStatusPage",
       "successStatus": "200",
-      "permission": "REVIEW_READ"
+      "permission": "REVIEW_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-59",
@@ -474,7 +532,8 @@
       "request": null,
       "response": "ReviewMaterial",
       "successStatus": "200",
-      "permission": "REVIEW_READ"
+      "permission": "REVIEW_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-60",
@@ -482,7 +541,8 @@
       "request": null,
       "response": "AuditEventPage",
       "successStatus": "200",
-      "permission": "AUDIT_READ"
+      "permission": "AUDIT_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-61",
@@ -490,7 +550,8 @@
       "request": null,
       "response": "Summary",
       "successStatus": "200",
-      "permission": "PROJECT_SUMMARY_READ"
+      "permission": "PROJECT_SUMMARY_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-62",
@@ -498,7 +559,8 @@
       "request": "GroupSplit",
       "response": "Group",
       "successStatus": "200",
-      "permission": "GROUP_SPLIT_MANAGE"
+      "permission": "GROUP_SPLIT_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-63",
@@ -506,7 +568,8 @@
       "request": null,
       "response": "GroupPage",
       "successStatus": "200",
-      "permission": "GROUP_READ"
+      "permission": "GROUP_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-64",
@@ -514,7 +577,8 @@
       "request": "SaraReserve",
       "response": "CanonicalReservation",
       "successStatus": "200",
-      "permission": "SARA_RESERVE"
+      "permission": "SARA_RESERVE",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-65",
@@ -522,7 +586,8 @@
       "request": "DatasetVersionCreate",
       "response": "DatasetVersion",
       "successStatus": "201",
-      "permission": "DATASET_BUILD_VALIDATE"
+      "permission": "DATASET_BUILD_VALIDATE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-66",
@@ -530,7 +595,8 @@
       "request": "DatasetDownload",
       "response": "DatasetGrant",
       "successStatus": "200",
-      "permission": "DATASET_DOWNLOAD"
+      "permission": "DATASET_DOWNLOAD",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-67",
@@ -538,7 +604,8 @@
       "request": "DatasetQuarantine",
       "response": "DatasetVersion",
       "successStatus": "200",
-      "permission": "DATASET_QUARANTINE"
+      "permission": "DATASET_QUARANTINE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-68",
@@ -546,7 +613,8 @@
       "request": "MultipartStart",
       "response": "MultipartSession",
       "successStatus": "201",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-69",
@@ -554,7 +622,8 @@
       "request": "MultipartComplete",
       "response": "AssetStatus",
       "successStatus": "200",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-70",
@@ -562,7 +631,8 @@
       "request": "MultipartAbort",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "SOURCE_REGISTER"
+      "permission": "SOURCE_REGISTER",
+      "restAdmission": "DESKTOP_CANDIDATE"
     },
     {
       "id": "API-71",
@@ -570,7 +640,8 @@
       "request": "TenantMemberSet",
       "response": "TenantMember",
       "successStatus": "201",
-      "permission": "TENANT_MEMBER_MANAGE"
+      "permission": "TENANT_MEMBER_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-72",
@@ -578,7 +649,8 @@
       "request": "Revoke",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "TENANT_MEMBER_MANAGE"
+      "permission": "TENANT_MEMBER_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-73",
@@ -586,7 +658,8 @@
       "request": null,
       "response": "SessionItemPage",
       "successStatus": "200",
-      "permission": "TENANT_SESSION_MANAGE"
+      "permission": "TENANT_SESSION_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-74",
@@ -594,7 +667,8 @@
       "request": "Revoke",
       "response": "Ack",
       "successStatus": "200",
-      "permission": "TENANT_SESSION_MANAGE"
+      "permission": "TENANT_SESSION_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-75",
@@ -602,7 +676,8 @@
       "request": null,
       "response": "EffectivePermissions",
       "successStatus": "200",
-      "permission": "PROJECT_MEMBER_READ"
+      "permission": "PROJECT_MEMBER_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-76",
@@ -610,7 +685,8 @@
       "request": null,
       "response": "SubmissionStatusPage",
       "successStatus": "200",
-      "permission": "SUBMISSION_INBOX_READ"
+      "permission": "SUBMISSION_INBOX_READ",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-77",
@@ -618,7 +694,8 @@
       "request": "ProjectRevoke",
       "response": "Task",
       "successStatus": "200",
-      "permission": "TASK_MANAGE"
+      "permission": "TASK_MANAGE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-78",
@@ -626,7 +703,8 @@
       "request": "SourceQuarantine",
       "response": "Asset",
       "successStatus": "200",
-      "permission": "SOURCE_QUARANTINE"
+      "permission": "SOURCE_QUARANTINE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     },
     {
       "id": "API-79",
@@ -634,7 +712,8 @@
       "request": "ReviewRevoke",
       "response": "ReviewResult",
       "successStatus": "200",
-      "permission": "REVIEW_REVOKE"
+      "permission": "REVIEW_REVOKE",
+      "restAdmission": "NOT_EXPOSED_MVP"
     }
   ]
 }

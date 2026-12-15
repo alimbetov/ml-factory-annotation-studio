@@ -53,3 +53,7 @@ erDiagram
 ## R0.2 ML-domain audit correction
 
 53 tables retained, no P1 training tables and no unrelated business domains. Task kind SOURCE_IMPORT is a specialized ML source intake subtype, not an additional aggregate; task_source now unique per task. Added stable source registration receipt fields and verified manager/server-origin guard. Validation job actor binds by composite FKs to same submission actor and session user; still requires active membership/session at commit. Historical receipt immutability, exact source linkage, one canonical commit per task review cycle and source import completion must be enforced in transaction. The initial SQL remains unapplied and unqualified; no table-count reduction assumed. P0-A/B dependency split remains a later migration design task.
+
+## Vaadin session design
+
+No schema/table reduction or expansion from Web technology change. Existing WEB/DESKTOP client_type in iam_session supports native WEB session registry with server-side binding credential hash; REST bearer filter only accepts DESKTOP. Framework session storage and lifecycle adapter must be qualified; no new mandatory session store, no Redis. See [architecture decision](data-server-v1.0-vaadin-architecture.md).
