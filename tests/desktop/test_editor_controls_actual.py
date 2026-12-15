@@ -1,0 +1,255 @@
+"""Actual Qt widget interactions on a bound MOCK project. No physical OS or ML accuracy claim."""
+import copy
+
+import numpy as np
+import pytest
+from pycocotools import mask as coco_mask
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from backend.studio.geometry import coco_stats
+from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
+from backend.studio.project_taxonomy import fixture_snapshot
+from backend.studio.service import Studio
+from desktop.client_shell import ClientWindow
+
+
+@pytest.fixture(params=[False, True], ids=["normal", "focus"])
+def editor(tmp_path, request, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    authority = MockCatalog(tmp_path)
+    session = MockSession("annotator-a", "plants")
+    with Studio(workspace_for(tmp_path, session)) as studio:
+        window = ClientWindow(studio, session, authority)
+        errors = []
+        monkeypatch.setattr(window, "show_error", lambda exc: errors.append(str(exc)))
+        window.canvas.editFailed = lambda exc: errors.append(str(exc))
+        try:
+            descriptor, raw = fixture_snapshot(session)
+            window._accept_taxonomy(descriptor, window.taxonomy_cache.store(descriptor, raw))
+            studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, "demo-image", ["PL-LEAF"])
+            window.resize(1440, 900)
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset("demo-image")
+            window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
+            window.ai_model.setCurrentIndex(window.ai_model.findData("tiny"))
+            window.ai_smart_click.setChecked(False)
+            window.ai_roi.setChecked(False)
+            window.focus_btn.setChecked(request.param)
+            window.activateWindow()
+            app.processEvents()
+            QTest.qWait(30)
+            assert window.canvas.isVisible()
+            assert window.category.currentData() == "PL-HEALTHY"
+            yield window, errors
+        finally:
+            window._ai_timer.stop()
+            if window._job is not None:
+                window._job.control.cancel()
+                window._job.wait(10000)
+                app.processEvents()
+            window.dirty = False
+            window.canvas.cancel_pending()
+            window.close()
+            window.deleteLater()
+            app.processEvents()
+
+
+def press(button):
+    assert button.isVisible() and button.isEnabled(), button.accessibleName()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+
+
+def tool(window, code):
+    press(window.tool_buttons[code])
+    assert window.canvas.tool_mode == code
+    assert [k for k, b in window.tool_buttons.items() if b.isChecked()] == [code]
+
+
+def point(window, xy):
+    pos = window.canvas.map_point(xy).toPoint()
+    assert window.canvas.rect().contains(pos)
+    return pos
+
+
+def vertex(window, xy):
+    pos = point(window, xy)
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=pos)
+    QApplication.processEvents()
+    return window.canvas.canonical_point(pos)
+
+
+def rectangle(window):
+    tool(window, "BOX")
+    first = vertex(window, (180, 180))
+    assert len(window.canvas.pending) == 1
+    assert not window.finish.isEnabled() and not window.save_btn.isEnabled()
+    second = vertex(window, (420, 380))
+    assert not window.canvas.pending and len(window.canvas.objects) == 1
+    assert np.allclose(window.canvas.objects[0]["points"],
+                       [[first[0], first[1]], [second[0], first[1]],
+                        [second[0], second[1]], [first[0], second[1]]])
+    assert window.dirty and window.save_btn.isEnabled()
+
+
+def test_rectangle_undo_redo_and_invalid_corner(editor):
+    window, errors = editor
+    tool(window, "BOX")
+    vertex(window, (180, 180))
+    vertex(window, (180, 180))
+    assert errors and len(window.canvas.pending) == 1 and not window.canvas.objects
+    errors.clear()
+    press(window.undo_btn)
+    assert not window.canvas.pending and window.redo_btn.isEnabled()
+    press(window.redo_btn)
+    assert len(window.canvas.pending) == 1
+    vertex(window, (420, 380))
+    assert len(window.canvas.objects) == 1 and not window.canvas.pending
+    saved = copy.deepcopy(window.canvas.objects)
+    press(window.undo_btn)
+    assert not window.canvas.objects
+    press(window.redo_btn)
+    assert window.canvas.objects == saved and not errors
+
+
+def test_move_insert_delete_via_visible_tools(editor):
+    window, errors = editor
+    rectangle(window)
+    canvas = window.canvas
+    original = copy.deepcopy(canvas.objects)
+    assert window.object_list.currentRow() == 0
+    tool(window, "MOVE")
+    vertex(window, original[0]["points"][0])
+    assert canvas.vertex_index == 0
+    destination = vertex(window, (160, 160))
+    assert np.allclose(canvas.objects[0]["points"][0], destination)
+    moved = copy.deepcopy(canvas.objects)
+    assert moved != original
+    tool(window, "INSERT")
+    p, q = moved[0]["points"][:2]
+    inserted = vertex(window, ((p[0]+q[0])/2, (p[1]+q[1])/2))
+    assert len(canvas.objects[0]["points"]) == 5
+    assert np.allclose(canvas.objects[0]["points"][1], inserted)
+    five = copy.deepcopy(canvas.objects)
+    tool(window, "DELETE")
+    vertex(window, five[0]["points"][1])
+    assert canvas.objects == moved
+    press(window.undo_btn)
+    assert canvas.objects == five and canvas.vertex_index == -1
+    press(window.undo_btn)
+    assert canvas.objects == moved
+    press(window.undo_btn)
+    assert canvas.objects == original
+    press(window.redo_btn)
+    assert canvas.objects == moved
+    assert not errors
+
+
+def test_brush_eraser_connected_stroke_and_history(editor):
+    window, errors = editor
+    canvas = window.canvas
+    tool(window, "BRUSH")
+
+    def stroke(start, end):
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point(window, start))
+        assert canvas.stroke and not window.save_btn.isEnabled()
+        QTest.mouseMove(canvas, point(window, end), 20)
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point(window, end))
+        QApplication.processEvents()
+        assert not canvas.stroke
+
+    def raster():
+        assert len(canvas.objects) == 1
+        return coco_mask.decode(coco_stats(canvas.objects[0], canvas.image.width(), canvas.image.height())["rle"])
+
+    stroke((200, 220), (380, 220))
+    original = copy.deepcopy(canvas.objects)
+    mask = raster()
+    assert canvas.objects[0]["geometryType"] == "MASK"
+    assert mask[220, 220:360].all()
+    assert window.save_btn.isEnabled() and len(canvas._undo) == 1
+    tool(window, "ERASER")
+    stroke((275, 220), (305, 220))
+    erased = raster()
+    assert erased.sum() < mask.sum() and not erased[220, 280:300].any()
+    changed = copy.deepcopy(canvas.objects)
+    press(window.undo_btn)
+    assert canvas.objects == original and np.array_equal(raster(), mask)
+    press(window.redo_btn)
+    assert canvas.objects == changed and np.array_equal(raster(), erased)
+    assert not errors
+
+
+def test_sam_positive_negative_box_actual_prompt_routing(editor):
+    window, errors = editor
+    canvas = window.canvas
+    initial = copy.deepcopy(window.asset)
+    tool(window, "AI_POS")
+    positive = vertex(window, (250, 250))
+    assert len(canvas.ai_points) == 1 and canvas.ai_points[0][2] == 1
+    assert np.allclose(canvas.ai_points[0][:2], positive)
+    assert window.ai_run.isEnabled() and not window.ai_accept.isEnabled()
+    tool(window, "AI_NEG")
+    negative = vertex(window, (500, 400))
+    assert len(canvas.ai_points) == 2 and canvas.ai_points[1][2] == 0
+    assert np.allclose(canvas.ai_points[1][:2], negative)
+    tool(window, "AI_BOX")
+    first = vertex(window, (180, 180))
+    assert canvas.ai_corner is not None and not window.ai_run.isEnabled()
+    second = vertex(window, (420, 380))
+    assert canvas.ai_corner is None and np.allclose(canvas.ai_box, (*first, *second))
+    assert window.ai_run.isEnabled() and not window.ai_accept.isEnabled()
+    canvas.setFocus()
+    QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    QApplication.processEvents()
+    assert not canvas.ai_points and canvas.ai_box is None and canvas.ai_corner is None
+    assert not window.ai_run.isEnabled() and not window.ai_accept.isEnabled()
+    assert window.studio.get_asset(initial["id"]) == initial and not window.dirty
+    assert not errors
+
+
+def standard_key(canvas, standard):
+    bindings = QKeySequence.keyBindings(standard)
+    assert bindings and bindings[0].count() == 1
+    combo = bindings[0][0]
+    canvas.setFocus()
+    QTest.keyClick(canvas, combo.key(), combo.keyboardModifiers())
+    QApplication.processEvents()
+
+
+def test_shortcuts_and_persisted_draft(editor):
+    window, errors = editor
+    canvas = window.canvas
+    initial_revision = window.asset["revision"]
+    canvas.setFocus()
+    QTest.keyClick(canvas, Qt.Key.Key_P)
+    assert canvas.tool_mode == "DRAW"
+    for p in ((180, 180), (420, 180), (420, 380)):
+        vertex(window, p)
+    assert not window.category.isEnabled()
+    standard_key(canvas, QKeySequence.StandardKey.Undo)
+    assert len(canvas.pending) == 2 and not window.finish.isEnabled()
+    standard_key(canvas, QKeySequence.StandardKey.Redo)
+    assert len(canvas.pending) == 3 and window.finish.isEnabled()
+    canvas.setFocus()
+    QTest.keyClick(canvas, Qt.Key.Key_Return)
+    QApplication.processEvents()
+    assert len(canvas.objects) == 1 and window.category.isEnabled()
+    expected = copy.deepcopy(canvas.objects)
+    standard_key(canvas, QKeySequence.StandardKey.Save)
+    assert not window.dirty and window.asset["revision"] == initial_revision + 1
+    assert window.studio.get_asset(window.asset["id"])["objects"] == expected
+    assert canvas.objects == expected and not window.undo_btn.isEnabled()
+    # Reload the saved database revision; not a new synthetic object.
+    window.load_asset(window.asset["id"])
+    assert canvas.objects == expected and not window.dirty
+    before = window.focus_btn.isChecked()
+    canvas.setFocus()
+    QTest.keyClick(canvas, Qt.Key.Key_F11)
+    QApplication.processEvents()
+    assert window.focus_btn.isChecked() != before
+    assert canvas.objects == expected and not window.dirty and not errors

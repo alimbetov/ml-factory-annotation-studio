@@ -309,6 +309,7 @@ class Canvas(QWidget):
             self._pending_redo.clear()
             self._redo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
             self.objects,self.mask_operation = self._undo.pop()
+            self.vertex_index = -1
             self.changed.emit()
         self.update()
 
@@ -321,6 +322,7 @@ class Canvas(QWidget):
         else:
             self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
             self.objects,self.mask_operation = self._redo.pop()
+            self.vertex_index = -1
             self.changed.emit()
         self.update()
 
@@ -1514,6 +1516,7 @@ class StudioWindow(QMainWindow):
         self.clear_ai()
         self.canvas.category = self.category.currentData()
         self.canvas.update()
+        self.update_state()
 
     def finish_polygon(self):
         if self._job is not None or not self.finish.isEnabled():
@@ -1871,7 +1874,10 @@ class StudioWindow(QMainWindow):
             and not self.dirty and not pending and not self.canvas.ai_points
             and not self.canvas.ai_box and self.ai_proposal is None)
         editable = active and self._job is None and not self.canvas.edit_block_reason
-        self.finish.setEnabled(editable and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
+        self.finish.setEnabled(editable and self.canvas.category in self.canvas.categories
+                               and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
+        self.category.setEnabled(not pending and self._job is None)
+        self.project_category_picker.setEnabled(editable and not pending and self._pinned_taxonomy is not None)
         self.tool.setEnabled(editable and not pending)
         self.sync_tools()
         self.undo_btn.setEnabled(editable and self.canvas.can_undo())
