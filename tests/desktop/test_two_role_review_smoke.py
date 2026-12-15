@@ -53,6 +53,8 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             reviewer.show();app.processEvents()
             reviewer.identity.setCurrentText("reviewer-industrial")
             assert reviewer.queue.count()==0
+            assert reviewer.review_category_title.text()=="—"
+            assert reviewer.review_category_code.text()=="—"
             reviewer.identity.setCurrentText("reviewer-plants")
             def select():
                 for i in range(reviewer.queue.count()):
@@ -68,7 +70,16 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             assert reviewer.verified==("reviewer-plants",session.user_id,job["id"],receipt["receiptId"])
             assert reviewer.image.image==QImage.fromData(preview["image"],"PNG")
             assert reviewer.review_objects.count()==1
-            assert "002002000" in reviewer.review_objects.item(0).text()
+            assert "002002000 · Повреждение" in reviewer.review_objects.item(0).text()
+            assert reviewer.review_category_code.text()=="002002000"
+            assert reviewer.review_category_title.text()=="Повреждение"
+            assert reviewer.review_category_title.isVisible()
+            assert reviewer.review_category_code.isVisible()
+            reviewer.review_objects.setCurrentRow(-1)
+            assert reviewer.review_category_title.text()=="—"
+            assert reviewer.review_category_code.text()=="—"
+            reviewer.review_objects.setCurrentRow(0)
+            assert reviewer.review_category_title.text()=="Повреждение"
             assert len(reviewer.image.objects)==1 and reviewer.image.objects[0]["id"]=="spot"
             assert not reviewer.image.mask_preview.isNull()
             displayed=json.loads(reviewer.detail.toPlainText())

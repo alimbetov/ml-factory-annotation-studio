@@ -5,3 +5,5 @@ One deterministic synthetic PNG with a known lesion. Team Lead registers and ass
 Run from repository root after desktop setup:
 `python -m pytest -q -rs tests/desktop/test_two_role_review_smoke.py`
 Mandatory desktop CI runs on Windows, Linux and macOS. Exact-SHA result pending.
+
+Reviewer presentation: category title and code are displayed separately beside the image, resolved from the immutable validated taxonomy snapshot (not a mutable catalog). Smoke checks exact title/code, visibility, selection and cross-project reset. No wire or COCO changes.

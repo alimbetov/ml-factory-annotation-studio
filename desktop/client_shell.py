@@ -1882,6 +1882,21 @@ class ReviewDialog(QDialog):
         self.image = ReviewCanvas()
         self.image.setToolTip("Только просмотр: колесо — масштаб, средняя кнопка — перемещение")
         layout.addWidget(self.image, 2)
+        category_row=QHBoxLayout()
+        category_row.addWidget(QLabel("Название категории:"))
+        self.review_category_title=QLabel("—")
+        self.review_category_title.setAccessibleName("Название категории · category_title")
+        self.review_category_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.review_category_title.setWordWrap(True)
+        self.review_category_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        category_row.addWidget(self.review_category_title,1)
+        category_row.addWidget(QLabel("Код:"))
+        self.review_category_code=QLabel("—")
+        self.review_category_code.setAccessibleName("Код категории · category_code")
+        self.review_category_code.setTextFormat(Qt.TextFormat.PlainText)
+        self.review_category_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        category_row.addWidget(self.review_category_code)
+        layout.addLayout(category_row)
         self.review_objects = QListWidget()
         self.review_objects.setMaximumHeight(100)
         layout.addWidget(self.review_objects)
@@ -1937,6 +1952,8 @@ class ReviewDialog(QDialog):
         self.review_objects.blockSignals(True)
         self.review_objects.clear()
         self.review_objects.blockSignals(False)
+        self.review_category_title.setText("—")
+        self.review_category_code.setText("—")
         self.image.image = QImage()
         self.image.objects = []
         self.image.mask_preview = QImage()
@@ -1979,7 +1996,10 @@ class ReviewDialog(QDialog):
                 self.image.set_asset(z.read("images/canonical.png"),objects)
                 self.review_objects.blockSignals(True)
                 for obj in objects:
-                    row_item = QListWidgetItem(f"{category_label(classes[obj['categoryId']])} | {obj['id']}")
+                    category=classes[obj["categoryId"]]
+                    row_item = QListWidgetItem(f"{category_label(category)} | {obj['id']}")
+                    row_item.setData(Qt.ItemDataRole.UserRole,(category["code"],category["name"]))
+                    row_item.setToolTip(category_label(category))
                     row_item.setForeground(self.image.colors[obj["categoryId"]])
                     self.review_objects.addItem(row_item)
                 self.review_objects.setCurrentRow(0)
@@ -1998,9 +2018,14 @@ class ReviewDialog(QDialog):
                 b.setEnabled(row["decision"] in ("PENDING_REVIEW","IN_REVIEW"))
             self.claim_button.setEnabled(row["decision"]=="PENDING_REVIEW")
         except Exception as exc:
+            self.reset_preview()
             QMessageBox.warning(self, "MOCK Reviewer", str(exc))
 
     def update_overlay(self, *_ , raise_error=False):
+        item=self.review_objects.currentItem()
+        category=item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.review_category_code.setText(category[0] if category else "—")
+        self.review_category_title.setText(category[1] if category else "—")
         if self.image.image.isNull():
             return
         try:
