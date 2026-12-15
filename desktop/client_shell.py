@@ -432,15 +432,23 @@ class ClientWindow(StudioWindow):
         self.start_job("Анализ хранилища",operation,success)
 
     def update_state(self):
-        super().update_state()
         if not hasattr(self, "export_btn"):
             return
+        unbound = self.asset is not None and self.studio.material_binding(self.asset["id"]) is None
+        reason = ("Материал не привязан к классификатору проекта. "
+                  "В рабочем пространстве выполните классификацию материала." if unbound else "")
+        self.canvas.edit_block_reason = reason
+        self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
+        self.finish.setToolTip(reason or "Завершить полигон")
+        super().update_state()
         self.export_btn.setEnabled(False)
         self.submit_btn.setEnabled(False)
-        if self.asset is not None and self.studio.material_binding(self.asset["id"]) is None:
+        if unbound:
             for widget in (self.save_btn, self.approve_btn, self.ai_run, self.ai_accept,
                            self.finish, self.prepare_btn, self.tiles_btn, self.postprocess_btn, self.separate_btn, self.coco_import_btn, self.augment_btn):
                 widget.setEnabled(False)
+            self.image_meta.setText(self.image_meta.text() + " · Требуется классификация материала")
+            self.image_meta.setToolTip(reason)
         if hasattr(self,"team_review_status"):
             self.team_review_status.setText("Проверка тимлидом: выберите локально подтверждённую ROI")
             if self.augment_btn.isEnabled():

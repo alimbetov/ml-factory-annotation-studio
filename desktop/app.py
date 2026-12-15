@@ -38,6 +38,7 @@ class Canvas(QWidget):
     changed = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
+    editBlocked = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -47,6 +48,8 @@ class Canvas(QWidget):
         self.image = QImage()
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
+        self._pending_redo: list[list[float]] = []
+        self.edit_block_reason = ""
         self.category = "class-1"
         self.categories=dict(CATEGORIES)
         self.colors=dict(COLORS)
@@ -88,6 +91,7 @@ class Canvas(QWidget):
         self.sara_area_visible=False
         self.objects = copy.deepcopy(objects)
         self.pending = []
+        self._pending_redo.clear()
         self.stroke = []
         self.clear_ai()
         self._undo.clear()
@@ -179,8 +183,11 @@ class Canvas(QWidget):
             raise ValueError("Неизвестный инструмент")
         if self.pending or self.stroke:
             raise ValueError("Завершите или отмените текущую разметку")
+        if self.tool_mode != mode:
+            self._pending_redo.clear()
         self.tool_mode = mode
         self.vertex_index = -1
+        self.pendingChanged.emit()
         self.update()
 
     def editable_object(self):
@@ -283,25 +290,42 @@ class Canvas(QWidget):
         if len(self._undo) > 50:
             self._undo.pop(0)
         self._redo.clear()
+        self._pending_redo.clear()
+
+    def can_undo(self):
+        return not self.edit_block_reason and not self.stroke and bool(self.pending or self._undo)
+
+    def can_redo(self):
+        return (not self.edit_block_reason and not self.stroke
+                and bool(self._pending_redo or (not self.pending and self._redo)))
 
     def undo(self):
-        if self.pending or self.stroke or not self._undo:
+        if not self.can_undo():
             return
-        self._redo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
-        self.objects,self.mask_operation = self._undo.pop()
-        self.changed.emit()
+        if self.pending:
+            self._pending_redo.append(self.pending.pop())
+            self.pendingChanged.emit()
+        else:
+            self._pending_redo.clear()
+            self._redo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+            self.objects,self.mask_operation = self._undo.pop()
+            self.changed.emit()
         self.update()
 
     def redo(self):
-        if self.pending or self.stroke or not self._redo:
+        if not self.can_redo():
             return
-        self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
-        self.objects,self.mask_operation = self._redo.pop()
-        self.changed.emit()
+        if self._pending_redo:
+            self.pending.append(self._pending_redo.pop())
+            self.pendingChanged.emit()
+        else:
+            self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+            self.objects,self.mask_operation = self._redo.pop()
+            self.changed.emit()
         self.update()
 
     def remove_object(self, index):
-        if not self.stroke and 0 <= index < len(self.objects):
+        if not self.edit_block_reason and not self.pending and not self.stroke and 0 <= index < len(self.objects):
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -481,6 +505,12 @@ class Canvas(QWidget):
         point = event.position()
         if not rect.contains(point):
             return
+        if self.edit_block_reason:
+            self.editBlocked.emit(self.edit_block_reason)
+            return
+        if self.tool_mode in {"DRAW", "BOX", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
+            self.editBlocked.emit("Выберите доступный класс объекта")
+            return
         canonical = self.canonical_point(point)
         try:
             if self.tool_mode in {"AI_POS","AI_NEG","AI_BOX"}:
@@ -516,6 +546,7 @@ class Canvas(QWidget):
                 self.delete_vertex(self.nearest_vertex(point))
             elif self.tool_mode == "BOX":
                 if not self.pending:
+                    self._pending_redo.clear()
                     self.pending = [canonical]
                 else:
                     x0, y0 = self.pending[0]
@@ -528,6 +559,7 @@ class Canvas(QWidget):
                         self.pending = [[x0, y0]]
                         raise
             else:
+                self._pending_redo.clear()
                 self.pending.append(canonical)
             self.pendingChanged.emit()
             self.update()
@@ -536,6 +568,8 @@ class Canvas(QWidget):
                 self.editFailed(exc)
 
     def finish_polygon(self):
+        if self.edit_block_reason:
+            raise ValueError(self.edit_block_reason)
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
@@ -550,6 +584,7 @@ class Canvas(QWidget):
     def cancel_pending(self):
         self.vertex_index = -1
         self.pending = []
+        self._pending_redo.clear()
         self.stroke = []
         self.pendingChanged.emit()
         self.update()
@@ -876,16 +911,16 @@ class StudioWindow(QMainWindow):
         self.redo_btn = QPushButton("Redo")
         self.undo_btn.setToolTip("Отменить изменение")
         self.redo_btn.setToolTip("Повторить изменение")
-        self.undo_btn.clicked.connect(self.canvas.undo)
-        self.redo_btn.clicked.connect(self.canvas.redo)
+        self.undo_btn.clicked.connect(lambda: self.history_action(self.canvas.undo))
+        self.redo_btn.clicked.connect(lambda: self.history_action(self.canvas.redo))
         icon_button(self.undo_btn,"undo",label="Отменить изменение")
         icon_button(self.redo_btn,"redo",label="Повторить изменение")
         history.addWidget(self.undo_btn)
         history.addWidget(self.redo_btn)
         self.edit_actions.addLayout(history)
-        remove = QPushButton("Удалить выбранный объект")
-        remove.clicked.connect(self.remove_object)
-        right_l.addWidget(remove)
+        self.remove_btn = QPushButton("Удалить выбранный объект")
+        self.remove_btn.clicked.connect(self.remove_object)
+        right_l.addWidget(self.remove_btn)
         self.postprocess_btn=QPushButton("Постобработка маски…")
         self.postprocess_btn.setObjectName("mask_postprocess")
         self.postprocess_btn.clicked.connect(self.postprocess_mask)
@@ -1023,6 +1058,7 @@ class StudioWindow(QMainWindow):
         self.status = StatusLabel("Готово")
         self.status.setText("Готово")
         self.status.setObjectName("status")
+        self.canvas.editBlocked.connect(self.status.setText)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.editor_view_layout.addWidget(self.status,2)
         job_bar = QHBoxLayout()
@@ -1480,10 +1516,21 @@ class StudioWindow(QMainWindow):
         self.canvas.update()
 
     def finish_polygon(self):
+        if self._job is not None or not self.finish.isEnabled():
+            return
         try:
             self.canvas.finish_polygon()
         except Exception as exc:
             self.show_error(exc)
+        finally:
+            if self.canvas.isVisible():
+                self.canvas.setFocus()
+
+    def history_action(self, action):
+        if self._job is None:
+            action()
+            if self.canvas.isVisible():
+                self.canvas.setFocus()
 
     def on_canvas_changed(self):
         self.clear_ai()
@@ -1823,13 +1870,16 @@ class StudioWindow(QMainWindow):
         self.coco_import_btn.setEnabled(active and self.asset["revision"]==0 and self._job is None
             and not self.dirty and not pending and not self.canvas.ai_points
             and not self.canvas.ai_box and self.ai_proposal is None)
-        self.finish.setEnabled(active and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
-        self.tool.setEnabled(active and self._job is None and not pending)
+        editable = active and self._job is None and not self.canvas.edit_block_reason
+        self.finish.setEnabled(editable and self.canvas.tool_mode == "DRAW" and len(self.canvas.pending) >= 3)
+        self.tool.setEnabled(editable and not pending)
         self.sync_tools()
-        self.undo_btn.setEnabled(active and not pending and bool(self.canvas._undo))
-        self.redo_btn.setEnabled(active and not pending and bool(self.canvas._redo))
+        self.undo_btn.setEnabled(editable and self.canvas.can_undo())
+        self.redo_btn.setEnabled(editable and self.canvas.can_redo())
+        self.remove_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
+        self.reclassify_btn.setEnabled(editable and not pending and bool(self.canvas.objects))
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
-        self.save_btn.setEnabled(active and self.dirty and not pending)
+        self.save_btn.setEnabled(editable and self.dirty and not pending)
         negative = active and self.asset.get("imageDisposition") == "NEGATIVE"
         bound = self.studio.material_binding(self.asset["id"]) if active else None
         self.negative_btn.setVisible(bound is not None)
