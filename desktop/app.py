@@ -73,8 +73,9 @@ class Canvas(QWidget):
         self.ai_preview=QImage()
         self.show_coordinates=False
         self.vertex_index = -1
-        self._right_drag = None
+        self._vertex_drag = None
         self._drag_preview = None
+        self.contour_preview = None
         self.editFailed = None
         self.selected_index = -1
         self.mask_preview = QImage()
@@ -94,6 +95,7 @@ class Canvas(QWidget):
         self.sara_new_area=QImage()
         self.sara_area_visible=False
         self.objects = copy.deepcopy(objects)
+        self.contour_preview = None
         self.pending = []
         self._pending_redo.clear()
         self.stroke = []
@@ -103,7 +105,7 @@ class Canvas(QWidget):
         self.mask_operation=None
         self.selected_index = -1
         self.vertex_index = -1
-        self._right_drag = self._drag_preview = None
+        self._vertex_drag = self._drag_preview = None
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
@@ -119,7 +121,7 @@ class Canvas(QWidget):
         self.overlay_mode = mode
         if self.selected_index != selected_index:
             self.vertex_index = -1
-            self._right_drag = self._drag_preview = None
+            self._vertex_drag = self._drag_preview = None
         self.selected_index = selected_index
         self.mask_preview = QImage()
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
@@ -193,7 +195,7 @@ class Canvas(QWidget):
             self._pending_redo.clear()
         self.tool_mode = mode
         self.vertex_index = -1
-        self._right_drag = self._drag_preview = None
+        self._vertex_drag = self._drag_preview = None
         self.pendingChanged.emit()
         self.update()
 
@@ -226,7 +228,7 @@ class Canvas(QWidget):
         self.edit_vertices(points)
 
     def can_insert_midpoints(self, all_edges=False):
-        if (self.edit_block_reason or self.pending or self.stroke or self._right_drag is not None
+        if (self.edit_block_reason or self.pending or self.stroke or self._vertex_drag is not None
                 or not 0 <= self.selected_index < len(self.objects)):
             return False
         obj = self.objects[self.selected_index]
@@ -330,10 +332,10 @@ class Canvas(QWidget):
         self._pending_redo.clear()
 
     def can_undo(self):
-        return not self.edit_block_reason and not self.stroke and bool(self.pending or self._undo)
+        return not self.edit_block_reason and not self.stroke and self._vertex_drag is None and bool(self.pending or self._undo)
 
     def can_redo(self):
-        return (not self.edit_block_reason and not self.stroke
+        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
                 and bool(self._pending_redo or (not self.pending and self._redo)))
 
     def undo(self):
@@ -427,6 +429,10 @@ class Canvas(QWidget):
                     painter.drawEllipse(self.map_point(point), 4.5, 4.5)
                     if self.show_coordinates:
                         painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+        if self.contour_preview is not None:
+            painter.setPen(QPen(QColor("#ff9d22"), 2.5, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(QPolygonF([self.map_point(p) for p in self.contour_preview]))
         if self.overlays_visible and not self.ai_preview.isNull():
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
@@ -500,13 +506,16 @@ class Canvas(QWidget):
         self._space_down=False
         self._pan_start=None
         self._pan_button=None
-        self._right_drag = self._drag_preview = None
+        dragging = self._vertex_drag is not None
+        self._vertex_drag = self._drag_preview = None
+        if dragging:
+            self.pendingChanged.emit()
         self.update()
         self.unsetCursor()
         super().focusOutEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self._right_drag is not None and event.buttons() & Qt.MouseButton.RightButton:
+        if self._vertex_drag is not None and event.buttons() & self._vertex_drag[3]:
             self._drag_preview = self.canonical_point(event.position())
             self.update()
             event.accept()
@@ -521,16 +530,18 @@ class Canvas(QWidget):
                 self.update()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.RightButton and self._right_drag is not None:
-            start, original_id, vertex = self._right_drag
-            self._right_drag = self._drag_preview = None
+        if self._vertex_drag is not None and event.button() == self._vertex_drag[3]:
+            start, original_id, vertex, _ = self._vertex_drag
+            self._vertex_drag = self._drag_preview = None
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
                     self.move_vertex(vertex, self.canonical_point(event.position()))
+                    self.vertex_index = vertex
             except Exception as exc:
                 if self.editFailed is not None:
                     self.editFailed(exc)
             finally:
+                self.pendingChanged.emit()
                 self.update()
                 event.accept()
             return
@@ -554,7 +565,7 @@ class Canvas(QWidget):
                 self.pendingChanged.emit()
                 self.update()
 
-    def select_vertex_for_drag(self, point):
+    def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
         candidates = []
         for index, obj in enumerate(self.objects):
@@ -566,25 +577,27 @@ class Canvas(QWidget):
                 if distance <= 12**2:
                     candidates.append((distance, index != self.selected_index, index, vertex))
         if not candidates:
-            self.vertex_index = -1
-            self.update()
-            return
+            return False
         _, _, index, vertex = min(candidates)
         self.objectSelected.emit(index)
         if self.selected_index != index:
             self.set_overlay(self.overlay_mode, index)
         self.vertex_index = vertex
-        self._right_drag = (QPointF(point), self.objects[index]["id"], vertex)
+        self._vertex_drag = (QPointF(point), self.objects[index]["id"], vertex, button)
+        self.pendingChanged.emit()
         self.update()
+        return True
 
     def mousePressEvent(self, event):
+        if self._vertex_drag is not None:
+            return
         if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
             if (not self.edit_block_reason and not self.pending and not self.stroke
                     and self.tool_mode == "MOVE" and self.image_rect().contains(event.position())):
-                self.select_vertex_for_drag(event.position())
+                if not self.select_vertex_for_drag(event.position(), event.button()):
+                    self.vertex_index = -1
+                    self.update()
             event.accept()
-            return
-        if self._right_drag is not None:
             return
         if (event.button()==Qt.MouseButton.MiddleButton or
                 (self._space_down and event.button()==Qt.MouseButton.LeftButton)) and not self.image.isNull() and not self.stroke:
@@ -630,10 +643,15 @@ class Canvas(QWidget):
             elif self.tool_mode in {"BRUSH", "ERASER"}:
                 self.stroke = [canonical]
             elif self.tool_mode == "MOVE":
-                if self.vertex_index < 0:
-                    self.vertex_index = self.nearest_vertex(point)
-                else:
+                # Left drag on a handle; retain the existing two-click move
+                # when a selected handle is followed by a click away from handles.
+                if self.select_vertex_for_drag(point, event.button()):
+                    event.accept()
+                    return
+                if self.vertex_index >= 0:
                     self.move_vertex(self.vertex_index, canonical)
+                else:
+                    self.editBlocked.emit("Выберите вершину на контуре")
             elif self.tool_mode == "INSERT":
                 self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
@@ -687,7 +705,7 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
-        self._right_drag = self._drag_preview = None
+        self._vertex_drag = self._drag_preview = None
         self.vertex_index = -1
         self.pending = []
         self._pending_redo.clear()
@@ -917,7 +935,7 @@ class StudioWindow(QMainWindow):
         actions.addLayout(self.ai_actions)
         actions.addLayout(self.edit_actions)
         center_l.addLayout(actions)
-        hint = QLabel("Колесо — масштаб · Space + мышь — панорама · Enter — принять · Esc — отмена · ПКМ в режиме вершин — перетащить · P — полигон")
+        hint = QLabel("Колесо — масштаб · Space + мышь — панорама · Enter — принять · Esc — отмена · ЛКМ/ПКМ в режиме вершин — перетащить · P — полигон")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         self.editor_hint=hint
@@ -968,7 +986,7 @@ class StudioWindow(QMainWindow):
         right_l.addWidget(add_category)
         self.tool = QComboBox()
         self.tool.setObjectName("geometry_tool")
-        for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (2 клика или ПКМ)", "MOVE"),
+        for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (ЛКМ/ПКМ или 2 клика)", "MOVE"),
                             ("Вставить вершину в середину ребра", "INSERT"), ("Удалить вершину", "DELETE"),
                             ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
@@ -997,6 +1015,13 @@ class StudioWindow(QMainWindow):
         self.midpoints_btn.setEnabled(False)
         self.midpoints_btn.clicked.connect(self.insert_all_midpoints)
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.tool_buttons["INSERT"])+1,self.midpoints_btn)
+        self.contour_ai_btn = QToolButton(self.tool_rail)
+        self.contour_ai_btn.setObjectName("ai_refine_polygon")
+        self.contour_ai_btn.setToolTip("AI: уточнить вершины по границе маски выбранной модели")
+        icon_button(self.contour_ai_btn,"ai",label="AI: уточнить контур полигона")
+        self.contour_ai_btn.setEnabled(False)
+        self.contour_ai_btn.clicked.connect(self.refine_polygon_ai)
+        self.rail_layout.insertWidget(self.rail_layout.indexOf(self.midpoints_btn)+1,self.contour_ai_btn)
         self.tool_rail.setFixedWidth(34)
         self.rail_layout.addStretch()
         self.sync_tools()
@@ -1647,7 +1672,7 @@ class StudioWindow(QMainWindow):
         # A completed contour is no longer a drawing session. Start the next
         # contour explicitly via Polygon/P; preserve existing selected object.
         self.select_tool("MOVE")
-        self.status.setText("Полигон завершён. ПКМ: выбрать/перетащить вершину. P: новый полигон.")
+        self.status.setText("Полигон завершён. ЛКМ/ПКМ: перетащить вершину. P: новый полигон.")
 
     def history_action(self, action):
         if self._job is None:
@@ -1873,6 +1898,77 @@ class StudioWindow(QMainWindow):
         if hasattr(self, "midpoints_btn"):
             self.midpoints_btn.setEnabled(self.asset is not None and self._job is None
                                           and self.canvas.can_insert_midpoints(all_edges=True))
+        if hasattr(self, "contour_ai_btn"):
+            self.contour_ai_btn.setEnabled(self.can_refine_polygon_ai())
+
+    def can_refine_polygon_ai(self):
+        if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
+                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None
+                or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
+            return False
+        obj = self.canvas.objects[self.canvas.selected_index]
+        if "maskRle" in obj or obj.get("geometryType") == "MASK":
+            return False
+        if not hasattr(self, "ai_model") or not self.ai_model.currentData():
+            return False
+        cap = engine_spec(self.ai_model.currentData()).capability
+        return bool(obj.get("points") and cap.box and cap.points)
+
+    def refine_polygon_ai(self):
+        if not self.can_refine_polygon_ai():
+            return
+        from backend.studio.polygon_refinement import polygon_prompts, snap_to_mask
+        from backend.studio.segmentation import require_consistent_proposal
+        model = self.ai_model.currentData()
+        checkpoint = self.ai_checkpoint(model)
+        if checkpoint is not None and not weights_present(engine_spec(model), checkpoint):
+            self.status.setText("AI-контур: установите проверенные веса выбранной модели")
+            return
+        self.clear_ai()
+        epoch = self._ai_epoch
+        identifier, revision = self.asset["id"], self.asset["revision"]
+        index = self.canvas.selected_index
+        original = copy.deepcopy(self.canvas.objects[index])
+        snapshot = copy.deepcopy(self.canvas.objects)
+        def current():
+            return (self.asset is not None and self.asset["id"] == identifier
+                    and self.asset["revision"] == revision and self._ai_epoch == epoch
+                    and self.ai_model.currentData() == model and self.canvas.selected_index == index
+                    and self.canvas.objects == snapshot and self.can_refine_polygon_ai()
+                    and self.studio.get_asset(identifier)["revision"] == revision)
+        def operation(control):
+            identity, png = self.studio.segmentation_input(identifier)
+            if identity.revision != revision:
+                raise ValueError("Stale AI contour input")
+            prompts = polygon_prompts(original, identity)
+            proposal = self.sam.predict(model, checkpoint, identity, png, original["categoryId"], prompts, None, control)
+            control.checkpoint()
+            if proposal.image != identity or proposal.model != model or proposal.category != original["categoryId"]:
+                raise ValueError("Stale or foreign AI contour proposal")
+            require_consistent_proposal(proposal, prompts)
+            mask = coco_mask.decode(coco_stats(proposal.object(), identity.width, identity.height)["rle"])
+            return snap_to_mask(original, mask, identity.width, identity.height, control.checkpoint)
+        def success(result):
+            if not current():
+                self.status.setText("Устаревшее AI-уточнение отброшено")
+                return
+            self.canvas.contour_preview = result["points"]
+            self.canvas.update()
+            try:
+                answer = QMessageBox.question(self, "AI: уточнение контура",
+                    f"Оранжевый пунктир — предложенный контур. Перемещено вершин: {result['moved']}. "
+                    f"Максимум: {result['maxShift']:.1f} px. IoU с маской модели: "
+                    f"{result['beforeIoU']:.3f} → {result['afterIoU']:.3f}. Применить изменения?")
+                if answer == QMessageBox.StandardButton.Yes and current():
+                    self.canvas.edit_vertices(result["points"])
+                    self.select_tool("MOVE")
+                    self.status.setText("AI-контур применён к черновику. Проверьте и сохраните; Undo доступен.")
+                else:
+                    self.status.setText("AI-контур не применён")
+            finally:
+                self.canvas.contour_preview = None
+                self.canvas.update()
+        self.start_job("AI: уточнение контура…", operation, success)
 
     def insert_all_midpoints(self):
         if self._job is not None or not self.midpoints_btn.isEnabled():
@@ -1992,7 +2088,7 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "augment_btn") or not hasattr(self,"export_btn"):
             return
         active = self.asset is not None
-        pending = bool(self.canvas.pending or self.canvas.stroke)
+        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None)
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())

@@ -294,3 +294,59 @@ def test_all_edge_midpoints_button_and_history(editor):
     window.cancel_editor_action()
     assert window.midpoints_btn.isEnabled()
     assert not errors
+
+
+def test_left_drag_preview_and_undo(editor):
+    window, errors = editor
+    rectangle(window)
+    tool(window, "MOVE")
+    canvas=window.canvas
+    original=copy.deepcopy(canvas.objects)
+    start=point(window,original[0]["points"][0])
+    end=point(window,(150,150))
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(canvas,end,20)
+    assert canvas.objects==original and not window.save_btn.isEnabled()
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    QApplication.processEvents()
+    assert np.allclose(canvas.objects[0]["points"][0],canvas.canonical_point(end))
+    assert canvas.vertex_index==0 and len(canvas.objects)==1
+    moved=copy.deepcopy(canvas.objects)
+    press(window.undo_btn)
+    assert canvas.objects==original
+    press(window.redo_btn)
+    assert canvas.objects==moved and not errors
+
+
+def test_ai_polygon_preview_confirm_reject(editor,monkeypatch):
+    from backend.studio.segmentation import Proposal
+    from PySide6.QtWidgets import QMessageBox
+    window, errors=editor
+    rectangle(window)
+    canvas=window.canvas
+    original=copy.deepcopy(canvas.objects)
+    window.ai_model.setCurrentIndex(window.ai_model.findData("grabcut"))
+    calls=[]; answers=[QMessageBox.StandardButton.No,QMessageBox.StandardButton.Yes]
+    def predict(model,checkpoint,identity,png,category,prompts,refine,control):
+        calls.append(prompts)
+        mask=np.zeros((identity.height,identity.width),np.uint8)
+        mask[170:390,170:430]=1
+        return Proposal.from_mask(identity,category,mask,model,"TEST_ONLY",.9)
+    monkeypatch.setattr(window.sam,"predict",predict)
+    def question(*args):
+        assert canvas.objects==original and canvas.contour_preview is not None
+        return answers.pop(0)
+    monkeypatch.setattr(QMessageBox,"question",question)
+    for _ in range(2):
+        press(window.contour_ai_btn)
+        for i in range(1000):
+            if window._job is None:break
+            QTest.qWait(10)
+        assert window._job is None and not errors
+        assert canvas.contour_preview is None
+        if len(calls)==1: assert canvas.objects==original
+    assert len(calls)==2 and canvas.objects!=original and len(canvas.objects[0]["points"])==4
+    assert canvas.objects[0]["id"]==original[0]["id"]
+    assert window.asset["revision"]==0
+    press(window.undo_btn)
+    assert canvas.objects==original
