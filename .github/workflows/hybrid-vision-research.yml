@@ -6,6 +6,8 @@ on:
     paths:
       - 'scripts/hybrid_vision_r0.py'
       - 'scripts/qualify_hybrid_vision.py'
+      - 'scripts/smart_contour.py'
+      - 'tests/desktop/test_smart_contour.py'
       - 'tests/desktop/test_hybrid_vision_r0.py'
       - '.github/workflows/hybrid-vision-research.yml'
 permissions:
@@ -38,7 +40,7 @@ jobs:
             python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4' onnx==1.17.0
           fi
           python -m pip check
-      - run: python -m pytest -q tests/desktop/test_hybrid_vision_r0.py
+      - run: python -m pytest -q tests/desktop/test_hybrid_vision_r0.py tests/desktop/test_smart_contour.py
       - uses: actions/cache/restore@v4
         with:
           path: /tmp/psnc.zip
@@ -61,8 +63,8 @@ jobs:
           else
             python -m scripts.download_efficient_weights "$model" /tmp/mlf-weights
           fi
-      - name: Actual seven-arm research benchmark
-        run: python -m scripts.qualify_hybrid_vision /tmp/mlf-public /tmp/mlf-weights /tmp/hv --source psnc --model "${{ matrix.model }}"
+      - name: Actual five-arm Smart Contour research benchmark
+        run: python -m scripts.qualify_hybrid_vision /tmp/mlf-public /tmp/mlf-weights /tmp/hv --source psnc --policy smart --model "${{ matrix.model }}"
       - name: Record provenance and results only
         if: always()
         run: |
