@@ -182,3 +182,8 @@ See [Training class mapping reference contract](data-server-v1.0-training-class-
 ## mlH915 — owner-approved identity design (2026-12-15)
 
 Normative decision: [mlH915](mlH915.md). New explicitly negotiated H9_333_V1 classifiers derive positive COCO IDs from the full nine-digit code, and class_rank from ascending full codes in the pinned training scope. H9_2223_V1, H12_3333_V1 and H15_33333_V1 are reserved, not admitted. Earlier assigned-COCO-ID examples and existing runtime rules remain historical only; the new decision supersedes them for new mlH915 profiles. No silent recoding of existing snapshots/packages, no API/schema/runtime change or LIVE admission in this documentation revision. Qualification OPEN.
+
+
+## Project Work Registry & mlH915 bootstrap R0.5 (2026-12-15)
+
+See [Data Server R0.5 normative supplement](data-server-v1.0-work-registry-r0.5.md): Java 21 / Spring Boot / Vaadin / PostgreSQL / Liquibase, scoped IAM and demo seed, project classifier H9, file/work status projection, independent review and versioned LIVE admission. Existing runtime and r0.4 strict DTOs unchanged. DESIGN CANDIDATE, implementation and migration OPEN.

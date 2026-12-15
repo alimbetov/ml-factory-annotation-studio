@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 1,
+  "scope": "DEV_TEST_ONLY",
+  "tenant": {
+    "code": "mlf-demo",
+    "name": "ML Factory Demo"
+  },
+  "roles": [
+    {
+      "code": "PLATFORM_ADMIN",
+      "scope": "PLATFORM"
+    },
+    {
+      "code": "TENANT_ADMIN",
+      "scope": "TENANT"
+    },
+    {
+      "code": "PROJECT_MANAGER",
+      "scope": "PROJECT"
+    },
+    {
+      "code": "ANNOTATOR",
+      "scope": "PROJECT"
+    },
+    {
+      "code": "REVIEWER",
+      "scope": "PROJECT"
+    },
+    {
+      "code": "ML_ENGINEER",
+      "scope": "PROJECT"
+    }
+  ],
+  "users": [
+    {
+      "login": "platform-admin",
+      "displayName": "Администратор платформы",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "tenant-admin",
+      "displayName": "Администратор организации",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "team-lead",
+      "displayName": "Руководитель команды",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "annotator-a",
+      "displayName": "Аннотатор A",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "annotator-b",
+      "displayName": "Аннотатор B",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "reviewer-plants",
+      "displayName": "Reviewer растений",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "reviewer-industrial",
+      "displayName": "Reviewer дефектов",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    },
+    {
+      "login": "ml-engineer",
+      "displayName": "ML Engineer",
+      "credentialProvisioning": "ADMIN_BOOTSTRAP_REQUIRED"
+    }
+  ],
+  "platformAssignments": [
+    {
+      "login": "platform-admin",
+      "role": "PLATFORM_ADMIN"
+    }
+  ],
+  "tenantAssignments": [
+    {
+      "login": "tenant-admin",
+      "role": "TENANT_ADMIN"
+    }
+  ],
+  "projectAssignments": [
+    {
+      "projectCode": "plants",
+      "login": "team-lead",
+      "role": "PROJECT_MANAGER"
+    },
+    {
+      "projectCode": "plants",
+      "login": "annotator-a",
+      "role": "ANNOTATOR"
+    },
+    {
+      "projectCode": "plants",
+      "login": "reviewer-plants",
+      "role": "REVIEWER"
+    },
+    {
+      "projectCode": "plants",
+      "login": "ml-engineer",
+      "role": "ML_ENGINEER"
+    },
+    {
+      "projectCode": "plants",
+      "login": "annotator-b",
+      "role": "ANNOTATOR"
+    },
+    {
+      "projectCode": "industrial",
+      "login": "team-lead",
+      "role": "PROJECT_MANAGER"
+    },
+    {
+      "projectCode": "industrial",
+      "login": "annotator-a",
+      "role": "ANNOTATOR"
+    },
+    {
+      "projectCode": "industrial",
+      "login": "reviewer-industrial",
+      "role": "REVIEWER"
+    },
+    {
+      "projectCode": "industrial",
+      "login": "ml-engineer",
+      "role": "ML_ENGINEER"
+    }
+  ],
+  "projects": [
+    {
+      "code": "plants",
+      "name": "Растения / Demo",
+      "taxonomy": {
+        "schemaVersion": 2,
+        "taxonomyId": "plants-mlh915-h9-333-taxonomy",
+        "taxonomyVersion": "1.0.0",
+        "displayName": "Растения / Demo",
+        "codeProfile": {
+          "profileCode": "H9_333_V1",
+          "codeLength": 9,
+          "levelWidths": [
+            3,
+            3,
+            3
+          ],
+          "maxDepth": 3,
+          "cocoIdStrategy": "DECIMAL_CODE",
+          "classIndexStrategy": "CATEGORY_CODE_ASC_V1"
+        },
+        "categories": [
+          {
+            "categoryId": "PL-M",
+            "code": "001000000",
+            "name": "Материал",
+            "parentId": null,
+            "cocoId": null,
+            "scope": "MATERIAL",
+            "assignable": false,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "PL-LEAF",
+            "code": "001001000",
+            "name": "Лист",
+            "parentId": "PL-M",
+            "cocoId": null,
+            "scope": "MATERIAL",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "PL-I",
+            "code": "002000000",
+            "name": "Объекты",
+            "parentId": null,
+            "cocoId": null,
+            "scope": "INSTANCE",
+            "assignable": false,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "PL-HEALTHY",
+            "code": "002001000",
+            "name": "Здоровая ткань",
+            "parentId": "PL-I",
+            "cocoId": 2001000,
+            "scope": "INSTANCE",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "PL-DAMAGE",
+            "code": "002002000",
+            "name": "Повреждение",
+            "parentId": "PL-I",
+            "cocoId": 2002000,
+            "scope": "INSTANCE",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          }
+        ],
+        "attributeDefinitions": [],
+        "materialRules": {}
+      }
+    },
+    {
+      "code": "industrial",
+      "name": "Дефекты / Demo",
+      "taxonomy": {
+        "schemaVersion": 2,
+        "taxonomyId": "industrial-mlh915-h9-333-taxonomy",
+        "taxonomyVersion": "1.0.0",
+        "displayName": "Дефекты / Demo",
+        "codeProfile": {
+          "profileCode": "H9_333_V1",
+          "codeLength": 9,
+          "levelWidths": [
+            3,
+            3,
+            3
+          ],
+          "maxDepth": 3,
+          "cocoIdStrategy": "DECIMAL_CODE",
+          "classIndexStrategy": "CATEGORY_CODE_ASC_V1"
+        },
+        "categories": [
+          {
+            "categoryId": "IN-M",
+            "code": "001000000",
+            "name": "Материал",
+            "parentId": null,
+            "cocoId": null,
+            "scope": "MATERIAL",
+            "assignable": false,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "IN-SURFACE",
+            "code": "001001000",
+            "name": "Поверхность",
+            "parentId": "IN-M",
+            "cocoId": null,
+            "scope": "MATERIAL",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "IN-I",
+            "code": "002000000",
+            "name": "Дефекты",
+            "parentId": null,
+            "cocoId": null,
+            "scope": "INSTANCE",
+            "assignable": false,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "IN-SCRATCH",
+            "code": "002001000",
+            "name": "Царапина",
+            "parentId": "IN-I",
+            "cocoId": 2001000,
+            "scope": "INSTANCE",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          },
+          {
+            "categoryId": "IN-CRACK",
+            "code": "002002000",
+            "name": "Трещина",
+            "parentId": "IN-I",
+            "cocoId": 2002000,
+            "scope": "INSTANCE",
+            "assignable": true,
+            "active": true,
+            "description": "Демонстрационная категория; не экспертный классификатор."
+          }
+        ],
+        "attributeDefinitions": [],
+        "materialRules": {}
+      }
+    }
+  ],
+  "provisioning": {
+    "enabledByDefault": false,
+    "createCredentials": false,
+    "tenantMembership": "Create only explicitly assigned demo tenant/project users; platform admin stays in service tenant.",
+    "publishTaxonomy": "Resolve server project ID, validate snapshot v2, compute SHA-256 over exact UTF-8, publish via domain service; no automatic promotion to production."
+  }
+}

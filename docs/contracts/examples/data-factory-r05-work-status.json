@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "scope": "DESIGN_CANDIDATE",
+  "axes": {
+    "source": [
+      "REGISTERED",
+      "QUARANTINED"
+    ],
+    "task": [
+      "CREATED",
+      "ASSIGNED",
+      "CLAIMED",
+      "SUBMITTED",
+      "COMPLETED",
+      "CHANGES_REQUESTED",
+      "CANCELLED"
+    ],
+    "submission": [
+      "STAGED",
+      "VERIFYING",
+      "ACCEPTED",
+      "REJECTED",
+      "CONFLICT",
+      "EXPIRED"
+    ],
+    "review": [
+      "PENDING_REVIEW",
+      "IN_REVIEW",
+      "APPROVED",
+      "CHANGES_REQUESTED",
+      "REJECTED",
+      "REVOKED"
+    ],
+    "desktop": [
+      "NOT_DOWNLOADED",
+      "DOWNLOADED",
+      "IN_PREPARATION",
+      "DRAFT",
+      "LOCAL_APPROVED",
+      "STAGED",
+      "COMMIT_UNKNOWN"
+    ],
+    "datasetEligibility": [
+      "NOT_EVALUATED",
+      "BLOCKED",
+      "ELIGIBLE"
+    ]
+  },
+  "projectionOrder": [
+    "QUARANTINED",
+    "CANCELLED",
+    "REVOKED",
+    "SUPERSEDED",
+    "CHANGES_REQUESTED",
+    "REVIEW_REJECTED",
+    "APPROVED",
+    "IN_REVIEW",
+    "PENDING_REVIEW",
+    "VERIFYING",
+    "SUBMISSION_REJECTED",
+    "CONFLICT",
+    "EXPIRED",
+    "STAGED",
+    "CLAIMED",
+    "ASSIGNED",
+    "CREATED"
+  ],
+  "notes": [
+    "Projection only; no independent writable status column.",
+    "Local desktop status is optional last reported telemetry, never authority or inferred from download grants.",
+    "IN_REVIEW and stable workId require a separately versioned server contract; existing r0.4 review status unchanged.",
+    "APPROVED does not imply dataset eligibility."
+  ]
+}

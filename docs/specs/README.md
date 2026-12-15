@@ -7,3 +7,6 @@
 Термин mlH915 применяется во всех новых ТЗ, API/DTO, FAS/GAZ и задачах интеграции, относящихся к иерархическому коду, детерминированному COCO ID и каноническому компилятору ML-индексов. Не является названием отдельной ML-модели или релиза.
 
 Связанные ТЗ: [Annotation Studio v1.8](annotation-studio-v1.8.md), [Project Classification v1.7.1](project-classification-v1.7.1.md), [Data Server v1.0](data-server-v1.0.md), [Category Code Contract](data-server-v1.0-category-code-contract.md), [Training Class Mapping](data-server-v1.0-training-class-mapping.md).
+
+
+[Data Server R0.5 — Project Work Registry & mlH915 bootstrap](data-server-v1.0-work-registry-r0.5.md) — design candidate; Java/Vaadin/PostgreSQL, demo seed, file/work status and review qualification.
