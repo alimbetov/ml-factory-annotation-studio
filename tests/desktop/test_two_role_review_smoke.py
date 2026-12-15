@@ -131,6 +131,8 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
     with DesktopStudio(workspace) as studio:
         window=ClientWindow(studio,session,authority)
         try:
+            with pytest.raises(ValueError,match="CHANGES_REQUESTED"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
             window.show();app.processEvents();window.open_page(window.history)
             window.history_refresh.click()
             assert window.history_rows[0]["review"]=="CHANGES_REQUESTED"
@@ -166,6 +168,15 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             assert window.asset["id"]==updated["id"] and window.asset["revision"]==updated["revision"]
             plan=studio.inspect_rotation_profile(updated["id"],updated["revision"],"CUSTOM",step=180)
             assert plan["report"]["admitted"]==1
+            from backend.studio.review_workflow import local_base_evidence, require_approved
+            with transaction(studio.db_path) as local:
+                evidence=local_base_evidence(local,updated["id"],updated["revision"])
+            with transaction(authority.db) as remote:
+                assert require_approved(remote,session,evidence)["receiptId"]==next_receipt["receiptId"]
+                with pytest.raises(ValueError,match="RECEIPT_MISMATCH"):
+                    require_approved(remote,session,dict(evidence,baseArchiveSha256="0"*64))
+                with pytest.raises(ValueError,match="RECEIPT_MISMATCH"):
+                    require_approved(remote,session,dict(evidence,baseRevision=base["revision"]))
             assert window.outbox.work_status(key)["submissions"][-1]["authority"]["reviewStatus"]=="APPROVED"
             assert not warnings,warnings
         finally:close(window)

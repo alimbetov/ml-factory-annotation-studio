@@ -120,7 +120,16 @@ def test_numeric_mock_full_base_exchange(tmp_path,mlh915):
             assert archive_bytes(studio,job)==package
         receipt=outbox.send(job["id"])
         assert outbox.send(job["id"])==receipt
-        assert MockReview(authority).preview("reviewer-plants",session.user_id,job["id"])[0]==receipt
+        received, frozen = MockReview(authority).preview("reviewer-plants",session.user_id,job["id"])
+        assert received == receipt and frozen == package
+        assert digest(frozen) == receipt["archiveSha256"]
+        with zipfile.ZipFile(io.BytesIO(frozen)) as z:
+            received_ann, received_meta, received_coco = [
+                json.loads(z.read(n)) for n in ("annotation.json","metadata.json","instances.coco.json")]
+        assert (received_ann, received_meta, received_coco) == (ann, meta, coco)
+        assert received_ann["instances"][0]["category_code"] == "002002000"
+        assert received_ann["instances"][0]["category_title"] == "Повреждение"
+        assert instance_category(received_ann, received_ann["instances"][0], json.loads(raw)) == received_coco["annotations"][0]["category_id"]
     assert TaxonomyAuthority(MockCatalog(authority.root,numeric_taxonomy=not mlh915,mlh915=mlh915)).current(session)==(descriptor,raw)
     with pytest.raises(ValueError,match="separate fresh"):
         MockCatalog(authority.root,numeric_taxonomy=mlh915,mlh915=not mlh915)
