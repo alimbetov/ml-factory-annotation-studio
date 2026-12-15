@@ -90,20 +90,20 @@
     },
     {
       "name": "taxonomy_version",
-      "columns": 11,
-      "constraints": 4,
+      "columns": 12,
+      "constraints": 6,
       "scope": "PROJECT"
     },
     {
       "name": "taxonomy_category",
-      "columns": 9,
-      "constraints": 6,
+      "columns": 7,
+      "constraints": 7,
       "scope": "PROJECT"
     },
     {
       "name": "taxonomy_attribute",
-      "columns": 11,
-      "constraints": 6,
+      "columns": 5,
+      "constraints": 4,
       "scope": "PROJECT"
     },
     {
@@ -216,7 +216,7 @@
     },
     {
       "name": "annotation_revision",
-      "columns": 12,
+      "columns": 14,
       "constraints": 11,
       "scope": "PROJECT"
     },
@@ -323,7 +323,7 @@
       "scope": "PROJECT"
     }
   ],
-  "explicitIndexCount": 19,
+  "explicitIndexCount": 20,
   "immutableTriggers": [
     "video_frame",
     "preparation_run",
@@ -338,10 +338,17 @@
     "validation_report",
     "project_context_version",
     "project_context_profile",
-    "audit_event"
+    "audit_event",
+    "taxonomy_category",
+    "taxonomy_attribute"
   ],
   "roleCount": 6,
   "permissionCount": 44,
   "rolePermissionRows": 89,
-  "revision": "R0.2-ML-AUDIT"
+  "revision": "R0.3-TAX",
+  "taxonomyStateTriggers": [
+    "guard_taxonomy_version",
+    "guard_taxonomy_category_insert",
+    "guard_taxonomy_attribute_insert"
+  ]
 }

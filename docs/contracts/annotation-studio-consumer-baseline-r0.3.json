@@ -271,12 +271,12 @@
   "platformCandidate": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
   "targetReferenceBlobs": [
     {
-      "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
-      "gitBlobSha": "9d1ea67fb0aa37a455787bb977b6fbb3dbb959d6"
+      "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
+      "gitBlobSha": "b72d454e68f6f92363d9b521690c7aa661c83955"
     },
     {
-      "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
-      "gitBlobSha": "afae3b05acbf76a53f285669aa64a7e3fe9524b7"
+      "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
+      "gitBlobSha": "cdd6d89f6bf027c2f6de52208659f7dd63d31540"
     }
   ],
   "dtoNames": [
@@ -1925,6 +1925,23 @@
     "Structural comparisons expand component references and ignore descriptions/examples/readOnly/writeOnly; differences are not a complete semantic compatibility proof.",
     "No requirement to deploy historical fixture DTOs unchanged; new LIVE contract requires paired migration and no silent fallback.",
     "Five current adapter operations absent from target subset remain in platform and require explicit disposition, particularly datasetVersion with actual repository consumer.",
-    "Do not change runtime, generated fixture OpenAPI or package schemas in this design package."
-  ]
+    "Do not change runtime, generated fixture OpenAPI or package schemas in this design package.",
+    "R0.3-TAX changes candidate only; original consumer sourceRevision/sourceFiles unchanged. Target references refreshed after exact structural comparison."
+  ],
+  "targetHistory": [
+    {
+      "sourceRevision": "f64feb2e0125126e25a52f28391f5597f451ecc2",
+      "targetReferenceBlobs": [
+        {
+          "path": "docs/contracts/data-server-v1.0-desktop-openapi-r0.2.json",
+          "gitBlobSha": "9d1ea67fb0aa37a455787bb977b6fbb3dbb959d6"
+        },
+        {
+          "path": "docs/contracts/data-server-v1.0-openapi-r0.2.json",
+          "gitBlobSha": "afae3b05acbf76a53f285669aa64a7e3fe9524b7"
+        }
+      ]
+    }
+  ],
+  "targetRevisionLabel": "R0.3-TAX"
 }

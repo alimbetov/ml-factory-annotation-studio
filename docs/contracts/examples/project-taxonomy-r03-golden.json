@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "projectId": "plants",
+  "taxonomyId": "plants-taxonomy",
+  "taxonomyVersion": "1.0.0",
+  "displayName": "Демонстрационный классификатор растений",
+  "categories": [
+    {
+      "categoryId": "PL-M",
+      "code": "PL-M",
+      "name": "Материалы",
+      "parentId": null,
+      "cocoId": null,
+      "scope": "MATERIAL",
+      "assignable": false,
+      "active": true,
+      "description": ""
+    },
+    {
+      "categoryId": "PL-LEAF",
+      "code": "PL-LEAF",
+      "name": "Лист",
+      "parentId": "PL-M",
+      "cocoId": null,
+      "scope": "MATERIAL",
+      "assignable": true,
+      "active": true,
+      "description": ""
+    },
+    {
+      "categoryId": "PL-I",
+      "code": "PL-I",
+      "name": "Объекты",
+      "parentId": null,
+      "cocoId": null,
+      "scope": "INSTANCE",
+      "assignable": false,
+      "active": true,
+      "description": ""
+    },
+    {
+      "categoryId": "PL-DAMAGE",
+      "code": "PL-DAMAGE",
+      "name": "Повреждение",
+      "parentId": "PL-I",
+      "cocoId": 1,
+      "scope": "INSTANCE",
+      "assignable": true,
+      "active": true,
+      "description": "Пример, не экспертная диагностика"
+    },
+    {
+      "categoryId": "PL-BOTH",
+      "code": "PL-BOTH",
+      "name": "Лист целиком",
+      "parentId": null,
+      "cocoId": 2,
+      "scope": "BOTH",
+      "assignable": true,
+      "active": true,
+      "description": ""
+    },
+    {
+      "categoryId": "PL-OLD",
+      "code": "PL-OLD",
+      "name": "Устаревший класс",
+      "parentId": "PL-I",
+      "cocoId": 3,
+      "scope": "INSTANCE",
+      "assignable": true,
+      "active": false,
+      "description": ""
+    }
+  ],
+  "attributeDefinitions": [
+    {
+      "attributeId": "material-quality",
+      "name": "Качество",
+      "scope": "MATERIAL",
+      "categoryIds": [
+        "PL-LEAF",
+        "PL-BOTH"
+      ],
+      "type": "ENUM",
+      "required": true,
+      "constraints": {
+        "options": [
+          "GOOD",
+          "BAD"
+        ]
+      }
+    },
+    {
+      "attributeId": "instance-visible",
+      "name": "Видимость",
+      "scope": "INSTANCE",
+      "categoryIds": [
+        "PL-DAMAGE",
+        "PL-BOTH"
+      ],
+      "type": "BOOL",
+      "required": true,
+      "constraints": {},
+      "augmentationPolicy": "REVIEW"
+    },
+    {
+      "attributeId": "instance-count",
+      "name": "Количество",
+      "scope": "INSTANCE",
+      "categoryIds": [
+        "PL-DAMAGE"
+      ],
+      "type": "INT",
+      "required": false,
+      "constraints": {
+        "min": 0,
+        "max": 100
+      },
+      "augmentationPolicy": "INHERIT"
+    },
+    {
+      "attributeId": "material-score",
+      "name": "Оценка",
+      "scope": "MATERIAL",
+      "categoryIds": [
+        "PL-LEAF"
+      ],
+      "type": "DECIMAL",
+      "required": false,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "attributeId": "material-note",
+      "name": "Комментарий",
+      "scope": "MATERIAL",
+      "categoryIds": [
+        "PL-LEAF"
+      ],
+      "type": "TEXT",
+      "required": false,
+      "constraints": {
+        "maxLength": 100
+      }
+    }
+  ],
+  "materialRules": {
+    "minCategories": 1,
+    "maxCategories": 2,
+    "negativeAllowed": true
+  },
+  "annotationGuidelines": {
+    "PL-DAMAGE": {
+      "definition": "Видимый дефект",
+      "boundary": "По видимой границе",
+      "ambiguity": "Передать на проверку",
+      "positiveExamples": [
+        "Видимая область"
+      ],
+      "negativeExamples": [
+        "Тень"
+      ]
+    }
+  },
+  "augmentationPolicy": {
+    "version": 1,
+    "targetSizes": [
+      [
+        512,
+        512
+      ]
+    ],
+    "angles": [
+      0,
+      90
+    ],
+    "photometricVariants": []
+  }
+}

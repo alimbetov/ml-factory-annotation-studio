@@ -64,6 +64,12 @@
         "newCandidateOperations": 9,
         "actualLive": "OPEN",
         "targetDisposition": "OPEN"
+      },
+      "taxonomyContract": {
+        "snapshotSchema": "docs/contracts/project-taxonomy-snapshot-1.schema.json",
+        "goldenFixture": "docs/contracts/examples/project-taxonomy-r03-golden.json",
+        "operation": "API-03",
+        "status": "DESIGN_CANDIDATE_ACTUAL_WIRE_OPEN"
       }
     },
     {

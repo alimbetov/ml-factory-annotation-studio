@@ -171,7 +171,45 @@ CREATE TABLE mlf.taxonomy_version (
   tenant_id uuid NOT NULL,
   project_id uuid NOT NULL,
   id uuid NOT NULL,
-  taxonomy_id uuid NOT NULL,
+  taxonomy_id text NOT NULL CHECK (taxonomy_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127},
+  version_code text NOT NULL CHECK (version_code ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127},
+  predecessor_id uuid,
+  display_name text NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 200),
+  sha256 mlf.sha256 NOT NULL,
+  exact_utf8 bytea NOT NULL CHECK (octet_length(exact_utf8) BETWEEN 1 AND 1048576),
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'RETIRED')),
+  revision mlf.revision NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT current_timestamp,
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_id, version_code),
+  UNIQUE (tenant_id, project_id, version_code),
+  UNIQUE (tenant_id, project_id, id, taxonomy_id),
+  FOREIGN KEY (tenant_id, project_id, predecessor_id, taxonomy_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id, taxonomy_id) ON DELETE RESTRICT
+);),
+  version_code text NOT NULL,
+  predecessor_id uuid,
+  sha256 mlf.sha256 NOT NULL,
+  exact_utf8 bytea NOT NULL CHECK (octet_length(exact_utf8) BETWEEN 1 AND 4194304),
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'RETIRED')),
+  revision mlf.revision NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT current_timestamp,
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_id, version_code),
+  FOREIGN KEY (tenant_id, project_id, predecessor_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT
+);),
+  predecessor_id uuid,
+  sha256 mlf.sha256 NOT NULL,
+  exact_utf8 bytea NOT NULL CHECK (octet_length(exact_utf8) BETWEEN 1 AND 4194304),
+  status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'RETIRED')),
+  revision mlf.revision NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT current_timestamp,
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_id, version_code),
+  FOREIGN KEY (tenant_id, project_id, predecessor_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT
+);),
   version_code text NOT NULL,
   predecessor_id uuid,
   sha256 mlf.sha256 NOT NULL,
@@ -190,7 +228,43 @@ CREATE TABLE mlf.taxonomy_category (
   project_id uuid NOT NULL,
   id uuid NOT NULL,
   taxonomy_version_id uuid NOT NULL,
-  stable_category_id uuid NOT NULL,
+  stable_category_id text NOT NULL CHECK (stable_category_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127},
+  coco_id integer CHECK (coco_id BETWEEN 1 AND 2147483647),
+  code text NOT NULL CHECK (code ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, stable_category_id),
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, coco_id),
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, code),
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id, parent_stable_id) REFERENCES mlf.taxonomy_category (tenant_id, project_id, taxonomy_version_id, stable_category_id) ON DELETE RESTRICT
+);),
+  coco_id mlf.revision NOT NULL,
+  name text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('INSTANCE', 'MATERIAL')),
+  parent_stable_id uuid,
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, stable_category_id),
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, coco_id),
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id, parent_stable_id) REFERENCES mlf.taxonomy_category (tenant_id, project_id, taxonomy_version_id, stable_category_id) ON DELETE RESTRICT
+);),
+  name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 200),
+  scope text NOT NULL CHECK (scope IN ('INSTANCE','MATERIAL','BOTH')),
+  assignable boolean NOT NULL,
+  active boolean NOT NULL,
+  description text NOT NULL CHECK (length(description)<=2000),
+  parent_stable_id text,
+  CHECK (assignable OR coco_id IS NULL),
+  CHECK (NOT assignable OR scope='MATERIAL' OR coco_id IS NOT NULL),
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, stable_category_id),
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, coco_id),
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id, parent_stable_id) REFERENCES mlf.taxonomy_category (tenant_id, project_id, taxonomy_version_id, stable_category_id) ON DELETE RESTRICT
+);),
   coco_id mlf.revision NOT NULL,
   name text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('INSTANCE', 'MATERIAL')),
@@ -208,13 +282,20 @@ CREATE TABLE mlf.taxonomy_attribute (
   project_id uuid NOT NULL,
   id uuid NOT NULL,
   taxonomy_version_id uuid NOT NULL,
-  category_id uuid NOT NULL,
-  attribute_code text NOT NULL,
-  value_type text NOT NULL CHECK (value_type IN ('STRING', 'INTEGER', 'NUMBER', 'BOOLEAN', 'ENUM')),
+  attribute_id text NOT NULL CHECK (attribute_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, taxonomy_version_id, attribute_id),
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id) REFERENCES mlf.taxonomy_version (tenant_id, project_id, id) ON DELETE RESTRICT
+);),
+  name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 200),
+  scope text NOT NULL CHECK (scope IN ('MATERIAL','INSTANCE')),
+  category_ids jsonb NOT NULL CHECK (jsonb_typeof(category_ids)='array' AND jsonb_array_length(category_ids) BETWEEN 1 AND 2000),
+  value_type text NOT NULL CHECK (value_type IN ('ENUM','BOOL','INT','DECIMAL','TEXT')),
   required boolean NOT NULL,
-  min_count integer NOT NULL CHECK(min_count>=0),
-  max_count integer NOT NULL CHECK(max_count>=1),
-  allowed_values jsonb NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(allowed_values)='array'),
+  constraints_json jsonb NOT NULL CHECK(jsonb_typeof(constraints_json)='object'),
+  augmentation_policy text NOT NULL DEFAULT 'REVIEW' CHECK (augmentation_policy IN ('REVIEW','INHERIT')),
+  CHECK (augmentation_policy<>'INHERIT' OR scope='INSTANCE'),
   PRIMARY KEY (tenant_id, project_id, id),
   FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
   UNIQUE (tenant_id, project_id, taxonomy_version_id, category_id, attribute_code),
@@ -569,6 +650,8 @@ CREATE TABLE mlf.annotation_revision (
   manifest_sha256 mlf.sha256 NOT NULL,
   author_id uuid NOT NULL,
   annotation_object_id uuid NOT NULL,
+  material_category_ids jsonb NOT NULL CHECK(jsonb_typeof(material_category_ids)='array'),
+  material_attributes jsonb NOT NULL CHECK(jsonb_typeof(material_attributes)='object'),
   created_at timestamptz NOT NULL DEFAULT current_timestamp,
   PRIMARY KEY (tenant_id, project_id, id),
   FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
@@ -590,7 +673,16 @@ CREATE TABLE mlf.annotation_instance (
   annotation_revision_id uuid NOT NULL,
   taxonomy_version_id uuid NOT NULL,
   stable_instance_id uuid NOT NULL,
-  category_id uuid NOT NULL,
+  category_id text NOT NULL CHECK (category_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127},
+  geometry_type text NOT NULL CHECK (geometry_type IN ('POLYGON', 'MASK_RLE', 'BBOX')),
+  geometry_json jsonb NOT NULL CHECK(jsonb_typeof(geometry_json)='object'),
+  attributes_json jsonb NOT NULL CHECK(jsonb_typeof(attributes_json)='object'),
+  PRIMARY KEY (tenant_id, project_id, id),
+  FOREIGN KEY (tenant_id, project_id) REFERENCES mlf.project (tenant_id, id) ON DELETE RESTRICT,
+  UNIQUE (tenant_id, project_id, annotation_revision_id, stable_instance_id),
+  FOREIGN KEY (tenant_id, project_id, annotation_revision_id, taxonomy_version_id) REFERENCES mlf.annotation_revision (tenant_id, project_id, id, taxonomy_version_id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, project_id, taxonomy_version_id, category_id) REFERENCES mlf.taxonomy_category (tenant_id, project_id, taxonomy_version_id, stable_category_id) ON DELETE RESTRICT
+);),
   geometry_type text NOT NULL CHECK (geometry_type IN ('POLYGON', 'MASK_RLE', 'BBOX')),
   geometry_json jsonb NOT NULL CHECK(jsonb_typeof(geometry_json)='object'),
   attributes_json jsonb NOT NULL CHECK(jsonb_typeof(attributes_json)='object'),
@@ -919,6 +1011,7 @@ CREATE TABLE mlf.reconciliation_job (
   CHECK(num_nonnulls(object_id,operation_id)>=1)
 );
 
+CREATE UNIQUE INDEX uq_published_project_taxonomy ON mlf.taxonomy_version(tenant_id,project_id) WHERE status='PUBLISHED';
 CREATE UNIQUE INDEX uq_active_group_assignment ON mlf.group_assignment(tenant_id,project_id,group_id) WHERE active;
 CREATE UNIQUE INDEX uq_active_task_lease ON mlf.task_lease(tenant_id,project_id,task_id) WHERE status='ACTIVE';
 CREATE UNIQUE INDEX uq_idempotency_project ON mlf.idempotency_record(tenant_id,project_id,actor_id,operation_code,idempotency_key) WHERE project_id IS NOT NULL;
@@ -1118,3 +1211,37 @@ FOR EACH ROW EXECUTE FUNCTION mlf.deny_payload_mutation();
 
 -- Mutable workflow/state rows require separately qualified application commands and lock ordering.
 -- No runtime role grants, default admin account, destructive rollback or external credentials here.
+
+-- Taxonomy snapshots and their query projections are insert-only per draft.
+-- Publication may change status/revision only; never exact bytes or identity.
+CREATE FUNCTION mlf.guard_taxonomy_version() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'taxonomy history immutable' USING ERRCODE='23514'; END IF;
+  IF (to_jsonb(NEW) - 'status' - 'revision') IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'revision')
+     OR NEW.revision <> OLD.revision + 1
+     OR NOT ((OLD.status='DRAFT' AND NEW.status='PUBLISHED') OR (OLD.status='PUBLISHED' AND NEW.status='RETIRED')) THEN
+    RAISE EXCEPTION 'invalid taxonomy transition' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER guard_taxonomy_version BEFORE UPDATE OR DELETE ON mlf.taxonomy_version
+FOR EACH ROW EXECUTE FUNCTION mlf.guard_taxonomy_version();
+
+CREATE FUNCTION mlf.guard_taxonomy_projection_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE state text;
+BEGIN
+  SELECT status INTO state FROM mlf.taxonomy_version
+    WHERE tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND id=NEW.taxonomy_version_id FOR SHARE;
+  IF state IS DISTINCT FROM 'DRAFT' THEN RAISE EXCEPTION 'taxonomy projection not draft' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER guard_taxonomy_category_insert BEFORE INSERT ON mlf.taxonomy_category
+FOR EACH ROW EXECUTE FUNCTION mlf.guard_taxonomy_projection_insert();
+CREATE TRIGGER guard_taxonomy_attribute_insert BEFORE INSERT ON mlf.taxonomy_attribute
+FOR EACH ROW EXECUTE FUNCTION mlf.guard_taxonomy_projection_insert();
+CREATE TRIGGER immutable_taxonomy_category BEFORE UPDATE OR DELETE ON mlf.taxonomy_category
+FOR EACH ROW EXECUTE FUNCTION mlf.deny_payload_mutation();
+CREATE TRIGGER immutable_taxonomy_attribute BEFORE UPDATE OR DELETE ON mlf.taxonomy_attribute
+FOR EACH ROW EXECUTE FUNCTION mlf.deny_payload_mutation();

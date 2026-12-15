@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ML Factory Data Server — Desktop REST candidate (Vaadin baseline)",
-    "version": "1.0.0-design.2.2-desktop",
+    "version": "1.0.0-design.3-tax-desktop",
     "description": "Proposed Annotation Studio REST subset of the full 79-operation platform design. Vaadin Flow invokes shared application services; other consumers retain their separate contract review. Design only, not deployed. No browser cookie accepted by Desktop bearer adapter."
   },
   "servers": [
@@ -948,7 +948,7 @@
           "DS-G05",
           "DS-G24"
         ],
-        "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access."
+        "description": "Require active project membership and project role for exact project context; platform/tenant admin alone does not grant material access. Exactly one published taxonomy snapshot in ready context; unconfigured project returns 409 PROJECT_CONTEXT_NOT_READY. No fallback or draft."
       }
     },
     "/v1/projects/{projectId}/tasks": {
@@ -10529,20 +10529,16 @@
           "sizeBytes": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 4194304
+            "maximum": 1048576
           },
           "utf8": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4194304
+            "maxLength": 1048576,
+            "description": "Exact UTF-8 taxonomy-snapshot-v1 JSON text; validate byte count, SHA-256 and semantic parser; never reserialize on read."
           },
           "status": {
-            "type": "string",
-            "enum": [
-              "DRAFT",
-              "PUBLISHED",
-              "RETIRED"
-            ]
+            "const": "PUBLISHED"
           }
         },
         "required": [

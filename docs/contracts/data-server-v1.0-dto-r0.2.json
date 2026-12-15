@@ -2,7 +2,7 @@
   "status": "FULL_PLATFORM_CANDIDATE_CONSUMER_REVIEW_REQUIRED",
   "sourceRevision": "1b1fa69927cd1c9348d025c84fadc0b99922be61",
   "operationCount": 79,
-  "schemaCount": 123,
+  "schemaCount": 131,
   "operations": [
     {
       "id": "API-01",
@@ -458,7 +458,7 @@
       "id": "API-51",
       "operationId": "post_projects_projectId_taxonomies",
       "request": "TaxonomyDraft",
-      "response": "Taxonomy",
+      "response": "TaxonomyRecord",
       "successStatus": "201",
       "permission": "TAXONOMY_MANAGE",
       "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"
@@ -466,8 +466,8 @@
     {
       "id": "API-52",
       "operationId": "post_projects_projectId_taxonomies_version_publish",
-      "request": "Publish",
-      "response": "Taxonomy",
+      "request": "TaxonomyPublish",
+      "response": "TaxonomyRecord",
       "successStatus": "200",
       "permission": "TAXONOMY_MANAGE",
       "restAdmission": "RETAINED_PLATFORM_CANDIDATE_CONSUMER_REVIEW"

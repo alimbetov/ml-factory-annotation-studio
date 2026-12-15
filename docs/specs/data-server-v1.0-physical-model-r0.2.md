@@ -57,3 +57,7 @@ erDiagram
 ## Vaadin session design
 
 No schema/table reduction or expansion from Web technology change. Existing WEB/DESKTOP client_type in iam_session supports native WEB session registry with server-side binding credential hash; REST bearer filter only accepts DESKTOP. Framework session storage and lifecycle adapter must be qualified; no new mandatory session store, no Redis. See [architecture decision](data-server-v1.0-vaadin-architecture.md).
+
+## R0.3-TAX — Project Classifier Management
+
+[Normative classifier candidate](../specs/data-server-v1.0-project-classifier-r0.3.md) and [consumer snapshot schema](../contracts/project-taxonomy-snapshot-1.schema.json) supersede earlier simplified Category/AttributeDefinition/TaxonomyDraft designs. One effective project taxonomy, exact v1 snapshot, MATERIAL/INSTANCE/BOTH, nullable COCO, typed attributes ENUM/BOOL/INT/DECIMAL/TEXT, material rules and guidelines. Existing 79 platform / 31 Desktop operations and 53-table candidate retained. API-03/50/51/52 and WEB-09 use this contract; DS-G05 expanded. Metadata wire classification and actual Java/Python/PostgreSQL/Vaadin qualification OPEN. No Desktop runtime or fixture change.
