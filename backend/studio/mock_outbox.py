@@ -23,6 +23,7 @@ from .source_video import resolve as resolve_video
 from .source_groups import group_for
 from .source_local import resolve as resolve_local, is_local
 from .source_local_video import is_local_video
+from . import review_workflow
 
 
 class CommitBlocked(ValueError):
@@ -53,6 +54,14 @@ class MockOutbox:
                 project TEXT NOT NULL, user_id TEXT NOT NULL, operation_id TEXT NOT NULL,
                 manifest_sha TEXT NOT NULL, archive_sha TEXT NOT NULL, archive BLOB NOT NULL,
                 receipt TEXT NOT NULL, PRIMARY KEY(project,user_id,operation_id))""")
+        # Native scoped MOCK runtime only; standalone diagnostic editor is separate.
+        studio._mock_review_gate=self.require_sara_approval
+
+    def require_sara_approval(self, db, identifier, revision):
+        return review_workflow.require_local_approved(db,self.authority,self.session,identifier,revision)
+
+    def work_status(self, work_id):
+        return review_workflow.status_for_work(self.studio,self.authority,self.session,work_id)
 
     def _row(self, db, operation_id):
         row = db.execute("SELECT * FROM semantic_outbox WHERE id=?", (operation_id,)).fetchone()
@@ -78,6 +87,9 @@ class MockOutbox:
             return self._summary(existing["id"])
         raw = build(self.studio, self.session, self.authority, identifier, revision)
         info = validate(raw, self.session, self.authority)
+        if info["sara"] is not None:
+            with transaction(self.studio.db_path) as db:
+                self.require_sara_approval(db,info["sara"]["baseImageId"],info["sara"]["baseRevision"])
         operation = str(uuid.uuid4())
         with transaction(self.studio.db_path, write=True) as db:
             existing = db.execute("SELECT id FROM semantic_outbox WHERE asset_id=? AND revision=?",
@@ -244,6 +256,14 @@ class MockOutbox:
                 with transaction(self.authority.db, write=True) as remote:
                     receipt = self._existing(remote, row)
                     if receipt is None:
+                        if sara is not None and review_workflow.profile_requires_review(db,self.session,row["asset_id"],row["revision"]):
+                            try:
+                                expected=review_workflow.local_base_evidence(db,sara["baseImageId"],sara["baseRevision"])
+                                if any(sara[k]!=v for k,v in expected.items()):
+                                    raise ValueError("SARA_TEAM_LEAD_RECEIPT_MISMATCH")
+                                review_workflow.require_approved(remote,self.session,sara)
+                            except ValueError as exc:
+                                raise CommitBlocked("SARA_TEAM_LEAD_APPROVAL_REQUIRED",str(exc)) from exc
                         active = TaxonomyAuthority.current_row(remote, self.session.project_id)
                         if active["sha"] != info["taxonomySha256"]:
                             raise CommitBlocked("TAXONOMY_VERSION_CONFLICT", "Current project taxonomy changed; explicit rebind required")

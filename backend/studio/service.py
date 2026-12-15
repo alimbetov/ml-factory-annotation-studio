@@ -661,6 +661,8 @@ class Studio:
             family=Family(db,asset)
             render_candidate=apply
             if operation=="ROTATE_AFFINE" and not legacy_expanded:
+                gate=getattr(self,"_mock_review_gate",None)
+                if gate is not None:gate(db,identifier,expected)
                 self._require_sara_candidate(db,identifier,asset["width"],asset["height"],params)
                 from .sara import renderer
                 render_candidate=renderer(db,asset)
@@ -702,6 +704,8 @@ class Studio:
         require_operation(db,asset,"ROTATE_AFFINE",legacy_expanded)
         render_candidate=apply
         if not legacy_expanded:
+            gate=getattr(self,"_mock_review_gate",None)
+            if gate is not None:gate(db,identifier,expected)
             from .sara import renderer
             render_candidate=renderer(db,asset)
         p=plan(asset["width"],asset["height"],len(objects),profile,step=step,variants=variants,fixed_canvas=not legacy_expanded)

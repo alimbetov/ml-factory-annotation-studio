@@ -77,6 +77,31 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
         base_job=outbox.stage(base["id"],base["revision"])
         base_preview=outbox.preview(base_job["id"])
         base_receipt=outbox.send(base_job["id"])
+        review=MockReview(authority)
+        if mlh915:
+            from backend.studio.review_workflow import work_id
+            key=work_id(session,base["id"])
+            with pytest.raises(ValueError,match="SARA_TEAM_LEAD_APPROVAL_REQUIRED"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+            assert outbox.work_status(key)["submissions"][-1]["authority"]["reviewStatus"]=="PENDING_REVIEW"
+            review.decide(reviewer,session.user_id,base_job["id"],base_receipt["receiptId"],"CHANGES_REQUESTED","Проверить границы")
+            with pytest.raises(ValueError,match="CHANGES_REQUESTED"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+            returned=review.rework(studio,session,base_job["id"])
+            assert returned["id"]==base["id"] and returned["status"]=="DRAFT"
+            base=studio.approve_mock(base["id"],returned["revision"])
+            base_job=outbox.stage(base["id"],base["revision"])
+            base_preview=outbox.preview(base_job["id"])
+            base_receipt=outbox.send(base_job["id"])
+            assert work_id(session,base["id"])==key
+            with pytest.raises(ValueError,match="PENDING_REVIEW"):
+                studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+            review.decide(reviewer,session.user_id,base_job["id"],base_receipt["receiptId"],"APPROVED","")
+            status=outbox.work_status(key)
+            assert len(status["submissions"])==2
+            assert status["submissions"][0]["authority"]["superseded"] is True
+            assert status["submissions"][0]["authority"]["reviewComment"]=="Проверить границы"
+            assert status["submissions"][-1]["authority"]["reviewStatus"]=="APPROVED"
         plan=studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
         assert plan["report"]["admitted"]==1
         child,=studio.augment_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180,
@@ -125,9 +150,14 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
         registry=MockDatasetRegistry(authority)
         group=meta["groupId"]
         selections=[(session.user_id,base_job["id"]),(session.user_id,job["id"])]
-        with pytest.raises(ValueError,match="Independent approval required"):
-            registry.create(reviewer,"sara-pilot",0,[(session.user_id,job["id"])],{group:"TRAIN"})
-        review.decide(reviewer,session.user_id,base_job["id"],base_receipt["receiptId"],"APPROVED","")
+        if not mlh915:
+            with pytest.raises(ValueError,match="Independent approval required"):
+                registry.create(reviewer,"sara-pilot",0,[(session.user_id,job["id"])],{group:"TRAIN"})
+            review.decide(reviewer,session.user_id,base_job["id"],base_receipt["receiptId"],"APPROVED","")
+        else:
+            status=outbox.work_status(key)
+            assert len(status["augmentations"])==1
+            assert status["augmentations"][0]["submissions"][0]["authority"]["reviewStatus"]=="APPROVED"
         for split in ("VAL","TEST"):
             with pytest.raises(ValueError,match="SARA_TRAIN_ONLY"):
                 registry.create(reviewer,"sara-pilot",0,selections,{group:split})
@@ -161,4 +191,4 @@ def test_sara_four_origins(tmp_path,origin,mlh915):
     with DesktopStudio(workspace) as studio:
         assert MockOutbox(studio,session,authority).send(job["id"])==receipt
     with transaction(authority.db) as db:
-        assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==2
+        assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==(3 if mlh915 else 2)

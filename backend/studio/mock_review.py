@@ -127,8 +127,12 @@ class MockReview:
             previous = studio._expect(db,asset,receipt["revision"])
             require(previous is not None and previous["status"] == "APPROVED", "Returned revision is no longer current")
             new_revision = receipt["revision"] + 1
-            studio._insert_revision(db,asset["id"],new_revision,"DRAFT",
-                                    json.loads(previous["objects_json"]),session.user_id)
+            from .semantic_binding import image_disposition
+            from . import typed_attributes
+            objects=json.loads(previous["objects_json"])
+            studio._insert_revision(db,asset["id"],new_revision,"DRAFT",objects,session.user_id,
+                disposition=image_disposition(db,asset["id"],receipt["revision"],objects),
+                attributes=typed_attributes.read(db,asset["id"],receipt["revision"]))
             db.execute("INSERT INTO semantic_rework VALUES (?,?,?,?)",
                        (operation,asset["id"],new_revision,receipt["receiptId"]))
             return studio._current(db,asset)

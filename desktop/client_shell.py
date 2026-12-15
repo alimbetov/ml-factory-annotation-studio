@@ -29,6 +29,7 @@ from backend.studio.mock_outbox import MockOutbox
 from backend.studio.source_local import register as register_local_image
 from backend.studio.source_local_video import register as register_local_video
 from backend.studio.mock_review import MockReview, REVIEWERS
+from backend.studio import review_workflow
 from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, TAXONOMY_ADMINS, descriptor_from_bytes, category_diff,
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import DesktopStudio
@@ -259,6 +260,14 @@ class ClientWindow(StudioWindow):
         self._build_outgoing()
         self._build_history()
         self._build_outbox()
+        aug_layout=self.augment_btn.parentWidget().layout()
+        self.team_review_status=QLabel("Проверка тимлидом: выберите базовую ROI")
+        self.team_review_status.setWordWrap(True)
+        self.team_review_status.setTextFormat(Qt.TextFormat.PlainText)
+        aug_layout.insertWidget(2,self.team_review_status)
+        refresh_review=QPushButton("Обновить статус тимлида")
+        refresh_review.clicked.connect(self.update_state)
+        aug_layout.insertWidget(3,refresh_review)
         self.nav_toggle.toggled.connect(self.navigation.setVisible)
         self.pages.currentChanged.connect(lambda _:self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))
         self.pages.currentChanged.connect(self.sync_navigation)
@@ -429,6 +438,17 @@ class ClientWindow(StudioWindow):
             for widget in (self.save_btn, self.approve_btn, self.ai_run, self.ai_accept,
                            self.finish, self.prepare_btn, self.tiles_btn, self.postprocess_btn, self.separate_btn, self.coco_import_btn, self.augment_btn):
                 widget.setEnabled(False)
+        if hasattr(self,"team_review_status"):
+            self.team_review_status.setText("Проверка тимлидом: выберите локально подтверждённую ROI")
+            if self.augment_btn.isEnabled():
+                try:
+                    with transaction(self.studio.db_path) as db:
+                        result=self.outbox.require_sara_approval(db,self.asset["id"],self.asset["revision"])
+                    self.team_review_status.setText("APPROVED · "+result["workId"] if result else "Исторический профиль · прежний контракт")
+                except Exception as exc:
+                    self.augment_btn.setEnabled(False)
+                    self.augment_btn.setToolTip(str(exc))
+                    self.team_review_status.setText(str(exc))
 
     def _build_incoming(self):
         layout = QVBoxLayout(self.incoming)
@@ -553,6 +573,10 @@ class ClientWindow(StudioWindow):
         layout.addWidget(self._heading("История принятых материалов · MOCK authority"))
         note=QLabel("MOCK_ACCEPTED ≠ серверное APPROVED. Локальная очередь — отдельный раздел.")
         note.setWordWrap(True);layout.addWidget(note)
+        self.work_search=QLineEdit()
+        self.work_search.setPlaceholderText("Work ID / File ID / Operation ID / Receipt ID")
+        layout.addWidget(self.work_search)
+        self.work_search.textChanged.connect(self.filter_work_history)
         self.receipt_list = QListWidget()
         self.receipt_list.setAccessibleName("История материалов")
         layout.addWidget(self.receipt_list,2)
@@ -563,6 +587,9 @@ class ClientWindow(StudioWindow):
         refresh = QPushButton("Обновить историю")
         refresh.clicked.connect(self.refresh_receipts)
         layout.addWidget(refresh)
+        self.work_lookup_action=QPushButton("Получить состояние работы по Work ID")
+        self.work_lookup_action.clicked.connect(self.lookup_work)
+        layout.addWidget(self.work_lookup_action)
         self.history_notice=QLabel("История ещё не обновлена")
         self.history_notice.setWordWrap(True)
         self.history_notice.setTextFormat(Qt.TextFormat.PlainText)
@@ -573,6 +600,25 @@ class ClientWindow(StudioWindow):
         self.rework_action.clicked.connect(self.open_rework)
         layout.addWidget(self.rework_action)
         self.receipt_list.currentItemChanged.connect(self.update_history_actions)
+
+    def filter_work_history(self,*_):
+        if not hasattr(self,"receipt_list"):return
+        query=self.work_search.text().strip().casefold()
+        for i in range(self.receipt_list.count()):
+            item=self.receipt_list.item(i)
+            detail=item.data(Qt.ItemDataRole.UserRole+1) or ""
+            item.setHidden(bool(query and query not in (item.text()+" "+detail).casefold()))
+        if self.receipt_list.currentItem() is not None and self.receipt_list.currentItem().isHidden():
+            self.receipt_list.setCurrentRow(-1)
+
+    def lookup_work(self):
+        if self._job is not None:return
+        try:
+            status=self.outbox.work_status(self.work_search.text().strip())
+            self.history_detail.setPlainText(json.dumps(status,ensure_ascii=False,indent=2))
+        except Exception as exc:
+            self.history_detail.clear()
+            self.show_error(exc)
 
     def open_rework(self):
         item = self.receipt_list.currentItem()
@@ -622,6 +668,7 @@ class ClientWindow(StudioWindow):
         self.receipt_list.clear()
         for item in items:self.receipt_list.addItem(item)
         self.history_fresh=True
+        self.filter_work_history()
         self.update_history_actions()
         self.history_notice.setText("MOCK authority: актуальная история · "+str(len(items))+" записей")
 
@@ -650,7 +697,7 @@ class ClientWindow(StudioWindow):
             local_state=job["state"] if job else "NO_LOCAL_COPY"
             name=names.get(receipt["assetId"],receipt["assetId"])
             item=QListWidgetItem(f"{name} · rev {receipt['revision']}\n{receipt['createdAt']} · {receipt['status']} · {state} · {local_state}")
-            item.setData(Qt.ItemDataRole.UserRole+1, f"Материал: {name}\nПринятие: {receipt['status']}\nПроверка: {state}\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
+            item.setData(Qt.ItemDataRole.UserRole+1, f"Материал: {name}\nWork ID: {review_workflow.work_id(self.session,receipt['assetId'])}\nFile ID: {receipt['assetId']}\nПринятие: {receipt['status']}\nПроверка: {state}\nReceipt: {receipt['receiptId']}\nOperation: {operation}\nЛокальное состояние: {local_state}"+detail)
             if job and job["state"]=="ACCEPTED" and state=="CHANGES_REQUESTED" and receipt["assetId"] in names:
                 item.setData(Qt.ItemDataRole.UserRole,operation)
             items.append(item)
