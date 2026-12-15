@@ -107,3 +107,5 @@ These six cases refine already-required IAM/transfer/review/dataset behavior; no
 | DF-10 | Owner review of residual risk and freeze commit; no runtime PASS claim | OPEN |
 
 R0.1 consistency revision is not R0-FINAL. No formal OpenAPI/DDL implementation yet. Quality rules prohibit claiming FAS accepted from authored documentation or fixture-only test. Actual CI at this docs-only SHA may rerun existing Desktop jobs; old PASS pertains to old SHA. Do not use known autonomous ML FAIL as technical server blocker, nor suppress it.
+
+R0.1 post-commit reconciliation: candidate role-to-permission matrix added, all operation permission identifiers resolve, Web pages link only WEB/BOTH channels and no A page depends on B operation. This does not qualify actual role enforcement; DF-02 remains DESIGN REVIEWED and DF-03/04/05 remain OPEN.

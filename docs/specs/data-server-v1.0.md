@@ -84,8 +84,8 @@ Desktop: отдельный unauthenticated HTTPS JSON login transport толь�
 | WEB-03 | Sessions | user revoke own / admin revoke permitted | A |
 | WEB-04 | Dashboard | scoped counters, no invented completeness | A |
 | WEB-05 | Tenants / Users | admin provision, block/reset | A |
-| WEB-06 | Roles / Permissions | admin assignment, effective preview | A |
-| WEB-07 | Projects list/detail | manager create/configure/archive | A |
+| WEB-06 | Roles / Permissions | fixed templates, scoped admin/manager assignment, effective preview | A |
+| WEB-07 | Projects list/detail | tenant admin create; assigned manager configure/archive | A |
 | WEB-08 | Project members | manager permitted membership changes | A |
 | WEB-09 | Taxonomy editor/version history | manager draft/publish/diff | A |
 | WEB-10 | Profiles / policies | manager versioned draft/publish | A |
@@ -144,3 +144,7 @@ P0-A включает все 16 групп WEB-01–16, но WEB-06 показы
 Предлагаемые измеримые defaults для R0-FINAL: signed grant 10 min, lease 15 min renewable, reservation 60 min max без автоматического продления, idempotency/receipt lookup минимум 7 days (offline drafts не более 7 days по policy; receipts сохраняются по lifecycle, а ключи не переиспользуются после expiry — tombstone/expired state), stage cleanup grace 24 h после terminal expiry и отсутствия активного worker/ref, max 100 items/page, A cap 512 MiB total, JSON 4 MiB package document; отдельно согласовать API body limit с текущим transport. Не трактовать эти значения как проверенную производительность. Validation queue bounded; complete returns accepted-for-processing status, no final receipt until DB commit. Завершение A требует реально утверждённых 4 origin flows (не только registration), B — SARA и dataset independent proof, включая реальное large-video multipart. No production claim from A.
 
 Performance baseline предложен для проверки: 10 simultaneous authenticated users, 10k source records/project, 1k pending tasks, 100-item page, 1k measured requests after warmup; p95 <=200ms для metadata reads (no upload/validation). Record hardware/storage/DB versions, actual latency/errors/throughput; 0 unexpected errors. RPO/RTO, legal retention, raw rights, validation sandbox runtime, B file sizes and workload remain explicit owner decisions at freeze; default no use of real sensitive data before sign-off.
+
+### 10.4. Effective Permissions Matrix
+
+Candidate role-to-permission matrix (six roles) and resource predicates are defined in the traceability registry `rolePolicy`. Permission is not equivalent to an unconditional endpoint grant. PLATFORM_ADMIN has platform provisioning/account support only; TENANT_ADMIN has tenant membership and project creation/management membership operations, but neither has implicit access to material. PROJECT_MANAGER operates assigned projects, ANNOTATOR assigned tasks, REVIEWER independent decisions, ML_ENGINEER approved datasets. A user without project membership may authenticate and receive an empty projects list; exact context requires active project membership. For cross-role users evaluate all predicates for the requested action, not a global union bypass. Formal Spring authorization implementation and FAS negative tests remain OPEN.

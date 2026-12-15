@@ -13,7 +13,7 @@ Assisted Seal unchanged: manual/SAM proposal accepted explicitly to DRAFT, edit 
 
 | Existing module | Target change (future approved increment) |
 |---|---|
-| connection_profile.py / connection_dialog.py | Explicit LOCAL_SESSION auth mode, origin, login, password and tenant selection as required; TLS and no default deployment |
+| connection_profile.py / connection_dialog.py | Explicit LOCAL_SESSION auth mode, origin, login, password and mandatory tenantCode; TLS and no default deployment |
 | rest_transport.py | Retain strict authenticated GET/POST Bearer JSON, idempotency/ETag; separate exact-path unauthenticated login transport (current transport rejects missing token); no ambient cookie or redirect |
 | live_api.py | Preserve 27 operation identifiers/routes where compatible; add login/logout and canonical reservation after freeze, explicit X-MLF-Contract-Version: 1.0; GET/POST JSON responses, no empty 204 for existing parser |
 | session_coordinator.py | New LocalSessionAuthProvider distinct from VerifiedGrant/OIDC; server expiry/re-auth; never parse opaque as JWT; local logout vs confirmed remote revoke |

@@ -14,7 +14,7 @@
     "fasControls": 14
   },
   "policyNotes": [
-    "Permissions are candidate policy identifiers; not granted solely by role. Formal role/action assignment and resource predicates at freeze.",
+    "Permissions are candidate policy identifiers; not granted solely by role. Candidate role/action assignment and resource predicates defined in rolePolicy; formal DTO/security enforcement at freeze.",
     "BOTH means cookie Web or bearer Desktop allowed subject to permission/scope, never both credentials at once.",
     "WEB page lists direct API actions only; global session/context inherited. P1 training explicitly deferred.",
     "All business operations also require FAS-01..14 with justified N/A; GAZ crosscutting tests apply in addition to listed cases.",
@@ -1778,7 +1778,6 @@
       "id": "WEB-01",
       "phase": "A",
       "operations": [
-        "API-28",
         "API-29",
         "API-30",
         "API-01"
@@ -2391,5 +2390,367 @@
         "API-79"
       ]
     }
-  ]
+  ],
+  "rolePolicy": {
+    "status": "DESIGN_ONLY",
+    "roles": [
+      "PLATFORM_ADMIN",
+      "TENANT_ADMIN",
+      "PROJECT_MANAGER",
+      "ANNOTATOR",
+      "REVIEWER",
+      "ML_ENGINEER"
+    ],
+    "permissions": [
+      {
+        "id": "ACCOUNT_STATUS_RESET",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN"
+        ],
+        "predicate": "platform authority or single-tenant account under tenant admin; multi-tenant membership revoke instead; revoke affected sessions"
+      },
+      {
+        "id": "ANNOTATION_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "exact authorized revision; annotator own/assigned task, reviewer related review, engineer approved only"
+      },
+      {
+        "id": "AUDIT_READ",
+        "roles": [
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "tenant admin scoped tenant audit, manager scoped project audit; redacted records"
+      },
+      {
+        "id": "CANONICAL_RESERVE",
+        "roles": [
+          "ANNOTATOR"
+        ],
+        "predicate": "authorized source version and active owned task/lease; exact context and canonical intent"
+      },
+      {
+        "id": "DATASET_BUILD_VALIDATE",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "approved exact revisions, authoritative group, independent validation; no self-authorization of review"
+      },
+      {
+        "id": "DATASET_DOWNLOAD",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "READY and current eligibility/rights, exact manifest/object version"
+      },
+      {
+        "id": "DATASET_QUARANTINE",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "authorized dataset version, reason and CAS; no restore of old READY"
+      },
+      {
+        "id": "DATASET_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "scoped authorized dataset/version; quarantined manifest metadata only under rights"
+      },
+      {
+        "id": "GROUP_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "scoped group and split metadata; no unauthorized source details"
+      },
+      {
+        "id": "GROUP_SPLIT_MANAGE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "server-owned group assignment CAS, impact check, no VAL/TEST SARA"
+      },
+      {
+        "id": "PLATFORM_TENANT_CREATE",
+        "roles": [
+          "PLATFORM_ADMIN"
+        ],
+        "predicate": "platform service tenant only; no implied material access"
+      },
+      {
+        "id": "PROFILE_MANAGE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "versioned draft/publish CAS, no historical mutation"
+      },
+      {
+        "id": "PROFILE_READ",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "manager version catalog; pinned profiles via context for consumer"
+      },
+      {
+        "id": "PROJECT_CONTEXT_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "active project membership; projects list only authorized projects; empty list permitted for admin without project role"
+      },
+      {
+        "id": "PROJECT_CREATE",
+        "roles": [
+          "TENANT_ADMIN"
+        ],
+        "predicate": "tenant admin creates project in own tenant; project manager does not gain tenant-wide create from project role"
+      },
+      {
+        "id": "PROJECT_MANAGE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "assigned manager; archive CAS, no mutation of archived project except approved status transition"
+      },
+      {
+        "id": "PROJECT_MEMBER_MANAGE",
+        "roles": [
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "existing tenant member; delegable fixed project role; no self-escalation or last required manager removal without replacement"
+      },
+      {
+        "id": "PROJECT_MEMBER_READ",
+        "roles": [
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "tenant admin scoped membership management or project manager own project; permission preview cannot expose foreign user"
+      },
+      {
+        "id": "PROJECT_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "active project membership; tenant admin management metadata only through separately scoped membership administration"
+      },
+      {
+        "id": "PROJECT_SUMMARY_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "scoped counts only from accessible resources; no foreign aggregate"
+      },
+      {
+        "id": "PUBLIC_CSRF_LOGIN",
+        "roles": [],
+        "predicate": "unauthenticated Web bootstrap and login; pre-auth CSRF, same origin, TLS"
+      },
+      {
+        "id": "PUBLIC_LOGIN",
+        "roles": [],
+        "predicate": "unauthenticated Desktop bootstrap only; TLS, explicit tenantCode, rate limits"
+      },
+      {
+        "id": "REVIEW_DECIDE",
+        "roles": [
+          "REVIEWER"
+        ],
+        "predicate": "independent reviewer, author differs, exact pending receipt/revision and CAS"
+      },
+      {
+        "id": "REVIEW_READ",
+        "roles": [
+          "REVIEWER"
+        ],
+        "predicate": "scoped review queue or exact receipt material; no self review decision"
+      },
+      {
+        "id": "REVIEW_REVOKE",
+        "roles": [
+          "REVIEWER"
+        ],
+        "predicate": "independent authorized reviewer, exact approved revision, reason and CAS; no author action"
+      },
+      {
+        "id": "ROLE_CATALOG_READ",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "read only fixed templates permitted for actor scope; no custom role mutation"
+      },
+      {
+        "id": "SARA_RESERVE",
+        "roles": [
+          "ANNOTATOR"
+        ],
+        "predicate": "assigned SARA task, owned lease, independently approved base and authoritative TRAIN group; verified original"
+      },
+      {
+        "id": "SESSION_READ",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "active authenticated session; own identity only"
+      },
+      {
+        "id": "SESSION_SELF",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN",
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "own session or own password; restricted forced-change session may only change password/logout"
+      },
+      {
+        "id": "SOURCE_QUARANTINE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "scoped source/version, explicit reason and CAS; no new grants/commits"
+      },
+      {
+        "id": "SOURCE_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER",
+          "ML_ENGINEER"
+        ],
+        "predicate": "manager scoped catalog, annotator assigned/authorized intake sources, reviewer exact receipt/source, engineer approved material only; quarantine blocks new grants"
+      },
+      {
+        "id": "SOURCE_REGISTER",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR"
+        ],
+        "predicate": "manager authorized intake or annotator claimed intake, raw policy, active lease; no bypass by manager"
+      },
+      {
+        "id": "SUBMISSION_INBOX_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "REVIEWER"
+        ],
+        "predicate": "manager scoped inbox or reviewer review-related inventory; annotator own history separate"
+      },
+      {
+        "id": "SUBMISSION_READ_OWN",
+        "roles": [
+          "ANNOTATOR"
+        ],
+        "predicate": "own scope and immutable operation; current permissions, historical receipt regardless of old lease"
+      },
+      {
+        "id": "SUBMISSION_WRITE_OWN",
+        "roles": [
+          "ANNOTATOR"
+        ],
+        "predicate": "active owned task/lease, canonical reservation and context; no approval"
+      },
+      {
+        "id": "TASK_LEASE_OWN",
+        "roles": [
+          "ANNOTATOR"
+        ],
+        "predicate": "assigned/eligible task, same actor and active lease generation; no self-review"
+      },
+      {
+        "id": "TASK_MANAGE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "scoped manager; create/assign/cancel CAS, no cancellation of committed receipt"
+      },
+      {
+        "id": "TASK_READ",
+        "roles": [
+          "PROJECT_MANAGER",
+          "ANNOTATOR",
+          "REVIEWER"
+        ],
+        "predicate": "manager project inventory, annotator assigned/eligible task, reviewer read only related review task"
+      },
+      {
+        "id": "TAXONOMY_MANAGE",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "versioned draft/publish CAS, no historical mutation"
+      },
+      {
+        "id": "TAXONOMY_READ",
+        "roles": [
+          "PROJECT_MANAGER"
+        ],
+        "predicate": "manager version catalog; annotator/reviewer receive pinned taxonomy via context/review-material"
+      },
+      {
+        "id": "TENANT_LIST",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN"
+        ],
+        "predicate": "platform scoped management catalog; tenant admin own tenant only"
+      },
+      {
+        "id": "TENANT_MEMBER_MANAGE",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN"
+        ],
+        "predicate": "platform initial tenant-admin assignment or tenant admin own scope; no platform role grant, no self-escalation/last-admin removal"
+      },
+      {
+        "id": "TENANT_SESSION_MANAGE",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN"
+        ],
+        "predicate": "target session belongs to managed tenant; platform limited support/provisioning; no token/hash exposure"
+      },
+      {
+        "id": "TENANT_USER_ADMIN",
+        "roles": [
+          "PLATFORM_ADMIN",
+          "TENANT_ADMIN"
+        ],
+        "predicate": "tenant admin own tenant; platform only initial tenant provisioning or explicit account support, no material access"
+      }
+    ],
+    "rule": "Role grants are scoped; all listed predicates, resource lifecycle, channel and active session are mandatory; no global bypass. Public bootstrap exceptions explicitly listed. A role grants candidate permission only; actual server enforcement/FAS pending."
+  }
 }
