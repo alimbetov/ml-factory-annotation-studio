@@ -1,7 +1,10 @@
 """Original vector toolbar icons, drawn locally using Qt; no font or asset dependency."""
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractButton
+from PySide6.QtWidgets import QAbstractButton, QApplication, QToolTip, QWidget
+
+BUTTON_SIZE = 36
+ICON_SIZE = 20
 
 # 24-unit line drawings. Each entry: polylines, rectangles, circles.
 SHAPES = {
@@ -50,6 +53,13 @@ SHAPES = {
     "history": ([[(12,6),(12,12),(17,15)]],[],[(12,12,9)]),
     "settings": ([[(4,6),(20,6)],[(4,12),(20,12)],[(4,18),(20,18)]],[],[(8,6,2),(16,12,2),(10,18,2)]),
     "storage": ([[(3,11),(21,11)],[(3,16),(21,16)]],[(3,4,18,16)],[(17,7,1)]),
+    "verify": ([[(7,12),(10,15),(17,8)]],[],[(12,12,9)]),
+    "download": ([[(12,3),(12,16)],[(7,11),(12,16),(17,11)],[(4,18),(4,21),(20,21),(20,18)]],[],[]),
+    "trash": ([[(3,6),(21,6)],[(6,6),(7,21),(17,21),(18,6)],[(9,6),(9,3),(15,3),(15,6)],[(10,9),(10,17)],[(14,9),(14,17)]],[],[]),
+    "contour": ([[(3,17),(5,8),(11,4),(18,6),(21,15),(16,20),(8,21),(3,17)]],[],[(5,8,1.2),(18,6,1.2),(16,20,1.2)]),
+    "mask-accept": ([[(9,12),(13,16),(21,7)]],[(3,4,15,16)],[]),
+    "split": ([[(12,3),(12,21)],[(7,8),(3,12),(7,16)],[(17,8),(21,12),(17,16)]],[],[]),
+    "tag": ([[(3,3),(12,3),(21,12),(12,21),(3,12),(3,3)]],[],[(8,8,1.5)]),
     "logout": ([[(10,3),(3,3),(3,21),(10,21)],[(8,12),(22,12)],[(17,7),(22,12),(17,17)]],[],[]),
 }
 
@@ -94,11 +104,10 @@ def icon_button(button, name, *, label=None, keep_text=False, primary=False):
     button.setProperty("studioIcon",name)
     button.setProperty("studioIconPrimary",primary)
     button.setProperty("iconOnly",not keep_text)
-    button.setIconSize(QSize(18,18))
+    button.setIconSize(QSize(ICON_SIZE,ICON_SIZE))
     if not keep_text:
         button.setText("")
-        button.setMinimumWidth(26)
-        button.setMinimumHeight(28)
+        button.setFixedSize(BUTTON_SIZE,BUTTON_SIZE)
     return button
 
 def refresh_icons(root, theme):
@@ -106,3 +115,29 @@ def refresh_icons(root, theme):
         name=button.property("studioIcon")
         if name:
             button.setIcon(vector_icon(name,theme,primary=bool(button.property("studioIconPrimary"))))
+
+
+class DisabledActionFeedback(QObject):
+    """Explain an unavailable editor action without enabling or invoking it."""
+    def __init__(self, root, reason, status):
+        super().__init__(root)
+        self.root, self.reason, self.status = root, reason, status
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if (event.type() != QEvent.Type.MouseButtonPress
+                or event.button() != Qt.MouseButton.LeftButton
+                or not isinstance(watched, QWidget)
+                or watched.window() is not self.root
+                or not self.root.isVisible()):
+            return False
+        pos = event.globalPosition().toPoint()
+        button = self.root.childAt(self.root.mapFromGlobal(pos))
+        if not isinstance(button, QAbstractButton) or button.isEnabled() or not button.isVisible():
+            return False
+        message = self.reason(button)
+        if not message:
+            return False
+        self.status.setText(message)
+        QToolTip.showText(pos, message, button)
+        return True

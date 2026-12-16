@@ -1,6 +1,7 @@
 """Native Smart Contour controls; reuse manual AI worker and acceptance."""
 from PySide6.QtWidgets import QComboBox,QCheckBox,QDoubleSpinBox,QPushButton,QLabel
 from PySide6.QtGui import QImage
+from desktop.studio_icons import icon_button
 
 def install(window,layout):
     window.sc_source=None
@@ -23,11 +24,13 @@ def install(window,layout):
     window.sc_detect=QPushButton("Smart Contour")
     window.sc_detect.setObjectName("smart_contour_detect")
     window.sc_detect.setToolTip("Найти кандидатов OpenCV; выберите объект и нажмите AI. Не утверждает разметку.")
+    icon_button(window.sc_detect,"contour",label="Найти контуры")
     window.sc_detect.clicked.connect(lambda:detect(window))
     layout.addWidget(window.sc_detect)
     window.sc_toolbar=QPushButton("SC")
     window.sc_toolbar.setObjectName("smart_contour_toolbar")
     window.sc_toolbar.setToolTip("Smart Contour · открыть AI-инспектор")
+    icon_button(window.sc_toolbar,"contour",label="Smart Contour")
     window.sc_toolbar.clicked.connect(lambda:open_panel(window))
     window.ai_actions.addWidget(window.sc_toolbar)
     window.sc_select=QComboBox()

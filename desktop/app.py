@@ -21,7 +21,7 @@ from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, ma
 from backend.studio.service import DesktopStudio, Studio
 from desktop.jobs import StudioJob
 from desktop.studio_theme import studio_style
-from desktop.studio_icons import icon_button, refresh_icons
+from desktop.studio_icons import BUTTON_SIZE, DisabledActionFeedback, icon_button, refresh_icons
 from desktop.taxonomy_picker import CategoryPicker, category_label
 from desktop.preparation_dialog import PreparationDialog
 from desktop.sam_process import SamProcess
@@ -1363,7 +1363,7 @@ class StudioWindow(QMainWindow):
         self.contour_contrast_btn.setEnabled(False)
         self.contour_contrast_btn.clicked.connect(self.refine_polygon_contrast)
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.contour_ai_btn)+1,self.contour_contrast_btn)
-        self.tool_rail.setFixedWidth(34)
+        self.tool_rail.setFixedWidth(BUTTON_SIZE)
         self.rail_layout.addStretch()
         self.sync_tools()
         self.brush_size = QSpinBox()
@@ -1407,18 +1407,29 @@ class StudioWindow(QMainWindow):
         self.edit_actions.addLayout(history)
         self.remove_btn = QPushButton("Удалить выбранный объект")
         self.remove_btn.clicked.connect(self.remove_object)
-        right_l.addWidget(self.remove_btn)
+        object_actions = QHBoxLayout()
+        object_actions.setSpacing(3)
+        icon_button(self.remove_btn,"trash")
+        object_actions.addWidget(self.remove_btn)
         self.postprocess_btn=QPushButton("Постобработка маски…")
         self.postprocess_btn.setObjectName("mask_postprocess")
         self.postprocess_btn.clicked.connect(self.postprocess_mask)
-        right_l.addWidget(self.postprocess_btn)
+        icon_button(self.postprocess_btn,"contour")
+        object_actions.addWidget(self.postprocess_btn)
         self.separate_btn=QPushButton("Разделить экземпляры…")
-        self.separate_btn.clicked.connect(self.separate_instances);right_l.addWidget(self.separate_btn)
+        self.separate_btn.clicked.connect(self.separate_instances)
+        icon_button(self.separate_btn,"split")
+        object_actions.addWidget(self.separate_btn)
         self.mask_history_btn=QPushButton("История операций маски…")
-        self.mask_history_btn.clicked.connect(self.mask_history);right_l.addWidget(self.mask_history_btn)
+        self.mask_history_btn.clicked.connect(self.mask_history)
+        icon_button(self.mask_history_btn,"history")
+        object_actions.addWidget(self.mask_history_btn)
         self.reclassify_btn = QPushButton("Изменить класс объекта")
         self.reclassify_btn.clicked.connect(self.reclassify_object)
-        right_l.addWidget(self.reclassify_btn)
+        icon_button(self.reclassify_btn,"tag")
+        object_actions.addWidget(self.reclassify_btn)
+        object_actions.addStretch()
+        right_l.addLayout(object_actions)
         self.save_btn = QPushButton("Сохранить черновик")
         self.save_btn.setObjectName("save_button")
         self.save_btn.clicked.connect(self.save)
@@ -1475,14 +1486,26 @@ class StudioWindow(QMainWindow):
         self.ai_smart_click.setText("Smart Click")
         common.addWidget(self.ai_smart_click)
         self.ai_weights=QPushButton("Проверить локальные веса")
-        self.ai_weights.clicked.connect(self.check_ai_weights);right_l.addWidget(self.ai_weights)
+        self.ai_weights.clicked.connect(self.check_ai_weights)
+        model_actions = QHBoxLayout()
+        model_actions.setSpacing(3)
+        icon_button(self.ai_weights,"verify")
+        model_actions.addWidget(self.ai_weights)
         self.ai_info=QLabel();self.ai_info.setWordWrap(True);right_l.addWidget(self.ai_info)
         self.ai_install=QPushButton("Скачать проверенные веса…")
-        self.ai_install.clicked.connect(self.install_ai_weights);right_l.addWidget(self.ai_install)
+        self.ai_install.clicked.connect(self.install_ai_weights)
+        icon_button(self.ai_install,"download")
+        model_actions.addWidget(self.ai_install)
         self.ai_import=QPushButton("Импортировать локальные веса…")
-        self.ai_import.clicked.connect(lambda:self.install_ai_weights(local=True));right_l.addWidget(self.ai_import)
+        self.ai_import.clicked.connect(lambda:self.install_ai_weights(local=True))
+        icon_button(self.ai_import,"import")
+        model_actions.addWidget(self.ai_import)
         self.ai_remove=QPushButton("Удалить проверенные веса…")
-        self.ai_remove.clicked.connect(self.remove_ai_weights);right_l.addWidget(self.ai_remove)
+        self.ai_remove.clicked.connect(self.remove_ai_weights)
+        icon_button(self.ai_remove,"trash")
+        model_actions.addWidget(self.ai_remove)
+        model_actions.addStretch()
+        right_l.addLayout(model_actions)
         self.ai_run=QPushButton("Предложить / уточнить маску")
         self.ai_run.setText("AI")
         self.ai_run.setToolTip("Предложить / уточнить AI-маску")
@@ -1492,7 +1515,7 @@ class StudioWindow(QMainWindow):
         self.ai_accept.setText("Принять AI")
         self.ai_accept.setToolTip("Принять AI-маску в черновик")
         self.ai_accept.setObjectName("ai_accept_button")
-        icon_button(self.ai_accept,"finish",label="Принять AI-маску в черновик",keep_text=True,primary=True)
+        icon_button(self.ai_accept,"mask-accept",label="Принять AI-маску в черновик",primary=True)
         self.ai_accept.clicked.connect(self.accept_ai);self.ai_actions.addWidget(self.ai_accept)
         self.ai_reject=QPushButton("Сбросить AI-предложение и точки")
         self.ai_reject.setText("Сброс")
@@ -1554,6 +1577,7 @@ class StudioWindow(QMainWindow):
         self.status = StatusLabel("Готово")
         self.status.setText("Готово")
         self.status.setObjectName("status")
+        self._disabled_action_feedback = DisabledActionFeedback(self, self.disabled_action_hint, self.status)
         self.canvas.editBlocked.connect(self.status.setText)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.editor_view_layout.addWidget(self.status,2)
@@ -1623,7 +1647,7 @@ class StudioWindow(QMainWindow):
             self.editor_center_layout.removeItem(self.editor_actions_layout)
             self.editor_common_layout.addLayout(self.editor_actions_layout)
             # Use a single compact vertical rail rather than a second full-width row.
-            self.tool_rail.setFixedWidth(28)
+            self.tool_rail.setFixedWidth(BUTTON_SIZE)
             self.editor_canvas_row.setSpacing(0)
             self.editor_view_layout.setSpacing(2)
             self.editor_root_widget.setProperty("compactFocus",True)
@@ -1640,7 +1664,7 @@ class StudioWindow(QMainWindow):
             self.editor_common_layout.removeWidget(self.focus_btn)
             self.editor_common_layout.removeItem(self.editor_actions_layout)
             self.editor_center_layout.insertLayout(self.editor_center_layout.indexOf(self.editor_hint),self.editor_actions_layout)
-            self.tool_rail.setFixedWidth(34)
+            self.tool_rail.setFixedWidth(BUTTON_SIZE)
             self.editor_canvas_row.setSpacing(4)
             self.editor_view_layout.setSpacing(-1)
             self.editor_root_widget.setProperty("compactFocus",False)
@@ -2630,6 +2654,78 @@ class StudioWindow(QMainWindow):
 
     def remove_object(self):
         self.canvas.remove_object(self.object_list.currentRow())
+
+    def disabled_action_hint(self, button):
+        """UI guidance only: existing enabled state and command guards stay authoritative."""
+        model_buttons = (self.ai_install, self.ai_import, self.ai_remove)
+        if button in model_buttons:
+            model = self.ai_model.currentData()
+            if model is None:
+                return "Выберите AI-модель."
+            spec = engine_spec(model)
+            if self.ai_checkpoint(model) is None:
+                return "Для этой модели веса не нужны."
+            if button is self.ai_install and is_model_pack(spec):
+                return "Импортируйте проверенный локальный ONNX-пак через соседнюю кнопку."
+            if button is self.ai_remove:
+                return "Сначала импортируйте или скачайте веса выбранной модели."
+            return "Дождитесь завершения операции с моделью."
+        tracked = (self.ai_run, self.ai_accept, self.finish, self.save_btn,
+                   self.undo_btn, self.redo_btn, self.midpoints_btn, self.contour_ai_btn,
+                   self.contour_contrast_btn, self.remove_btn, self.reclassify_btn,
+                   self.postprocess_btn, self.separate_btn, self.mask_history_btn,
+                   self.prepare_btn, self.tiles_btn, self.coco_import_btn, self.approve_btn,
+                   self.negative_btn, self.augment_btn, self.sc_detect, self.sc_toolbar,
+                   *self.tool_buttons.values())
+        if button not in tracked:
+            return None
+        if self.asset is None:
+            return "Загрузите или выберите изображение."
+        if self._job is not None:
+            return "Дождитесь завершения текущей операции или отмените её."
+        if self.canvas.edit_block_reason:
+            return self.canvas.edit_block_reason
+        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active())
+        if button is self.finish:
+            return "Выберите инструмент «Полигон» и поставьте не менее трёх вершин."
+        if pending:
+            return "Завершите или отмените текущее редактирование."
+        if button is self.save_btn:
+            return "Внесите изменения в разметку, чтобы сохранить черновик."
+        if button is self.undo_btn:
+            return "Нет изменений для отмены."
+        if button is self.redo_btn:
+            return "Нет отменённых изменений для повтора."
+        if self.dirty:
+            return "Сохраните черновик перед этой операцией."
+        if button in (self.ai_run, self.ai_accept, self.sc_detect):
+            if self.category.currentData() is None:
+                return "Выберите категорию объекта в классификаторе."
+            if button is self.ai_accept:
+                return "Сначала запустите AI и получите предложение маски."
+            model = self.ai_model.currentData()
+            if model is None:
+                return "Выберите AI-модель."
+            if button is self.sc_detect:
+                return "Задайте AI box для поиска по ROI или отключите ограничение ROI."
+            if self.ai_roi.isChecked() and self.canvas.ai_box is None:
+                return "Нарисуйте AI box для локального ROI или отключите ROI."
+            if model == "grabcut":
+                return "Для GrabCut задайте AI box или положительную и отрицательную точки."
+            return "Добавьте допустимую положительную точку или AI box."
+        if button in (self.midpoints_btn, self.contour_ai_btn, self.contour_contrast_btn):
+            return "Выберите редактируемый полигон, не защищённую точную RLE-маску."
+        if button in (self.remove_btn, self.reclassify_btn, self.postprocess_btn, self.separate_btn):
+            return "Выберите редактируемый объект; проверьте его блокировку."
+        if button is self.approve_btn:
+            return "Сохраните разметку или явно подтвердите отсутствие целевых объектов."
+        if button is self.augment_btn:
+            return self.augment_btn.toolTip()
+        if button in (self.prepare_btn, self.tiles_btn, self.coco_import_btn):
+            return "Выберите исходный материал без сохранённой разметки."
+        if button is self.negative_btn:
+            return "Выберите классифицированный материал без размеченных объектов."
+        return "Проверьте выбранный материал и состояние редактора."
 
     def update_state(self):
         if not hasattr(self, "augment_btn") or not hasattr(self,"export_btn"):

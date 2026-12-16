@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from backend.studio.service import Studio
 from desktop.app import StudioWindow
+from desktop.studio_icons import BUTTON_SIZE, ICON_SIZE
 from desktop import app as editor_module
 
 
@@ -163,7 +164,7 @@ def test_compact_focus_keeps_critical_controls_and_restores_chrome(editor):
     assert window.editor_header.isVisible() and window.image_title.isVisible()
     assert window.tool_buttons["DRAW"].text()==""
     assert window.tool_buttons["DRAW"].accessibleName()=="Новый полигон"
-    assert window.tool_rail.width()==34
+    assert window.tool_rail.width()==BUTTON_SIZE
     assert window.asset==initial and not window.dirty
 
 def test_inspector_toggle_and_focus_restore(editor):
@@ -174,7 +175,7 @@ def test_inspector_toggle_and_focus_restore(editor):
     window.focus_btn.setChecked(True)
     QTest.qWait(20)
     assert window.editor_view_layout.indexOf(window.status)>=0
-    assert window.tool_rail.width()==28
+    assert window.tool_rail.width()==BUTTON_SIZE
     window.focus_btn.setChecked(False)
     assert window.editor_view_layout.indexOf(window.status)>=0
     window.status.setText("Full operation message")
@@ -199,5 +200,36 @@ def test_compact_vector_icons_and_active_tool(editor):
             assert [k for k,b in window.tool_buttons.items() if b.isChecked()]==[code]
         for button in (window.focus_btn,window.materials_btn,window.inspector_btn,window.save_btn,window.undo_btn,window.redo_btn):
             assert button.text()=="" and not button.icon().isNull() and button.accessibleName()
-        assert window.ai_accept.text()=="Принять AI"
+        assert window.ai_accept.text()=="" and window.ai_accept.accessibleName()
         assert window.approve_btn.text()=="Подтвердить локально"
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("focus", [False, True])
+def test_standard_icon_buttons_and_blocked_click(editor, theme, focus):
+    window=editor
+    window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
+    window.focus_btn.setChecked(focus)
+    QTest.qWait(30)
+    buttons=(*window.tool_buttons.values(), window.midpoints_btn, window.contour_ai_btn,
+             window.contour_contrast_btn, window.save_btn, window.finish, window.undo_btn,
+             window.redo_btn, window.ai_run, window.ai_accept, window.ai_reject, window.sc_toolbar,
+             window.ai_weights, window.ai_import, window.ai_install, window.ai_remove,
+             window.remove_btn, window.reclassify_btn, window.postprocess_btn, window.separate_btn)
+    for button in buttons:
+        assert (button.width(),button.height())==(BUTTON_SIZE,BUTTON_SIZE)
+        assert (button.iconSize().width(),button.iconSize().height())==(ICON_SIZE,ICON_SIZE)
+        assert button.text()=="" and button.toolTip() and button.accessibleName()
+        assert not button.icon().isNull()
+        if button.isVisible():
+            assert window.rect().contains(button.mapTo(window, button.rect().bottomRight()))
+    assert not window.ai_accept.isEnabled()
+    previous=copy.deepcopy(window.asset)
+    calls=[]
+    window.ai_accept.clicked.connect(lambda: calls.append(True))
+    # Deliver an attempted click to the window at the disabled control's actual position.
+    # The action must remain disabled, while the user receives guidance.
+    QTest.mouseClick(window, Qt.MouseButton.LeftButton,
+                     pos=window.ai_accept.mapTo(window, window.ai_accept.rect().center()))
+    assert "Сначала запустите AI" in window.status.text()
+    assert not calls and not window.ai_accept.isEnabled() and window.asset==previous
