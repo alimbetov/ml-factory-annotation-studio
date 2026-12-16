@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -38,7 +39,12 @@ def strict(raw):
         return result
     def invalid(value):
         raise ValueError("Non-finite JSON")
-    return json.loads(raw.decode("utf-8"),object_pairs_hook=pairs,parse_constant=invalid)
+    def finite_float(value):
+        result=float(value)
+        require(math.isfinite(result),"Non-finite JSON")
+        return result
+    return json.loads(raw.decode("utf-8"),object_pairs_hook=pairs,
+                      parse_constant=invalid,parse_float=finite_float)
 
 
 def token(value):

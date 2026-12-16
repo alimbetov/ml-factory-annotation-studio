@@ -1,5 +1,5 @@
 import pytest
-from scripts.audit_dataset_leakage import audit_lineage
+from scripts.audit_dataset_leakage import audit_lineage, strict
 
 
 def record(n,split,**changes):
@@ -41,3 +41,25 @@ def test_near_duplicates_require_review_not_approval():
 def test_augmentation_not_silently_accepted():
     with pytest.raises(ValueError,match="Augmentation"):
         audit_lineage([record(1,"TRAIN",augmentation={"parent":"unknown"})])
+
+
+@pytest.mark.parametrize("raw",[
+    b'{"value":1e309}',
+    b'{"value":-1e309}',
+    b'{"value":[{"nested":1e309}]}',
+    b'{"value":NaN}',
+    b'{"value":Infinity}',
+    b'{"value":-Infinity}',
+])
+def test_strict_rejects_nonfinite_json(raw):
+    with pytest.raises(ValueError,match="Non-finite JSON"):
+        strict(raw)
+
+
+def test_strict_preserves_finite_numbers():
+    assert strict(b'{"values":[1,-2,0.125,1e308]}')=={"values":[1,-2,0.125,1e308]}
+
+
+def test_strict_still_rejects_duplicate_keys():
+    with pytest.raises(ValueError,match="Duplicate JSON key"):
+        strict(b'{"value":1,"value":2}')
