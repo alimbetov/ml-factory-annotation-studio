@@ -27,12 +27,25 @@ def test_outbox_state_controls(ui,monkeypatch,state,enabled):
     ui.refresh_outbox();ui.outbox_items.setCurrentRow(0)
     assert {k for k,b in ui.outbox_actions.items() if b.isEnabled()}==enabled
     assert "Operation: op" in ui.outbox_detail.toPlainText()
+    for name,button in ui.outbox_actions.items():
+        if name in enabled:
+            assert not button.property("exchangeBlockReason")
+        else:
+            assert button.toolTip()==ui.disabled_action_hint(button)
+            assert button.property("exchangeBlockReason")
     ui.outbox_items.clear()
     assert not any(b.isEnabled() for b in ui.outbox_actions.values())
+    for button in ui.outbox_actions.values():
+        assert "Выберите пакет" in ui.disabled_action_hint(button)
 
 def test_history_no_selection_disables_rework(ui):
     ui.refresh_receipts()
     assert ui.history_fresh and not ui.rework_action.isEnabled()
+    assert "Выберите запись" in ui.disabled_action_hint(ui.rework_action)
+    ui.history_fresh=False
+    ui.update_history_actions()
+    assert "Обновите статусы" in ui.disabled_action_hint(ui.rework_action)
+    assert not ui.rework_action.isEnabled()
 
 def test_cancel_logout_leaves_workspace(ui,monkeypatch):
     ui.dirty=True
@@ -98,3 +111,18 @@ def test_reviewer_compact_layout(tmp_path,theme):
         assert reviewer.image.height()>=320
         assert not any(b.isEnabled() for b in reviewer.buttons)
     finally:reviewer.close()
+
+
+def test_empty_incoming_actions_explain_refusal(ui,monkeypatch):
+    ui.catalog.clearSelection()
+    ui.catalog.setCurrentRow(-1)
+    monkeypatch.setattr(ui,"selected_source",lambda:None)
+    def unexpected(*args,**kwargs):
+        pytest.fail("Empty selection must not start a task or change a lease")
+    monkeypatch.setattr(ui.task_repository,"change_lease",unexpected)
+    monkeypatch.setattr(ui,"start_job",unexpected)
+    for action in ("claim","renew","release"):
+        ui.change_lease(action)
+        assert "Выберите задание" in ui.lease_label.text()
+    ui.import_fixture()
+    assert "Выберите один или несколько" in ui.lease_label.text()

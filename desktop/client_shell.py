@@ -599,7 +599,14 @@ class ClientWindow(StudioWindow):
 
     def change_lease(self, action):
         source = self.selected_source()
-        if source is None or self.selected_lease is None or self._job is not None:
+        if self._job is not None:
+            self.lease_label.setText("Дождитесь завершения текущей операции или отмените её.")
+            return
+        if source is None:
+            self.lease_label.setText("Выберите задание во входящих материалах.")
+            return
+        if self.selected_lease is None:
+            self.lease_label.setText("Сведения о задании недоступны. Обновите материалы и выберите задание повторно.")
             return
         try:
             self.task_repository.change_lease(source.task_id,self.selected_lease["revision"],action)
@@ -969,12 +976,30 @@ class ClientWindow(StudioWindow):
         self.history_notice.setText("MOCK authority: актуальная история · "+str(len(items))+" записей · "+time.strftime("%H:%M:%S"))
         self.update_state()
 
+    def set_exchange_action_state(self, button, enabled, reason):
+        """Keep action admission and the explanation in the same UI update."""
+        button.setEnabled(enabled)
+        button.setProperty("exchangeBlockReason", "" if enabled else reason)
+        button.setToolTip(button.text() if enabled else reason)
+
+    def disabled_action_hint(self, button):
+        reason = button.property("exchangeBlockReason")
+        if reason:
+            return reason
+        return super().disabled_action_hint(button)
+
     def update_history_actions(self,*_):
         item=self.receipt_list.currentItem()
         active=self.history_fresh and self._job is None and item is not None
-        self.rework_action.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole)))
-        self.history_open_approved.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole+2)))
-        self.history_reconcile.setEnabled(bool(active and item.data(Qt.ItemDataRole.UserRole+4)))
+        common = ("Дождитесь завершения текущей операции или отмените её." if self._job is not None
+                  else "Обновите статусы в истории." if not self.history_fresh
+                  else "Выберите запись в истории." if item is None else "")
+        for button, offset, reason in (
+                (self.rework_action, 0, "Выберите возвращённую на доработку ревизию."),
+                (self.history_open_approved, 2, "Выберите утверждённую ROI."),
+                (self.history_reconcile, 4, "Выберите запись, для которой доступна сверка квитанции.")):
+            self.set_exchange_action_state(button, bool(active and item.data(Qt.ItemDataRole.UserRole+offset)),
+                                           common or reason)
         detail=item.data(Qt.ItemDataRole.UserRole+1) if active else None
         self.history_detail.setPlainText(detail or "")
 
@@ -1693,7 +1718,13 @@ class ClientWindow(StudioWindow):
 
     def import_fixture(self):
         sources = [item.data(Qt.ItemDataRole.UserRole) for item in self.catalog.selectedItems()]
-        if not sources or self._job is not None or not self.confirm_discard():
+        if self._job is not None:
+            self.lease_label.setText("Дождитесь завершения текущей операции или отмените её.")
+            return
+        if not sources:
+            self.lease_label.setText("Выберите один или несколько материалов для загрузки.")
+            return
+        if not self.confirm_discard():
             return
         interval = self.interval.value()
         self.open_page(self.editor_page)
@@ -1788,7 +1819,16 @@ class ClientWindow(StudioWindow):
         state=item.data(Qt.ItemDataRole.UserRole+1) if item is not None and self._job is None else None
         allowed={"preview_staged":{"STAGED","COMMIT_UNKNOWN","ACCEPTED","CANCELLED"},
                  "send_staged":{"STAGED","COMMIT_UNKNOWN"}, "cancel_staged":{"STAGED"}, "reopen_staged":{"CANCELLED"}}
-        for name,button in self.outbox_actions.items():button.setEnabled(state in allowed[name])
+        reasons = {
+            "preview_staged": "Выберите сохранённый пакет с доступным предпросмотром.",
+            "send_staged": "Выберите подготовленный пакет или пакет с неизвестным результатом отправки.",
+            "cancel_staged": "Отменить можно только подготовленный, ещё не отправленный пакет.",
+            "reopen_staged": "Для восстановления выберите отменённый пакет.",
+        }
+        common = ("Дождитесь завершения текущей операции или отмените её." if self._job is not None
+                  else "Выберите пакет в очереди отправки." if item is None else "")
+        for name,button in self.outbox_actions.items():
+            self.set_exchange_action_state(button, state in allowed[name], common or reasons[name])
         self.outbox_detail.setPlainText((item.data(Qt.ItemDataRole.UserRole+2) or "") if state else "")
 
     def register_local_from_page(self, *, video=False):
