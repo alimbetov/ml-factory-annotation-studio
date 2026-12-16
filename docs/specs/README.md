@@ -37,3 +37,6 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D — LiteMedSAM Adaptive ROI Research v1.0 (2026-12-16)
 [Adaptive Source-Aware ROI Inference](annotation-studio-universal2d-litemedsam-roi-v1.0.md) — OWNER-AGREED research supplement to v1.3. Fixed 256 x 256 model input, reuse existing ROI engine, full-image vs adaptive native ROI qualification, ROI.R1–R8 OPEN. Multi-scale deferred; SARA-only, Assisted Only, Research Use Only, bounded IMAGE_2D and Feature Freeze unchanged. No product activation.
+
+## Universal2D — MED.R2 design preparation R0.1 (2026-12-16)
+[Design Freeze preparation](../qualification/universal2d-medical-design-freeze-r0.1.md) — baseline inventory, native pixel/storage/exchange candidate contracts, all 50 AT IDs reconciled (7 wholly deferred, 43 retained/narrowed/conditional), provisional resource trial limits. MED.R1, independent review and owner architecture freeze OPEN; no runtime admission or Feature Freeze waiver.
