@@ -40,3 +40,5 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D — MED.R2 design preparation R0.1 (2026-12-16)
 [Design Freeze preparation](../qualification/universal2d-medical-design-freeze-r0.1.md) — baseline inventory, native pixel/storage/exchange candidate contracts, all 50 AT IDs reconciled (7 wholly deferred, 43 retained/narrowed/conditional), provisional resource trial limits. MED.R1, independent review and owner architecture freeze OPEN; no runtime admission or Feature Freeze waiver.
+
+[MED.R2 Design Freeze RQ R0.2](../qualification/universal2d-medical-design-freeze-r0.2.md) — static architecture review, candidate native sample encoding with three SHA-256 reference vectors, SQLite/identity/version dispatch decisions, transition acceptance map. MED.R1 / independent review / owner freeze OPEN; no runtime admission.
