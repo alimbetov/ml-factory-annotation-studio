@@ -34,3 +34,6 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D — Final Product Direction v1.3 (2026-12-16)
 [Final Product Direction & Professional Qualification v1.3](annotation-studio-universal2d-product-direction-v1.3.md) — OWNER-APPROVED PRODUCT DIRECTION: one professionally qualified IMAGE_2D platform for industrial, medical (Research Use Only) and scientific Computer Vision. Six profiles, one annotation/work/review pipeline, SARA-only, bounded native 2D formats, heavy sources DEFERRED, volumetric research HOLD, LiteMedSAM sole RESEARCH_CANDIDATE, EfficientSAM INT8 RETIRED. v1.2 scope and v1.1 applicable scientific requirements retained. Detailed architecture OPEN / implementation HOLD; current release, Feature Freeze and Data Factory priority unchanged.
+
+## Universal2D — LiteMedSAM Adaptive ROI Research v1.0 (2026-12-16)
+[Adaptive Source-Aware ROI Inference](annotation-studio-universal2d-litemedsam-roi-v1.0.md) — OWNER-AGREED research supplement to v1.3. Fixed 256 x 256 model input, reuse existing ROI engine, full-image vs adaptive native ROI qualification, ROI.R1–R8 OPEN. Multi-scale deferred; SARA-only, Assisted Only, Research Use Only, bounded IMAGE_2D and Feature Freeze unchanged. No product activation.
