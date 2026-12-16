@@ -9,6 +9,7 @@ import platform
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -112,21 +113,176 @@ def probe():
             'large_plane': {'shape': list(a.shape), 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'exact_equal': True}}
 
 
+STORAGE_SIDES = (512, 1024, 2048, 4096)
+
+
+def probe_storage():
+    """Actual ContentStore candidate, synthetic scalar planes, no runtime admission."""
+    from backend.studio.content_store import ContentStore
+
+    cases = []
+    with tempfile.TemporaryDirectory(prefix='mlf-native-storage-') as tmp:
+        root = Path(tmp).resolve()
+        store = ContentStore(root/'objects')
+        for d in DTYPES:
+            for side in STORAGE_SIDES:
+                count = side * side
+                a = np.arange(count, dtype='<u2').astype(d).reshape(side, side, 1)
+                raw = encode(a)
+                descriptor, shape, offset = bounded_header(raw)
+                require(descriptor == d and shape == (side, side, 1), 'source identity')
+                sha = hashlib.sha256(raw).hexdigest()
+                source = root/'source.npy'
+                output = root/'restored.npy'
+                source.write_bytes(raw)
+                with source.open('rb') as stream:
+                    digest, size = store.put_stream(stream, expected_sha=sha,
+                                                    expected_size=len(raw))
+                require((digest, size) == (sha, len(raw)), 'put identity')
+                require(store.verify(sha, expected_size=size) == size, 'CAS identity')
+                require(store.copy_verified(sha, output, expected_size=size) == size,
+                        'copy identity')
+                with output.open('rb') as stream:
+                    require(hashlib.file_digest(stream, 'sha256').hexdigest() == sha,
+                            'independent copied digest')
+                restored = output.read_bytes()
+                b, restored_offset = read(restored)
+                require(restored == raw and restored_offset == offset, 'exact encoded bytes')
+                require(b.dtype.str == d and b.shape == shape and np.array_equal(a, b),
+                        'native sample identity')
+                indices = sorted({0, 1, side-1, side, side+1, count//2, count-1})
+                for i in indices:
+                    expected = i % (256 if d == '|u1' else 65536)
+                    if d == '<i2' and expected >= 32768:
+                        expected -= 65536
+                    require(struct.unpack_from('<'+DTYPES[d][1], restored,
+                                                offset+i*DTYPES[d][0])[0] == expected,
+                            'independent native value oracle')
+                before = store.path_for(sha).stat()
+                with source.open('rb') as stream:
+                    require(store.put_stream(stream, expected_sha=sha,
+                                             expected_size=size) == (sha, size),
+                            'duplicate identity')
+                after = store.path_for(sha).stat()
+                require((before.st_ino, before.st_mtime_ns) ==
+                        (after.st_ino, after.st_mtime_ns), 'duplicate replaced')
+                cases.append({'dtype': d, 'shape': list(shape), 'bytes': size,
+                              'sha256': sha, 'oracleSamples': len(indices),
+                              'exactByteParity': True, 'exactValueParity': True,
+                              'duplicatePreserved': True})
+                source.unlink()
+                output.unlink()
+                del a, b, raw, restored
+        # Storage is intentionally format-agnostic. A correctly hashed malformed
+        # plane must remain rejected by the bounded native parser, not by CAS.
+        malformed = encode(np.zeros((1,1,1), dtype='|u1')) + b'x'
+        bad_sha, bad_size = store.put_stream(io.BytesIO(malformed))
+        invalid = root/'malformed.npy'
+        store.copy_verified(bad_sha, invalid, expected_size=bad_size)
+        require(invalid.read_bytes() == malformed, 'opaque storage changed bytes')
+        try:
+            read(invalid.read_bytes())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('malformed plane admitted')
+        # Corruption is a separate storage integrity failure. No new destination
+        # may be published and an existing bad CAS object must not be overwritten.
+        valid = encode(np.zeros((2,2,1), dtype='<u2'))
+        sha, size = store.put_stream(io.BytesIO(valid))
+        corrupt = bytearray(valid)
+        corrupt[-1] ^= 1
+        store.path_for(sha).write_bytes(corrupt)
+        destination = root/'corrupt-copy.npy'
+        for operation in (
+            lambda: store.copy_verified(sha, destination, expected_size=size),
+            lambda: store.put_stream(io.BytesIO(valid), expected_sha=sha, expected_size=size),
+        ):
+            try:
+                operation()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('corrupt CAS admitted')
+        require(not destination.exists(), 'corrupt output published')
+        require(store.path_for(sha).read_bytes() == corrupt, 'corrupt object overwritten')
+    return {'scope': 'SYNTHETIC_NATIVE_CAS_ONLY', 'cases': cases,
+            'negativeRejections': ['malformed_plane_after_exact_copy',
+                                   'corrupt_cas_copy', 'corrupt_cas_duplicate']}
+
+
+def verify_matrix(directory, sha):
+    """Require all three exact-SHA artifacts and independent byte equality."""
+    reports = [json.loads(p.read_text(encoding='utf-8'))
+               for p in sorted(directory.glob('*/native-npy-evidence.json'))]
+    require(len(reports) == 3, 'expected three OS artifacts')
+    require({r['os'] for r in reports} == {'Linux', 'Darwin', 'Windows'}, 'OS matrix')
+    expected = {(d, (side, side, 1)) for d in DTYPES for side in STORAGE_SIDES}
+    required_negatives = {'malformed_plane_after_exact_copy',
+                          'corrupt_cas_copy', 'corrupt_cas_duplicate'}
+    canonical = None
+    for report in reports:
+        require(report['sha'] == sha and report['target_environment'] is True
+                and report['python'].startswith('3.12.') and report['numpy'] == '1.26.4',
+                'stale or wrong environment')
+        probe_result = report['result']
+        require(len(probe_result['positive_vectors']) == 3
+                and len(probe_result['negative_rejections']) == 24
+                and len(set(probe_result['negative_rejections'])) == 24
+                and probe_result['large_plane']['exact_equal'] is True, 'legacy probe incomplete')
+        storage = report['storage']
+        require(storage['scope'] == 'SYNTHETIC_NATIVE_CAS_ONLY', 'storage scope')
+        cases = storage['cases']
+        require(len(cases) == len(expected)
+                and {(c['dtype'], tuple(c['shape'])) for c in cases} == expected, 'case matrix')
+        require(all(c['exactByteParity'] is True and c['exactValueParity'] is True
+                    and c['duplicatePreserved'] is True and c['oracleSamples'] == 7
+                    and len(c['sha256']) == 64 and all(x in '0123456789abcdef' for x in c['sha256'])
+                    and c['bytes'] > c['shape'][0]*c['shape'][1]*DTYPES[c['dtype']][0]
+                    and c['bytes'] <= c['shape'][0]*c['shape'][1]*DTYPES[c['dtype']][0]+MAX_HEADER+10
+                    for c in cases), 'case evidence')
+        require(len(storage['negativeRejections']) == 3
+                and set(storage['negativeRejections']) == required_negatives, 'negative coverage')
+        signature = {
+            'cases': sorted((c['dtype'], tuple(c['shape']), c['bytes'], c['sha256']) for c in cases),
+            'legacy': probe_result,
+        }
+        if canonical is None:
+            canonical = signature
+        else:
+            require(signature == canonical, 'cross-platform native byte mismatch')
+    return {'scope': 'SYNTHETIC_NATIVE_CAS_MATRIX_ONLY', 'sha': sha,
+            'status': 'PASS', 'platforms': sorted(r['os'] for r in reports),
+            'storageCases': len(expected)*3, 'storageNegativeCases': 3*3,
+            'crossPlatformByteParity': True,
+            'medicalRuntimeAdmission': 'HOLD', 'clinicalUse': False}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--exploratory', action='store_true')
+    parser.add_argument('--storage-probe', action='store_true')
+    parser.add_argument('--verify-matrix', type=Path)
     args = parser.parse_args()
+    if args.verify_matrix and (args.exploratory or args.storage_probe):
+        parser.error('matrix verification requires exact target environment')
     if not args.exploratory:
         require(sys.version_info[:2] == (3,12) and np.__version__ == '1.26.4', 'target environment')
         sha = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
         require(sha == os.environ.get('GITHUB_SHA'), 'exact checkout SHA')
     else:
         sha = None
-    result = {'scope': 'SYNTHETIC_DESIGN_PROBE_ONLY', 'target_environment': not args.exploratory,
-              'sha': sha, 'python': platform.python_version(), 'numpy': np.__version__,
-              'platform': platform.platform(), 'result': probe()}
-    args.output.write_text(json.dumps(result, indent=2, sort_keys=True)+'\n', encoding='utf-8')
+    if args.verify_matrix:
+        result = verify_matrix(args.verify_matrix, sha)
+    else:
+        result = {'scope': 'SYNTHETIC_DESIGN_PROBE_ONLY', 'target_environment': not args.exploratory,
+                  'sha': sha, 'python': platform.python_version(), 'numpy': np.__version__,
+                  'platform': platform.platform(), 'os': platform.system(), 'result': probe()}
+        if args.storage_probe:
+            result['storage'] = probe_storage()
+    with args.output.open('x', encoding='utf-8') as stream:
+        stream.write(json.dumps(result, indent=2, sort_keys=True)+'\n')
     print(json.dumps(result, sort_keys=True))
 
 
