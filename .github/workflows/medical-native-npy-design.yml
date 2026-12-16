@@ -1,0 +1,32 @@
+name: Medical native NPY design qualification
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/qualify_native_npy.py'
+      - '.github/workflows/medical-native-npy-design.yml'
+      - 'backend/requirements.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-npy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==1.26.4
+      - run: python -m pip check
+      - run: python scripts/qualify_native_npy.py --output native-npy-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-npy-design-${{ matrix.os }}
+          path: native-npy-evidence.json
+          if-no-files-found: error

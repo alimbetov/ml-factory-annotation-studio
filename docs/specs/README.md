@@ -44,3 +44,5 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 [MED.R2 Design Freeze RQ R0.2](../qualification/universal2d-medical-design-freeze-r0.2.md) — static architecture review, candidate native sample encoding with three SHA-256 reference vectors, SQLite/identity/version dispatch decisions, transition acceptance map. MED.R1 / independent review / owner freeze OPEN; no runtime admission.
 
 [MED.R2 Design Freeze FINAL R0.3](../qualification/universal2d-medical-design-freeze-r0.3.md) — restricted standard NPY 1.0 preferred over custom NP1, actual isolated 3 vector / 14 negative / large plane smoke evidence; target environment, SQLite/exchange decisions, Final Seal, independent review and owner freeze OPEN. No runtime admission.
+
+[Medical Implementation Admission R0.4](../qualification/universal2d-medical-implementation-admission-r0.4.md) — executable isolated NPY probe (3 positive / 24 negative / large plane local evidence), three-OS pinned target CI, logical native plane manifest and migration/exchange candidates. Final Seal, target results, independent acceptance and owner admission OPEN; no runtime change.
