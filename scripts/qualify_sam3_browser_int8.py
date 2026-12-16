@@ -2,7 +2,7 @@
 Text proposals can include other valid instances: best-target IoU is oracle selection,
 top-score IoU is rank-one, union is target-only diagnostic; no global precision claim.
 """
-import argparse,hashlib,io,json,platform,resource,statistics,subprocess,time
+import argparse,hashlib,io,json,platform,statistics,subprocess,time
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -50,6 +50,10 @@ def summary(rows):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path)
     p.add_argument("--engine",choices=["browser-int8","efficientsam-int8"],required=True);a=p.parse_args()
+    # The actual benchmark runs on Linux; scoring helpers must import on every desktop OS.
+    if platform.system() != "Linux":
+        p.error("Actual CPU/RSS benchmark requires Linux")
+    import resource
     a.output.parent.mkdir(parents=True,exist_ok=True)
     if a.output.exists():p.error("New report required")
     report={"scope":"PUBLIC_COCO_18_PAIRED_TARGET_NOT_HOLDOUT_NOT_EXHAUSTIVE_CONCEPT",

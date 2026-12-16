@@ -18,3 +18,23 @@ def test_native_mask_contract():
 
 def test_git_blob():
     assert git_blob(b"hello\n")=="ce013625030ba8dba906f756967f9e9ca394464a"
+
+
+def test_scoring_import_does_not_require_posix_resource():
+    import subprocess
+    import sys
+    # Exercise the import in a fresh interpreter, even on Linux where resource exists.
+    code = """
+import builtins
+original_import = builtins.__import__
+def guarded_import(name, *args, **kwargs):
+    if name == 'resource':
+        raise ModuleNotFoundError('simulated Windows: resource')
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = guarded_import
+from scripts.qualify_sam3_browser_int8 import target_metrics
+import numpy as np
+mask = np.ones((4, 4), dtype=bool)
+assert target_metrics(mask, mask[None])['topScore']['iou'] == 1
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=60)
