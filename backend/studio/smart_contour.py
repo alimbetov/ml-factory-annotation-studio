@@ -22,7 +22,15 @@ def skeleton_graph(mask):
                 changed = True
         if not changed: break
     s = a[1:-1,1:-1].copy()
-    degree = cv.filter2D(s.astype(np.uint8), -1, np.ones((3,3),np.uint8), borderType=cv.BORDER_CONSTANT)-s.astype(np.uint8)
+    # Count the eight neighbours exactly, independent of OpenCV convolution
+    # kernels, SIMD and platform-specific filtering dispatch.
+    padded = np.pad(s, 1)
+    h, w = s.shape
+    degree = np.zeros(s.shape, dtype=np.uint8)
+    for dy in range(3):
+        for dx in range(3):
+            if (dy, dx) != (1, 1):
+                degree += padded[dy:dy+h, dx:dx+w]
     return s, s&(degree==1), s&(degree>=3)
 
 

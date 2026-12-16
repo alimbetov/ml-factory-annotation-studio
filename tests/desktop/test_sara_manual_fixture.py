@@ -74,7 +74,6 @@ def test_sara_manual_fixture(tmp_path):
 def test_local_mock_sara_without_review_preserves_exchange_gate(tmp_path):
     """Actual ClientWindow toggle, generation, and fail-closed publication."""
     from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
-    from PySide6.QtTest import QTest
     from PySide6.QtCore import Qt
     from desktop.client_shell import ClientWindow
     from desktop.rotation_preview_dialog import RotationPreviewDialog
@@ -116,9 +115,20 @@ def test_local_mock_sara_without_review_preserves_exchange_gate(tmp_path):
                 window.augment_btn.click()
                 until=time.monotonic()+60
                 while time.monotonic()<until and not errors:
-                    QTest.qWait(20)
+                    # Process queued Qt callbacks on the GUI thread, explicitly
+                    # releasing the Python GIL so the Python worker can progress.
+                    app.processEvents()
                     if window._job is None and window.asset["id"]!=base["id"]:break
-            assert not errors and window._job is None
+                    time.sleep(.02)
+                app.processEvents()
+                job=window._job
+                assert not errors and job is None and window.asset["id"]!=base["id"], (
+                    f"SARA did not complete: errors={errors}, "
+                    f"phase={job.label if job else None}, "
+                    f"running={job.isRunning() if job else False}, "
+                    f"worker_error={job.error if job else None}, "
+                    f"status={window.status.text()}")
+
             children=[a for a in studio.list_assets() if a["parentId"]==base["id"]]
             assert len(children)==3 and all((a["width"],a["height"],a["status"])==(512,512,"DRAFT") for a in children)
             assert studio.get_image(base["id"])==before
