@@ -190,31 +190,59 @@ class ContentStore:
             finally:
                 os.close(fd)
 
-    def put(self, data: bytes, *, on_written=lambda: None) -> str:
-        if len(data)>MAX_OBJECT_BYTES:raise ValueError("Content object exceeds budget")
-        sha = hashlib.sha256(data).hexdigest()
-        path = self.path_for(sha)
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def _finish_object(self, sha, size, max_bytes):
+        """Finish initial publication or a retry; verify after directory sync.
+
+        A published object survives a failed sync/verification. No rollback or
+        automatic deletion of potentially referenced bytes is implied.
+        """
+        path=self.path_for(sha)
+        self._sync_directory(path.parent)
         self._sync_directory(self.root)
+        self.verify(sha,expected_size=size,max_bytes=max_bytes)
+
+    def _publish_object(self, temporary, sha, size, max_bytes, checkpoint):
+        # Both legacy and streaming callers share the same no-replace boundary.
+        # The outer workspace/authority business lock remains required.
+        lock_path=self.root/".stream-publication.lock"
+        if lock_path.is_symlink() or getattr(lock_path,"is_junction",lambda:False)():
+            raise ValueError("Invalid content publication lock")
+        with FileLock(str(lock_path),timeout=0):
+            checkpoint()
+            path=self.path_for(sha)
+            path.parent.mkdir(parents=True,exist_ok=True)
+            self._sync_directory(self.root)
+            self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
+            checkpoint()
+            if not path.exists():
+                try:
+                    _publish_no_replace(temporary,path)
+                except FileExistsError:
+                    # A competing publisher may have won; never replace it.
+                    pass
+            # Covers new objects, duplicates, EEXIST and interrupted rename retry.
+            self._finish_object(sha,size,max_bytes)
+        return sha,size
+
+    def put(self, data: bytes, *, on_written=lambda: None) -> str:
+        """Legacy bytes API; same exclusive publication contract as put_stream."""
+        if len(data)>MAX_OBJECT_BYTES:raise ValueError("Content object exceeds budget")
+        sha=hashlib.sha256(data).hexdigest()
+        path=self.path_for(sha)
         if path.exists():
-            self.verify(sha,expected_size=len(data))
+            # Preserve existing no-on_written behavior for an existing object.
+            self._finish_object(sha,len(data),MAX_OBJECT_BYTES)
             return sha
-        fd, temporary = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
+        fd,temporary=tempfile.mkstemp(prefix=".pending-",dir=self.root)
         try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
+            with os.fdopen(fd,"wb") as stream:
+                if stream.write(data)!=len(data):raise OSError("Short content write")
+                stream.flush();os.fsync(stream.fileno())
             on_written()
-            # Concurrent trusted writers may publish identical bytes. No different
-            # payload can use this name through this API.
-            os.replace(temporary, path)
-            self._sync_directory(path.parent)
-            self.verify(sha,expected_size=len(data))
+            self._publish_object(temporary,sha,len(data),MAX_OBJECT_BYTES,lambda:None)
             return sha
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            Path(temporary).unlink(missing_ok=True)
 
 
     def _verify_staged(self, path, sha, size, max_bytes, checkpoint):
@@ -233,8 +261,8 @@ class ContentStore:
                    progress=lambda _:None):
         """Experimental R3 primitive: stage, verify, then publish immutable bytes.
 
-        Caller must own the existing workspace/authority write boundary and must
-        not mix legacy put() writers with this candidate. No business commit is
+        Caller must own the existing workspace/authority business write boundary.
+        Both writer APIs share the exclusive publication helper. No business commit is
         implied. Progress is cumulative staged bytes, not committed objects.
         Only blocking binary streams are supported. No limit increase.
         """
@@ -269,36 +297,7 @@ class ContentStore:
                 if expected_sha is not None and sha!=expected_sha:
                     raise ValueError("Content checksum mismatch")
                 target.flush();os.fsync(target.fileno())
-            self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
-            checkpoint()
-            # Reuse the installed cross-platform lock implementation. Candidate
-            # writers serialize only publication, never long stream reads.
-            lock_path=self.root/".stream-publication.lock"
-            if lock_path.is_symlink() or getattr(lock_path,"is_junction",lambda:False)():
-                raise ValueError("Invalid content publication lock")
-            with FileLock(str(lock_path),timeout=0):
-                checkpoint()
-                path=self.path_for(sha)
-                path.parent.mkdir(parents=True,exist_ok=True)
-                self._sync_directory(self.root)
-                if path.exists():
-                    self.verify(sha,expected_size=size,max_bytes=max_bytes,checkpoint=checkpoint)
-                    return sha,size
-                # Atomic exclusive rename: no two-link crash window.
-                # Recheck staging after acquiring the candidate writer lock.
-                self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
-                checkpoint()
-                try:
-                    _publish_no_replace(temporary,path)
-                except FileExistsError:
-                    self.verify(sha,expected_size=size,max_bytes=max_bytes,checkpoint=checkpoint)
-                    return sha,size
-                self._sync_directory(path.parent)
-                self._sync_directory(self.root)
-                # Publication boundary: finish verification, do not claim rollback
-                # if cancellation or a durability error occurs after publication.
-                self.verify(sha,expected_size=size,max_bytes=max_bytes)
-                return sha,size
+            return self._publish_object(temporary,sha,size,max_bytes,checkpoint)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
@@ -336,6 +335,9 @@ class ContentStore:
             checkpoint()
             _publish_no_replace(temporary,target)
             self._sync_directory(target.parent)
+            # Do not report success for a changed published destination. No
+            # cancellation or automatic removal after the publication boundary.
+            self._verify_staged(target,sha,size,max_bytes,lambda:None)
             return size
         finally:
             Path(temporary).unlink(missing_ok=True)

@@ -1,4 +1,5 @@
 """Isolated ST.R3 candidate tests, no Studio schema or CAS-primary admission."""
+import errno
 import hashlib
 import io
 import os
@@ -223,3 +224,200 @@ def test_staged_tampering_refused_before_publish(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="checksum"):
         store.put_stream(BoundedReader(raw))
     assert not list(store.root.glob("*/*"))
+
+
+def test_final_copy_detects_published_tamper(tmp_path,monkeypatch):
+    from backend.studio import content_store as c
+    store=ContentStore(tmp_path/"objects")
+    sha,size=store.put_stream(BoundedReader(b"abc"))
+    dest=tmp_path/"copy.bin"
+    publish=c._publish_no_replace
+    def tamper(src,dst):
+        publish(src,dst)
+        dst.write_bytes(b"xyz")
+    monkeypatch.setattr(c,"_publish_no_replace",tamper)
+    with pytest.raises(ValueError,match="checksum"):
+        store.copy_verified(sha,dest,expected_size=size)
+    assert dest.read_bytes()==b"xyz" # uncertain result: never remove blindly
+    assert store.read(sha)==b"abc"
+
+
+def test_copy_tamper_after_staging_verify(tmp_path,monkeypatch):
+    from backend.studio import content_store as c
+    store=ContentStore(tmp_path/"objects")
+    sha,size=store.put_stream(BoundedReader(b"abc"))
+    dest=tmp_path/"copy.bin"
+    publish=c._publish_no_replace
+    def tamper(src,dst):
+        from pathlib import Path
+        Path(src).write_bytes(b"xyz")
+        publish(src,dst)
+    monkeypatch.setattr(c,"_publish_no_replace",tamper)
+    with pytest.raises(ValueError,match="checksum"):
+        store.copy_verified(sha,dest,expected_size=size)
+    assert store.read(sha)==b"abc"
+
+
+@pytest.mark.parametrize("writer",["legacy","stream"])
+def test_retry_finishes_directory_sync(tmp_path,monkeypatch,writer):
+    store=ContentStore(tmp_path/"objects")
+    raw=b"retry after rename";sha=hashlib.sha256(raw).hexdigest()
+    path=store.path_for(sha)
+    real=store._sync_directory
+    def write():
+        return store.put(raw) if writer=="legacy" else store.put_stream(BoundedReader(raw))[0]
+    def fail(directory):
+        if directory==path.parent and path.exists():
+            raise OSError("directory sync interrupted")
+        real(directory)
+    monkeypatch.setattr(store,"_sync_directory",fail)
+    with pytest.raises(OSError,match="interrupted"):
+        write()
+    assert path.read_bytes()==raw
+    calls=[]
+    def sync(directory):
+        calls.append(directory)
+        real(directory)
+    monkeypatch.setattr(store,"_sync_directory",sync)
+    before=path.stat()
+    assert write()==sha
+    assert path.parent in calls and store.root in calls
+    assert path.stat().st_ino==before.st_ino
+    assert store.verify(sha)==len(raw)
+
+
+def test_legacy_callback_and_empty_contract(tmp_path):
+    store=ContentStore(tmp_path/"objects")
+    written=[]
+    sha=store.put(b"",on_written=lambda:written.append("written"))
+    assert sha==hashlib.sha256(b"").hexdigest() and store.read(sha)==b""
+    assert store.put(b"",on_written=lambda:written.append("duplicate"))==sha
+    assert written==["written"]
+
+
+def test_mixed_writers_do_not_replace(tmp_path,monkeypatch):
+    from backend.studio import content_store as c
+    store=ContentStore(tmp_path/"objects")
+    raw=b"shared payload"
+    sha=hashlib.sha256(raw).hexdigest()
+    # The legacy on_written hook runs before publication. Stream wins there.
+    # The legacy publication must verify rather than replace the stream object.
+    witness=[]
+    def interleave():
+        assert store.put_stream(BoundedReader(raw))==(sha,len(raw))
+        witness.append(store.path_for(sha).stat())
+    assert store.put(raw,on_written=interleave)==sha
+    after=store.path_for(sha).stat()
+    assert after.st_ino==witness[0].st_ino
+    assert after.st_mtime_ns==witness[0].st_mtime_ns
+    assert store.read(sha)==raw
+    # Also protect against an existing corrupt object appearing before rename.
+    different=b"other payload";other=hashlib.sha256(different).hexdigest()
+    actual=c._publish_no_replace
+    def race(src,dst):
+        dst.write_bytes(b"foreign")
+        actual(src,dst)
+    monkeypatch.setattr(c,"_publish_no_replace",race)
+    with pytest.raises(ValueError,match="checksum"):
+        store.put(different)
+    assert store.path_for(other).read_bytes()==b"foreign"
+
+
+@pytest.mark.parametrize("operation",["put","copy"])
+def test_enospc_before_publication(tmp_path,monkeypatch,operation):
+    store=ContentStore(tmp_path/"objects")
+    raw=b"disk budget"
+    if operation=="copy":
+        sha,size=store.put_stream(BoundedReader(raw))
+    def fail(_):
+        raise OSError(errno.ENOSPC,"simulated disk full")
+    monkeypatch.setattr(os,"fsync",fail)
+    if operation=="put":
+        with pytest.raises(OSError) as exc:
+            store.put_stream(BoundedReader(raw))
+        assert not list(store.root.glob("*/*"))
+    else:
+        with pytest.raises(OSError) as exc:
+            store.copy_verified(sha,tmp_path/"copy.bin")
+        assert not (tmp_path/"copy.bin").exists()
+        assert store.read(sha)==raw
+    assert exc.value.errno==errno.ENOSPC
+    assert not list(store.root.glob(".stream-pending-*"))
+    assert not list(tmp_path.glob(".verified-copy-*"))
+
+
+def test_unicode_paths(tmp_path):
+    root=tmp_path/"Данные пациента — synthetic"
+    store=ContentStore(root/"объекты")
+    sha,size=store.put_stream(BoundedReader(b"exact bytes"))
+    target=root/"копия с пробелом.bin"
+    assert store.copy_verified(sha,target,expected_size=size)==size
+    assert target.read_bytes()==b"exact bytes"
+
+
+def test_unsupported_rename_fails_closed(tmp_path,monkeypatch):
+    from backend.studio import content_store as c
+    store=ContentStore(tmp_path/"objects")
+    def fail(*_):
+        raise OSError(errno.ENOTSUP,"unsupported")
+    monkeypatch.setattr(c,"_publish_no_replace",fail)
+    for writer in (lambda:store.put(b"legacy"),lambda:store.put_stream(BoundedReader(b"stream"))):
+        with pytest.raises(OSError) as exc:
+            writer()
+        assert exc.value.errno==errno.ENOTSUP
+    assert not list(store.root.glob("*/*"))
+
+
+def test_cancel_at_final_checkpoint(tmp_path,monkeypatch):
+    store=ContentStore(tmp_path/"objects")
+    verified=False
+    original=store._verify_staged
+    def verify(*args):
+        nonlocal verified
+        result=original(*args)
+        verified=True
+        return result
+    def checkpoint():
+        if verified:raise RuntimeError("cancelled at boundary")
+    monkeypatch.setattr(store,"_verify_staged",verify)
+    with pytest.raises(RuntimeError,match="cancelled at boundary"):
+        store.put_stream(BoundedReader(b"abc"),checkpoint=checkpoint)
+    assert not list(store.root.glob("*/*"))
+
+
+def test_independent_process_mixed_writers(tmp_path):
+    root=tmp_path/"objects";store=ContentStore(root)
+    raw=b"independent processes"*65536
+    sha=hashlib.sha256(raw).hexdigest()
+    child=r"""
+import io,sys
+from pathlib import Path
+from filelock import Timeout
+from backend.studio.content_store import ContentStore
+store=ContentStore(Path(sys.argv[1]))
+raw=b"independent processes"*65536
+try:
+    if sys.argv[2]=="legacy":result=store.put(raw)
+    else:result=store.put_stream(io.BytesIO(raw))[0]
+    print(result)
+except Timeout:
+    sys.exit(75)
+"""
+    procs=[subprocess.Popen([sys.executable,"-c",child,str(root),mode],
+                            stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+           for mode in ("legacy","stream")]
+    try:
+        outcomes=[]
+        for proc in procs:
+            out,err=proc.communicate(timeout=60)
+            outcomes.append(proc.returncode)
+            assert proc.returncode in (0,75),err.decode(errors="replace")
+            if proc.returncode==0:assert out.decode().strip()==sha
+        assert 0 in outcomes
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill();proc.communicate()
+    assert store.put(raw)==sha
+    assert store.verify(sha)==len(raw)
+    assert len(list(root.glob("*/*")))==1

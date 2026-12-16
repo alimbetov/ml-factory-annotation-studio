@@ -311,8 +311,8 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--db-copy", type=Path, help="Explicitly authorized closed standalone backup copy")
     p.add_argument("--fixture", action="store_true", help="Disposable actual Studio photo import")
-    args = p.parse_args()
     p.add_argument("--exchange-fixture", action="store_true", help="Disposable actual MOCK photo/video and delivery baseline")
+    args = p.parse_args()
     if sum(bool(x) for x in (args.db_copy,args.fixture,args.exchange_fixture))>1:
         p.error("Choose one measurement source")
     root = Path(__file__).resolve().parents[1]

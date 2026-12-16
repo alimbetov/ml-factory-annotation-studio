@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/qualify_storage_design.py'
+      - 'backend/studio/content_store.py'
+      - 'tests/desktop/test_storage_design_cli.py'
       - '.github/workflows/storage-design-inventory.yml'
   workflow_dispatch:
 permissions:
