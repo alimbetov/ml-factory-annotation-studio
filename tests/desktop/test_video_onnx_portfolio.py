@@ -1,16 +1,41 @@
 """Portfolio policy and pinned video graph verification (no network)."""
 import hashlib
+import sys
 import pytest
-from backend.studio.segmentation_registry import ENGINES,desktop_engine_ids,VIDEO_ENGINE_IDS
+from backend.studio.segmentation_registry import (
+    ENGINES, RETIRED_DESKTOP_ENGINES, ACTIVE_COCO_MODELS,
+    desktop_engine_ids, require_desktop_engine, VIDEO_ENGINE_IDS,
+)
 from scripts.qualify_video_onnx_preflight import verify_graphs,PACKS
 
 def test_desktop_portfolio():
-    assert "mobilesam" in ENGINES # retained legacy adapter, not exposed to user
-    assert "mobilesam" not in desktop_engine_ids()
-    assert "mobilesam" not in desktop_engine_ids(onnx_only=True)
-    assert desktop_engine_ids(onnx_only=True)==("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32","efficientsam-int8")
-    assert all(ENGINES[m].runtime!="torch" for m in desktop_engine_ids(onnx_only=True))
-    assert desktop_engine_ids()[:2]==("tiny","small")
+    # Owner-approved retirement: historical adapters remain addressable for
+    # evidence replay, but never appear in the normal Desktop portfolio.
+    expected = ("sam21-tiny-onnx-fp32", "sam21-small-onnx-fp32", "grabcut", "efficientsam-fp32")
+    assert "mobilesam" in ENGINES
+    assert "efficientsam-int8" in ENGINES
+    assert "efficientsam-int8" in RETIRED_DESKTOP_ENGINES
+    assert desktop_engine_ids(onnx_only=True) == expected
+    assert desktop_engine_ids() == ("tiny", "small") + expected
+    assert ACTIVE_COCO_MODELS == ("sam21-tiny-onnx-fp32", "sam21-small-onnx-fp32", "efficientsam-fp32")
+    assert all(ENGINES[m].runtime != "torch" for m in expected)
+
+
+def test_retired_int8_reference_never_enters_selector(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.delenv("MLF_EFFICIENTSAM_INT8_REFERENCE", raising=False)
+    with pytest.raises(ValueError, match="retired"):
+        require_desktop_engine("efficientsam-int8")
+    monkeypatch.setenv("MLF_EFFICIENTSAM_INT8_REFERENCE", "1")
+    require_desktop_engine("efficientsam-int8")
+    for onnx_only in (False, True):
+        assert "efficientsam-int8" not in desktop_engine_ids(onnx_only=onnx_only)
+    monkeypatch.setattr(sys, "frozen", True)
+    with pytest.raises(ValueError, match="retired"):
+        require_desktop_engine("efficientsam-int8")
+    for onnx_only in (False, True):
+        assert "efficientsam-int8" not in desktop_engine_ids(onnx_only=onnx_only)
+
 
 def test_video_graph_inventory(tmp_path):
     assert set(PACKS)=={"sam21-tiny"}
