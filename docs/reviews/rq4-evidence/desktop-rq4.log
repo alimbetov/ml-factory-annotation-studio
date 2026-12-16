@@ -1,0 +1,270 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/ruslanalimbetov/Documents/imano/ml-factory-gui-main
+collected 972 items
+
+tests/desktop/test_active_coco_governance.py ............                [  1%]
+tests/desktop/test_ai_mask_metrics.py ...                                [  1%]
+tests/desktop/test_ai_workspace.py ..                                    [  1%]
+tests/desktop/test_annotation_agreement.py ..                            [  1%]
+tests/desktop/test_assisted_annotation.py ....                           [  2%]
+tests/desktop/test_augmentation_dedup.py ..........                      [  3%]
+tests/desktop/test_augmentation_integrity_audit.py ................      [  5%]
+tests/desktop/test_batch_augmentation.py .                               [  5%]
+tests/desktop/test_client_shell.py ...                                   [  5%]
+tests/desktop/test_coco_import_preview.py ............                   [  6%]
+tests/desktop/test_coco_import_transaction.py .........                  [  7%]
+tests/desktop/test_coco_photo_reference.py ..........                    [  8%]
+tests/desktop/test_collaborative_final_rq.py ....                        [  9%]
+tests/desktop/test_compact_navigation.py .                               [  9%]
+tests/desktop/test_concept_segmentation.py .........                     [ 10%]
+tests/desktop/test_connection_actual_faults.py sssss                     [ 10%]
+tests/desktop/test_connection_r3_contract.py .......                     [ 11%]
+tests/desktop/test_connection_r3_tls.py s                                [ 11%]
+tests/desktop/test_connection_r3b_dto_matrix.py ........................ [ 13%]
+....                                                                     [ 14%]
+tests/desktop/test_connection_r3b_oidc.py .s.                            [ 14%]
+tests/desktop/test_connection_r3b_repositories.py ...                    [ 14%]
+tests/desktop/test_connection_r3c_login.py FF..                          [ 15%]
+tests/desktop/test_connection_r3d_intake.py ..                           [ 15%]
+tests/desktop/test_connection_r3d_reference_oidc.py s                    [ 15%]
+tests/desktop/test_connection_recovery.py .......................        [ 18%]
+tests/desktop/test_connection_settings.py ..................             [ 19%]
+tests/desktop/test_continuous_masks.py ..                                [ 20%]
+tests/desktop/test_cropmaster_donor_rq.py ................               [ 21%]
+tests/desktop/test_cross_origin_dataset.py .                             [ 21%]
+tests/desktop/test_curation.py ..                                        [ 22%]
+tests/desktop/test_cv2d_dataset_recipe.py ......                         [ 22%]
+tests/desktop/test_cv2d_multi_policy_gui.py .                            [ 22%]
+tests/desktop/test_cv2d_native_exchange.py .                             [ 22%]
+tests/desktop/test_data_preparation_final.py ................            [ 24%]
+tests/desktop/test_data_quality.py ..                                    [ 24%]
+tests/desktop/test_dataset_dual_delivery.py ...                          [ 25%]
+tests/desktop/test_dataset_leakage_audit.py ................             [ 26%]
+tests/desktop/test_dataset_manager.py .                                  [ 26%]
+tests/desktop/test_defect_recovery_r1a.py ...                            [ 27%]
+tests/desktop/test_defect_recovery_r1b.py ..                             [ 27%]
+tests/desktop/test_defect_recovery_r1c.py ...                            [ 27%]
+tests/desktop/test_defect_recovery_r2a.py .........                      [ 28%]
+tests/desktop/test_defect_recovery_resource_rq.py ..                     [ 28%]
+tests/desktop/test_desktop_slice.py ................                     [ 30%]
+tests/desktop/test_editor_controls_actual.py ..........................  [ 33%]
+tests/desktop/test_editor_r14_r15.py ..                                  [ 33%]
+tests/desktop/test_efficient_contract_r4.py ......                       [ 33%]
+tests/desktop/test_exchange_download.py ....                             [ 34%]
+tests/desktop/test_exchange_outbox.py .....                              [ 34%]
+tests/desktop/test_expert_prompt_adherence.py .                          [ 34%]
+tests/desktop/test_extended_augmentation.py ........                     [ 35%]
+tests/desktop/test_final_assisted_seal.py ..                             [ 35%]
+tests/desktop/test_geometry_tools_r14.py ...                             [ 36%]
+tests/desktop/test_golden_manifest.py .........                          [ 37%]
+tests/desktop/test_history_paging_ui.py .                                [ 37%]
+tests/desktop/test_hybrid_vision_r0.py .....                             [ 37%]
+tests/desktop/test_independent_coco_submission.py ...........            [ 38%]
+tests/desktop/test_instance_separation.py ......                         [ 39%]
+tests/desktop/test_interactive_crop.py .                                 [ 39%]
+tests/desktop/test_jobs_r12.py ..                                        [ 39%]
+tests/desktop/test_live_transport.py ................                    [ 41%]
+tests/desktop/test_local_image_submission.py .                           [ 41%]
+tests/desktop/test_local_video.py ............                           [ 42%]
+tests/desktop/test_local_video_submission.py .                           [ 42%]
+tests/desktop/test_manual_registry_actual.py ...                         [ 43%]
+tests/desktop/test_mask_contract_r15.py ..                               [ 43%]
+tests/desktop/test_material_firewall.py .....                            [ 43%]
+tests/desktop/test_material_preparation_final.py ...............         [ 45%]
+tests/desktop/test_mlh915_default_ui.py .                                [ 45%]
+tests/desktop/test_mock_catalog.py ....                                  [ 45%]
+tests/desktop/test_mock_dataset.py ...                                   [ 46%]
+tests/desktop/test_mock_dataset_export.py .                              [ 46%]
+tests/desktop/test_mock_intake.py ..                                     [ 46%]
+tests/desktop/test_mock_outbox.py .......                                [ 47%]
+tests/desktop/test_mock_qc.py .                                          [ 47%]
+tests/desktop/test_mock_train_augmentation.py .                          [ 47%]
+tests/desktop/test_model_input_qc.py ....                                [ 47%]
+tests/desktop/test_model_manager_r4.py ..                                [ 48%]
+tests/desktop/test_negative_policy.py ..                                 [ 48%]
+tests/desktop/test_numeric_mock_wire.py ...                              [ 48%]
+tests/desktop/test_observation_group_audit.py ........                   [ 49%]
+tests/desktop/test_pilot_launcher.py ...........                         [ 50%]
+tests/desktop/test_polygon_controls_regression.py .....                  [ 51%]
+tests/desktop/test_polygon_refinement.py .                               [ 51%]
+tests/desktop/test_precision_r4.py .........                             [ 52%]
+tests/desktop/test_preparation.py ..                                     [ 52%]
+tests/desktop/test_prepared_submission.py .........                      [ 53%]
+tests/desktop/test_professional_polygon_editor.py ....................   [ 55%]
+tests/desktop/test_professional_workspace.py ........                    [ 56%]
+tests/desktop/test_project_admission.py ..                               [ 56%]
+tests/desktop/test_project_taxonomy.py ...                               [ 56%]
+tests/desktop/test_prompt_consistency_audit.py .......                   [ 57%]
+tests/desktop/test_psnc_reference_adapter.py ....................        [ 59%]
+tests/desktop/test_radial_refinement.py ...........                      [ 60%]
+tests/desktop/test_reliability_r11.py ..                                 [ 60%]
+tests/desktop/test_restore_provenance.py .....                           [ 61%]
+tests/desktop/test_roi_inference.py ...                                  [ 61%]
+tests/desktop/test_rotation_augmentation_pro.py ........................ [ 64%]
+...............................                                          [ 67%]
+tests/desktop/test_sam21_sealed_video.py ...                             [ 67%]
+tests/desktop/test_sam21_temporal_bank.py .....                          [ 68%]
+tests/desktop/test_sam3_browser_int8.py ...                              [ 68%]
+tests/desktop/test_sam_onnx_contract.py ....                             [ 68%]
+tests/desktop/test_sam_smoke_outcomes.py ...                             [ 69%]
+tests/desktop/test_sara.py ....                                          [ 69%]
+tests/desktop/test_sara_contract.py ...........                          [ 70%]
+tests/desktop/test_sara_final_rq.py ...........                          [ 71%]
+tests/desktop/test_sara_four_origins.py ..........                       [ 72%]
+tests/desktop/test_sara_manual_fixture.py ...                            [ 73%]
+tests/desktop/test_sara_only.py ...............                          [ 74%]
+tests/desktop/test_sara_qt_seal.py ....                                  [ 75%]
+tests/desktop/test_sara_review_integrity.py .......                      [ 75%]
+tests/desktop/test_segmentation_contract.py ...                          [ 76%]
+tests/desktop/test_segmentation_registry_r4.py .....                     [ 76%]
+tests/desktop/test_semantic_binding.py ..                                [ 76%]
+tests/desktop/test_server_video_submission.py ...                        [ 77%]
+tests/desktop/test_smart_click.py ..........                             [ 78%]
+tests/desktop/test_smart_contour.py ..........                           [ 79%]
+tests/desktop/test_smart_contour_native.py .......s..................... [ 82%]
+.....                                                                    [ 82%]
+tests/desktop/test_smart_contour_v2.py .............                     [ 84%]
+tests/desktop/test_source_family_submission.py ..                        [ 84%]
+tests/desktop/test_storage_retention.py .........                        [ 85%]
+tests/desktop/test_storage_retention_r1b.py ..........                   [ 86%]
+tests/desktop/test_storage_retention_r1c.py .........                    [ 87%]
+tests/desktop/test_storage_retention_ui_rq.py .....                      [ 87%]
+tests/desktop/test_taxonomy.py .                                         [ 87%]
+tests/desktop/test_taxonomy_activation.py ..                             [ 87%]
+tests/desktop/test_taxonomy_picker.py ..                                 [ 88%]
+tests/desktop/test_team_lead.py ......                                   [ 88%]
+tests/desktop/test_tile_boundary_audit.py .....                          [ 89%]
+tests/desktop/test_two_role_review_smoke.py .                            [ 89%]
+tests/desktop/test_typed_attributes.py ..                                [ 89%]
+tests/desktop/test_ui_final.py ............                              [ 90%]
+tests/desktop/test_universal2d_geometry_baseline.py ...............      [ 92%]
+tests/desktop/test_universal2d_geometry_kernels.py ...................   [ 94%]
+tests/desktop/test_universal2d_preview.py .....                          [ 94%]
+tests/desktop/test_universal2d_revision_draft.py ......                  [ 95%]
+tests/desktop/test_universal2d_submission.py ..........                  [ 96%]
+tests/desktop/test_universal2d_video_preview.py ...                      [ 96%]
+tests/desktop/test_user_journey_audit_r1.py ........                     [ 97%]
+tests/desktop/test_video_onnx_portfolio.py ....                          [ 98%]
+tests/desktop/test_video_preview_ui.py ..                                [ 98%]
+tests/desktop/test_workspace_identity_history.py .........               [ 99%]
+tests/desktop/test_workspace_publication.py .....                        [ 99%]
+tests/desktop/test_workspace_r13.py ..                                   [ 99%]
+tests/desktop/test_workspace_switch_recovery.py .                        [100%]
+
+=================================== FAILURES ===================================
+_____________ test_actual_loopback_callback_wrong_state_then_valid _____________
+
+    def test_actual_loopback_callback_wrong_state_then_valid():
+        attempt=PkceAttempt.create()
+        discovery=Discovery("https://id.example.invalid","https://id.example.invalid/auth",
+                            "https://id.example.invalid/token","https://id.example.invalid/keys")
+        threads=[];observed=[]
+        def opener(url):
+            params=parse_qs(urlsplit(url).query)
+            assert params["code_challenge"]==[attempt.challenge] and params["code_challenge_method"]==["S256"]
+            redirect=params["redirect_uri"][0]
+            def send():
+                try:
+                    urlopen(redirect+"?"+urlencode({"state":"wrong","code":"wrong"}),timeout=3)
+                except HTTPError as e:observed.append(e.code);e.close()
+                with urlopen(redirect+"?"+urlencode({"state":attempt.state,"code":"fixture-code","iss":discovery.issuer}),timeout=3) as response:
+                    observed.append(response.status)
+            thread=threading.Thread(target=send);thread.start();threads.append(thread)
+            return True
+>       code,redirect=receive_code(discovery,"desktop",attempt,opener=opener,timeout=10)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/desktop/test_connection_r3c_login.py:31:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+desktop/oidc_login.py:55: in receive_code
+    with CallbackServer(("127.0.0.1",0),Handler) as listener:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../../.pyenv/versions/3.12.7/lib/python3.12/socketserver.py:457: in __init__
+    self.server_bind()
+../../../.pyenv/versions/3.12.7/lib/python3.12/http/server.py:136: in server_bind
+    socketserver.TCPServer.server_bind(self)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <desktop.oidc_login.CallbackServer object at 0x16aa3c320>
+
+    def server_bind(self):
+        """Called by constructor to bind the socket.
+
+        May be overridden.
+
+        """
+        if self.allow_reuse_address and hasattr(socket, "SO_REUSEADDR"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if self.allow_reuse_port and hasattr(socket, "SO_REUSEPORT"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+>       self.socket.bind(self.server_address)
+E       PermissionError: [Errno 1] Operation not permitted
+
+../../../.pyenv/versions/3.12.7/lib/python3.12/socketserver.py:473: PermissionError
+__________________ test_callback_timeout_and_browser_failure ___________________
+
+    def test_callback_timeout_and_browser_failure():
+        d=Discovery("https://id.example.invalid","https://id.example.invalid/auth","https://id.example.invalid/token","https://id.example.invalid/keys")
+>       with pytest.raises(PermissionError,match="browser"):receive_code(d,"desktop",PkceAttempt.create(),opener=lambda _:False)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'browser'
+E         Actual message: '[Errno 1] Operation not permitted'
+
+tests/desktop/test_connection_r3c_login.py:37: AssertionError
+=============================== warnings summary ===============================
+tests/desktop/test_mock_dataset_export.py: 3 warnings
+tests/desktop/test_sara_four_origins.py: 20 warnings
+  /Users/ruslanalimbetov/Documents/imano/ml-factory-gui-main/scripts/audit_dataset_leakage.py:64: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+    pixels=list(gray.getdata())
+
+tests/desktop/test_professional_polygon_editor.py::test_5000_vertex_kernel_benchmark
+  tests/desktop/test_professional_polygon_editor.py:234: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    def test_5000_vertex_kernel_benchmark(canvas,record_property):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /Users/ruslanalimbetov/Documents/imano/ml-factory-gui-main/qualification/desktop-rq4.xml -
+============================= slowest 30 durations =============================
+53.86s call     tests/desktop/test_sara_qt_seal.py::test_qt_sara_four_origins[SERVER_VIDEO]
+50.58s call     tests/desktop/test_sara_qt_seal.py::test_qt_sara_four_origins[LOCAL_VIDEO]
+36.20s call     tests/desktop/test_sara_qt_seal.py::test_qt_sara_four_origins[SERVER_IMAGE]
+33.17s call     tests/desktop/test_sara_qt_seal.py::test_qt_sara_four_origins[LOCAL_IMAGE]
+29.82s call     tests/desktop/test_local_video.py::test_qt_video_import_roi_sara_coco_backup_and_reopen
+26.17s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[MANAGED_VIDEO-mlH915]
+24.60s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[SERVER_VIDEO-mlH915]
+24.47s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[SERVER_VIDEO-legacy]
+23.98s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[LOCAL_VIDEO-legacy]
+23.84s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[LOCAL_VIDEO-mlH915]
+18.55s call     tests/desktop/test_two_role_review_smoke.py::test_two_role_review_smoke
+13.84s call     tests/desktop/test_universal2d_video_preview.py::test_registered_video_preview_and_explicit_cv2d_review[SERVER_VIDEO]
+13.69s call     tests/desktop/test_universal2d_video_preview.py::test_registered_video_preview_and_explicit_cv2d_review[LOCAL_VIDEO]
+7.21s call     tests/desktop/test_desktop_slice.py::test_actual_qt_flow_with_historical_rotation_fixture_and_coco
+7.11s call     tests/desktop/test_universal2d_submission.py::test_v31_replayable_origins[SERVER_VIDEO-False]
+6.96s call     tests/desktop/test_universal2d_submission.py::test_v31_replayable_origins[LOCAL_VIDEO-False]
+6.33s call     tests/desktop/test_dataset_dual_delivery.py::test_dual_delivery_sara_multiclass_and_overlap
+5.69s call     tests/desktop/test_source_family_submission.py::test_family_marks_review_retry_and_dataset
+5.06s call     tests/desktop/test_server_video_submission.py::test_video_submission_replay_and_review[True]
+5.03s call     tests/desktop/test_server_video_submission.py::test_video_submission_replay_and_review[False]
+4.88s call     tests/desktop/test_local_video_submission.py::test_local_video_submission
+3.86s call     tests/desktop/test_coco_import_transaction.py::test_actual_qt_coco_entry_mapping_and_confirmation[True]
+3.78s call     tests/desktop/test_user_journey_audit_r1.py::test_hybrid_user_journey_four_origins[SERVER_VIDEO]
+3.65s call     tests/desktop/test_user_journey_audit_r1.py::test_hybrid_user_journey_four_origins[LOCAL_VIDEO]
+3.39s call     tests/desktop/test_cropmaster_donor_rq.py::test_roi_pixel_coordinate_contract[2048]
+3.06s call     tests/desktop/test_professional_workspace.py::test_repeated_view_changes_do_not_change_data
+2.45s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[SERVER_IMAGE-mlH915]
+2.37s call     tests/desktop/test_sara_four_origins.py::test_sara_four_origins[SERVER_IMAGE-legacy]
+2.27s call     tests/desktop/test_editor_controls_actual.py::test_ai_polygon_preview_confirm_reject[normal]
+2.22s call     tests/desktop/test_sara_only.py::test_single_user_action_real_source_roi_and_no_legacy_controls
+=========================== short test summary info ============================
+SKIPPED [1] tests/desktop/test_connection_actual_faults.py:159: OIDC crypto extra required; targeted connection CI installs it
+SKIPPED [1] tests/desktop/test_connection_actual_faults.py:167: OIDC crypto extra required; targeted connection CI installs it
+SKIPPED [1] tests/desktop/test_connection_actual_faults.py:178: OIDC crypto extra required; targeted connection CI installs it
+SKIPPED [2] tests/desktop/test_connection_actual_faults.py:197: OIDC crypto extra required; targeted connection CI installs it
+SKIPPED [1] tests/desktop/test_connection_r3_tls.py:16: Linux OpenSSL loopback qualification
+SKIPPED [1] tests/desktop/test_connection_r3b_oidc.py:20: could not import 'jwt': No module named 'jwt'
+SKIPPED [1] tests/desktop/test_connection_r3d_reference_oidc.py:22: Linux OpenSSL reference TLS fixture
+SKIPPED [1] tests/desktop/test_smart_contour_native.py:99: Explicit actual model matrix only
+FAILED tests/desktop/test_connection_r3c_login.py::test_actual_loopback_callback_wrong_state_then_valid
+FAILED tests/desktop/test_connection_r3c_login.py::test_callback_timeout_and_browser_failure
+====== 2 failed, 961 passed, 9 skipped, 24 warnings in 577.65s (0:09:37) =======

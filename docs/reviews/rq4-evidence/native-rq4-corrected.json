@@ -1,0 +1,5 @@
+{
+  "status": "FAIL",
+  "sha": "f38193f9baae4fc96f6200bedb9920c135a77f2b",
+  "error": "Native positive-mask gate remains OPEN: Linux baseline includes a safe refusal"
+}
