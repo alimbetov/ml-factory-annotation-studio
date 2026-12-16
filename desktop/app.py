@@ -28,7 +28,7 @@ from desktop.sam_process import SamProcess
 from desktop import smart_contour_ui, concept_ui
 from backend.studio.segmentation import Prompts
 from backend.studio.sam_cpu import MODELS
-from backend.studio.segmentation_registry import ENGINES, verify_weights, desktop_engine_ids
+from backend.studio.segmentation_registry import ENGINES, verify_weights, desktop_engine_ids, int8_reference_enabled
 from backend.studio.model_manager import engine_spec, install_weights, remove_weights, is_model_pack, weights_present
 import json
 
@@ -1448,9 +1448,11 @@ class StudioWindow(QMainWindow):
             "sam21-tiny-onnx-fp32":"SAM Tiny ONNX (candidate)",
             "sam21-small-onnx-fp32":"SAM Small ONNX (candidate)",
             "grabcut":"GrabCut (без весов)",
-            "efficientsam-fp32":"EfficientSAM FP32 (experimental)",
-            "efficientsam-int8":"EfficientSAM INT8 (experimental)"}
+            "efficientsam-fp32":"EfficientSAM FP32 (experimental)"}
         models = desktop_engine_ids(onnx_only=onnx_only)
+        if int8_reference_enabled():
+            models = (*models, "efficientsam-int8")
+            model_labels["efficientsam-int8"] = "EfficientSAM INT8 (retired reference only)"
         # Isolated reference workflow only; never expose Torch MobileSAM in ONNX-only builds.
         if not onnx_only and os.environ.get("MLF_MOBILESAM_REFERENCE") == "1":
             models = (*models, "mobilesam")

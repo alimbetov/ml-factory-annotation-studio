@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import resource
 import statistics
@@ -21,6 +22,8 @@ def main():
     p.add_argument("engine",choices=["mobilesam","efficientsam-fp32","efficientsam-int8"])
     p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path)
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+    if a.engine == "efficientsam-int8":
+        os.environ["MLF_EFFICIENTSAM_INT8_REFERENCE"]="1"
     records=json.loads((a.dataset/"manifest.json").read_text())["images"]
     report={"engine":a.engine,"weight_sha256":ENGINES[a.engine].weight_sha256,
             "purpose":"ENGINEERING_SMOKE_NOT_ACCURACY","platform":platform.platform(),"status":"FAIL","cases":[]}

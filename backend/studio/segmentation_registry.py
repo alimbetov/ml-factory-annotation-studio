@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from typing import Protocol
 from pathlib import Path
 import hashlib
+import os
+import sys
 from .segmentation import ImageIdentity, Prompts, Proposal
 from .sam_cpu import MODELS
 
@@ -128,9 +130,20 @@ def create_concept_engine(engine_id,*,source,checkpoint,expected_sha,license_ack
     return Sam3Concept(source,checkpoint,expected_sha,license_ack)
 
 
-# Product portfolio: legacy adapters remain reproducible, not selectable by default.
-DESKTOP_ONNX_ENGINES=("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32","efficientsam-int8")
+# Product portfolio: INT8 retired from all normal desktop profiles. Keep the
+# exact registry spec for historical provenance and independent research scripts.
+RETIRED_DESKTOP_ENGINES=frozenset({"efficientsam-int8"})
+DESKTOP_ONNX_ENGINES=("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32")
 DESKTOP_LEGACY_REFERENCE_ENGINES=("tiny","small")
+
+def int8_reference_enabled():
+    """Explicit source-only qualification, never a packaged product feature."""
+    return not getattr(sys,"frozen",False) and os.environ.get("MLF_EFFICIENTSAM_INT8_REFERENCE")=="1"
+
+def require_desktop_engine(model):
+    if model in RETIRED_DESKTOP_ENGINES and not int8_reference_enabled():
+        raise ValueError("EfficientSAM INT8 is retired from the desktop product profile")
+
 def desktop_engine_ids(*,onnx_only=False):
     return DESKTOP_ONNX_ENGINES if onnx_only else DESKTOP_LEGACY_REFERENCE_ENGINES+DESKTOP_ONNX_ENGINES
 

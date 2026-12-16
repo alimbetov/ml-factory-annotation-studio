@@ -18,6 +18,8 @@ def main():
     p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path)
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     os.environ["MLF_MODELS"]=str(a.weights)
+    if a.engine == "efficientsam-int8":
+        os.environ["MLF_EFFICIENTSAM_INT8_REFERENCE"]="1"
     if a.engine == "mobilesam":
         os.environ["MLF_MOBILESAM_REFERENCE"]="1"
     if a.engine!="grabcut":install_weights(a.engine,a.weights)

@@ -55,3 +55,42 @@ def test_morphology_nonmutating():
     assert not refined[2,2] and refined[15,15]
     with pytest.raises(ValueError):
         refine_mask(original,30,30,"unknown")
+
+
+def test_retired_int8_product_policy(tmp_path,monkeypatch):
+    import sys
+    from backend.studio import model_manager as mm
+    from backend.studio.segmentation_registry import desktop_engine_ids,require_desktop_engine,int8_reference_enabled
+    from desktop.sam_process import SamProcess
+    monkeypatch.delenv("MLF_EFFICIENTSAM_INT8_REFERENCE",raising=False)
+    model="efficientsam-int8"
+    assert all(model not in desktop_engine_ids(onnx_only=profile) for profile in (True,False))
+    assert ENGINES[model].weight_sha256 == "5ecc8d59a2802c32246e68553e1cf8ce74cf74ba707b84f206eb9181ff774b4e"
+    assert not int8_reference_enabled()
+    with pytest.raises(ValueError,match="retired"):
+        mm.install_weights(model,tmp_path)
+    with pytest.raises(ValueError,match="retired"):
+        mm.download_url(model)
+    with pytest.raises(ValueError,match="retired"):
+        SamProcess().predict(model,None,None,None,None,None,None,None)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setenv("MLF_EFFICIENTSAM_INT8_REFERENCE","1")
+    assert int8_reference_enabled()
+    require_desktop_engine(model)
+    monkeypatch.setattr(sys,"frozen",True,raising=False)
+    assert not int8_reference_enabled()
+    with pytest.raises(ValueError,match="retired"):
+        require_desktop_engine(model)
+    with pytest.raises(ValueError,match="retired"):
+        mm.install_weights(model,tmp_path)
+
+
+def test_retired_int8_historical_proposal_geometry():
+    from backend.studio.segmentation import Proposal
+    identity=ImageIdentity("history","a"*64,1,20,20)
+    mask=np.zeros((20,20),dtype=np.uint8)
+    mask[3:10,4:12]=1
+    proposal=Proposal.from_mask(identity,"class-1",mask,"efficientsam-int8",
+                                ENGINES["efficientsam-int8"].weight_sha256,.5)
+    assert proposal.model=="efficientsam-int8"
+    np.testing.assert_array_equal(coco.decode(proposal.object()["maskRle"]),mask)

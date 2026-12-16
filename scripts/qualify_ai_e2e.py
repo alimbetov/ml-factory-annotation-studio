@@ -43,6 +43,8 @@ def main():
     a.output=a.output.resolve()
     a.output.mkdir(parents=True,exist_ok=False)
     os.environ["MLF_MODELS"]=str(a.weights.resolve())
+    if a.model == "efficientsam-int8":
+        os.environ["MLF_EFFICIENTSAM_INT8_REFERENCE"]="1"
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(a.output/"settings"))
     app=QApplication.instance() or QApplication([])

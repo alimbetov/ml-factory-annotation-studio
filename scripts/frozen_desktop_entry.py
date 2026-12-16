@@ -39,6 +39,7 @@ def main():
             window.show()
             app.processEvents()
             assert window.isVisible()
+            assert window.ai_model.findData("efficientsam-int8")==-1, "Retired INT8 in packaged selector"
             assert hasattr(window,"sc_toolbar") and hasattr(window,"sc_detect")
             window.close()
     report={"status":"PASS","scope":"FROZEN_MOCK_WINDOW_SMOKE",

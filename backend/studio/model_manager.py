@@ -4,7 +4,7 @@ import os
 import tempfile
 import urllib.request
 import shutil
-from .segmentation_registry import ENGINES,verify_weights
+from .segmentation_registry import ENGINES,verify_weights,require_desktop_engine
 from .sam_cpu import MODELS
 from .mobile_cpu import MOBILE_CODE_COMMIT
 
@@ -64,6 +64,7 @@ def checkpoint_path(model,root):
     return Path(root)/spec.weight_name if spec.weight_name else None
 
 def download_url(model):
+    require_desktop_engine(model)
     spec=engine_spec(model)
     if is_model_pack(spec):
         raise ValueError("ONNX model packs require explicit verified local import")
@@ -76,6 +77,7 @@ def download_url(model):
     raise ValueError("No downloadable weights")
 
 def install_weights(model,root,*,source=None,checkpoint=lambda:None,publish=lambda:None):
+    require_desktop_engine(model)
     spec=engine_spec(model)
     target=checkpoint_path(model,root)
     if target is None:

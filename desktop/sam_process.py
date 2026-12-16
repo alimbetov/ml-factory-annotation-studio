@@ -5,7 +5,8 @@ import time
 
 def _serve(conn,model,checkpoint):
     try:
-        from backend.studio.segmentation_registry import create_engine
+        from backend.studio.segmentation_registry import create_engine, require_desktop_engine
+        require_desktop_engine(model)
         engine_id = "sam21-" + model if model in {"tiny", "small"} else model
         engine=create_engine(engine_id, None if engine_id == "grabcut" else checkpoint)
         conn.send(("ready",None))
@@ -89,6 +90,8 @@ class SamProcess:
 
     def predict(self,model,checkpoint,identity,png,category,prompts,refine,control):
         try:
+            from backend.studio.segmentation_registry import require_desktop_engine
+            require_desktop_engine(model)
             key=(model,str(checkpoint))
             if self.key!=key or self.process is None or not self.process.is_alive():
                 self.close()
