@@ -6,9 +6,10 @@
 - Repository: alimbetov/ml-factory-annotation-studio
 - Sole branch: main
 - Date: 2026-12-16
-- Specification revision: R1.2 — Medical / Scientific IMAGE_2D Storage Compatibility
+- Specification revision: R1.3 — Storage Engineering & Implementation Readiness
 - Inspected runtime baseline: a5fd747c9157c59b61c143ce397aa7f014e05cc5
-- Previous specification: R1.1 / dc860679af9142bd1b41d2b3397af0fde257b494
+- Previous specification: R1.2 / 2775b14969d920751cf2f0e6414ebe1983345672
+- Engineering design consolidation baseline: 83a0debf7a715dfd18310a166d6d852167a8ab60
 - Status: SPECIFICATION BASELINE / DESIGN QUALIFICATION REQUIRED / IMPLEMENTATION NOT ADMITTED
 - Desktop: Python / PySide6 / SQLite / Local CAS
 - Target Data Factory: Java 21 / Spring Boot / PostgreSQL / RustFS (S3-compatible)
@@ -47,11 +48,11 @@
 - [Native NPY design freeze R0.3](../qualification/universal2d-medical-design-freeze-r0.3.md)
 - [Medical implementation admission IA R0.4](../qualification/universal2d-medical-implementation-admission-r0.4.md)
 
-### 2.2. Согласование прежних медицинских ограничений
+### 2.1. Согласование прежних медицинских ограничений
 
 Medical v1.2, Product Direction v1.3 и IA R0.4 сохраняют историческую BLOB-семантику, не допускают глобальную миграцию или medical runtime без отдельного решения. CAS Primary — отдельно предложенная storage remediation architecture. R1.2 проектирует её совместимость с медицинским направлением заранее, но не отменяет прежних implementation gates, не утверждает v8 DDL, не допускает медицинские источники в текущий релиз и не изменяет исторические документы. До утверждения ST.R1–R2 и соответствующего MED.R2/TR.R1–R4 сохраняются текущие runtime/storage ограничения. Не проектировать две конкурирующие миграции BLOB→CAS и legacy PNG→native plane: согласовать единый минимальный план версионирования и независимые gates, не перекодируя исторические raster bytes. MED.R1/TR.R0, IA.06/07 и последующие TR/MED gates остаются обязательными.
 
-### 2.1. Уточнения R1.1 по фактической реализации
+### 2.2. Уточнения R1.1 по фактической реализации
 
 | Наблюдение в baseline | Требование к проектированию |
 |---|---|
@@ -65,6 +66,12 @@ Medical v1.2, Product Direction v1.3 и IA R0.4 сохраняют истори�
 | semantic_outbox имеет STAGED/COMMIT_UNKNOWN/ACCEPTED/CANCELLED; review хранится отдельно | Сохранить persisted enum и разделение технической приёмки/ревью; дополнительные состояния только после согласования |
 
 Это результаты анализа исходного кода, не измерения эксплуатации. ST.R1 обязан подтвердить полный список и проверить появившиеся с baseline изменения.
+
+### 2.3. Единый нормативный документ и статус RQ
+
+Данный документ — основной storage requirements baseline. [ST.R1–R2 design candidate](universal2d-storage-design-r1-r2.md) и [RQ design](universal2d-storage-design-rq.md) — supporting evidence/design proposals, не независимые конкурирующие ТЗ. При расхождении применять настоящий storage contract совместно с AGENTS.md, существующими утверждёнными бизнес-контрактами и MED/TR/PQ gates. Изменение последних требует отдельного owner decision.
+
+Наблюдение на engineering baseline: подготовлен [exact-tree inventory / BLOB measurement script](../../scripts/qualify_storage_design.py) и [изолированный CI workflow](../../.github/workflows/storage-design-inventory.yml). Первый [run 49813655031](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/49813655031) на SHA 83a0debf на момент проверки queued. Ни scan coverage, ни фактический объём BLOB не объявлены PASS. Первичная ручная карта потребителей неполная. R1.3 не отменяет открытые RQ.1–RQ.8, не утверждает физическую схему, не разрешает запуск ST.R3 без design gate.
 
 ## 3. Целевая архитектура и распределение ответственности
 
@@ -202,6 +209,34 @@ Manifest serialization сохраняет кандидат IA R0.4: deterministi
 
 Legacy JPEG/PNG/video bytes, v2/v3.0/v3.1 и двухфайловый dataset contract остаются неизменными. Legacy consumer не получает NPY под именем PNG. Будущий medical exchange требует explicit encoding/version dispatch, строгого manifest/schema, exact native plane/annotation/geometry binding, независимого tensor/mask/SEG consumer и согласованного Java DTO/authority validation. Unknown version/encoding → fail closed. No new wire version or API assigned here. Server receipt ≠ независимое утверждение медицинского специалиста/квалифицированного reviewer ≠ training admission. Медицинские критерии качества и квалификация reviewer определяются отдельно MED/PQ, не автоматически из роли Team Lead.
 
+### 3.4. Минимальный schema contract — кандидат A
+
+Предпочтение: переиспользовать существующие бизнес-таблицы и digest fields. Не вводить Object Registry, новую domain entity, дополнительный storage service или глобальную dedup. Отдельный descriptor registry допустим только если exhaustive inventory докажет невозможность надёжного reference contract с вариантом A, с отдельным обоснованием и approval. Таблица ниже — логическая candidate delta, **не утверждённая DDL**.
+
+| Scope / table | Heavy bytes | Existing binding | Candidate delta / правило |
+|---|---|---|---|
+| Desktop assets | source_blob | source_sha, source_id, source_format | source_size; явная семантика materialized source, не выводить из наличия SHA |
+| Desktop assets | canonical_blob | canonical_sha, width, height | canonical_size; обязательный verified canonical |
+| Desktop video_sources | source_blob | source_sha, size_bytes | Переиспользовать размер; один оригинал |
+| Desktop video_frames | frame_blob | frame_sha, video_id, decoded_index | frame_size; exact frame/PTS binding |
+| Desktop mock_submissions | archive | snapshot_hash, idempotency_key | archive_sha + archive_size; snapshot_hash не является digest ZIP |
+| Desktop semantic_outbox | archive | archive_sha, manifest_sha, operation identity | archive_size; frozen bytes |
+| Authority mock_local_images / mock_local_videos | raw | sha, size, project/user/source | Переиспользовать sha/size; business registration остаётся отдельной |
+| Authority semantic_mock_receipts | archive | archive_sha, manifest_sha, receipt identity | archive_size; accepted bytes immutable |
+| Authority mock_dataset_delivery | archive, summary | archive_sha, summary_sha, packageId | archive_size; summary bounded structured exception или summary_size при переносе; один полный комплект |
+| Authority mock_train_candidates | image | image_sha, metadata_sha | image_size; metadata сохранить exact bytes |
+| Desktop project_taxonomy_snapshots / authority_taxonomy_versions | payload | sha, version, size где есть | Bounded structured exception после измерения |
+| Authority mock_dataset_versions | manifest | manifest_sha, dataset/version | Bounded structured exception после измерения |
+| Future native plane | canonical object + manifest | canonical_sha, source identity | Явный encoding/manifest binding только после MED/TR approval; legacy PNG unchanged |
+
+Canonical/source/frame/archive sizes — exact positive byte counts для обязательных непустых media/archives, checked integer types. Нулевые BLOB запрещены как заглушки. Отсутствие локального source object допустимо только для действующей роли/lineage (например derived row или VIDEO_FRAME), не как fallback при missing object. VIDEO_FRAME source_sha — digest родительского видео; frame_sha — digest raw frame; canonical_sha — digest canonical bytes. Все три могут отличаться. Material IDs, source mapping, unique keys, foreign keys, triggers, history, discarded records, immutable receipts и original annotations сохранить. Для будущего external prepared source отсутствие локального raw parent описывается явной согласованной authority reference, не фиктивным BLOB.
+
+Путь выводится из scoped root + validated SHA; source name, extension, MIME type, logical role и exact digest — разные понятия. Никаких абсолютных путей в бизнес-строках. Обязательный reference inventory включает row identity, role, object digest, exact size, scope и authority/retention semantics; физическое описание не заменяет бизнес-FK. Small structured exception register должен перечислить allowed columns, declared byte ceilings, validation, immutable identity и причину сохранения в БД; неизвестный крупный payload не получает exception автоматически. Schema version number, column names/types, constraints и table rebuild strategy утверждаются отдельно на ST.R2, а не в R1.3.
+
+### 3.5. Authority roots и cross-scope access
+
+Desktop LOCAL/MOCK/LIVE workspace boundaries остаются существующими. Для MOCK использовать существующий workspace_for и membership checks; annotator и reviewer имеют отдельные scoped roots. Authority-owned CAS — отдельная область, предлагаемое разделение по project scope; safe key выводится из существующей identity, не произвольного user path. Проверка полномочий на каждом registration/download/review/rework/export, даже если digest уже есть на диске. Отдельно квалифицировать authority backup/migration, включая принятые пакеты и TRAIN-кандидаты. Не путать inner legacy project ID с внешней authority project identity. Для LIVE сохранять действующие file-based exchange staging/cache и scope identity до отдельного согласованного DTO/transport решения; не создавать вторую копию без бизнес-необходимости. В R1.3 не утверждаются конкретные новые root paths или серверные таблицы.
+
 ## 4. Кроссплатформенный контракт
 
 Использовать действующее определение workspace и QStandardPaths. Возможные стандартные корни: Windows — %LOCALAPPDATA%/MLFactoryStudio, macOS — ~/Library/Application Support/MLFactoryStudio, Linux — XDG_DATA_HOME или ~/.local/share/MLFactoryStudio. Эти примеры не являются предписанием сменить действующие пути. Пользователь может выбрать отдельный SSD; перенос данных — контролируемая операция с верификацией, не автоматическое перемещение.
@@ -218,6 +253,16 @@ Legacy JPEG/PNG/video bytes, v2/v3.0/v3.1 и двухфайловый dataset co
 
 Deliverable: Storage Consumer Inventory, полный список зависимостей и карта рисков. Никакого runtime изменения на этом этапе.
 
+#### ST.R1.1. Inventory closure, а не количество совпадений
+
+1. Зафиксировать exact SHA/tree, clean checkout, source scope. Выполнить committed-tree scanner для всех Python/SQL; проверить другие применимые файлы, DDL/migrations, workflows, scripts, fixtures, dynamic SQL, SELECT *, implicit row reads, BLOB I/O и indirect call graph.
+2. Сопоставить фактический schema inventory закрытой копии Desktop и отдельной копии MOCK authority с DDL и runtime initialization paths. Проверить также optional tables, старые schema versions и schema-without-initialize paths; не ограничиваться declared BLOB affinity.
+3. Для каждого candidate consumer записать file/blob SHA/line/function, role, R/W/verify/metadata, scope, call path, disposition KEEP_STRUCTURED / MIGRATE / LEGACY_ONLY / UNRELATED / OPEN (это категории отчёта, не persisted enums), test IDs и reviewer. Неприменимые совпадения обосновать.
+4. Сверить все binary roles §3.4, mandatory references, package readers, native PNG-only assumptions и storage maintenance. Доказать, что нет unresolved in-scope heavy-byte consumers. Полноту оценивать по coverage источников и закрытию зависимостей, а не числу grep hits.
+5. Подготовить exact-SHA machine-readable inventory и independent review; scan PASS != semantic closure PASS. При ошибке чтения/парсинга или unresolved dynamic reader статус остаётся OPEN/FAIL.
+
+Использовать существующий qualify_storage_design.py, не создавать конкурирующий scanner. Его текущий scope Python/SQL и lexical/AST candidates достаточен для первой инвентаризации, но не для автоматического заявления полноты. Actual runtime schema measurements, fixtures и authority coverage — отдельное evidence. Обязательный RQ.1/RQ.2 exit: все in-scope consumers имеют подтверждённую disposition и проверяемый migration/test plan.
+
 ### ST.R2 — Local CAS Primary Contract (P0)
 
 Использовать существующий ContentStore. Объекты неизменяемы; ключ — полный SHA-256 точных байтов. Минимальный логический дескриптор: sha256, size_bytes, media_type, storage key только если не выводится из sha, время публикации только если требуется журналом. Переиспользовать существующие поля, не дублировать метаданные.
@@ -226,11 +271,28 @@ Deliverable: Storage Consumer Inventory, полный список зависи�
 
 Deliverable: согласованный CAS Primary Design + Metadata Contract. ST.R3–R12 не начинать до утверждения ST.R1–R2.
 
+#### ST.R2.1. Logical accessor operations / invariants
+
+Не утверждать имена public methods/API до review. В существующих ContentStore/WorkspaceContent/service boundaries предусмотреть:
+- ingest/put stream: explicit role/scope, budget, expected size/hash если известны, bounded staging, actual digest, verified immutable descriptor;
+- resolve/read: authorization по business reference до доступа к CAS, expected digest/size, verified file handle и bounded read или streaming; не открывать произвольный путь из GUI;
+- verify/copy: независимая сверка exact bytes и размера при копировании, backup, upload; no in-place mutation;
+- publish/commit: verified objects before business metadata transaction; отдельная операция reconciliation;
+- error: distinguish missing, corrupt, unsupported encoding, policy/scope denial, capacity, cancelled, busy, uncertain commit. Сохранить текущие machine codes где применимы; новые коды только с обоснованием. Не показывать ошибку как отсутствие материала/успешный fallback.
+
+Выбор одного стабильного canonical encoding на admitted material. CAS transport/storage format-agnostic; decoder/geometry/privacy admission остаются в business layer. Legacy raster read path и native plane manifest dispatch сохраняют свои контракты; storage migration не переписывает exact bytes. No runtime model/decoder expansion.
+
 ### ST.R3 — Streaming Content Storage (P0)
 
 Расширить существующий ContentStore потоковыми операциями записи, проверки, чтения/копирования; SHA-256 и size check без загрузки всего большого объекта в RAM; отмена, progress фактических байтов, ограничение ресурсов, переиспользование проверенного идентичного объекта, отказ при повреждении. Не заменять повреждённый объект незаметно.
 
 Сохранить действующие лимиты до отдельной квалификации: на baseline MAX_OBJECT_BYTES=256 МиБ, MAX_SOURCE_BYTES видео=256 МиБ, MAX_OUTPUT_BYTES извлечения=512 МиБ. Потоковая запись сама по себе не разрешает увеличение лимитов. Для разных типов объектов сначала установить действующие бюджетные ограничения; inference может материализовать ограниченное изображение в RAM, а видео, архивы и backup должны обрабатываться потоково.
+
+#### ST.R3.1. Resource limits и streaming acceptance
+
+Baseline limits из source inspection: raster input 50 MiB / 60 MP; ContentStore object 256 MiB; video source 256 MiB / total extracted output 512 MiB; LIVE file_digest transfer check 512 MiB. Это разные существующие ограничения, не один общий cap. Canonical PNG после decode может быть больше input; archive или backup могут иметь иной budget. ST.R2 составляет per-role limit table (encoded bytes, decoded pixels/bytes, object/chunk, package member/count, total output, temp disk, peak RAM, timeouts), подтверждает текущие supported workloads и согласует несовпадения. Не повышать и не понижать действующий допустимый workload молча. Native NPY proof bounds §3.3.2 остаются provisional и отдельно gated.
+
+Потоковый consumer должен ограничить чтение до budget, проверять короткую запись/ранний EOF/лишние bytes, cancel на границах chunks, expected size/hash и повторную верификацию после публикации. Не загружать весь video/archive/backup в RAM ради вычисления digest. Не передавать unverified object downstream; если streaming consumer делает необратимый side effect до финальной проверки, сначала использовать verified staging или другой доказанный fence. Проверка существующего объекта не должна перезаписывать повреждённый объект. Concurrent same-digest writers: доказать отсутствие подмены verified content и корректность recovery. Не обещать multi-writer support вне действующих locks. No unbounded decompression or decode.
 
 ### ST.R4 — Cross-Platform Filesystem Qualification (P0)
 
@@ -311,6 +373,14 @@ INTENT → WRITTEN → PUBLISHED → COMMITTED.
 Legacy v7 backups поддерживаются прежним строгим reader и отдельной migration path; новый schema version не открывается старым приложением, пока совместимость не доказана. Отказ должен быть до writes. Не модифицировать единственный исходный backup. План rollback указывает момент, когда простой возврат к v7 теряет новые ревизии: после этого допустим только проверенный перенос новых данных или восстановление актуального CAS snapshot; запрет silent downgrade.
 
 Disk preflight учитывает живой DB/WAL, копию/backup, CAS unique objects, staging, migration scratch и возможную компактизацию с запасом, но не является резервированием диска. При ENOSPC сохранить исходную БД, старые bytes и состояние операции; новая версия не публикуется частично. Migration manifest должен включать exact SHA/size, роль, source row/version и target reference; независимый verifier проверяет все обязательные записи, включая скрытые/исторические. Сверять число business references отдельно от числа unique objects.
+
+#### ST.R6.2. Version fence и независимые migration domains
+
+Desktop workspace schema и shared MOCK authority schema — разные domains; inventory фиксирует каждый фактический schema/initialization path. Не считать PRAGMA user_version=7 универсальной версией всех DB. Для каждого domain утвердить compatibility matrix, migration ledger/marker (минимальный существующий или обоснованный extension), rollback/forward recovery, scope identity и проверку доступности новой версии. Старая программа может обходить initialize через connect/transaction: доказать отказ до записи во всех поддерживаемых entrypoints. Один новый version check в новом приложении не защищает от запуска старого бинарника. Предпочтителен отдельный candidate root, защищённый исходный workspace, явное переключение; конкретный механизм fence подлежит квалификации. Не заявлять абсолютную защиту от произвольного SQLite client/администратора ОС.
+
+При миграции preserve schema constraints/indexes/triggers, row IDs и all immutable metadata; copy/verify не должен менять annotation history или server receipt. Старый и новый domains могут временно сосуществовать только при явной совместимости и поддерживаемых transport semantics. Нельзя выдать partial global admission, когда authority package bytes ещё не доступны Reviewer. Переход authority отдельно согласуется и квалифицируется; не мигрировать пользовательский и общий DB в одной неатомарной процедуре с обещанием общей rollback.
+
+Механизм G3/G4 должен явно решить NOT NULL legacy columns: разрешено подготовить новую metadata schema/отдельную защищённую legacy копию при согласовании, но нельзя оставлять fake empty BLOB в новой authoritative схеме. Retirement означает вывод heavy BLOB из активного хранилища после отдельного допуска, а не обязательное уничтожение защищённой исторической резервной копии. G5 проверяет оба migration domains и фактическое состояние normal runtime.
 
 ### ST.R7 — Local Photo / Video / Annotation Parity (P0)
 
@@ -488,9 +558,19 @@ Benchmark BLOB baseline vs CAS candidate на одинаковых матери�
 
 Не использовать реальные идентифицирующие медицинские данные для storage benchmark или CI. Не приписывать исходному NPY proof clinical correctness. Все cases OPEN до фактического evidence и соответствующего допуска.
 
+### 6.4. Cross-scope end-to-end evidence
+
+Обязательные маршруты используют реальные существующие business APIs и GUI, а не только прямое копирование объектов. BSR.ST.03–20 должны показать последовательность с distinct Annotator/Reviewer sessions, authority-owned storage и разными local roots. Для каждого полученного пакета сравнить source/canonical/annotation/package hashes с exact receipt и review binding; при rework сохранить S1 и S2 раздельно, комментарий и history. Reopen после перезапуска; повторное receipt/decision reconciliation; повторная загрузка не даёт чужих прав. Для видео evidence включает original SHA, frame identities и exact PTS. Для будущего medical M-ST те же принципы plus plane manifest/grid/quantitative metadata, privacy and domain review gates, но не требовать MED runtime для текущего raster/video admission.
+
 ## 7. GUI: существующий раздел Storage / Retention
 
 Переиспользовать текущий раздел, не создавать новый модуль. Проектный интерфейс: фактические SQLite/WAL, CAS по типам материалов, cache, staging, Outbox, backup и свободное место; расположение workspace; проверка целостности; backup/restore; перенос workspace; storage report. Не выдавать оценочные показатели за измеренные. Сообщать конкретную причину блокировки и следующее действие. Долгие операции через существующий worker/progress/cancel. Кнопки и визуальный стандарт существующего Desktop сохранить. GUI-концепция не является новой реализацией и не расширяет Feature Freeze.
+
+### 7.1. Operator-visible storage operations
+
+В существующем Storage / Retention показать фактический mode (legacy / migration candidate / CAS primary согласно согласованному runtime marker), current workspace scope, verified health и измеренные размеры, не раскрывая секретные пути/данные в диагностике. Отдельно: physical DB/WAL, unique CAS object bytes, staging/cache/backup, logical media bytes, свободное место. Logical BLOB bytes не складывать повторно с DB size; shared objects считать физически один раз. На стадии миграции объяснять временное дублирование.
+
+Не добавлять доступную кнопку cleanup authoritative objects. Verify, backup, restore, relocation используют существующие worker/cancel/progress; действия, требующие closed workspace, объясняют причину блокировки. При missing/corrupt content показывать конкретный материал/операцию, безопасный следующий шаг (verify/re-authorized download/restore), не загружать ложное preview и не разрешать approval/export. Cancel после possible commit ведёт к reconciliation, а не сообщению «отменено» без проверки. Retain current GUI standards и no hidden resize. Проверить через actual GUI normal/focus и роль Reviewer.
 
 ## 8. Acceptance Gate
 
@@ -533,6 +613,24 @@ CAS design compatibility не равна medical ingestion или clinical quali
 
 Storage admission для текущего raster/video продукта не требует реализации новых медицинских decoder/AI/clinical/3D. Future medical admission требует дополнительно native byte/value/geometry/manifest parity, privacy, exact SEG/frame association, independent scientific consumer, qualified domain review, patient/specimen grouping и explicit versioned contract. Любое несогласованное изменение medical schema/wire/dependency блокируется. Уровни: STORAGE_DESIGN_MEDICAL_COMPATIBILITY_CANDIDATE (проектный, не persisted enum) → отдельный owner/independent MED design admission → synthetic transition qualification → MED actual bounded 2D qualification. Все новые медицинские evidence OPEN/HOLD; никаких новых runtime статусов.
 
+### 8.3. RQ.3 baseline protocol и numerical admission
+
+Первый реальный baseline: `python -m scripts.qualify_storage_design --fixture --output storage-design-evidence.json` на clean exact checkout. Disposable Studio imports 32 synthetic 512×512 RGB photos, 16 unique inputs each repeated twice; закрытый SQLite backup измеряется read-only. Это initial photo BLOB measurement, не видео, не authority и не CAS throughput. `--db-copy` допустим только для явно разрешённой самостоятельной закрытой копии без WAL/SHM/journal; никогда не измерять live operator DB с immutable=1. Проверять unchanged bytes, integrity/FK, schema/page/freelist, role/table counts и logical bytes; не записывать пользовательские файлы/PHI/пути/DB в Git или CI. Отдельно получить authorized representative workspace/authority measurements либо явно обозначить их отсутствие и ограничения выборки.
+
+Baseline follow-up для RQ.F: photo/video, duplicate and unique workloads, staged/accepted package sizes, summary/manifest/candidate sizes, legacy backup, physical DB/WAL, total workspace bytes, peak RAM, I/O and timing. Record exact fixture IDs/hashes, input/object/reference counts, bytes, environment OS/FS/CPU/RAM/storage, Python/SQLite/dependency versions, repetitions and cold/warm protocol. Сравнение CAS выполняется на тех же наборах и условиях после реализации. Не использовать только highly compressible synthetic catalog как multi-GiB storage evidence. 1/10/25 GiB total и 10k materials отдельно; bounded per-role sizes and actual bytes. Для расчёта пикового диска учитывать одновременно старую БД/WAL, защищённую копию, unique CAS, staging/scratch, target DB, backup и compaction space, без двойного счёта. Preflight не является резервированием.
+
+| Required metric | Admission rule |
+|---|---|
+| Integrity / scope / revision / receipt | Нулевые расхождения по §8.1, без послабления |
+| Inventory semantic closure | Все обязательные roles/readers/writers классифицированы, no unresolved P0 consumer |
+| Normal CAS-only writes | 0 новых authoritative heavy BLOB после G3, 0 legacy active heavy media/archive после G5 |
+| Streaming resource behavior | Peak memory для raw file stream ограничена согласованным budget и не растёт пропорционально размеру всего объекта; отдельно decode/inference memory |
+| Physical storage | DB, WAL, unique CAS, temp, backups отдельно; logical bytes not additive; dedup proof при identical digest within scope |
+| Latency / throughput / RAM / RTO | Зафиксировать измеренный baseline, затем согласовать numerical budgets и regression thresholds до ST.R3; OPEN до фактических данных |
+| Recovery / RPO | 0 lost committed revisions в tested process-crash/restore scope; физическая потеря носителя зависит от backup age, не promise RPO=0 |
+
+Не придумывать target numbers и не переносить historical PASS. Отсутствующий benchmark → OPEN, а не N/A. RQ.3 считается закрытым только после проверяемого evidence и согласованного representative scope. CI synthetic fixture не заменяет операционную статистику.
+
 ## 9. Порядок исполнения и ближайший gate
 
 | Инкремент | Deliverable | Приоритет |
@@ -559,4 +657,20 @@ ST.R1–R2 должны представить на утверждение: по
 
 Представить единый storage design для legacy raster/video и future bounded native IMAGE_2D: mapping native manifest/encoding и exact object references; minimal schema/version compatibility и old-reader fence; privacy admission/storage classification; prepared parent reference и review binding; patient/specimen grouping traceability; budget и independent NPY oracle; legacy/native exchange dispatch; перечень M-ST cases, applicable MED/TR/PQ gates и deferred formats. Никакой новой physical schema, decoder, storage service, model или public wire version до соответствующего согласования. Не считать R1.2 автоматическим изменением утверждённого MED scope или lift Feature Freeze.
 
-Документ фиксирует согласованное направление для дальнейшей проработки, не подтверждает runtime implementation, результаты тестирования, допуск миграции или release.
+### 9.3. R1.3 — RQ-FINAL / implementation readiness decision
+
+| Gate | Required deliverable | Текущий статус при R1.3 |
+|---|---|---|
+| RQ.F1 | Exact-SHA scan artifact, no scan failures, runtime/test/SQL inventory scope | OPEN — workflow registered, result not obtained |
+| RQ.F2 | Semantic closure per consumer, independent review, full role/authority/reference inventory | PARTIAL |
+| RQ.F3 | Actual BLOB baseline and representative measurement plan/results, resource thresholds proposal | OPEN |
+| RQ.F4 | Minimal physical schema proposal, legacy role semantics, scope, version fence, constraints, exception register | CANDIDATE |
+| RQ.F5 | Accessor, complete object set, publication/commit/reconciliation/lock design | CANDIDATE |
+| RQ.F6 | Native plane storage compatibility with MED/TR gates; no active new runtime | CANDIDATE |
+| RQ.F7 | G0–G5 migration, independent backup/restore, rollback, authority domains, OS/FS matrix and acceptance approval | OPEN |
+
+Owner approval оформляет согласованный ST.R2 design на exact SHA, independent review, unresolved decisions/deferrals, measurable limits, candidate schema and migration/backup/restore protocol. Все in-scope P0 design blockers закрыты до ST.R3. Не использовать эту редакцию, регистрацию workflow или положительный isolated script результат как автоматический freeze. Допустимые deferrals (LIVE, future native medical decoders, heavy sources/3D, clinical/human admission) явно разделены; не переносить их в текущий storage runtime gate и не выдавать за PASS.
+
+После ST.R2 approval: ST.R3 existing ContentStore streaming + targeted tests → ST.R4 three-OS qualification → ST.R5 business commit/recovery → ST.R6 isolated non-destructive migration candidate → ST.R7–R11 consumers, exchange/review/restore → ST.R12 pre-retirement evidence → отдельное owner G4 approval → actual G5 post-retirement qualification. Итерационная разработка допускает scoped tests на disposable workspace, но не operational cutover до соответствующего gate. Stop на mismatch SHA, integrity/scope/authority/privacy violation, unsupported schema, missing evidence, unresolved P0 regression. Не создавать новые задачи/документы вместо исполнения уже согласованного stage; этот файл — основной source of requirements, supporting artifacts фиксируют результаты.
+
+R1.3 сохраняет 12 ST increments, 28 BSR, 12 M-ST supplementary design/proof cases, все обязательные historical business and medical restrictions. Документ фиксирует согласованное направление для дальнейшей проработки, не подтверждает runtime implementation, результаты тестирования, допуск миграции или release.
