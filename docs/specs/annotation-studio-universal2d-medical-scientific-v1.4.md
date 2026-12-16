@@ -181,7 +181,7 @@ Additional candidate synthetic independent oracles:
 | Rotated grid U=(0,0.5,0), V=(-2,0,0), delta=(4,3) | displacement=(-6,2,0), length sqrt(40), area=1 |
 | Nonorthogonal synthetic grid U=(1,0,0), V=(1,1,0), delta=(1,1) | displacement=(2,1,0), length sqrt(5), pixel area=1; only admit such source geometry if separately qualified |
 | Equal/collinear vectors, zero vector, mixed units or conflicting frame | no VERIFIED calibration; block physical metrics; no automatic correction |
-| 3×5 native grid with ROI x0=1,y0=1,w=3,h=2 | output 2×3; center mapping exact; mask and values retain same selection |
+| Native grid H=3,W=5 with ROI x0=1,y0=1,w=3,h=2 | output H=2,W=3; center mapping exact; mask and values retain same selection |
 | Padding -1024, signed affine example §4.1 | invalid first sample; no quantitative statistic including padding |
 | Changed display params, zoom/pan, HiDPI | exact native SHA, geometry, revision and RLE unchanged |
 | Wrong SEG source/frame/grid or unverified mapping | reject; no implicit resampling/union |
