@@ -62,4 +62,68 @@ def test_rss_rejects_wrong_scope_or_identity(tamper):
     else:
         report["cases"][1]=row
     with pytest.raises(ValueError):
-        validate_rss(json.dumps(report).encode(),"a"*40,"Linux")
+        validate_rss(json.dumps(report).encode(),"a"*40,"Linux",RUN)
+
+
+# Frozen synthetic evidence shape; digests from the actual 2cc237b Windows
+# measurement, not invented measurement results or current CI evidence.
+RUN={"runId":"123","attempt":"1","job":"isolated"}
+DIGESTS={
+    8:"7ab83b5f3493eade762aa5b360e74bd16f43929af66b0f057135a6a1bab74861",
+    64:"843412f971fe72894b3ed5450a65f30ceb0efe3de979e759bdcffd750020d1f8",
+    256:"08ce61c016e4123cdca533a827e897feb0e5792e934a2154ce75a2c91a32b4ba",
+}
+
+
+def rss_fixture():
+    return {"sha":"a"*40,"os":"Linux","python":"3.12.0","run":dict(RUN),
+            "scope":"ISOLATED_SYNTHETIC_STREAMING_NOT_CAS_ADMISSION",
+            "memoryMetric":"process peak working set (Windows) / ru_maxrss (POSIX)",
+            "resourceThresholdAdmission":"OPEN",
+            "cases":[{"bytes":n*1024**2,"sha256":digest,"integrity":"PASS",
+                      "baselineRssBytes":100,"peakBeforeBytes":200,
+                      "peakAfterWriteBytes":210,"peakAfterCopyBytes":220,
+                      "incrementalPeakBytes":20,"writeSeconds":0.1,"copySeconds":0.2}
+                     for n,digest in DIGESTS.items()]}
+
+
+def test_rss_full_evidence():
+    report=rss_fixture()
+    assert validate_rss(json.dumps(report).encode(),"a"*40,"Linux",RUN)==report["cases"]
+
+
+@pytest.mark.parametrize("tamper",["run","attempt","metric","digest","peak","increment",
+                                   "time","nonfinite","boolean","duplicate-key"])
+def test_rss_rejects_full_evidence_tamper(tamper):
+    report=rss_fixture()
+    row=report["cases"][0]
+    if tamper=="run":
+        report["run"]["runId"]="456"
+    elif tamper=="attempt":
+        report["run"]["attempt"]="2"
+    elif tamper=="metric":
+        report["memoryMetric"]="current RSS"
+    elif tamper=="digest":
+        row["sha256"]="0"*64
+    elif tamper=="peak":
+        row["peakAfterWriteBytes"]=221
+    elif tamper=="increment":
+        row["incrementalPeakBytes"]=21
+    elif tamper=="time":
+        row["copySeconds"]=0
+    elif tamper=="nonfinite":
+        row["writeSeconds"]=float("inf")
+    elif tamper=="boolean":
+        row["baselineRssBytes"]=True
+    raw=json.dumps(report).encode()
+    if tamper=="duplicate-key":
+        raw=b'{"sha":"'+b'a'*40+b'",'+raw[1:]
+    with pytest.raises(ValueError):
+        validate_rss(raw,"a"*40,"Linux",RUN)
+
+
+def test_junit_rejects_hidden_suite_error():
+    root,suite=xml(LIFECYCLE)
+    ET.SubElement(suite,"error",message="unreported suite error")
+    with pytest.raises(ValueError):
+        validate_junit(ET.tostring(root),LIFECYCLE)

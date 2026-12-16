@@ -98,6 +98,8 @@ def validate_junit(raw, expected):
     suites = [root] if root.tag == "testsuite" else list(root)
     require(len(suites)==1 and suites[0].tag=="testsuite", "JUnit suite")
     suite = suites[0]
+    require(all(c.tag in ("testcase","properties","system-out","system-err") for c in suite),
+            "Unexpected JUnit suite child")
     rows = list(suite.findall("testcase"))
     require(len(rows)==len(list(root.iter("testcase"))), "Nested JUnit cases")
     keys = [(r.get("classname"),r.get("name")) for r in rows]
@@ -113,12 +115,15 @@ def validate_junit(raw, expected):
     return [{"class":c,"name":n} for c,n in sorted(keys)]
 
 
-def validate_rss(raw, sha, system):
+def validate_rss(raw, sha, system, run):
     x = json.loads(raw,object_pairs_hook=unique,parse_constant=invalid_constant)
     require(x["sha"]==sha and x["os"]==system and x["python"].startswith("3.12."),
             "RSS SHA/platform/runtime mismatch")
     require(x["scope"]=="ISOLATED_SYNTHETIC_STREAMING_NOT_CAS_ADMISSION"
             and x["resourceThresholdAdmission"]=="OPEN", "RSS scope mismatch")
+    require(x.get("run")==run, "RSS run provenance mismatch")
+    require(x.get("memoryMetric")=="process peak working set (Windows) / ru_maxrss (POSIX)",
+            "RSS metric identity")
     rows=x["cases"]
     require(type(rows) is list and len(rows)==3, "RSS case count")
     sizes=[r["bytes"] for r in rows]
@@ -170,10 +175,11 @@ def main():
         report["artifacts"][name]={"sha256":hashlib.sha256(raw).hexdigest(),
                                    "cases":validate_junit(raw,expected)}
     if a.mode=="storage":
+        run={k:report[k] for k in ("runId","attempt","job")}
         name="storage-streaming-rss.json"
         raw=read(Path(name))
         report["artifacts"][name]={"sha256":hashlib.sha256(raw).hexdigest(),
-                                   "cases":validate_rss(raw,sha,system)}
+                                   "cases":validate_rss(raw,sha,system,run)}
     with a.output.open("x",encoding="utf-8") as out:
         json.dump(report,out,indent=2,sort_keys=True,allow_nan=False)
         out.write("\n")

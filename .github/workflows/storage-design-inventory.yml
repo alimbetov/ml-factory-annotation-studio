@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/qualify_storage_design.py'
+      - 'docs/specs/universal2d-storage-design-rq.md'
+      - 'docs/specs/universal2d-storage-architecture-r1-r12.md'
       - 'backend/studio/content_store.py'
       - 'tests/desktop/test_storage_design_cli.py'
       - '.github/workflows/storage-design-inventory.yml'

@@ -88,7 +88,9 @@ def main():
                                      "--child-mib",str(mib)],timeout=180,text=True)
         results.append(json.loads(raw))
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    report={"sha":sha,"os":platform.system(),"python":platform.python_version(),
+    run={k:os.environ.get(env) for k,env in (("runId","GITHUB_RUN_ID"),
+         ("attempt","GITHUB_RUN_ATTEMPT"),("job","GITHUB_JOB"))}
+    report={"sha":sha,"os":platform.system(),"python":platform.python_version(),"run":run,
             "scope":"ISOLATED_SYNTHETIC_STREAMING_NOT_CAS_ADMISSION",
             "memoryMetric":"process peak working set (Windows) / ru_maxrss (POSIX)",
             "cases":results,"resourceThresholdAdmission":"OPEN"}
