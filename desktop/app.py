@@ -926,8 +926,10 @@ class Canvas(QWidget):
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
+            self.editBlocked.emit("Дважды щёлкните по полигону в списке объектов или повторно выберите инструмент редактирования.")
             return
         if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}):
+            self.editBlocked.emit("Включите разметку и выберите режим отображения контуров.")
             return
         if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
             self.editBlocked.emit("Объект скрыт или заблокирован")
@@ -2294,19 +2296,31 @@ class StudioWindow(QMainWindow):
             remove_weights(model,target.parent,publish=control.publish)
         self.start_job("Удаление весов…",operation,lambda _:self.status.setText("Веса удалены"))
 
-    def ai_prompt_ready(self):
+    def ai_prompt_block_reason(self):
         model=self.ai_model.currentData()
         if model is None:
-            return False
+            return "Выберите AI-модель."
         cap=engine_spec(model).capability
         pts=self.canvas.ai_points;box=self.canvas.ai_box
-        if self.ai_roi.isChecked() and box is None:return False
-        if not (pts or box) or (pts and not cap.points) or (box and not cap.box):return False
+        if self.ai_roi.isChecked() and box is None:
+            return "Нарисуйте AI box для локального ROI или отключите ROI."
+        if not (pts or box):
+            return "Добавьте AI-точки или нарисуйте AI box."
+        if pts and not cap.points:
+            return "Сбросьте точки: выбранная модель не поддерживает точечные подсказки."
+        if box and not cap.box:
+            return "Сбросьте AI box: выбранная модель не поддерживает рамку."
         slots=len(pts)+(2 if box and model.startswith("efficientsam-") else 0)
-        if slots>cap.max_points:return False
-        if model=="grabcut" and not box and {p[2] for p in pts}!={0,1}:return False
-        if model.startswith("efficientsam-") and not box and not any(p[2]==1 for p in pts):return False
-        return True
+        if slots>cap.max_points:
+            return f"Слишком много подсказок: лимит {cap.max_points}. Сбросьте подсказки и задайте меньше точек."
+        if model=="grabcut" and not box and {p[2] for p in pts}!={0,1}:
+            return "Для GrabCut задайте AI box или положительную и отрицательную точки."
+        if model.startswith("efficientsam-") and not box and not any(p[2]==1 for p in pts):
+            return "Добавьте положительную точку или AI box."
+        return ""
+
+    def ai_prompt_ready(self):
+        return not self.ai_prompt_block_reason()
 
     def run_ai(self):
         self._ai_timer.stop()
@@ -2399,17 +2413,26 @@ class StudioWindow(QMainWindow):
             except Exception as exc:
                 self.show_error(exc)
             self.update_midpoints_action()
-            if hasattr(self, "remove_btn"):
-                editable = self.asset is not None and self._job is None and not self.canvas.edit_block_reason
-                pending = self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
-                allowed = editable and not pending and 0 <= self.canvas.selected_index < len(self.canvas.objects) and not self.canvas.object_protected(self.canvas.selected_index)
-                self.remove_btn.setEnabled(allowed)
-                if hasattr(self, "reclassify_btn"):
-                    self.reclassify_btn.setEnabled(allowed)
-                if hasattr(self, "postprocess_btn"):
-                    self.postprocess_btn.setEnabled(allowed and not self.dirty)
-                if hasattr(self, "separate_btn"):
-                    self.separate_btn.setEnabled(allowed and not self.dirty)
+            self.update_object_actions()
+
+    def update_object_actions(self):
+        """One predicate for the current object, independent of overlay refresh order."""
+        if not hasattr(self, "remove_btn"):
+            return
+        index = self.object_list.currentRow()
+        allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
+                   and not self.canvas.pending and not self.canvas.stroke
+                   and not self.canvas.geometry_gesture_active()
+                   and 0 <= index < len(self.canvas.objects)
+                   and not self.canvas.object_protected(index))
+        self.remove_btn.setEnabled(allowed)
+        if hasattr(self, "reclassify_btn"):
+            self.reclassify_btn.setEnabled(allowed and self.category.currentData() in self.canvas.categories
+                                           and self.canvas.objects[index]["categoryId"] != self.category.currentData())
+        for name in ("postprocess_btn", "separate_btn"):
+            button = getattr(self, name, None)
+            if button is not None:
+                button.setEnabled(allowed and not self.dirty)
 
     def update_midpoints_action(self):
         if hasattr(self, "midpoints_btn"):
@@ -2663,6 +2686,8 @@ class StudioWindow(QMainWindow):
         """UI guidance only: existing enabled state and command guards stay authoritative."""
         model_buttons = (self.ai_install, self.ai_import, self.ai_remove)
         if button in model_buttons:
+            if self._job is not None:
+                return "Дождитесь завершения текущей операции или отмените её."
             model = self.ai_model.currentData()
             if model is None:
                 return "Выберите AI-модель."
@@ -2707,19 +2732,21 @@ class StudioWindow(QMainWindow):
                 return "Выберите категорию объекта в классификаторе."
             if button is self.ai_accept:
                 return "Сначала запустите AI и получите предложение маски."
-            model = self.ai_model.currentData()
-            if model is None:
-                return "Выберите AI-модель."
+            if self.canvas.ai_corner is not None:
+                return "Укажите второй угол AI box или сбросьте незавершённую рамку."
             if button is self.sc_detect:
                 return "Задайте AI box для поиска по ROI или отключите ограничение ROI."
-            if self.ai_roi.isChecked() and self.canvas.ai_box is None:
-                return "Нарисуйте AI box для локального ROI или отключите ROI."
-            if model == "grabcut":
-                return "Для GrabCut задайте AI box или положительную и отрицательную точки."
-            return "Добавьте допустимую положительную точку или AI box."
+            return self.ai_prompt_block_reason() or "Проверьте состояние редактора и выбранной модели."
         if button in (self.midpoints_btn, self.contour_ai_btn, self.contour_contrast_btn):
             return "Выберите редактируемый полигон, не защищённую точную RLE-маску."
         if button in (self.remove_btn, self.reclassify_btn, self.postprocess_btn, self.separate_btn):
+            index = self.object_list.currentRow()
+            if not 0 <= index < len(self.canvas.objects):
+                return "Выберите объект в списке разметки."
+            if self.canvas.object_protected(index):
+                return "Покажите и разблокируйте выбранный объект через его контекстное меню."
+            if button is self.reclassify_btn:
+                return "Выберите другую доступную категорию объекта."
             return "Выберите редактируемый объект; проверьте его блокировку."
         if button is self.approve_btn:
             return "Сохраните разметку или явно подтвердите отсутствие целевых объектов."
@@ -2755,9 +2782,7 @@ class StudioWindow(QMainWindow):
         self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
         smart_contour_ui.update(self)
         concept_ui.update(self)
-        protected = self.canvas.object_protected(self.canvas.selected_index)
-        self.postprocess_btn.setEnabled(active and self._job is None and not self.dirty and not pending and bool(self.canvas.objects) and not protected and not self.canvas.edit_block_reason)
-        self.separate_btn.setEnabled(self.postprocess_btn.isEnabled())
+        self.update_object_actions()
         self.mask_history_btn.setEnabled(active and self._job is None)
         discard_reason="Выберите локальный черновик производного изображения SARA."
         can_discard=False
@@ -2786,8 +2811,6 @@ class StudioWindow(QMainWindow):
         self.sync_tools()
         self.undo_btn.setEnabled(editable and self.canvas.can_undo())
         self.redo_btn.setEnabled(editable and self.canvas.can_redo())
-        self.remove_btn.setEnabled(editable and not pending and bool(self.canvas.objects) and not protected)
-        self.reclassify_btn.setEnabled(editable and not pending and bool(self.canvas.objects) and not protected)
         self.update_midpoints_action()
         self.pending_label.setText(f"Вершин текущего полигона: {len(self.canvas.pending)}")
         self.save_btn.setEnabled(editable and self.dirty and not pending)

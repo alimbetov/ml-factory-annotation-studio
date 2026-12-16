@@ -131,9 +131,15 @@ class DisabledActionFeedback(QObject):
                 or watched.window() is not self.root
                 or not self.root.isVisible()):
             return False
+        # A delivered press on an enabled control must never be redirected.
+        # For a disabled control Qt may deliver the press to an ancestor instead.
+        if isinstance(watched, QAbstractButton) and watched.isEnabled():
+            return False
         pos = event.globalPosition().toPoint()
         button = self.root.childAt(self.root.mapFromGlobal(pos))
         if not isinstance(button, QAbstractButton) or button.isEnabled() or not button.isVisible():
+            return False
+        if watched is not button and not watched.isAncestorOf(button):
             return False
         message = self.reason(button)
         if not message:

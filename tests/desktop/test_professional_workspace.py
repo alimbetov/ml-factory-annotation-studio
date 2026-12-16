@@ -235,3 +235,62 @@ def test_standard_icon_buttons_and_blocked_click(editor, theme, focus):
                      pos=window.ai_accept.mapTo(window, window.ai_accept.rect().center()))
     assert "Сначала запустите AI" in window.status.text()
     assert not calls and not window.ai_accept.isEnabled() and window.asset==previous
+
+
+def test_object_actions_stay_disabled_without_selection(editor):
+    window=editor
+    buttons=(window.remove_btn,window.reclassify_btn,window.postprocess_btn,window.separate_btn)
+    previous=copy.deepcopy(window.asset)
+    window.object_list.setCurrentRow(-1)
+    assert not any(button.isEnabled() for button in buttons)
+    # General refresh used to re-enable these commands with no target.
+    window.update_state()
+    assert not any(button.isEnabled() for button in buttons)
+    assert "Выберите объект" in window.disabled_action_hint(window.remove_btn)
+    window.object_list.setCurrentRow(0)
+    window.category.setCurrentIndex(window.category.findData("class-2"))
+    window.update_state()
+    assert all(button.isEnabled() for button in buttons)
+    window.category.setCurrentIndex(window.category.findData("class-1"))
+    assert not window.reclassify_btn.isEnabled()
+    assert "другую" in window.disabled_action_hint(window.reclassify_btn)
+    window.canvas.locked_objects.add(window.canvas.objects[0]["id"])
+    window.update_state()
+    assert not any(button.isEnabled() for button in buttons)
+    assert window.asset==previous and not window.dirty
+
+
+def test_ai_prompt_feedback_matches_readiness(editor):
+    window=editor
+    window.ai_model.setCurrentIndex(window.ai_model.findData("grabcut"))
+    window.ai_roi.setChecked(False)
+    window.canvas.ai_points=[(20,20,1)]
+    window.update_state()
+    assert not window.ai_run.isEnabled()
+    assert "отрицательную" in window.disabled_action_hint(window.ai_run)
+    window.canvas.ai_points.append((50,50,0))
+    window.update_state()
+    assert window.ai_run.isEnabled()
+    window.canvas.ai_corner=(10,10)
+    window.update_state()
+    assert not window.ai_run.isEnabled()
+    assert "второй угол" in window.disabled_action_hint(window.ai_run)
+    window.clear_ai()
+
+
+def test_canvas_explains_vertex_edit_block(editor):
+    window=editor
+    window.object_list.setCurrentRow(0)
+    window.select_tool("MOVE")
+    window.canvas.list_polygon_edit=False
+    before=copy.deepcopy(window.canvas.objects)
+    QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,
+                     pos=window.canvas.map_point([20,20]).toPoint())
+    assert "Дважды" in window.status.text()
+    assert window.canvas.objects==before
+    window.select_tool("MOVE")
+    window.show_overlays.setChecked(False)
+    QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,
+                     pos=window.canvas.map_point([20,20]).toPoint())
+    assert "Включите разметку" in window.status.text()
+    assert window.canvas.objects==before
