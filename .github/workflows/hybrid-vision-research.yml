@@ -72,6 +72,9 @@ jobs:
             python -m scripts.download_efficient_weights "$model" /tmp/mlf-weights
           fi
       - name: Actual native Smart Contour Qt smoke
+        env:
+          # Retired INT8 is admitted only for this explicit source research arm.
+          MLF_EFFICIENTSAM_INT8_REFERENCE: ${{ matrix.model == 'efficientsam-int8' && '1' || '0' }}
         run: |
           export MLF_MODELS=/tmp/mlf-weights
           model="${{ matrix.model }}"

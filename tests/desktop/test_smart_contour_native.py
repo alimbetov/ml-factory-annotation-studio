@@ -60,7 +60,11 @@ def exercise(tmp_path,monkeypatch,model=None):
         asset=studio.import_file(path);window.load_asset(asset["id"])
         original=studio.get_image(asset["id"])
         window.sc_profile.setCurrentIndex(window.sc_profile.findData("SILHOUETTE"))
-        if model:window.ai_model.setCurrentIndex(window.ai_model.findData(model))
+        if model:
+            index=window.ai_model.findData(model)
+            assert index>=0, f"Requested actual model {model!r} is not admitted to this source test profile"
+            window.ai_model.setCurrentIndex(index)
+            assert window.ai_model.currentData()==model
         else:
             def predict(model,checkpoint,identity,png,category,prompts,refine,control):
                 # Synthetic adapter: satisfy generated prompt coordinates without claiming quality.
