@@ -27,6 +27,26 @@ def test_invalid_recipe():
     for args in ((70,15,10),(True,50,49),(0,50,50),(70,15,15,-1)):
         with pytest.raises(ValueError):recipe(*args)
 
+def _registry_state(authority, project, dataset_id):
+    """Read exact scoped manifests and both lock registries, not only row counts."""
+    from backend.studio.db import transaction
+    with transaction(authority.db) as db:
+        args = (project, dataset_id)
+        queries = (
+            "SELECT version,manifest,manifest_sha FROM mock_dataset_versions "
+            "WHERE project=? AND dataset_id=? ORDER BY version",
+            "SELECT group_id,split FROM mock_dataset_group_splits "
+            "WHERE project=? AND dataset_id=? ORDER BY group_id",
+            "SELECT image_sha,split FROM mock_dataset_image_splits "
+            "WHERE project=? AND dataset_id=? ORDER BY image_sha",
+        )
+        return tuple(tuple(tuple(row) for row in db.execute(query, args)) for query in queries)
+
+
+def _reject_before_publication():
+    raise RuntimeError("injected recipe publication failure")
+
+
 def test_actual_reviewed_pool_freeze_and_legacy_export_block(tmp_path):
     from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
     from backend.studio.service import Studio
@@ -35,7 +55,6 @@ def test_actual_reviewed_pool_freeze_and_legacy_export_block(tmp_path):
     from backend.studio.mock_review import MockReview
     from backend.studio.mock_dataset import MockDatasetRegistry
     from backend.studio.training_class_mapping import digest
-    from backend.studio.db import transaction
     from test_universal2d_submission import make
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
@@ -50,9 +69,13 @@ def test_actual_reviewed_pool_freeze_and_legacy_export_block(tmp_path):
         review.decide(reviewer,session.user_id,job["id"],receipt["receiptId"],"APPROVED","",cv2d=True)
         pool=reg.preview_recipe(reviewer,"recipe",recipe(),digest(p))
         assert pool["poolCount"]==1 and pool["counts"]["TRAIN"]==1
-        with transaction(authority.db) as db:
-            assert db.execute("SELECT count(*) FROM mock_dataset_group_splits").fetchone()[0]==0
+        assert pool["collectionOnly"] is True
+        assert pool["trainingEligible"] is False
+        before = _registry_state(authority, session.project_id, "recipe")
+        assert before == ((), (), ())
         with pytest.raises(ValueError,match="COLLECTION"):reg.freeze_recipe(reviewer,"recipe",recipe(),digest(p),pool["planSha256"])
+        assert _registry_state(authority, session.project_id, "recipe") == before
+        assert reg.preview_recipe(reviewer,"recipe",recipe(),digest(p)) == pool
         value=recipe(70,15,15)
         plan=reg.preview_recipe(reviewer,"recipe",value,digest(p))
         assert plan["warnings"]
@@ -106,6 +129,15 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
         assert pool["counts"]=={"TRAIN":3,"VAL":0,"TEST":0}
         plan=reg.preview_recipe(reviewer,"candidate",value,sha)
         assert plan["counts"]=={"TRAIN":1,"VAL":1,"TEST":1}
+        # The actual freeze writes both lock sets before this existing failure
+        # injection hook. A failed publication must roll back all three tables.
+        before = _registry_state(authority, session.project_id, "candidate")
+        assert before == ((), (), ())
+        with pytest.raises(RuntimeError, match="injected recipe publication failure"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"],
+                              before_commit=_reject_before_publication)
+        assert _registry_state(authority, session.project_id, "candidate") == before
+        assert reg.preview_recipe(reviewer,"candidate",value,sha) == plan
         snapshot=reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"])
         assert snapshot==reg.get(reviewer,"candidate",1)
         assert snapshot["manifest"]["trainingEligible"] is False
@@ -116,6 +148,18 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
         assert plan2["items"]==plan["items"]
         with pytest.raises(ValueError,match="STALE_PREVIEW"):
             reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"])
+        # A failed append must preserve the existing exact manifest and locks.
+        before = _registry_state(authority, session.project_id, "candidate")
+        assert tuple(map(len, before)) == (1, 3, 3)
+        with pytest.raises(RuntimeError, match="injected recipe publication failure"):
+            reg.freeze_recipe(reviewer,"candidate",recipe(34,33,33,99),sha,plan2["planSha256"],
+                              before_commit=_reject_before_publication)
+        assert _registry_state(authority, session.project_id, "candidate") == before
+        assert reg.get(reviewer,"candidate",1) == snapshot
+        assert reg.preview_recipe(reviewer,"candidate",recipe(34,33,33,99),sha) == plan2
         second=reg.freeze_recipe(reviewer,"candidate",recipe(34,33,33,99),sha,plan2["planSha256"])
+        after = _registry_state(authority, session.project_id, "candidate")
+        assert tuple(map(len, after)) == (2, 3, 3)
+        assert after[0][0] == before[0][0] and after[1:] == before[1:]
         assert second["manifest"]["version"]==2
         assert reg.get(reviewer,"candidate",1)==snapshot
