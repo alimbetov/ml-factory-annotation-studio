@@ -6,8 +6,9 @@
 - Repository: alimbetov/ml-factory-annotation-studio
 - Sole branch: main
 - Date: 2026-12-16
-- Specification revision: R1.0
-- Inspected baseline: a5fd747c9157c59b61c143ce397aa7f014e05cc5
+- Specification revision: R1.1
+- Inspected runtime baseline: a5fd747c9157c59b61c143ce397aa7f014e05cc5
+- Previous specification: R1.0 / bdfa29af004d507ec86873f3815db356d2cc7c81
 - Status: SPECIFICATION BASELINE / DESIGN QUALIFICATION REQUIRED / IMPLEMENTATION NOT ADMITTED
 - Desktop: Python / PySide6 / SQLite / Local CAS
 - Target Data Factory: Java 21 / Spring Boot / PostgreSQL / RustFS (S3-compatible)
@@ -41,6 +42,21 @@
 - [Dataset dual-file exchange](../contracts/dataset-dual-file-exchange-r1.md)
 - [Dataset recipe candidate](../qualification/universal2d-dataset-recipe-r1.md)
 - [Data Factory foundation](data-factory-foundation-r1.md)
+
+### 2.1. Уточнения R1.1 по фактической реализации
+
+| Наблюдение в baseline | Требование к проектированию |
+|---|---|
+| ContentStore.put/read принимают/возвращают bytes; лимит 256 МиБ | Потоковый API в существующем классе; не заменять bounded read для inference без необходимости |
+| WorkspaceContent.mirror обходит source/canonical assets; видео и архивы не входят в этот обход | Полная инвентаризация всех бинарных ролей, не считать текущий mirror завершённой миграцией |
+| content_publications keyed by sha; COMMITTED сегодня означает завершённое зеркалирование | Разделить доказательство наличия объекта и завершение бизнес-операции; нельзя переинтерпретировать старые записи как подтверждение CAS-only |
+| assets.canonical_blob NOT NULL; video_sources.source_blob и video_frames.frame_blob NOT NULL | Версионированная минимальная schema delta; никакого zeroblob как заменителя содержимого |
+| VIDEO_FRAME assets.source_sha указывает на исходное видео, source_blob может быть NULL | Различать source video, raw frame и canonical frame; не выводить роль содержимого только из имени sha-поля |
+| discarded_assets/discarded_derivatives скрывают записи, не удаляют байты и историю | Скрытые материалы и lineage входят в миграцию, backup и reference graph |
+| workspace_restore проверяет v7 и BLOB непосредственно | Отдельный version-aware restore path с проверкой обязательных CAS-ссылок, без ослабления legacy проверки |
+| semantic_outbox имеет STAGED/COMMIT_UNKNOWN/ACCEPTED/CANCELLED; review хранится отдельно | Сохранить persisted enum и разделение технической приёмки/ревью; дополнительные состояния только после согласования |
+
+Это результаты анализа исходного кода, не измерения эксплуатации. ST.R1 обязан подтвердить полный список и проверить появившиеся с baseline изменения.
 
 ## 3. Целевая архитектура и распределение ответственности
 
@@ -84,6 +100,30 @@ workspace/
 
 Структура staging/cache является проектным предложением: сначала инвентаризировать и повторно использовать действующие каталоги, не создавать параллельные структуры. Путь CAS выводится из SHA-256; исходное имя — метаданные, не storage key. Пользовательские абсолютные пути не являются идентификаторами объектов. Изолировать CAS в действующих границах workspace, режима подключения, проекта и пользователя. Shared MOCK authority — отдельная область. Глобальная межпроектная дедупликация не допускается.
 
+### 3.1. Объект, бизнес-ссылка и область доверия
+
+Физическая идентичность объекта = SHA-256 точных байтов + проверенный размер в рамках разрешённого storage scope. Семантическая идентичность определяется существующей сущностью, ролью содержимого и версией. Не подменять assetId, sourceId, workId, groupId, annotation revision, receiptId или taxonomy version хешем. SHA-256 не даёт полномочий. Media type относится к проверенной интерпретации содержимого и контракту; не выводить его из расширения или произвольного имени. Исходные байты не перекодировать при миграции.
+
+| Роль | Правило |
+|---|---|
+| Original photo | Точные импортированные байты; неизменяемый source identity |
+| Original video | Точный поток исходника, отдельный video/source identity |
+| Raw video frame | Точные байты извлечённого кадра; PTS и frame_sha сохраняются |
+| Canonical image/frame | Точные canonical bytes и canonical_sha, dimensions не меняются |
+| Prepared/SARA image | Собственные canonical bytes, обязательная source/parent/revision/recipe lineage |
+| Submission archive | Замороженные bytes конкретной операции, не пересборка при retry |
+| Dataset ZIP и sidecar | Две отдельные роли, если применим dual-file; обе обязательны для одной доставки |
+| Taxonomy snapshot/structured JSON | Сохранять существующий authoritative byte contract; небольшие payload могут оставаться в SQLite |
+| Thumbnail/preview | Воспроизводимый cache, не training image и не источник истины |
+
+Если source и canonical или разные кадры имеют одинаковые байты, разрешено хранить один физический объект в одном scope, не сливая ссылки или аннотации. Запрещено dedup по имени, размеру, perceptual similarity или только declared hash без верификации. Near-duplicate/group split semantics остаются независимыми от CAS.
+
+### 3.2. Storage access boundary
+
+Все бизнес-потребители используют согласованный accessor существующего storage/service слоя: resolve exact business reference → validate scope/revision → checked read/stream/materialize. Не давать GUI прямой SQL к BLOB или доступ к произвольному CAS path. Новые абсолютные paths в persisted metadata и wire DTO запрещены. Обращения к bytes из legacy SQL должны быть учтены и переведены до cutover. Не создавать универсальный framework/плагинную систему хранения ради двух режимов; выбрать минимальные изменения существующих классов на ST.R2.
+
+Байты на диске не являются секретными благодаря имени SHA. Сохранять права файлов workspace и изоляцию режима/сессии/проекта; запретить symlink/junction/traversal, передачу credentials, произвольные внешние пути и доступ другого пользователя по известному хешу. Локальный MOCK не является защитой от администратора ОС. Шифрование at rest, управляемые ключи, offline cache expiry и remote wipe не обещать: требования проекта согласовать отдельно, не вводить самодельное шифрование.
+
 ## 4. Кроссплатформенный контракт
 
 Использовать действующее определение workspace и QStandardPaths. Возможные стандартные корни: Windows — %LOCALAPPDATA%/MLFactoryStudio, macOS — ~/Library/Application Support/MLFactoryStudio, Linux — XDG_DATA_HOME или ~/.local/share/MLFactoryStudio. Эти примеры не являются предписанием сменить действующие пути. Пользователь может выбрать отдельный SSD; перенос данных — контролируемая операция с верификацией, не автоматическое перемещение.
@@ -118,6 +158,17 @@ Deliverable: согласованный CAS Primary Design + Metadata Contract. 
 
 Квалифицировать контракт раздела 4 на Windows, macOS, Linux. Проверить одинаковую адресацию SHA, Unicode, длинные/перенесённые пути, регистрозависимость, атомарную публикацию на одном томе, файловые блокировки, подмену и ссылки, недостаток места, read-only, прерванную запись и отключение внешнего диска. Поддерживаемые OS/FS фиксировать по фактическим результатам. Симулированные сбои не считать физической проверкой power-loss.
 
+#### ST.R4 acceptance matrix
+
+| Среда | Обязательные доказательства |
+|---|---|
+| Windows / NTFS | QStandardPaths, Unicode, case-insensitive lookup, открытые handles/denied rename, junction/reparse protection, длинные пути в пределах поддерживаемой конфигурации |
+| macOS / APFS | QStandardPaths, Unicode normalization без изменения hashes/IDs, read-only, file identity, case-sensitive/insensitive где доступны, .app вне каталога данных |
+| Linux / local FS | XDG path, permissions, symlink, case-sensitive lookup, same-volume atomic publication |
+| Все OS | restart, второй процесс, disk full, I/O failure, corrupted object, relocation в новый root, cancel/retry, independent restore |
+
+Проверять фактическую FS и OS в evidence. Сетевые и removable FS не считать поддержанными по умолчанию; для отключения носителя проверить безопасный отказ, не обещать восстановление физически потерянных bytes. Runtime вне каталога .app/exe, пользовательские данные не удаляются переустановкой приложения. Workspace root и выбранный диск проверяются до write; перемещение только при закрытом workspace, с проверенной копией и явным переключением root.
+
 ### ST.R5 — Crash-Safe Publication (P0)
 
 Переиспользовать журнал публикаций:
@@ -130,6 +181,22 @@ INTENT → WRITTEN → PUBLISHED → COMMITTED.
 - COMMITTED: одна транзакция SQLite сохраняет бизнес-ссылки и завершение операции. Статус объекта сам по себе не означает, что все business references созданы.
 
 Не создавать доступный материал до проверенной публикации необходимых объектов. Не обещать общую ACID-транзакцию между FS и SQLite. При сбое допускаются непривязанные объекты; не удалять автоматически. Recovery/replay должен быть идемпотентным, сверять фактические байты и ссылки, блокировать неоднозначность. Отсутствующий или повреждённый committed object — явный отказ, а не скрытая подмена.
+
+#### ST.R5.1. Multi-object commit и recovery oracle
+
+Единица публикации физического объекта и единица бизнес-коммита различны. Для фото source + canonical; для видео original + все выбранные frames/canonical; для submission/dual-file — полный неизменяемый комплект по контракту. Все обязательные объекты должны быть опубликованы и проверены до одной транзакции metadata publication. Нельзя показывать частичный видеоимпорт как завершённый или переводить receipt в принятое состояние, когда отсутствует один обязательный объект. Не держать транзакцию SQLite открытой на время сетевой передачи/долгой файловой записи. Существующий workspace lock и transactional compare-and-set остаются источником сериализации. ST.R2 определить, достаточно ли текущего operation/job journal и ссылок; новые журнал/таблица только при доказанной необходимости. Для неизвестного заранее SHA intent связывается с действующей operation identity и ожидаемыми параметрами, SHA вычисляется при staging и проверяется до publication.
+
+| Fault boundary | Допустимое durable состояние после restart | Запрещено |
+|---|---|---|
+| До INTENT | Нет принятой операции | Новый видимый материал |
+| Во время staging | Незавершённый временный файл/intent | Частичный файл как canonical |
+| После WRITTEN до PUBLISHED | Проверяемый staged object или безопасный restart | Публикация без повторной проверки |
+| После PUBLISHED до business commit | Verified orphan/операция на reconciliation, нет новой доступной ревизии | Автоматическая потеря старой ревизии, unverified reference |
+| После business commit до UI response | Точный committed result, восстановимый по operation identity | Повторный материал/receipt при retry |
+| Ошибка в любом элементе комплекта | Вся бизнес-операция не допущена; опубликованные объекты защищены | Частично принятый комплект |
+| После commit объект отсутствует/повреждён | Блокировка потребителя, явная ошибка и квалифицированное восстановление | Silent fallback, подмена bytes, approval/export |
+
+Проверить реальный process exit на доступных OS, injection на границах записи/flush/rename/SQL commit и повторный запуск. Проверить cancel до публикации и cancel после возможного commit, duplicate content и конкурентный доступ. Различать atomic visibility, process-crash recovery и гарантии внезапного отключения питания: последние требуют отдельной physical evidence. Полное хеширование и размер обязательны перед authoritative read/transfer; допустимая оптимизация повторной проверки только с доказанным identity fence, без ослабления безопасности.
 
 ### ST.R6 — Metadata Contract & Non-Destructive Migration (P0)
 
@@ -147,6 +214,25 @@ INTENT → WRITTEN → PUBLISHED → COMMITTED.
 10. Выполнить контролируемый cutover только при выполнении условий admission.
 
 До cutover BLOB защищены. Не использовать нулевые BLOB вместо содержимого. После cutover не скрывать повреждённый CAS fallback к старым bytes. Сохранить исходный workspace неизменяемым до подтверждения миграции. После создания новых ревизий возврат к старой копии не должен терять работу; необходима квалифицированная процедура восстановления/обратного переноса. Физическое удаление BLOB и VACUUM — отдельное решение после ST.R12.
+
+#### ST.R6.1. Migration modes и необратимые границы
+
+Это логические design states, не новые persisted enums. ST.R2 согласовать минимальный durable marker и совместимость версий. Не допускать смешанного режима, где разные потребители не знают authoritative backend.
+
+| Gate | Source of truth | Условие выхода |
+|---|---|---|
+| G0 Inventory | Legacy BLOB | Полный реестр, проверенный baseline и план schema delta |
+| G1 Verified copy | Legacy BLOB | Полный backup, CAS copy, independent hash/size/reference parity |
+| G2 Shadow qualification | Legacy BLOB | Все обязательные потребители читают проверяемые CAS bytes в квалификационном режиме; no drift |
+| G3 CAS cutover candidate | CAS primary; legacy copy защищена | Owner approval, vNext schema compatibility, migration + backup/restore + business gates; ни одной новой heavy BLOB-записи в целевом режиме |
+| G4 BLOB retirement | CAS primary | Отдельный owner approval, проверенный recovery route, неизменяемый архив старой копии по политике; физическое удаление и компактизация только после этого |
+| G5 Final admission | CAS primary | Повторная проверка actual post-retirement workspace, size и всех BSR; exact-SHA |
+
+Уточнение: ST.R12 до G4 подтверждает CAS Primary candidate, а не финальную экономию диска. После G4 требуется отдельный фактический post-retirement PASS. Нельзя объявить финальный LOCAL_CAS_PRIMARY_TECHNICALLY_QUALIFIED, пока приложение в нормальном режиме продолжает писать authoritative media/archives как BLOB или legacy retirement/восстановление не квалифицированы.
+
+Legacy v7 backups поддерживаются прежним строгим reader и отдельной migration path; новый schema version не открывается старым приложением, пока совместимость не доказана. Отказ должен быть до writes. Не модифицировать единственный исходный backup. План rollback указывает момент, когда простой возврат к v7 теряет новые ревизии: после этого допустим только проверенный перенос новых данных или восстановление актуального CAS snapshot; запрет silent downgrade.
+
+Disk preflight учитывает живой DB/WAL, копию/backup, CAS unique objects, staging, migration scratch и возможную компактизацию с запасом, но не является резервированием диска. При ENOSPC сохранить исходную БД, старые bytes и состояние операции; новая версия не публикуется частично. Migration manifest должен включать exact SHA/size, роль, source row/version и target reference; независимый verifier проверяет все обязательные записи, включая скрытые/исторические. Сверять число business references отдельно от числа unique objects.
 
 ### ST.R7 — Local Photo / Video / Annotation Parity (P0)
 
@@ -168,11 +254,41 @@ Persist Outbox перед передачей, отправить разрешё�
 
 Same operation + same bytes = same receipt; same identity + different bytes = conflict. COMMIT_UNKNOWN требует reconciliation, не нового idempotency key. После freeze редактирование создаёт новую ревизию. Сохранить отмену до commit boundary; после возможного commit не утверждать rollback. Batch означает отдельные submissions согласно контракту, не произвольный новый формат.
 
+#### ST.R9.1. Transfer / review status separation
+
+Не вводить общий enum для local revision, transfer и review. Использовать существующие контракты (точное mapping ST.R1–R2).
+
+| Уровень | Текущие/согласованные состояния | Источник |
+|---|---|---|
+| Local annotation | DRAFT / APPROVED (локальное подтверждение) | SQLite revision; не server review |
+| MOCK Outbox | STAGED / COMMIT_UNKNOWN / ACCEPTED / CANCELLED | semantic_outbox |
+| Technical receipt | MOCK_ACCEPTED либо согласованный LIVE receipt | Authority |
+| Independent review | PENDING_REVIEW / IN_REVIEW / APPROVED / CHANGES_REQUESTED | Authority review projection |
+| Dataset eligibility | По Approved Pool, current revision, taxonomy/policy, SARA/split gates | Dataset authority |
+
+Не менять enum для удобства GUI; network/worker retry/error — наблюдаемые условия существующего механизма, не approval. Сохранять attempt identity, package digest и exact bytes до подтверждения. Если клиент не получил ответ после commit, сверять authority по существующему operation/submission identity. Если receipt отсутствует и исход не доказан, блокировать повтор с новой identity. Retry с тем же idempotency key, payload и контекстом только по согласованной политике. 401/403 требуют reauth/rights, 409 — resolution, 422 — validation; 429/5xx — ограниченный retry согласно контракту. Нельзя автоматически переотправлять чужие, устаревшие или неподтверждённые версии. Staging URL scoped и временный; не сохранять его как permanent object identity.
+
+Для LIVE сервер обязан верифицировать immutable объект до публикации receipt в PostgreSQL; RustFS и DB не образуют общей транзакции. Незавершённая публикация reconciled через существующий/proposed server contract. Dual-file dataset delivery: техническая приёмка только когда оба файла и sidecar/inner summary соответствуют manifest; не использовать legacy dataset export для нового recipe snapshot без его отдельного допуска.
+
 ### ST.R10 — Independent Team Lead / Reviewer Acceptance (P0)
 
 Полный MOCK photo/video flow: очередь → claim → загрузка точной отправленной ревизии, изображения, аннотаций, метаданных и QC → собственный scoped CAS → верификация размера/хеша → read-only просмотр Polygon/Mask/category/attributes → решение и комментарий → authority.
 
 APPROVED или CHANGES_REQUESTED привязаны к точной ревизии/материалу/проекту/identity, actor и действующим полномочиям. Team Lead имеет право решения только при соответствующей Reviewer capability. Сохранить separation/no self-review policy. Technical receipt не равен APPROVED. Reviewer не редактирует отправленные bytes. Concurrent decisions: одна авторитетная CAS/transaction, остальные conflict. Rework — новая ревизия, повторная отправка и независимое решение; старая история неизменяема. Локальная проекция статуса не является серверной властью. Approval не является автоматическим training authorization.
+
+#### ST.R10.1. Acceptance protocol (MOCK first)
+
+1. Создать независимые сессии Annotator A и Reviewer B в одном проекте; отдельно проверить Team Lead с/без разрешённого Reviewer capability и пользователя другого проекта.
+2. A получает назначение, скачивает/импортирует исходник, размечает и фиксирует immutable submission S1 с exact hashes.
+3. Authority принимает S1 технически. B получает только разрешённую точную ревизию и verified bytes, не читая private workspace A напрямую.
+4. B выбирает claim, просматривает read-only аннотации/изображение, возвращает с непустым комментарием. Сохранить receipt, actor, decision, время и binding к S1.
+5. A обновляет историю, видит комментарий и создаёт S2 как новую ревизию. Старые bytes, package и decision S1 неизменны.
+6. B (или другой разрешённый независимый Reviewer) получает точную S2, повторно проверяет и утверждает. Повтор того же решения не создаёт дубликата; конкурирующее/устаревшее решение отклоняется согласно действующему контракту.
+7. Approved Pool допускает только применимую текущую независимо утверждённую ревизию при выполнении policy gates; не включать superseded/rework/pending.
+8. Повторить для видео: оригинал, exact PTS, выбранные кадры и соответствующие submissions. Не подменять кадр другим кадром того же видео.
+9. Negative: revoked membership, expired/stale claim, self-review, wrong project/user, swapped canonical/annotation/package hash, missing object, stale taxonomy/lease, double decision, потерянный ответ и перезапуск.
+
+MOCK выполняется существующими adapters/authority, без создания второго HTTP-сервера только для тестов. Для LIVE аналогичные BSR проходят через настоящий authenticated API и разрешённые storage endpoints с независимыми клиентскими workspaces. Нельзя считать прямой SQL/общий файловый доступ подтверждением реальной сетевой интеграции.
 
 ### ST.R11 — Complete Workspace Backup / Restore / Retention (P0)
 
@@ -181,6 +297,14 @@ APPROVED или CHANGES_REQUESTED привязаны к точной ревиз�
 Restore в новый каталог другой машины без исходных абсолютных путей и без доступа к исходному workspace. Независимо проверить manifest, DB integrity/FK, scope, ссылки и все необходимые объекты до допуска. Missing/tampered object блокирует restore. Не заявлять восстановление shared MOCK authority, если он не включён. Не путать rebuildable cache и authoritative content.
 
 Retention: отчёт, verified scratch/quarantine по существующей политике; защищённые originals, historical revisions, discarded records, SARA lineage, outbox, backup references. Не внедрять автоматический GC материалов. Непривязанный объект не равнозначен безопасному кандидату на удаление. Права и правила cleanup требуют отдельного доказательства полного reference graph.
+
+#### ST.R11.1. Backup consistency и восстановление
+
+Согласованный backup — не копирование каталога в произвольный момент. Предлагаемая процедура: остановить writes/worker или использовать доказанный snapshot boundary; получить SQLite backup штатным API; получить полный reference inventory именно этой копии; защитить соответствующие immutable objects от cleanup; потоково скопировать unique objects и проверить каждый hash/size; сформировать manifest с schema version, scope, inventory, DB digest, object digests и размером; опубликовать backup как завершённый только после полного verify. Manifest format/encoding согласовать в ST.R2, не менять существующие wire schemas. Не включать секреты, токены или непроверяемые абсолютные пути; архив защищать согласно политике проекта.
+
+Restore в новый каталог: проверить manifest и ограничения путей/размеров, извлечь безопасно, проверить SQLite schema/integrity/FK и все обязательные object references, проверить provenance/outbox/исторические записи, открыть workspace в offline режиме и сверить remote receipts при следующей авторизованной связи. Отсутствующий mandatory object — FAIL; missing rebuildable cache допускает rebuild. Не считать SHA manifest аутентификацией недоверенного backup; доверие к backup/expected digest определяется действующей процедурой. Не перезаписывать исходный каталог при ошибке restore. Backup на том же диске не является защитой от потери диска; независимый носитель/каталог — отдельная фактическая проверка.
+
+Требовать negative tests: truncated backup, missing object, altered DB, wrong scope, wrong schema version, tampered manifest, duplicate/unsafe archive paths, disk full, отмена/сбой, старый v7 backup, восстановление на другой OS/root. Retention не удаляет бизнес-объекты, даже если материал скрыт, receipt отправлен или объект не виден в текущем списке. Истечение срока кеша не даёт права удалить authoritative source. Явный legal/privacy purge остаётся отдельным требованием и не реализуется в этом пакете.
 
 ### ST.R12 — Storage Admission & Legacy Retirement (P0)
 
@@ -227,6 +351,25 @@ Benchmark BLOB baseline vs CAS candidate на одинаковых матери�
 
 Для каждого BSR определить предусловия, роли, GUI/business route, expected outcome, отрицательные проверки, точные hashes/IDs/revisions и фактическое evidence. Не использовать synthetic inference как actual AI PASS. Не переносить PASS между SHA.
 
+### 6.1. Проверяемые результаты по группам BSR
+
+| BSR | Acceptance oracle | Обязательный negative / recovery |
+|---|---|---|
+| 01–02 | exact original/canonical/frame bytes, PTS, одна полная metadata commit | disk full, bad hash, process exit в комплекте |
+| 03–07 | правильный project/user/task, повторное использование только verified bytes, offline DRAFT | wrong scope, expired lease, revoked user, tampered download |
+| 08–09 | actual AI по четырём движкам, pixel/geometry/revision parity | missing object, stale revision, cancel/error |
+| 10–13 | immutable package, exact receipt, no duplicate on retry | network interruption, COMMIT_UNKNOWN, same key/different bytes |
+| 14–20 | независимый reviewer exact S1/S2, read-only, комментарий и история | self-review, wrong project, stale/parallel decision, lost response |
+| 21–22 | source-aware SARA lineage; current approved revision и split/policy gates | invalid parent/source, superseded/unreviewed revision |
+| 23–26 | verified relocation/backup/restore/replay, одинаковые bytes и ссылки | missing/corrupt object, old schema, interrupted migration, no original workspace |
+| 27–28 | fail closed и отсутствие доступа вне scope | symlink/junction/path traversal, same hash other project, wrong identity |
+
+### 6.2. Evidence и fault-injection matrix
+
+Для каждого BSR и отдельного negative case записать: case ID, requirement ID/ST.R, exact checkout SHA, dirty tree state, OS/version/FS, source fixture hash, actor/scope, operation/asset/revision/receipt identities (без чувствительных данных), expected outcome, actual outcome, PASS/FAIL/OPEN/N/A, artifact/test log и defect ID. N/A допускается только с обоснованием неприменимости; отсутствующий запуск — OPEN. Каждый P0 должен иметь positive и применимые negative/recovery evidence. Отдельно показать source GUI, packaged GUI, automated Qt/offscreen и physical UAT; не смешивать уровни.
+
+Минимальные fault classes: process exit после durable intent, mid-stream, после flush, после rename, до/после SQL commit; ENOSPC/permission denied; corrupted existing object; повтор одного SHA; конкурентная запись/второй workspace process; missing element из multi-object комплекта; network failure до/после remote commit; stale context/lease/claim; scope violation; malformed package/backup. Не добавлять искусственные production hooks без необходимости — использовать действующие injection/test harness и disposable fixtures.
+
 ## 7. GUI: существующий раздел Storage / Retention
 
 Переиспользовать текущий раздел, не создавать новый модуль. Проектный интерфейс: фактические SQLite/WAL, CAS по типам материалов, cache, staging, Outbox, backup и свободное место; расположение workspace; проверка целостности; backup/restore; перенос workspace; storage report. Не выдавать оценочные показатели за измеренные. Сообщать конкретную причину блокировки и следующее действие. Долгие операции через существующий worker/progress/cancel. Кнопки и визуальный стандарт существующего Desktop сохранить. GUI-концепция не является новой реализацией и не расширяет Feature Freeze.
@@ -247,6 +390,25 @@ Benchmark BLOB baseline vs CAS candidate на одинаковых матери�
 
 LIVE_CAS_RUSTFS_INTEGRATION_QUALIFIED — только после отдельной фактической интеграции с Data Factory; не выдаётся этим документом. Human pilot/production/clinical acceptance остаются отдельными gate.
 
+### 8.1. Измеримые критерии и разделение допусков
+
+| Метрика | Требование / способ проверки |
+|---|---|
+| Mandatory reference coverage | 100% ссылок, включая hidden/history, отдельно от unique objects |
+| Byte parity | 100% обязательных точных SHA-256 и размеров до/после, независимый verifier |
+| Geometry/PTS/revision parity | 0 расхождений на зафиксированном наборе |
+| Duplicate content | Один verified physical object на одинаковый digest в одном scope при сохранении всех business references |
+| Atomic business publication | 0 частично допущенных multi-object операций |
+| Transfer/review consistency | 0 duplicate receipts/decisions, 0 cross-scope admissions, 0 silent changes |
+| Recovery | 0 lost committed revisions при квалифицированных process-crash/restore сценариях; не обещать RPO=0 при физической потере диска |
+| Heavy BLOB retirement | После G4/G5 ноль authoritative media/archives в legacy heavy BLOB; small structured exceptions перечислены и обоснованы |
+| Resource budget | Потоковое копирование не масштабирует RAM линейно с полным размером видео/ZIP; измерить peak RSS, chunks, staging и disk high-water mark |
+| Performance | BLOB vs CAS одинаковый fixture/OS/FS/hardware, cold/warm runs, counts/bytes, p50/p95; пороги latency/RAM/RTO согласовать после baseline в ST.R2, не придумывать PASS из отсутствующих измерений |
+
+Нагрузочные профили 1/10/25 GiB означают суммарный объём, а не отдельный объект; соблюдаются действующие per-object/per-video лимиты. 10 000 материалов: отдельный read/ingest/reference inventory сценарий с явным числом unique vs duplicate, без скрытой замены фактических bytes фиктивными ссылками при заявлении storage throughput. Синтетические fixtures допустимы для fault/scale, но маркируются; реальное фото/видео и actual AI требуются отдельно.
+
+Последовательность verdicts: DESIGN READY (ST.R1–R2 approved) → MIGRATION COPY QUALIFIED → CAS PRIMARY CANDIDATE QUALIFIED (pre-retirement, legacy copy защищена) → owner retirement approval → post-retirement exact-SHA evidence → LOCAL_CAS_PRIMARY_TECHNICALLY_QUALIFIED. LIVE gate отдельно, с согласованными OpenAPI/DTO и реальными authority/storage/permissions. Human pilot, commercial release, clinical use, auto-annotation не следуют из этих статусов.
+
 ## 9. Порядок исполнения и ближайший gate
 
 | Инкремент | Deliverable | Приоритет |
@@ -262,5 +424,11 @@ LIVE_CAS_RUSTFS_INTEGRATION_QUALIFIED — только после отдельн
 | ST.R2.5 | Architecture Approval | P0 |
 
 Начать только с ST.R1–R2. Представить инвентаризацию, переиспользование компонентов, минимальный состав schema changes, risks, migration/rollback и acceptance matrix. После согласования — послойная реализация с проверкой каждого инкремента. Не начинать деструктивную миграцию, новые серверные сущности или LIVE activation на основании факта сохранения данного ТЗ.
+
+### 9.1. Решения, обязательные перед реализацией
+
+ST.R1–R2 должны представить на утверждение: полный consumer inventory; storage role/scope map; минимальную schema delta и schema-version compatibility; обязательные business commit sets; способ использования текущих publication/job journals; migration G0–G5 и актуальный rollback/recovery; backup format и restore contract; OS/FS support matrix; size/disk/RAM limits, benchmark protocol и измеримые thresholds; MOCK reviewer workspace boundary и LIVE DTO gap list. Отдельно указать, какие существующие компоненты переиспользуются и почему новое поле/таблица необходимы, если предложены.
+
+Не фиксировать новые SQL tables, endpoint names, новый enum, permanent storage directory или новые Java entities до согласования. Existing BSR 28, ST.R1–R12, Feature Freeze и Assisted Only сохранены. R1.1 уточняет acceptance, sequencing и failure boundaries, а не расширяет функциональный объём.
 
 Документ фиксирует согласованное направление для дальнейшей проработки, не подтверждает runtime implementation, результаты тестирования, допуск миграции или release.
