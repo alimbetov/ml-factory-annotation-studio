@@ -22,3 +22,6 @@
 Universal2D consolidated R0.2 (supersedes R0.1 draft): [specification](annotation-studio-universal2d-r0-r12.md) and [repeat technical review](../reviews/universal2d-technical-review-r0.2.md). Six IMAGE_2D profiles only; candidate contract decisions D01–D06 and A–F implementation gates; no automatic admission.
 
 Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolidated specification](annotation-studio-universal2d-r0-r12.md), [D0 logical authority contracts](../contracts/universal2d-d0-authority-r0.3.md). Final freeze conditional; no public wire/DB activation.
+
+## Universal2D Medical & Scientific Extension v1.0 (2026-12-16)
+[MLF-AS-GAZ-UNIVERSAL2D-MEDICAL — specification v1.0](annotation-studio-universal2d-medical-v1.0.md) — owner-requested next-stage scope, DESIGN CANDIDATE / IMPLEMENTATION HOLD; six format groups, IMAGE_2D only, Assisted Only / Research Use Only. Existing Universal2D R0.3, v1.8, mlH915, SARA-only, strict historical wire contracts, authority and Feature Freeze remain active. MED.R1–R2 require final baseline qualification and owner design admission before implementation. No current release expansion, LIVE or clinical admission.
