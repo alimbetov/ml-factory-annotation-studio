@@ -27,6 +27,7 @@ All references below identify tables/columns observed in source, not a live DB r
 | Desktop | mock_submissions | archive / snapshot_hash | Separate archive digest/size candidate; snapshot_hash is NOT archive SHA; preserve historic receipt semantics |
 | Desktop | semantic_outbox | archive / archive_sha / manifest_sha | Frozen exact archive, candidate archive_size; keep operation ID and states |
 | Desktop | project_taxonomy_snapshots | payload / sha / size | Retain bounded structured immutable payload in SQLite |
+| MOCK authority | team_sources | raw / sha / size | Project-scoped Team Lead originals; retain source/task, assignee, revision and state |
 | MOCK authority | mock_local_images | raw / sha / size | Project-scoped verified source object; preserve per-user registration and task identity |
 | MOCK authority | mock_local_videos | raw / sha / size | Project-scoped verified video object; preserve mapping and authorization |
 | MOCK authority | semantic_mock_receipts | archive / archive_sha / manifest_sha | Exact received archive in authority-owned project scope; receipt remains immutable |
@@ -57,6 +58,7 @@ Line ranges below refer to inspected SHA, not current line numbers after future 
 | source_video.py | resolve 16,27–29 | R: exact original video and frame provenance |
 | source_local.py | lookup 21; raw_bytes 32; register 63–85 | R/W/A: original registration |
 | source_local_video.py | lookup 26; raw_bytes 37–42; resolve 52; register 74–92 | R/W/A: original video registration |
+| team_lead.py | initialize, register, change, rows | R/W/A: managed original bytes, assignment, membership and source revision |
 | mock_catalog.py | workspace_for 50–60; __init__ 95–108; _task 194; source_bytes 248 | A/R/W: shared authority, project/user scope |
 | mock_intake.py | mapping/intake jobs 23–28 | M: intake transaction/mapping, indirect byte access |
 | mock_submission.py | build 105,170,179 | R: freeze exact package |

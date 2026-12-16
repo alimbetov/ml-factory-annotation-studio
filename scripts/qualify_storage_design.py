@@ -37,7 +37,7 @@ HEAVY = {
     ("mock_submissions", "archive"), ("semantic_outbox", "archive"),
     ("mock_local_images", "raw"), ("mock_local_videos", "raw"),
     ("semantic_mock_receipts", "archive"), ("mock_dataset_delivery", "archive"),
-    ("mock_train_candidates", "image"),
+    ("mock_train_candidates", "image"), ("team_sources", "raw"),
 }
 
 
@@ -179,13 +179,141 @@ def fixture_measurement():
         return report
 
 
+def snapshot_database(source, destination):
+    """Snapshot a disposable authority database, not a raw copy of WAL files."""
+    with sqlite3.connect(Path(source).resolve().as_uri()+"?mode=ro", uri=True) as src:
+        with sqlite3.connect(destination) as dst:
+            src.backup(dst)
+            dst.execute("PRAGMA journal_mode=DELETE")
+    return measure_closed_copy(destination)
+
+
+def require_roles(report, roles):
+    measured = {(r["table"], r["column"]):r for r in report["columns"]}
+    missing = [f"{t}.{c}" for t,c in roles
+               if (t,c) not in measured or measured[t,c]["logicalBytes"] <= 0]
+    if missing:
+        raise ValueError("Required fixture BLOB role absent: "+", ".join(missing))
+
+
+def exchange_measurement():
+    """Actual existing photo/video submission and authority storage APIs.
+
+    Synthetic and disposable. No direct INSERT of media, no bypass of review,
+    no model inference or real-user data. Separate legacy MOCK scopes used to
+    keep the existing admission contracts and fixture taxonomy unchanged.
+    """
+    import io
+    import zipfile
+    from scripts.seed_sara_mock import seed
+    from backend.studio.mock_catalog import MockCatalog, MockSession, open_mock_catalog, workspace_for
+    from backend.studio.mock_dataset import MockDatasetRegistry
+    from backend.studio.mock_dataset_delivery import MockDatasetDelivery
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.mock_review import MockReview
+    from backend.studio.mock_video import demo_video
+    from backend.studio.project_taxonomy import TaxonomyCache, fixture_snapshot
+    from backend.studio.service import Studio, DesktopStudio
+    from backend.studio.source_local_video import register
+    from backend.studio.team_lead import TeamLead
+
+    start = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="mlf-storage-exchange-") as tmp:
+        root = Path(tmp)
+        photo_root = root/"photo-authority"
+        seeded = seed(photo_root)
+        authority = open_mock_catalog(photo_root,{})
+        session = authority.session(seeded["user"],seeded["project"])
+        reviewer = seeded["reviewer"]
+        case = seeded["cases"][0]
+        review = MockReview(authority)
+        receipt, archive = review.preview(reviewer,session.user_id,case["operationId"])
+        if hashlib.sha256(archive).hexdigest() != receipt["archiveSha256"]:
+            raise ValueError("Photo receipt/archive identity mismatch")
+        with zipfile.ZipFile(io.BytesIO(archive)) as package:
+            group = json.loads(package.read("metadata.json"))["groupId"]
+        registry = MockDatasetRegistry(authority)
+        registry.create(reviewer,"storage-baseline",0,
+                        [(session.user_id,case["operationId"])],{group:"TRAIN"})
+        delivery = MockDatasetDelivery(registry,reviewer)
+        staged = delivery.stage("storage-baseline",1)
+        accepted = delivery.send(staged["packageId"])
+        if delivery.send(staged["packageId"]) != accepted:
+            raise ValueError("Dataset delivery replay changed receipt")
+        # A Team Lead upload is a distinct authority-owned binary role.
+        photo_path = next((photo_root/"synthetic-inputs").glob("*.png"))
+        lead = TeamLead(authority,reviewer)
+        managed = lead.register(photo_path)
+        lead.change(managed.id,1,"READY",session.user_id)
+        with DesktopStudio(workspace_for(photo_root,session)) as studio:
+            studio.backup_workspace(root/"photo-workspace.sqlite3")
+        photo = measure_closed_copy(root/"photo-workspace.sqlite3")
+        photo_authority = snapshot_database(authority.db,root/"photo-authority.sqlite3")
+        require_roles(photo,[("assets","source_blob"),("assets","canonical_blob"),
+                             ("semantic_outbox","archive")])
+        require_roles(photo_authority,[("mock_local_images","raw"),("team_sources","raw"),
+                      ("semantic_mock_receipts","archive"),("mock_dataset_versions","manifest"),
+                      ("mock_dataset_delivery","archive"),("mock_dataset_delivery","summary")])
+
+        video_root = root/"video-authority"
+        video = root/"fixture.mp4"
+        video.write_bytes(demo_video())
+        va = MockCatalog(video_root)
+        vs = MockSession("annotator-a","plants")
+        with Studio(workspace_for(video_root,vs)) as studio:
+            MockIntake(studio,vs,va)
+            frames = studio.import_video(video,1)
+            if len(frames) != 3:
+                raise ValueError("Expected three synthetic video frames")
+            cache = TaxonomyCache(studio,vs,va)
+            descriptor, taxonomy = fixture_snapshot(vs)
+            cache.store(descriptor,taxonomy)
+            frame = frames[1]
+            studio.bind_project_taxonomy(cache,descriptor,frame["id"],["PL-LEAF"])
+            draft = studio.save(frame["id"],0,[{"id":"spot","categoryId":"PL-DAMAGE",
+                         "points":[[5,5],[20,5],[20,20],[5,20]]}])
+            approved = studio.approve_mock(frame["id"],draft["revision"])
+            source = register(studio,vs,va,frame["id"],confirmed=True)
+            va.change_lease(vs,source.task_id,0,"claim")
+            outbox = MockOutbox(studio,vs,va)
+            job = outbox.stage(frame["id"],approved["revision"])
+            accepted = outbox.send(job["id"])
+            if outbox.send(job["id"]) != accepted:
+                raise ValueError("Video replay changed receipt")
+            vr = MockReview(va)
+            _, received = vr.preview("reviewer-plants",vs.user_id,job["id"])
+            if hashlib.sha256(received).hexdigest() != accepted["archiveSha256"]:
+                raise ValueError("Video receipt/archive identity mismatch")
+            vr.claim("reviewer-plants",vs.user_id,job["id"],accepted["receiptId"])
+            decision = vr.decide("reviewer-plants",vs.user_id,job["id"],
+                                 accepted["receiptId"],"APPROVED","Synthetic storage baseline")
+            if decision["decision"] != "APPROVED":
+                raise ValueError("Video review did not complete")
+            studio.backup_workspace(root/"video-workspace.sqlite3")
+        video_workspace = measure_closed_copy(root/"video-workspace.sqlite3")
+        video_authority = snapshot_database(va.db,root/"video-authority.sqlite3")
+        require_roles(video_workspace,[("video_sources","source_blob"),("video_frames","frame_blob"),
+                                       ("assets","canonical_blob"),("semantic_outbox","archive")])
+        require_roles(video_authority,[("mock_local_videos","raw"),("semantic_mock_receipts","archive")])
+        return {"status":"PASS","scope":"ACTUAL_SYNTHETIC_PHOTO_VIDEO_MOCK_EXCHANGE_BLOB_BASELINE",
+                "databases":{"photoWorkspace":photo,"photoAuthority":photo_authority,
+                             "videoWorkspace":video_workspace,"videoAuthority":video_authority},
+                "videoFrames":len(frames),"photoArchiveVerified":True,"videoArchiveVerified":True,
+                "receiptReplayVerified":True,"videoIndependentReview":True,
+                "elapsedSeconds":time.perf_counter()-start,
+                "limitations":"Small synthetic fixtures; not operator baseline, full semantic closure, "
+                              "TRAIN candidate measurement, CAS runtime, real network, human quality or physical UAT"}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--db-copy", type=Path, help="Explicitly authorized closed standalone backup copy")
     p.add_argument("--fixture", action="store_true", help="Disposable actual Studio photo import")
     args = p.parse_args()
-    if args.db_copy and args.fixture:
+    p.add_argument("--exchange-fixture", action="store_true", help="Disposable actual MOCK photo/video and delivery baseline")
+    if sum(bool(x) for x in (args.db_copy,args.fixture,args.exchange_fixture))>1:
         p.error("Choose one measurement source")
     root = Path(__file__).resolve().parents[1]
     report = inspect_tree(root, "HEAD")
@@ -196,6 +324,8 @@ def main():
     try:
         if args.fixture:
             report["measurement"] = fixture_measurement()
+        elif args.exchange_fixture:
+            report["measurement"] = exchange_measurement()
         elif args.db_copy:
             report["measurement"] = measure_closed_copy(args.db_copy)
     except Exception as exc:

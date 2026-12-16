@@ -18,10 +18,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r backend/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m scripts.qualify_storage_design --fixture --output storage-design-evidence.json
+      - run: python -m scripts.qualify_storage_design --exchange-fixture --output storage-exchange-evidence.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: storage-design-evidence
-          path: storage-design-evidence.json
+          path: |
+            storage-design-evidence.json
+            storage-exchange-evidence.json
           if-no-files-found: error
