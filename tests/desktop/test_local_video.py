@@ -23,7 +23,7 @@ from pycocotools.coco import COCO
 
 from backend.studio.images import digest
 from backend.studio.service import Studio
-from backend.studio.video import VideoError, choose_frames
+from backend.studio.video import VideoError, _sample_aspect_ratio, choose_frames
 from desktop.app import StudioWindow
 
 
@@ -40,6 +40,16 @@ def ffmpeg():
             pytest.fail("FFmpeg/ffprobe are required in this CI job")
         pytest.skip("FFmpeg and ffprobe are not installed")
     return binary
+
+
+@pytest.mark.parametrize("stream", [{}, {"sample_aspect_ratio": "N/A"}, {"sample_aspect_ratio": None}])
+def test_missing_sample_aspect_ratio_uses_square_pixel_default(stream):
+    assert _sample_aspect_ratio(stream) == "1:1"
+
+
+def test_explicit_non_square_sample_aspect_ratio_is_rejected():
+    with pytest.raises(VideoError, match="SAR 1:1"):
+        _sample_aspect_ratio({"sample_aspect_ratio": "4:3"})
 
 
 def build_cfr(directory: Path, ffmpeg: str, *, patterned=False):

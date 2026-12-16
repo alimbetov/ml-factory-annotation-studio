@@ -36,6 +36,16 @@ class VideoError(ValueError):
     pass
 
 
+def _sample_aspect_ratio(stream):
+    """Use the decoder's square-pixel default when ffprobe omits SAR metadata."""
+    ratio = stream.get("sample_aspect_ratio")
+    if ratio in (None, "", "N/A"):
+        return "1:1"
+    if ratio != "1:1":
+        raise VideoError("Поддерживаются только видеокадры с квадратным пикселем (SAR 1:1)")
+    return ratio
+
+
 @dataclass(frozen=True)
 class SelectedFrame:
     index: int
@@ -243,9 +253,7 @@ def extract_frames(snapshot: Path, source_sha: str, source_size: int, interval_u
         raise VideoError("В пилоте длительность видео ограничена 10 минутами")
     if width < 1 or height < 1 or width * height > MAX_VIDEO_PIXELS:
         raise VideoError("Размер кадра превышает предел 12 Мп")
-    ratio = stream.get("sample_aspect_ratio", "N/A")
-    if ratio != "1:1":
-        raise VideoError("Поддерживаются только видеокадры с квадратным пикселем (SAR 1:1)")
+    ratio = _sample_aspect_ratio(stream)
     start = int64(stream.get("start_pts"), "start_pts")
     rotations = [int(item["rotation"]) for item in (stream.get("side_data_list") or []) if "rotation" in item]
     if len(set(rotations)) > 1:
