@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/qualify_native_npy.py'
+      - 'scripts/qualify_native_plane.py'
+      - 'scripts/NativePlaneOracle.java'
+      - 'scripts/fixtures/native-plane-synthetic.*.json'
       - '.github/workflows/medical-native-npy-design.yml'
       - 'backend/requirements.txt'
       - 'backend/studio/content_store.py'
@@ -50,4 +53,30 @@ jobs:
         with:
           name: native-npy-matrix
           path: native-npy-matrix.json
+          if-no-files-found: error
+  isolated-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: python -m pip install numpy==1.26.4 jsonschema==4.26.0
+      - run: python -m pip check
+      - run: python -m scripts.qualify_native_plane --output native-plane-python.json
+      - run: java scripts/NativePlaneOracle.java scripts/fixtures/native-plane-synthetic.golden.json > native-plane-java.json
+      - name: Compare exact synthetic fixture evidence
+        run: |
+          python -c "import json,os; p=json.load(open('native-plane-python.json')); j=json.load(open('native-plane-java.json')); assert p['sha']==os.environ['GITHUB_SHA'] and p['status']==j['status']=='PASS'; assert all(p['result'][k]==j[k] for k in ('manifestSha256','nativeSha256','sourceSha256')); print('SYNTHETIC GOLDEN BYTE PARITY PASS',p['sha'])"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-plane-contract
+          path: |
+            native-plane-python.json
+            native-plane-java.json
           if-no-files-found: error

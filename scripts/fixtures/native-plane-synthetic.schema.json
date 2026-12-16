@@ -1,0 +1,519 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Synthetic local int16 native plane qualification subset only",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "encoding",
+    "source",
+    "selection",
+    "samples",
+    "decoding",
+    "geometry",
+    "quantitative"
+  ],
+  "properties": {
+    "encoding": {
+      "const": "NATIVE_PLANE_1"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "projectId",
+        "sourceId",
+        "sourceVersion",
+        "sha256",
+        "sizeBytes",
+        "format"
+      ],
+      "properties": {
+        "origin": {
+          "const": "LOCAL"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "sourceVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "format": {
+          "const": "SYNTHETIC_I16_LE"
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "axes",
+        "parentGrid",
+        "roi"
+      ],
+      "properties": {
+        "axes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "plane",
+            "channel"
+          ],
+          "properties": {
+            "plane": {
+              "const": 0
+            },
+            "channel": {
+              "const": 0
+            }
+          }
+        },
+        "parentGrid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "height",
+            "width"
+          ],
+          "properties": {
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          }
+        },
+        "roi": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "x": {
+              "const": 0
+            },
+            "y": {
+              "const": 0
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          }
+        }
+      }
+    },
+    "samples": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "encoding",
+        "sha256",
+        "sizeBytes",
+        "height",
+        "width",
+        "channels",
+        "dtype",
+        "layout",
+        "channelSemantics"
+      ],
+      "properties": {
+        "encoding": {
+          "const": "NPY_1_0"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33555466
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "channels": {
+          "const": 1
+        },
+        "dtype": {
+          "const": "<i2"
+        },
+        "layout": {
+          "const": "C"
+        },
+        "channelSemantics": {
+          "const": "SCALAR"
+        }
+      }
+    },
+    "decoding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decoderId",
+        "decoderVersion",
+        "policySha256"
+      ],
+      "properties": {
+        "decoderId": {
+          "const": "synthetic-i16-le"
+        },
+        "decoderVersion": {
+          "const": "1"
+        },
+        "policySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "geometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "UNKNOWN",
+                "UNSUPPORTED"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "spaceId",
+            "unit",
+            "origin",
+            "columnVector",
+            "rowVector"
+          ],
+          "properties": {
+            "state": {
+              "const": "VERIFIED"
+            },
+            "spaceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "unit": {
+              "const": "mm"
+            },
+            "origin": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]{0,15}[1-9])?|0\\.[0-9]{0,15}[1-9]))$"
+              }
+            },
+            "columnVector": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]{0,15}[1-9])?|0\\.[0-9]{0,15}[1-9]))$"
+              }
+            },
+            "rowVector": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]{0,15}[1-9])?|0\\.[0-9]{0,15}[1-9]))$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "quantitative": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "validity"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "UNKNOWN",
+                "UNSUPPORTED"
+              ]
+            },
+            "validity": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "ALL_VALID"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "UNKNOWN"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "lower",
+                    "upper"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "INVALID_STORED_INTERVAL"
+                    },
+                    "lower": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    },
+                    "upper": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "transform",
+            "unit",
+            "validity"
+          ],
+          "properties": {
+            "state": {
+              "const": "VERIFIED"
+            },
+            "transform": {
+              "const": "IDENTITY"
+            },
+            "unit": {
+              "const": "synthetic-unit"
+            },
+            "validity": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "ALL_VALID"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "UNKNOWN"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "lower",
+                    "upper"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "INVALID_STORED_INTERVAL"
+                    },
+                    "lower": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    },
+                    "upper": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "transform",
+            "unit",
+            "slope",
+            "intercept",
+            "validity"
+          ],
+          "properties": {
+            "state": {
+              "const": "VERIFIED"
+            },
+            "transform": {
+              "const": "AFFINE"
+            },
+            "unit": {
+              "const": "synthetic-unit"
+            },
+            "slope": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]{0,15}[1-9])?|0\\.[0-9]{0,15}[1-9]))$"
+            },
+            "intercept": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]{0,15}[1-9])?|0\\.[0-9]{0,15}[1-9]))$"
+            },
+            "validity": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "ALL_VALID"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "UNKNOWN"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "lower",
+                    "upper"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "INVALID_STORED_INTERVAL"
+                    },
+                    "lower": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    },
+                    "upper": {
+                      "type": "integer",
+                      "minimum": -32768,
+                      "maximum": 32767
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
