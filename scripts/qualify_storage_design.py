@@ -27,6 +27,7 @@ TOKENS = re.compile(
     r"blobopen|zeroblob|content_publications|mock_local_images|mock_local_videos|"
     r"semantic_outbox|semantic_mock_receipts|mock_submissions|mock_dataset_delivery|"
     r"mock_train_candidates|project_taxonomy_snapshots|authority_taxonomy_versions|"
+    r"cv2d_policy_versions|cv2d_revision_drafts|evidence_sha|policies_sha|provenance_sha|"
     r"sqlite3|backup_workspace|restore_workspace|ContentStore|WorkspaceContent|"
     r"read_bytes|write_bytes|BytesIO|ZipFile|file_digest|SELECT\s+\*|"
     r"canonical_sha|source_sha|frame_sha)\b", re.IGNORECASE
@@ -67,6 +68,7 @@ ACCESS_CALLS = {
 ROLE_KEYS = {column for _,column in HEAVY} | {
     "source_sha","canonical_sha","frame_sha","archive_sha","image_sha",
     "summary_sha","payload","summary","manifest","metadata","metadata_sha","manifest_sha",
+    "evidence","evidence_sha","policies","policies_sha","provenance","provenance_sha",
     "snapshot_hash","sha","size","source_size","canonical_size",
     "frame_size","archive_size","image_size","size_bytes",
 }

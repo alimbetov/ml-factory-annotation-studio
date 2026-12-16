@@ -308,3 +308,23 @@ Any requested change: identify concrete business scenario and affected FC, inspe
 - Current Feature Freeze and Assisted Only preserved. No new runtime, schema, model, branch, server component or work package authorized by this document.
 - R2-RQ continues; PKG.03 remains LOCKED. Six-profile recipe export and relevant human/physical acceptance remain OPEN.
 - Owner normative approval: OPEN. Independent architecture review: OPEN. Production release: NOT ADMITTED. Future profiles/native/LIVE: separate admission required.
+
+
+## 9. Audit remediation disposition — 2026-12-16
+
+Reviewed baseline `c4ae2f80abe719235cd2fac037ac8d7fd7163fb9`. Owner requested batch remediation of ML.01–ML.10 within existing Foundation requirements. These IDs are audit traceability only, not new implementation packages. No change to existing admission rules. Current batch status is implementation authored, exact-SHA verification pending; independent acceptance remains separate.
+
+| Finding | Existing contract / action | Status after this batch |
+|---|---|---|
+| ML.01 | FC.09/10, DS.R7/R8 and CV.7–CV.11: positive six-profile projection, explicit summary/wire version, independent reader and actual consumers; keep recipe legacy export guard until approved | OPEN |
+| ML.02 | FC.07/08, [existing assisted pilot](../runbooks/final-assisted-pilot.md): actual 100 distinct real materials, manual/assisted strata, correction time, refusals, final independent human review; report real outcomes, no synthetic substitute | HUMAN EVIDENCE OPEN |
+| ML.03 | FC.06/R2-RQ.1–2: add four existing structured BLOB roles and six scanner role keys, regression coverage; all remaining call-site dispositions and independent review still required | PARTIAL / CI PENDING |
+| ML.04 | FC.06/R2-RQ.3: exact pre-mutable-open version fence, separate workspace/authority and protected candidate root; old binary exclusion and interrupted migration qualification | DESIGN/ADMISSION OPEN |
+| ML.05 | FC.06/R2-RQ.6: prove role-specific streaming bounds and resource budgets for valid >256 MiB archives through 512 MiB; no lowering current business bound or raising isolated candidate cap without qualification | DESIGN/ADMISSION OPEN |
+| ML.06 | FC.06/R2-RQ.4–5: complete object-set atomicity, independent authority backup, crash/retry/reopen and recovery; SQLite-only restore cannot be promoted | OPEN; CAS PRIMARY LOCKED |
+| ML.07 | FC.09/10: review cross-split dHash candidates using exact archive and snapshot digests; distinguish false-positive similarity from shared source/observation; real leakage requires corrected group assignment and new immutable version, then re-audit. Existing audit returns REVIEW_REQUIRED and trainingAuthorized=false; synthetic optimizer smoke is not admission | DATASET-SPECIFIC HUMAN REVIEW OPEN |
+| ML.08 | Existing Desktop CI pins actual Linux runner to ubuntu-24.04; legacy matrix/check/artifact identifier ubuntu-latest retained to avoid silently renaming required contexts. All steps, apt signature checks, exact-SHA and three-OS gates unchanged | CI PENDING |
+| ML.09 | Branch API protected=false; effective rulesets endpoint unavailable via current connector; owner/admin verifies branch and organization rules, required exact check names, deletion/force-push denial and sole-main workflow before change | ADMIN VERIFICATION OPEN |
+| ML.10 | FC.01 and existing IA/TR/MED: native Medical/Scientific outside current implementation scope | DEFERRED/HOLD |
+
+The previous ONNX technical 162/162 and SARA mechanical 35/35 are evidence at their measured SHA, not new-SHA results. Autonomous quality remains FAIL; human acceptance OPEN. No migration, training authorization, review override, new model, schema, branch or package. Foundation normative owner approval remains separate.

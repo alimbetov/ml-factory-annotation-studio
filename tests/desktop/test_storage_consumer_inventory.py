@@ -4,6 +4,9 @@ import copy
 import json
 from pathlib import Path
 import subprocess
+import sqlite3
+from contextlib import closing
+from types import SimpleNamespace
 import tempfile
 import unittest
 
@@ -54,6 +57,51 @@ def work(self, stream, row):
                          {"CAS_WRITE_CANDIDATE","CAS_VERIFY_CANDIDATE",
                           "CAS_READ_CANDIDATE","AMBIGUOUS_READ","ROLE_KEY"})
         self.assertTrue(all(x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+
+    def test_cv2d_structured_role_keys(self):
+        hits=access_candidates(ast.parse("""
+def read(row):
+    return (row["evidence"],row["evidence_sha"],row.get("policies"),
+            row["policies_sha"],row["provenance"],row["provenance_sha"])
+"""))
+        self.assertEqual(len(hits),6)
+        self.assertTrue(all(x["kind"]=="ROLE_KEY" and
+                            x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+
+    def test_cv2d_draft_role_accounting(self):
+        from backend.studio.cv2d_revision_draft import _ensure_table
+        from backend.studio.storage_inventory import _role_summary
+        # Real table initializer, disposable accounting fixture (not reviewed evidence).
+        with closing(sqlite3.connect(":memory:")) as db:
+            _ensure_table(db)
+            db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("fixture",1,b"evidence","a"*64,b"policy","b"*64,
+                        b"lineage","c"*64,"fixture"))
+            report=_role_summary(db,checkpoint=lambda:None)
+        for column,size in (("evidence",8),("policies",6),("provenance",7)):
+            role=report["roles"]["cv2d_revision_drafts."+column]
+            self.assertEqual(role,{"materialized":1,"logicalBytes":size,
+                "provenanceOnly":0,"missingRequired":0,"invalidDescriptor":0,
+                "withoutStoredDigest":0})
+        self.assertEqual(report["purge"],"BLOCKED")
+
+    def test_cv2d_authority_policy_accounting(self):
+        from backend.studio.cv2d_policy_authority import _ensure
+        from backend.studio.storage_inventory import authority_inventory
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"mock-authority.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                _ensure(db)
+                # Real schema, synthetic BLOB solely for byte accounting.
+                db.execute("INSERT INTO cv2d_policy_versions VALUES (?,?,?,?,?,?,?,?)",
+                           ("fixture","a"*64,"CLASSIFICATION","fixture","b"*64,
+                            b"policy","fixture","fixture"))
+                db.commit()
+            report=authority_inventory(SimpleNamespace(root=root,db=path))
+            self.assertEqual(report["logicalBlobBytes"]["cv2d_policy_versions.payload"],6)
+            self.assertEqual(report["purge"],"BLOCKED")
+            self.assertNotIn("fixture",json.dumps(report))
 
     def test_nested_call_ranges_are_distinct(self):
         hits=access_candidates(ast.parse('store.read().read()'))

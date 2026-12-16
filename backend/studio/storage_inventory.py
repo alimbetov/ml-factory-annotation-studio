@@ -18,6 +18,7 @@ AUTHORITY_ROLES=(
     ("mock_dataset_versions","manifest"),("team_sources","raw"),
     ("mock_dataset_delivery","archive"),("mock_dataset_delivery","summary"),
     ("mock_train_candidates","image"),("mock_train_candidates","metadata"),
+    ("cv2d_policy_versions","payload"),
 )
 
 def _role_summary(db,*,checkpoint):
@@ -32,6 +33,9 @@ def _role_summary(db,*,checkpoint):
         ("semantic_outbox","archive","archive_sha",True),
         ("project_taxonomy_snapshots","payload","sha",True),
         ("mock_submissions","archive",None,True),
+        ("cv2d_revision_drafts","evidence","evidence_sha",True),
+        ("cv2d_revision_drafts","policies","policies_sha",True),
+        ("cv2d_revision_drafts","provenance","provenance_sha",True),
     ):
         if table not in tables:continue
         result={"materialized":0,"logicalBytes":0,"provenanceOnly":0,
