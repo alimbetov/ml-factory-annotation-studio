@@ -1,15 +1,6 @@
-name: ML assisted annotation paired point box ROI
+name: ML assisted annotation paired point box ROI (historical research)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/prepare_psnc_reference.py'
-      - 'scripts/qualify_ai_reference.py'
-      - 'scripts/qualify_assisted_annotation.py'
-      - 'scripts/ai_mask_metrics.py'
-      - 'backend/studio/**'
-      - '.github/workflows/ml-assisted-annotation.yml'
 permissions:
   contents: read
 jobs:

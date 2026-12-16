@@ -12,7 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [mobilesam, efficientsam-fp32, efficientsam-int8, grabcut]
+        # Push qualifies supported CPU tools; explicit dispatch also reproduces retired references.
+        engine: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["mobilesam","efficientsam-fp32","efficientsam-int8","grabcut"]' || '["efficientsam-fp32","grabcut"]') }}
     env:
       QT_QPA_PLATFORM: offscreen
       OMP_NUM_THREADS: '4'

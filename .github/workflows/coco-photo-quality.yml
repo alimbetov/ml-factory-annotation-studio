@@ -1,8 +1,6 @@
-name: COCO diverse real-photo quality
+name: COCO autonomous quality (historical four-model research)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 permissions:
   contents: read
 jobs:

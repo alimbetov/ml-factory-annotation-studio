@@ -135,6 +135,8 @@ def create_concept_engine(engine_id,*,source,checkpoint,expected_sha,license_ack
 RETIRED_DESKTOP_ENGINES=frozenset({"efficientsam-int8"})
 DESKTOP_ONNX_ENGINES=("sam21-tiny-onnx-fp32","sam21-small-onnx-fp32","grabcut","efficientsam-fp32")
 DESKTOP_LEGACY_REFERENCE_ENGINES=("tiny","small")
+# Learned image-mask engines in the supported ONNX portfolio; GrabCut has its own actual CPU gate.
+ACTIVE_COCO_MODELS=tuple(model for model in DESKTOP_ONNX_ENGINES if model!="grabcut")
 
 def int8_reference_enabled():
     """Explicit source-only qualification, never a packaged product feature."""

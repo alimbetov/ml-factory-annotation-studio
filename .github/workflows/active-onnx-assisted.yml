@@ -1,0 +1,81 @@
+name: Universal2D active ONNX assisted qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  active-onnx-assisted-integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SAM2_BUILD_CUDA: '0'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - name: Prepare isolated pinned exporter and torch-free product runtime
+        run: |
+          python -m venv /tmp/mlf-export
+          /tmp/mlf-export/bin/python -m pip install --upgrade pip setuptools wheel
+          /tmp/mlf-export/bin/python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/mlf-export/bin/python -m pip install -r backend/requirements.txt onnx==1.17.0 psutil==7.0.0
+          /tmp/mlf-export/bin/python -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4'
+          /tmp/mlf-export/bin/python -m pip check
+          python -m venv /tmp/mlf-onnx
+          /tmp/mlf-onnx/bin/python -m pip install -r backend/requirements-onnx.txt -r backend/requirements-opencv.txt pytest==8.3.5 psutil==7.0.0
+          /tmp/mlf-onnx/bin/python -m pip check
+          /tmp/mlf-onnx/bin/python -c "import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ('torch','torchvision'))"
+      - name: Active portfolio and strict evidence gate regressions
+        run: /tmp/mlf-onnx/bin/python -m pytest -q tests/desktop/test_coco_photo_reference.py tests/desktop/test_precision_r4.py tests/desktop/test_final_assisted_seal.py tests/desktop/test_segmentation_registry_r4.py tests/desktop/test_active_coco_governance.py
+      - name: Acquire pinned annotation archive from HTTPS mirror
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 900 --max-filesize 252907541 -o /tmp/coco-annotations.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/annotations_trainval2017.zip'
+          test "$(stat -c %s /tmp/coco-annotations.zip)" = 252907541
+          echo '113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268  /tmp/coco-annotations.zip' | sha256sum -c -
+      - name: Acquire pinned original validation images from HTTPS mirror
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --max-time 1200 --max-filesize 815585330 -o /tmp/coco-val2017.zip 'https://huggingface.co/datasets/pcuenq/coco-2017-mirror/resolve/5200d2cffae8121713bec767b4693bdafc0eeb0b/val2017.zip'
+          test "$(stat -c %s /tmp/coco-val2017.zip)" = 815585330
+          echo '4f7e2ccb2866ec5041993c9cf2a952bbed69647b115d0f74da7ce8f4bef82f05  /tmp/coco-val2017.zip' | sha256sum -c -
+      - name: Freeze 18 distinct instance targets before model loading
+        run: /tmp/mlf-onnx/bin/python -m scripts.prepare_coco_photo_reference /tmp/coco-annotations.zip /tmp/coco-val2017.zip /tmp/mlf-coco
+      - name: Export and independently verify exact product model packs
+        run: |
+          for variant in tiny small; do
+            /tmp/mlf-export/bin/python -m scripts.download_sam_weights "$variant" /tmp/mlf-source-weights
+            /tmp/mlf-export/bin/python -m scripts.export_sam21_onnx "$variant" "/tmp/mlf-source-weights/sam2.1_hiera_${variant}.pt" "/tmp/mlf-packs/sam21-${variant}-onnx-fp32"
+          done
+          /tmp/mlf-onnx/bin/python -m scripts.download_efficient_weights efficientsam-fp32 /tmp/mlf-packs
+          /tmp/mlf-onnx/bin/python -c "from pathlib import Path; from backend.studio.segmentation_registry import ACTIVE_COCO_MODELS,ENGINES,verify_weights; [verify_weights(ENGINES[m],Path('/tmp/mlf-packs')/ENGINES[m].weight_name) for m in ACTIVE_COCO_MODELS]"
+      - name: Actual 162-request active ONNX assisted technical benchmark
+        run: /tmp/mlf-onnx/bin/python -m scripts.qualify_coco_photo_reference /tmp/mlf-coco /tmp/mlf-packs /tmp/mlf-coco-quality --precision --active-portfolio
+      - name: Independently verify technical evidence and unchanged autonomous verdict
+        run: /tmp/mlf-onnx/bin/python -m scripts.check_assisted_technical /tmp/mlf-coco-quality/report.json "${{ github.sha }}" /tmp/mlf-coco-quality/assisted-technical.json --active-portfolio --manifest /tmp/mlf-coco/manifest.json
+      - name: Record report and provenance only
+        if: always()
+        run: |
+          mkdir -p /tmp/mlf-evidence
+          git rev-parse HEAD > /tmp/mlf-evidence/commit.txt
+          lscpu > /tmp/mlf-evidence/cpu.txt
+          if test -x /tmp/mlf-onnx/bin/python; then /tmp/mlf-onnx/bin/python -m pip freeze > /tmp/mlf-evidence/dependencies.txt; fi
+          if test -x /tmp/mlf-export/bin/python; then /tmp/mlf-export/bin/python -m pip freeze > /tmp/mlf-evidence/export-dependencies.txt; fi
+          if test -f /tmp/mlf-coco-quality/assisted-technical.json; then cp /tmp/mlf-coco-quality/assisted-technical.json /tmp/mlf-evidence/; fi
+          for variant in tiny small; do if test -f /tmp/mlf-packs/sam21-${variant}-onnx-fp32/manifest.json; then cp /tmp/mlf-packs/sam21-${variant}-onnx-fp32/manifest.json /tmp/mlf-evidence/sam21-${variant}-manifest.json; fi; done
+          if test -f /tmp/mlf-coco/selection.json; then cp /tmp/mlf-coco/selection.json /tmp/mlf-evidence/; fi
+          if test -f /tmp/mlf-coco/manifest.json; then cp /tmp/mlf-coco/manifest.json /tmp/mlf-evidence/; fi
+          if test -f /tmp/mlf-coco-quality/report.json; then cp /tmp/mlf-coco-quality/report.json /tmp/mlf-evidence/; fi
+          if test -d /tmp/mlf-coco-quality/diagnostics; then cp -r /tmp/mlf-coco-quality/diagnostics /tmp/mlf-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: active-onnx-assisted-${{ github.sha }}
+          path: /tmp/mlf-evidence/
+          if-no-files-found: error
+

@@ -104,6 +104,8 @@ def measure(engine,spec,identity,png,gt,points,mode,*,diagnose=None):
         proposal=engine.predict(current,"class-1",prompts,refine=None)
         row["predictMs"]=(time.perf_counter()-begin)*1000
         require(proposal.image==current and proposal.model_sha256==spec.weight_sha256 and proposal.category=="class-1","Proposal identity mismatch")
+        if spec.id.endswith("-onnx-fp32") or spec.id.startswith("efficientsam-"):
+            require(proposal.model==spec.id,"Proposal engine identity mismatch")
         mask=raster(proposal,current)
         if mode=="ROI_BOX_POINT4":
             mask=restore(mask,identity,roi)

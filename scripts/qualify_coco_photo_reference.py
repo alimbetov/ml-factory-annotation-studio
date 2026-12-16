@@ -10,7 +10,7 @@ import statistics
 from pathlib import Path
 import numpy as np
 from backend.studio.service import Studio
-from backend.studio.segmentation_registry import ENGINES,create_engine
+from backend.studio.segmentation_registry import ENGINES,create_engine,ACTIVE_COCO_MODELS
 from scripts.qualify_ai_reference import MODELS,checked_path,reference,require,sha
 from scripts.qualify_assisted_annotation import MODES,measure
 from scripts.precision_r4 import experiment,POLICY
@@ -35,7 +35,7 @@ def gate(summary,by_category):
       and summary["medianBoundaryF1FailureAsZero"]>=.80
       and all(x["medianIoUFailureAsZero"]>=.75 for x in by_category.values()))
 
-def summarize_precision(models):
+def summarize_precision(models, *, expected_models=MODELS):
     summary=[];complete=True
     error_inventory={}
     for m in models:
@@ -68,15 +68,20 @@ def summarize_precision(models):
                 "medianBoundaryF1Delta":after["medianBoundaryF1FailureAsZero"]-base["medianBoundaryF1FailureAsZero"],
                 "provisionalQualityMet":gate(after,bycat)})
     return {"scope":"DEVELOPMENT_SET_NOT_HOLDOUT","policy":POLICY,
-            "executionComplete":complete and len(summary)==12,"combinations":summary,
+            "executionComplete":complete and len(summary)==len(expected_models)*len(MODES),"combinations":summary,
             "errorInventory":error_inventory,
             "qualityCandidates":[{"model":s["model"],"mode":s["mode"]} for s in summary if s["provisionalQualityMet"]],
             "deploymentAuthorized":False}
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path);p.add_argument("--precision",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path);p.add_argument("--precision",action="store_true");p.add_argument("--active-portfolio",action="store_true");a=p.parse_args()
+    if a.active_portfolio and not a.precision:p.error("Active portfolio requires precision evidence")
+    model_ids=ACTIVE_COCO_MODELS if a.active_portfolio else MODELS
+    expected_requests=len(model_ids)*18*len(MODES)
     out=a.output;out.mkdir(parents=True,exist_ok=False)
     report={"scope":"PUBLIC_COCO_ORACLE_NOT_GOLDEN_OR_PRODUCTIVITY","sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"platform":platform.platform(),"threads":4,"status":"FAIL","models":[]}
+    if a.active_portfolio:
+        report.update(scope="ACTIVE_ONNX_COCO_ORACLE_NOT_GOLDEN_OR_PRODUCTIVITY",qualificationProfile="ASSISTED_ONLY_ACTIVE_ONNX_V1",automaticApprovalAuthorized=False,deploymentAuthorized=False)
     try:
         raw=(a.dataset/"manifest.json").read_bytes();m=json.loads(raw);report["manifestSha256"]=sha(raw)
         require(m["version"]==VERSION and m["archiveSha256"]==ARCHIVE_SHA and m["imageArchiveSha256"]==IMAGE_ARCHIVE_SHA and m["mirrorRevision"]==MIRROR_REVISION,"Manifest identity")
@@ -97,7 +102,7 @@ def main():
         if a.precision:
             require(report["manifestSha256"]=="7fb57107e0d71826d02f6416ad432ef9ec1e6a80205f1f5efc2e50ebc17fe716","R4 baseline manifest changed")
             report["precisionPolicy"]=POLICY
-        for model in MODELS:
+        for model in model_ids:
             spec=ENGINES[model];result={"model":model,"weightsSha256":spec.weight_sha256,"cases":[]};report["models"].append(result)
             engine=create_engine(model,a.weights/spec.weight_name,threads=4)
             try:
@@ -126,17 +131,22 @@ def main():
                 byabsolute={b:metrics([r for r in subset if r["absoluteSizeBand"]==b]) for b in BANDS if any(r["absoluteSizeBand"]==b for r in subset)}
                 result["byMode"][mode]={"overall":overall,"byCategory":bycat,"bySize":bysize,"byAbsoluteSize":byabsolute,"provisionalQualityMet":gate(overall,bycat)}
         all_rows=[r for m in report["models"] for r in m["cases"]]
-        report["expectedRequests"]=216;report["actualRequests"]=len(all_rows)
-        report["technicalIntegrityMet"]=len(all_rows)==216 and all(r["status"] in ("CONSISTENT","NO_CANDIDATE") for r in all_rows)
+        report["expectedRequests"]=expected_requests;report["actualRequests"]=len(all_rows)
+        report["technicalIntegrityMet"]=len(all_rows)==expected_requests and all(r["status"] in ("CONSISTENT","NO_CANDIDATE") for r in all_rows)
         report["qualityCandidates"]=[{"model":m["model"],"mode":mode} for m in report["models"] for mode,s in m["byMode"].items() if s["provisionalQualityMet"]]
         if a.precision:
-            report["precision"]=summarize_precision(report["models"])
+            report["precision"]=summarize_precision(report["models"],expected_models=model_ids)
         precision_ok=not a.precision or report["precision"]["executionComplete"]
         report["status"]="PASS" if report["technicalIntegrityMet"] and report["qualityCandidates"] and precision_ok else "FAIL"
     except Exception as exc:report["error"]=str(exc)
     finally:
         (out/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
         print("COCO_QUALITY",json.dumps({**report,"models":[{k:v for k,v in m.items() if k!="cases"} for m in report["models"]]},allow_nan=False),flush=True)
-    if report["status"]!="PASS":raise SystemExit(1)
+    if a.active_portfolio:
+        # This command is a technical qualification, not an autonomous quality gate.
+        # Fail closed independently of the reported, unchanged quality verdict.
+        from scripts.check_assisted_technical import verify_active
+        verify_active(report,report["sha"],(a.dataset/"manifest.json").read_bytes())
+    elif report["status"]!="PASS":raise SystemExit(1)
 
 if __name__=="__main__":main()
