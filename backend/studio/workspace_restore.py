@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 import time
-from .content_store import ContentStore
+from .content_store import ContentStore, _publish_no_replace
 from .retention import file_stat
 from .storage_inventory import require_ingest_capacity
 
@@ -109,7 +109,8 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
         finally:db.close()
         with partial.open("r+b") as f:os.fsync(f.fileno())
         checkpoint()
-        os.link(partial,target)
+        # Exclusive same-volume publication; no two-name hard-link window.
+        _publish_no_replace(partial,target)
         published=True
         ContentStore._sync_directory(dest);ContentStore._sync_directory(parent)
         return {"status":"SQLITE_RESTORED_FILES_NOT_RESTORED","workspace":str(dest),

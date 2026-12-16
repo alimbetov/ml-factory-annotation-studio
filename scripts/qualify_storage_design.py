@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -58,10 +59,15 @@ ACCESS_CALLS = {
     "get_image":"INDIRECT_IMAGE_READ", "segmentation_input":"INDIRECT_AI_READ",
     "source_bytes":"INDIRECT_SOURCE_READ", "raw_bytes":"INDIRECT_SOURCE_READ",
     "backup_workspace":"INDIRECT_BACKUP", "restore_workspace":"INDIRECT_RESTORE",
+    "mirror_workspace":"INDIRECT_MIRROR", "publish_new":"FILE_PUBLISH",
+    "_publish_no_replace":"FILE_PUBLISH", "publish":"PUBLICATION_CANDIDATE",
+    "put":"AMBIGUOUS_PUT", "read":"AMBIGUOUS_READ", "verify":"AMBIGUOUS_VERIFY",
+    "write":"AMBIGUOUS_WRITE", "getattr":"DYNAMIC_ATTRIBUTE_CANDIDATE",
 }
 ROLE_KEYS = {column for _,column in HEAVY} | {
     "source_sha","canonical_sha","frame_sha","archive_sha","image_sha",
-    "summary_sha","payload","summary","manifest","source_size","canonical_size",
+    "summary_sha","payload","summary","manifest","metadata","metadata_sha","manifest_sha",
+    "snapshot_hash","sha","size","source_size","canonical_size",
     "frame_size","archive_size","image_size","size_bytes",
 }
 
@@ -84,6 +90,13 @@ def access_candidates(node):
             f = item.func
             name = f.attr if isinstance(f,ast.Attribute) else f.id if isinstance(f,ast.Name) else None
             kind = ACCESS_CALLS.get(name)
+            if isinstance(f,ast.Attribute) and name in ("put","read","verify"):
+                receiver=f.value
+                # Naming is a hint, not receiver type resolution.
+                if ((isinstance(receiver,ast.Name) and receiver.id in ("store","content_store"))
+                    or (isinstance(receiver,ast.Attribute) and receiver.attr in ("store","content_store"))):
+                    kind={"put":"CAS_WRITE_CANDIDATE","read":"CAS_READ_CANDIDATE",
+                          "verify":"CAS_VERIFY_CANDIDATE"}[name]
             if kind=="SQL":
                 arg = item.args[0] if item.args else None
                 sql_form = "LITERAL" if isinstance(arg,ast.Constant) and isinstance(arg.value,str) else "DYNAMIC_OR_UNRESOLVED"
@@ -99,7 +112,8 @@ def access_candidates(node):
         enclosing.sort(key=lambda s:(s.lineno,s.col_offset,-s.end_lineno))
         row={"line":item.lineno,"column":item.col_offset,
              "symbol":".".join(s.name for s in enclosing) or "<module>",
-             "kind":kind,"name":name,"disposition":"REVIEW_REQUIRED"}
+             "kind":kind,"name":name,"disposition":"REVIEW_REQUIRED",
+             "receiverResolution":"UNRESOLVED" if isinstance(item,ast.Call) else "ROLE_KEY_ONLY"}
         if sql_form is not None:
             row["sqlForm"]=sql_form
         hits.append(row)
@@ -127,7 +141,7 @@ def inspect_tree(root, ref):
             source = git(root, "cat-file", "blob", blob).decode("utf-8-sig")
             funcs = []
             accesses = []
-            if path.endswith(".py"):
+            if Path(path).suffix.lower()==".py":
                 node = ast.parse(source, filename=path)
                 accesses = access_candidates(node)
                 funcs = [n for n in ast.walk(node)
@@ -253,8 +267,8 @@ def fixture_measurement():
 
 def snapshot_database(source, destination):
     """Snapshot a disposable authority database, not a raw copy of WAL files."""
-    with sqlite3.connect(Path(source).resolve().as_uri()+"?mode=ro", uri=True) as src:
-        with sqlite3.connect(destination) as dst:
+    with closing(sqlite3.connect(Path(source).resolve().as_uri()+"?mode=ro", uri=True)) as src:
+        with closing(sqlite3.connect(destination)) as dst:
             src.backup(dst)
             dst.execute("PRAGMA journal_mode=DELETE")
     return measure_closed_copy(destination)
@@ -393,6 +407,11 @@ def main():
                              "sqlite": sqlite3.sqlite_version}
     report["trackedChanges"] = git(root, "status", "--porcelain", "--untracked-files=no").decode().splitlines()
     report["measurement"] = {"status": "OPEN"}
+    report["run"] = {key:os.environ.get(env) for key,env in (("runId","GITHUB_RUN_ID"),
+                      ("attempt","GITHUB_RUN_ATTEMPT"),("job","GITHUB_JOB"))}
+    expected=os.environ.get("GITHUB_SHA")
+    if os.environ.get("GITHUB_ACTIONS")=="true" and (not expected or report["sha"]!=expected or report["trackedChanges"]):
+        raise ValueError("Inventory checkout is not clean exact SHA")
     try:
         if args.fixture:
             report["measurement"] = fixture_measurement()

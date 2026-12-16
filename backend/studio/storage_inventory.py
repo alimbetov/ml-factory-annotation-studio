@@ -11,6 +11,48 @@ from .retention import MAX_SCAN
 
 SHA=re.compile(r"[0-9a-f]{64}")
 
+# Existing roles only, not a new persisted registry.
+AUTHORITY_ROLES=(
+    ("mock_local_images","raw"),("mock_local_videos","raw"),
+    ("semantic_mock_receipts","archive"),("authority_taxonomy_versions","payload"),
+    ("mock_dataset_versions","manifest"),("team_sources","raw"),
+    ("mock_dataset_delivery","archive"),("mock_dataset_delivery","summary"),
+    ("mock_train_candidates","image"),("mock_train_candidates","metadata"),
+)
+
+def _role_summary(db,*,checkpoint):
+    """Descriptor presence only, not checksum verification or GC authority."""
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    roles={}
+    for table,blob,sha,required in (
+        ("assets","source_blob","source_sha",False),
+        ("assets","canonical_blob","canonical_sha",True),
+        ("video_sources","source_blob","source_sha",True),
+        ("video_frames","frame_blob","frame_sha",True),
+        ("semantic_outbox","archive","archive_sha",True),
+        ("project_taxonomy_snapshots","payload","sha",True),
+        ("mock_submissions","archive",None,True),
+    ):
+        if table not in tables:continue
+        result={"materialized":0,"logicalBytes":0,"provenanceOnly":0,
+                "missingRequired":0,"invalidDescriptor":0,"withoutStoredDigest":0}
+        column=sha if sha is not None else "NULL"
+        for size,declared,kind in db.execute(f"SELECT length({blob}),{column},typeof({blob}) FROM {table}"):
+            checkpoint()
+            if size is None:
+                if required:result["missingRequired"]+=1
+                elif declared is not None:result["provenanceOnly"]+=1
+                continue
+            result["materialized"]+=1
+            result["logicalBytes"]+=size
+            if kind!="blob" or size<=0 or (sha is not None and
+                    (not isinstance(declared,str) or not SHA.fullmatch(declared))):
+                result["invalidDescriptor"]+=1
+            if sha is None:result["withoutStoredDigest"]+=1
+        roles[table+"."+blob]=result
+    return {"scope":"DECLARED_ROLE_PRESENCE_NOT_VERIFIED_CAS_REFERENCES","roles":roles,
+            "purge":"BLOCKED"}
+
 def disk_pressure(path,*,usage=shutil.disk_usage):
     total,used,free=usage(path)
     if total<=0 or not 0<=used<=total or not 0<=free<=total:
@@ -55,13 +97,14 @@ def reference_graph(db_path,*,checkpoint=lambda:None):
         frames=db.execute("SELECT COUNT(*) FROM video_frames").fetchone()[0]
         prep=db.execute("SELECT COUNT(*) FROM preparation_recipes").fetchone()[0]
         aug=db.execute("SELECT COUNT(*) FROM augmentation_recipes").fetchone()[0]
+        role_summary=_role_summary(db,checkpoint=checkpoint)
     return {"scope":"DECLARED_LOCAL_HASH_REFERENCES_NOT_GLOBAL_GC_PROOF",
             "uniqueReferencedHashes":len(refs),"referenceCount":sum(sum(x.values()) for x in refs.values()),
             "invalidHashReferences":invalid,"sharedHashes":sum(sum(x.values())>1 for x in refs.values()),
             "publicationRecords":len(publications),"publishedWithoutKnownReference":sum(k not in refs for k in publications),
             "incompletePublications":sum(x!="COMMITTED" for x in publications.values()),
             "parentEdges":parents,"videoFrameEdges":frames,"preparationEdges":prep,"augmentationRecords":aug,
-            "publishedObjectPurge":"BLOCKED","references":refs}
+            "publishedObjectPurge":"BLOCKED","references":refs,"roleSummary":role_summary}
 
 def authority_inventory(authority,*,checkpoint=lambda:None):
     """Inventory shared authority, excluding all user scopes and LIVE directories.
@@ -79,8 +122,7 @@ def authority_inventory(authority,*,checkpoint=lambda:None):
     logical={}
     with transaction(path) as db:
         tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table,column in (("mock_local_images","raw"),("mock_local_videos","raw"),("semantic_mock_receipts","archive"),
-                             ("authority_taxonomy_versions","payload"),("mock_dataset_versions","manifest")):
+        for table,column in AUTHORITY_ROLES:
             checkpoint()
             if table in tables:
                 logical[table+"."+column]=db.execute(f"SELECT COALESCE(SUM(length({column})),0) FROM {table}").fetchone()[0]

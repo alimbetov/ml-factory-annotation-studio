@@ -2,14 +2,6 @@ name: Storage design inventory and BLOB baseline
 on:
   push:
     branches: [main]
-    paths:
-      - 'scripts/qualify_storage_design.py'
-      - 'docs/specs/universal2d-storage-design-rq.md'
-      - 'docs/specs/universal2d-storage-architecture-r1-r12.md'
-      - 'backend/studio/content_store.py'
-      - 'tests/desktop/test_storage_design_cli.py'
-      - 'tests/desktop/test_storage_consumer_inventory.py'
-      - '.github/workflows/storage-design-inventory.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +20,8 @@ jobs:
         run: python -m unittest discover -s tests/desktop -p test_storage_consumer_inventory.py -v
       - run: python -m scripts.qualify_storage_design --fixture --output storage-design-evidence.json
       - run: python -m scripts.qualify_storage_design --exchange-fixture --output storage-exchange-evidence.json
+      - name: Verify exact inventory artifacts
+        run: python -m scripts.check_inventory_evidence --output storage-inventory-admission.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -35,4 +29,5 @@ jobs:
           path: |
             storage-design-evidence.json
             storage-exchange-evidence.json
+            storage-inventory-admission.json
           if-no-files-found: error

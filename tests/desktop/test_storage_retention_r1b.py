@@ -94,3 +94,48 @@ def test_actual_process_exit_and_retention_replay(tmp_path,boundary):
         assert r.recover(row["id"])==("QUARANTINED" if boundary in ("MOVE_INTENT","RENAMED") else "MISSING_UNVERIFIED" if boundary=="UNLINKED" else "PURGED")
         assert studio.get_image("demo-image")==original
         assert r.report()["materialEligible"]==0
+
+
+def test_known_authority_binary_roles_aggregate(tmp_path):
+    """Disposable SQLite schema fixture, not a business lifecycle test."""
+    import sqlite3
+    from types import SimpleNamespace
+    from contextlib import closing
+    root=tmp_path/"authority";root.mkdir()
+    path=root/"mock-authority.sqlite3"
+    authority=SimpleNamespace(root=root,db=path)
+    expected={"team_sources.raw":3,"mock_dataset_delivery.archive":4,
+              "mock_dataset_delivery.summary":5,"mock_train_candidates.image":6,
+              "mock_train_candidates.metadata":7}
+    with closing(sqlite3.connect(path)) as db:
+        for table,columns in (
+            ("team_sources",("raw",)),
+            ("mock_dataset_delivery",("archive","summary")),
+            ("mock_train_candidates",("image","metadata")),
+        ):
+            db.execute(f"CREATE TABLE {table} ("+",".join(c+" BLOB NOT NULL" for c in columns)+")")
+            db.execute(f"INSERT INTO {table} VALUES ("+",".join("?" for _ in columns)+")",
+                       tuple(b"x"*expected[table+"."+c] for c in columns))
+        db.commit()
+    result=authority_inventory(authority)
+    assert result["logicalBlobBytes"]==expected
+    assert result["purge"]=="BLOCKED"
+
+
+def test_role_summary_distinguishes_lineage_and_materialized_bytes(tmp_path):
+    from backend.studio.db import transaction
+    with Studio(tmp_path/"workspace") as studio:
+        raw=studio.get_image("demo-image")
+        sha=digest(raw)
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("UPDATE assets SET source_blob=NULL WHERE id='demo-image'")
+            db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,?,?)",
+                       ("demo-project","fixture",sha,"{}",b"archive","fixture"))
+        report=reference_graph(studio.db_path)
+        roles=report["roleSummary"]["roles"]
+        assert roles["assets.source_blob"]["materialized"]==0
+        assert roles["assets.source_blob"]["provenanceOnly"]==1
+        assert roles["assets.canonical_blob"]["materialized"]==1
+        assert roles["assets.canonical_blob"]["logicalBytes"]==len(raw)
+        assert roles["mock_submissions.archive"]["withoutStoredDigest"]==1
+        assert report["publishedObjectPurge"]==report["roleSummary"]["purge"]=="BLOCKED"

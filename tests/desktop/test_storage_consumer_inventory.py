@@ -39,6 +39,20 @@ def work(studio, db, store, row):
         self.assertEqual({x["kind"] for x in hits},
                          {"BLOB_HANDLE","CAS_WRITE","INDIRECT_IMAGE_READ","ROLE_KEY","INDIRECT_BACKUP"})
 
+    def test_cas_and_unknown_receivers_not_lost(self):
+        hits=access_candidates(ast.parse('''
+def work(self, stream, row):
+    self.store.put(b"x")
+    self.store.verify("sha")
+    self.store.read("sha")
+    stream.read(1)
+    return row["metadata"], row.get("metadata_sha")
+'''))
+        self.assertEqual({x["kind"] for x in hits},
+                         {"CAS_WRITE_CANDIDATE","CAS_VERIFY_CANDIDATE",
+                          "CAS_READ_CANDIDATE","AMBIGUOUS_READ","ROLE_KEY"})
+        self.assertTrue(all(x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+
     def test_exact_tree_not_working_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
