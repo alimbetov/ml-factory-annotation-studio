@@ -1,0 +1,66 @@
+"""AST inventory regression; does not claim complete semantic consumer closure."""
+import ast
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from scripts.qualify_storage_design import access_candidates, inspect_tree
+
+
+class ConsumerInventoryTest(unittest.TestCase):
+    def test_access_sites_and_nested_scope(self):
+        source = '''
+class Reader:
+    def load(self, db, row, path, sql):
+        db.execute("SELECT source_blob FROM assets")
+        db.execute(sql)
+        def inner():
+            return row["canonical_blob"], row.get("archive"), path.read_bytes()
+        return inner()
+'''
+        hits=access_candidates(ast.parse(source))
+        self.assertEqual(len(hits),5)
+        self.assertEqual([x["sqlForm"] for x in hits if x["kind"]=="SQL"],
+                         ["LITERAL","DYNAMIC_OR_UNRESOLVED"])
+        self.assertEqual([x["symbol"] for x in hits if x["kind"]=="ROLE_KEY"],
+                         ["Reader.load.inner"]*2)
+        self.assertTrue(all(x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+        self.assertNotIn("SELECT source_blob",json.dumps(hits))
+
+    def test_binary_roles_and_indirect_calls(self):
+        hits=access_candidates(ast.parse('''
+def work(studio, db, store, row):
+    with db.blobopen("assets","canonical_blob",1) as blob:
+        store.put_stream(blob)
+    return studio.get_image("x"), row["frame_sha"], studio.backup_workspace("x")
+'''))
+        self.assertEqual({x["kind"] for x in hits},
+                         {"BLOB_HANDLE","CAS_WRITE","INDIRECT_IMAGE_READ","ROLE_KEY","INDIRECT_BACKUP"})
+
+    def test_exact_tree_not_working_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git","-C",str(root),*args],stderr=subprocess.STDOUT)
+            git("init")
+            git("config","user.name","Fixture")
+            git("config","user.email","fixture@example.invalid")
+            path=root/"reader.py"
+            path.write_text('def read(db):\n    return db.execute("SELECT 1")\n',encoding="utf-8")
+            git("add","reader.py")
+            git("commit","-m","fixture")
+            sha=git("rev-parse","HEAD").decode().strip()
+            path.write_text("def invalid(:",encoding="utf-8")
+            report=inspect_tree(root,sha)
+            self.assertEqual(report["scanStatus"],"PASS")
+            self.assertEqual(report["semanticClosure"],"OPEN")
+            self.assertEqual(report["accessInventory"]["sites"],1)
+            self.assertEqual(report["accessInventory"]["files"][0]["sites"][0]["kind"],"SQL")
+            self.assertEqual(report["accessInventory"]["files"][0]["blob"],
+                             git("rev-parse","HEAD:reader.py").decode().strip())
+
+
+if __name__=="__main__":
+    unittest.main()

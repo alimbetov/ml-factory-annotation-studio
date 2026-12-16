@@ -45,10 +45,72 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args])
 
 
+# Additional AST evidence, deliberately conservative: an unresolved receiver
+# or dynamic SQL remains a review candidate, never a confirmed consumer.
+ACCESS_CALLS = {
+    "connect":"DB_OPEN", "transaction":"DB_TRANSACTION",
+    "execute":"SQL", "executemany":"SQL", "executescript":"SQL",
+    "blobopen":"BLOB_HANDLE", "backup":"DB_BACKUP",
+    "read_bytes":"FILE_READ", "write_bytes":"FILE_WRITE", "open":"FILE_OPEN",
+    "unlink":"FILE_DELETE", "rename":"FILE_PUBLISH", "replace":"FILE_PUBLISH",
+    "link":"FILE_PUBLISH", "copyfile":"FILE_COPY", "copy2":"FILE_COPY",
+    "put_stream":"CAS_WRITE", "copy_verified":"CAS_COPY", "path_for":"CAS_PATH",
+    "get_image":"INDIRECT_IMAGE_READ", "segmentation_input":"INDIRECT_AI_READ",
+    "source_bytes":"INDIRECT_SOURCE_READ", "raw_bytes":"INDIRECT_SOURCE_READ",
+    "backup_workspace":"INDIRECT_BACKUP", "restore_workspace":"INDIRECT_RESTORE",
+}
+ROLE_KEYS = {column for _,column in HEAVY} | {
+    "source_sha","canonical_sha","frame_sha","archive_sha","image_sha",
+    "summary_sha","payload","summary","manifest","source_size","canonical_size",
+    "frame_size","archive_size","image_size","size_bytes",
+}
+
+
+def access_candidates(node):
+    """Locate syntactic access sites, including nested functions and row aliases.
+
+    Receiver type, dynamically constructed SQL, caller authority and transitive
+    dependencies still need human review. Do not emit expressions or SQL text.
+    """
+    scopes = []
+    for item in ast.walk(node):
+        if isinstance(item,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)):
+            scopes.append(item)
+    hits = []
+    for item in ast.walk(node):
+        kind = name = None
+        sql_form = None
+        if isinstance(item,ast.Call):
+            f = item.func
+            name = f.attr if isinstance(f,ast.Attribute) else f.id if isinstance(f,ast.Name) else None
+            kind = ACCESS_CALLS.get(name)
+            if kind=="SQL":
+                arg = item.args[0] if item.args else None
+                sql_form = "LITERAL" if isinstance(arg,ast.Constant) and isinstance(arg.value,str) else "DYNAMIC_OR_UNRESOLVED"
+            if name in ("get","pop") and item.args and isinstance(item.args[0],ast.Constant) and isinstance(item.args[0].value,str) and item.args[0].value in ROLE_KEYS:
+                kind,name="ROLE_KEY",item.args[0].value
+        elif isinstance(item,ast.Subscript) and isinstance(item.slice,ast.Constant):
+            if isinstance(item.slice.value,str) and item.slice.value in ROLE_KEYS:
+                kind,name="ROLE_KEY",item.slice.value
+        if kind is None:
+            continue
+        enclosing=[s for s in scopes if s.lineno<=item.lineno<=s.end_lineno and
+                   (s.lineno,s.col_offset)<(item.lineno,item.col_offset)]
+        enclosing.sort(key=lambda s:(s.lineno,s.col_offset,-s.end_lineno))
+        row={"line":item.lineno,"column":item.col_offset,
+             "symbol":".".join(s.name for s in enclosing) or "<module>",
+             "kind":kind,"name":name,"disposition":"REVIEW_REQUIRED"}
+        if sql_form is not None:
+            row["sqlForm"]=sql_form
+        hits.append(row)
+    return sorted(hits,key=lambda r:(r["line"],r["column"],r["kind"],r["name"]))
+
+
 def inspect_tree(root, ref):
     sha = git(root, "rev-parse", "--verify", ref + "^{commit}").decode().strip()
     records = git(root, "ls-tree", "-r", "-z", sha).split(b"\0")
     scanned, candidates, failures, counts = [], [], [], {}
+    access_files, access_counts = [], {}
     for record in records:
         if not record:
             continue
@@ -64,8 +126,10 @@ def inspect_tree(root, ref):
         try:
             source = git(root, "cat-file", "blob", blob).decode("utf-8-sig")
             funcs = []
+            accesses = []
             if path.endswith(".py"):
                 node = ast.parse(source, filename=path)
+                accesses = access_candidates(node)
                 funcs = [n for n in ast.walk(node)
                          if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
             found = []
@@ -79,6 +143,11 @@ def inspect_tree(root, ref):
             counts[scope] = counts.get(scope, 0) + 1
             if found:
                 candidates.append({"file": path, "hits": found})
+            if accesses:
+                access_files.append({"file":path,"blob":blob,"scope":scope,"sites":accesses})
+                for site in accesses:
+                    kind=site["kind"]
+                    access_counts[kind]=access_counts.get(kind,0)+1
         except (UnicodeError, SyntaxError, subprocess.CalledProcessError) as exc:
             failures.append({"file": path, "reason": type(exc).__name__})
     return {
@@ -87,6 +156,9 @@ def inspect_tree(root, ref):
         "countsByRoot": counts, "filesScanned": len(scanned),
         "candidateFiles": len(candidates), "candidateLines": sum(len(x["hits"]) for x in candidates),
         "files": scanned, "candidates": candidates, "failures": failures,
+        "accessInventory":{"scope":"SYNTACTIC_CANDIDATES_NOT_SEMANTIC_CLOSURE",
+                           "files":access_files,"countsByKind":access_counts,
+                           "sites":sum(access_counts.values())},
     }
 
 
