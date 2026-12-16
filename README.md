@@ -51,4 +51,6 @@ py -3.12 scripts/desktop_pilot.py --launch --onnx --client-workspace "$HOME/MLF_
 **Feature Freeze ACTIVE.** Release v1.0 требует GREEN обязательных CI, нативных пакетов, физической приёмки и семидневного пилота без P0/P1. Нет автоматического допуска в LIVE или промышленное обучение.
 
 
+**Утверждённое направление развития (не статус текущего релиза):** профессионально квалифицированная платформа Universal2D для медицинского (Research Use Only), научного и промышленного Computer Vision. Единое ядро IMAGE_2D, шесть ML-профилей, Assisted Only, SARA; тяжёлые форматы отложены, 3D — отдельное исследование HOLD. [Final Product Direction v1.3](docs/specs/annotation-studio-universal2d-product-direction-v1.3.md). Новые возможности не активированы; Feature Freeze и текущие критерии приёмки сохранены.
+
 **Next priority: ML Data Factory (Java / Vaadin / PostgreSQL).** Annotation Studio functional freeze; [assisted pilot and exact-SHA evidence](docs/reviews/assisted-final-admission.md). No autonomous quality waiver, no production admission.
