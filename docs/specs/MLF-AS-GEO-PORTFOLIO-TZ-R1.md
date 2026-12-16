@@ -2,7 +2,7 @@
 ## Professional Geometry Toolkit & mlH915 Integration
 
 **ID:** MLF-AS-GAZ-UNIVERSAL2D-GEOMETRY-PORTFOLIO-R1–R7  
-**Версия:** 1.2 / ML expert audit revision — проект для согласования · 16.12.2026  
+**Версия:** 1.3 / ML & safe engineering integration audit — проект для согласования · 16.12.2026  
 **Область:** Annotation Studio, alimbetov/ml-factory-annotation-studio, main.  
 **Базовый SHA:** 7b2d5dc5bc1e348999ef06a9b7dfe37b2c587047.
 
@@ -96,7 +96,7 @@
 
 ### 7. Этапы пакетной реализации
 
-Раздел 12 (ML Expert Audit) является обязательным сквозным дополнением с уточнёнными гейтами A0–D3. Контракт COCO.01–13 (раздел 11) является частью пакета: обязательные COCO.01–11 распределены по этапам A–D, COCO.12–13 — отдельный FUTURE backlog.
+Раздел 12 (ML Expert Audit) и раздел 13 (Safe Engineering Integration) являются обязательными сквозными дополнениями с уточнёнными гейтами A0–D3 и порядком ENG.R0–R7/RQ. Контракт COCO.01–13 (раздел 11) является частью пакета: обязательные COCO.01–11 распределены по этапам A–D, COCO.12–13 — отдельный FUTURE backlog.
 
 | Этап | Состав и выходной гейт | Приоритет |
 |---|---|---|
@@ -130,6 +130,7 @@
 | mlH915 | TAX.01–08 PASS, code/title, mapping, legacy compatibility, project isolation |
 | COCO | COCO.01–11: 11/11 PASS, независимые профильные consumers, fidelity, round trip и historical compatibility; COCO.12–13 FUTURE |
 | ML Quality | ML.G/F/P/Q/D: 18/18 groups PASS, separate toolkit and integrated profile gates, real-image quality, profile-specific evidence, leakage closure |
+| Safe Integration | ENG.01–12 risk dispositions 12/12; ENG.G/U/S 10/10 control groups; existing gesture parity, bounded preview, atomic history and revision, no unauthorized schema change |
 | Workflow | Review, SARA, storage/CAS, dataset recipe, profile admission PASS |
 | Evidence | Actual Qt 3/3 OS, required CI exact SHA GREEN, physical UAT 3/3, отчёт human quality |
 | Release | 0 открытых P0, 0 несогласованных изменений схемы/API; владелец утверждает допуск |
@@ -325,3 +326,114 @@ No parallel development branch or new infrastructure. D1 may be reported separat
 Reference semantics: [COCO API mask](https://github.com/cocodataset/cocoapi/blob/master/PythonAPI/pycocotools/mask.py), [COCO API](https://github.com/cocodataset/cocoapi/blob/master/PythonAPI/pycocotools/coco.py), [COCO evaluation](https://github.com/cocodataset/cocoapi/blob/master/PythonAPI/pycocotools/cocoeval.py), [Ultralytics segmentation](https://docs.ultralytics.com/datasets/segment), [Ultralytics OBB](https://docs.ultralytics.com/datasets/obb). Pin actual consumer versions at execution; reference documents are not runtime compatibility evidence.
 
 Audit fixes are requirements only. ML.G01–03, ML.F01–05, ML.P01–03, ML.Q01–05, ML.D01–02 = 18 mandatory requirement groups, all OPEN at v1.2. ML.A01–12 are static audit findings addressed in this specification, not runtime closure. Proposed intent names, numeric fidelity/benchmark targets, pilot population and release subgates require Foundation approval; do not create schema or imply medical/production qualification. Polyline/Keypoints remain FUTURE.
+
+<!-- PAGE -->
+## 13. Safe Engineering Integration Plan — v1.3
+
+Audit baseline: 785ebd97ac8d25719f4ae41862bdf91d629595e4. Static code audit of the existing Desktop and geometry/revision boundaries; no runtime PASS is implied. Sections 12 and 13 are mandatory refinements of R1–R7, not an authorization to implement before A0. Keep main only, preserve Feature Freeze, existing P0 dependencies, canonical Polygon/RLE and mlH915. No broad Canvas rewrite, new editing framework, replacement database or duplicated exporter.
+
+### 13.1. Engineering risk register
+
+| ID | Static evidence / integration risk | Required mitigation |
+|---|---|---|
+| ENG.01 | Canvas pending, stroke, _vertex_drag, translation are separate state; update_state reconstructs them directly (app.py:104–202,2834–2906). | Single explicit pending-edit predicate, pointer-gesture predicate and capability checks; preserve legal pending Polygon undo. |
+| ENG.02 | geometry_gesture_active checks only vertex drag and translation (190–200). | Extend only with new shape gesture; distinguish a pending multi-click draft from an active pointer capture. Inventory every caller before changes. |
+| ENG.03 | set_tool allowlist and mousePressEvent dispatch are separate; final else draws Polygon (306–320,923–1043). | Explicit DRAW branch, fail closed on unknown mode; all registered mode codes have exactly one dispatch path and icon. |
+| ENG.04 | _remember/undo/redo snapshot objects + mask_operation, 50-entry limit (510–559). | Preserve existing history; add evidence only if approved contract requires it; one commit/entry, no-op/cancel/fail = zero; byte-budget stress test. |
+| ENG.05 | on_canvas_changed computes dirty from object equality (2179–2184); save forwards objects and mask_operation (2918–2927). | If independent evidence introduced, include it in dirty/history and atomic save; evidence-only mutation must not vanish on reopen. |
+| ENG.06 | canonical_point clamps to image edges (580–586), whereas new tool policies require explicit invalid-coordinate rejection. | Reuse image_rect/map_point transform; provide unclamped mapping for new shape operations; do not change legacy brush/vertex semantics silently. |
+| ENG.07 | set_overlay decodes/composites synchronously and has existing size guards (215–290). | Preserve legacy overlays; new derived views use bounded compute/cancellation and revision-aware publication; no full image work in paintEvent/mouseMove. |
+| ENG.08 | Existing AI and asset switching use epochs/revision checks, but generic new preview needs explicit context binding (1752–1810,1872–1902,2443–2460). | Capture immutable context, reject stale results; existing job/resource mechanism preferred. No second persistent worker subsystem. |
+| ENG.09 | validate_objects reconstructs known geometry fields; _revision strict canonical equality; cv2d_revision_draft persists exact evidence separately. | Do not add unknown per-object fields. Inventory all readers/writers and choose existing authority or minimal versioned evidence extension with approval before implementation. |
+| ENG.10 | Four vertices alone do not prove Rectangle/OBB tool origin or exact boundary intent. | Only allow parameter re-edit of provable source-tool shape with valid current canonical geometry; no inference from shape or category alone. |
+| ENG.11 | Buttons, shortcuts and direct action methods have different guard expressions (1650–1676,2443–2504,2752–2929). | Guard both UI and authoritative action path; negative tests invoking handlers directly. |
+| ENG.12 | Existing polygon edit, right/left mouse, two-click BOX, Space/middle-button Pan, shortcuts and overlay rules are behavior-sensitive (773–1073,1736–1744). | Freeze existing behavior with actual Qt events; qualify new gestures independently; no shortcut collisions or hidden mode change. |
+
+ENG.01–12 are required risk dispositions, not twelve confirmed runtime regressions.
+
+### 13.2. Minimal extension boundary and ownership
+
+| Layer / existing source | Allowed change | Must not change |
+|---|---|---|
+| desktop/app.py — Canvas + Window | Thin integration for explicit mode dispatch, common guard queries, transient gesture state, preview rendering, current selection and existing signals | Whole Canvas rewrite; second mutable object list, separate editor screen, duplicated history |
+| desktop/studio_icons.py | 3 new icon definitions and overlay icons if needed, existing theme and accessible labels | Replace current icon/theme system; duplicate shortcut map |
+| Pure shape computation | Small focused helper(s) only after inventory; new file only if useful to isolate testable coordinate/shape algorithms | Qt/DB/network dependency, duplicate validation/raster kernels, speculative base-class/plugin hierarchy |
+| backend/studio/geometry.py, cv2d_geometry.py | Reuse existing validation, RLE, stats, aabb_views/oriented_box/semantic_mask; minimal extension only for proven missing primitives | Reinterpret historical raster semantics or accept extra unversioned fields |
+| Studio save, revision drafts and review authority | Reuse existing revision boundary; versioned evidence only after approved consumer-impact map and recovery qualification | In-place Approved mutation, separate geometry database, implicit schema/wire expansion |
+| Dataset Recipe / COCO | Regression and separately qualified profile integration | New parallel exporter, bypass of legacy guard, automatic training eligibility |
+
+No particular new module name or class hierarchy is prescribed. Existing Canvas is still the interaction owner. At A1 inventory all tool/overlay allowlists, mode branches, QShortcut, selection/edit actions, callers of pending/stroke/geometry_gesture_active, dirty/save paths and relevant consumers using AST plus semantic inspection. Each entry must be classified as read, preview, mutate, persist, review or export, with file/function and linked test. Search completeness must not be inferred from grep alone. Include Smart Contour, concept UI, AI accept, mask postprocess/separation, import, augmentation, SARA, review and direct handler calls. Explicitly identify behavior deliberately left unchanged. New tools must not be visible or selectable before their own implementation gate; prefer existing capability mechanism or absence from registry rather than introducing a general feature-flag platform.
+
+### 13.3. Gesture lifecycle and atomicity
+
+Proposed internal lifecycle (not wire/DB states): IDLE → CAPTURE → PREVIEW → VALIDATE → COMMIT → IDLE; CANCEL/REJECT returns to IDLE without mutation. For multi-click legacy Polygon/BOX retain existing pending semantics and pending-vertex undo. Distinguish pointer capture, unfinished geometry, AI prompt/proposal and global job; they are not interchangeable states. Reuse one current Canvas selection and one active new gesture; no speculative generic command bus.
+
+ENG.G01 — Context: capture asset ID, expected saved revision, local draft generation, object ID (not list index alone), selected class and pinned taxonomy context, mode and image dimensions at begin. At commit revalidate against current context, edit authorization, class scope, object existence/lock/visibility and valid mode. Context mismatch cancels, never applies to a different object or category. Reject unknown mode even if invoked outside UI.
+
+ENG.G02 — Mutation boundary: preview is transient; do not append to objects/history, mark dirty, write SQLite, trigger AI acceptance or send submission until validated commit. For create/update use canonical candidate, validate against existing kernel and full object-list constraints, compare no-op, then exactly one _remember/atomic mutation and one coherent changed notification. If intent evidence is applicable, stage geometry+evidence as one draft mutation; validate all parts before history changes; rollback any failure. Keep existing _undo/_redo, pending-vertex undo and locked-history checks. No-op and invalid candidates leave geometry, evidence, dirty, revision and history unchanged. Do not force auto-save or auto-review.
+
+ENG.G03 — Lifecycle table:
+
+| Event | During new pointer gesture | Legacy interaction |
+|---|---|---|
+| Escape, focus lost, pointer capture lost, close request | Cancel preview; no mutation; clear cursor/capture and prevent late release commit | Preserve existing behavior; test separately |
+| Mouse release outside image, degenerate candidate | Reject/cancel; no hidden clipping | Existing brush/vertex rules unchanged |
+| Switch tool, class, selected object or overlay | Block while active or explicitly cancel before change; verify captured context at commit | Preserve legacy pending behavior |
+| Switch material/project/session, reload | Cancel/invalidate before replacing context, existing unsaved-draft confirmation remains | No cross-material state |
+| Zoom/Pan/resize/wheel | Block transform-changing event during new pointer capture (or cancel explicitly); no stale coordinate mapping | Existing qualified Pan/Zoom behavior retained |
+| Undo/Redo, save, approve, submit, import, augment, postprocess, AI accept | Reject active new gesture at handler level, not merely disabled button | Existing legal actions outside new gesture retained |
+| Job completion, stale preview, delayed click/release | Drop on generation/context mismatch; no publish/mutation after cancel or load | Existing AI epoch behavior retained |
+
+Do not reuse the polygon pending list for transient ellipse/OBB control parameters. Tool-specific temporary values exist only in the current gesture. A failed invalid preview remains non-authoritative; no hidden correction or synthetic object. Any newly added parameter Inspector changes must route through the same lifecycle, not mutate via a separate handler.
+
+### 13.4. Tool-by-tool implementation strategy
+
+| Increment | Implementation boundary | Independent acceptance |
+|---|---|---|
+| ENG.B1 / GEO.R2 (AABB display) | First read-only selected-object AABB using aabb_views; view derived from current draft, no persisted cache. | Independent occupied-pixel oracle; selected/hidden/locked behavior, unchanged canonical bytes/history/revision. |
+| ENG.B2 / GEO.R3 (OBB display) | Reuse oriented_box; initially selected object, no silent clipping or corner reorder beyond contract. Allow warning for derived out-of-image result; export remains guarded. AABB+OBB combined display via existing UI, no new editor. | Minimum area/enclosure and square symmetry tests; polygon/RLE cases; UI selection and stale-result tests. |
+| ENG.B3 / GEO.R4 (Semantic view) | Reuse semantic_mask with pinned class index mapping; foreground-only preview unless authoritative coverage exists. Hidden is a visual flag, not exclusion from semantic truth. Display diagnostic/IGNORE rather than fabricating a complete mask when intent/coverage is insufficient. | Cross-class overlap fails closed; same-class union; hidden objects do not change underlying map; unknown/approximate/bbox-only geometry is excluded from supervised map with explicit diagnostic, not silently converted to background. |
+| ENG.C0 / GEO.R2 (Rectangle editing) | Extend existing BOX, retain two-click behavior. Distinguish drag from click by agreed logical pointer threshold (proposed 4 logical px, not geometry precision). Use raw image-space coords, eight handles, stable opposite edge, no inversion; commit one four-vertex polygon. | Both creation paths; eight handles, crossing edge rejected, no-op, min-size/bounds, source intent and locked-object protection, Undo/Redo. |
+| ENG.C1 / GEO.R6 (Ellipse/Circle) | First new mode: bounding drag, Shift constraint, center/radii preview before commit. Generate canonical Polygon or exact raster under agreed ML.F03, no ELLIPSE geometryType. Post-commit standard editor; no guessed ellipse reconstruction. | Analytic reference, reverse-direction drag, tiny/flat shapes, Shift behavior and out-of-bounds; fallback RLE, topology, save/reopen. |
+| ENG.C2 / GEO.R5 (Freehand/Lasso) | Sample movement in canonical coordinates; deterministic bounded sampling/duplicate removal, close ring without duplicate endpoint, validate original trace then simplify. Use bounded preview path (render decimation cannot define ground truth). | Slow/fast drag, sparse events, tiny/thin shapes, self-crossings, maximum points/bytes, overflow explicit failure, independent boundary/raster fidelity. |
+| ENG.C3 / GEO.R7 (Manual OBB) | Last: local-axis center/width/height/angle during preview; translate/resize/rotate in image coordinates. Use rotation handle and Inspector through same gesture lifecycle. Persist four canonical corners, only re-edit parametrically when origin and rectangularity proven; use standard polygon edit otherwise. | All quadrants, near-square/ties, rotation center and local handles, rejected out-of-image corner, Shift snap, inverse/corner parity, profile distinction manual bound vs region. |
+
+Order is intentionally low-risk derived views → existing BOX extension → Ellipse → Freehand → OBB. GEO.R5/R6 numbering remains unchanged; C1/C2 implementation order is a deliberate dependency decision (shared shape drag precedes bounded freehand). No independent branch or simultaneous editor rewrite. Combined AABB/OBB is a composition of the two modes, not a fourth new primary overlay. R8/R9 are still FUTURE.
+
+### 13.5. UI, resource and background work
+
+ENG.U01 — Preserve the hidden QComboBox as the current mode selector and icon-only rail as its visible projection. Minimal centralized tool metadata if inventory proves duplication; no parallel selector. Keep existing mode IDs, objectNames and P/R/M/I/D/B/E/A/S/G shortcuts. Proposed new IDs ELLIPSE/FREEHAND/OBB and proposed shortcuts C/L/O only after complete conflict inventory (including global shortcuts, canvas, text inputs, modifiers and accessibility); collisions require alternative or no shortcut, never shadow legacy behavior. Tool state, tooltip, enabled reason and active highlight agree. Restore 1280×800/1440×900, light/dark, HiDPI/Retina, keyboard focus and accessible names. No new permanent panel or fixed-width expansion that displaces image area.
+
+ENG.U02 — OBB/Semantic computation outside paintEvent and mouseMoveEvent; selected AABB may be synchronous only under measured bound. Use existing worker/cancellation infrastructure where suitable, immutable value snapshots (not QWidget in worker); publish QImage/render state on GUI thread with generation/key recheck (asset, image digest, revision/draft generation, taxonomy, policy/coverage, selected ID and mode). At most one current heavy overlay computation with coalescing or cancellation; bounded ephemeral cache if benchmark warrants, never persistent authority. Overlay changes must not block save indefinitely or produce business-side effects. Do not route previews into a persistent business-job journal without explicit need; if existing job is too disruptive, a small bounded Qt worker using same cancellation conventions is permitted after review, not a new subsystem.
+
+ENG.U03 — Measure end-to-end preview/paint p95 <=33 ms and input-to-visible update, not only pure kernel time; target baseline non-regression on same host, image and fixture. Existing limits (200 objects, 5000 polygon vertices, image/resource bounds and 50 history entries) not enlarged. For Lasso pre-agree bounded raw samples, gesture duration, maximum candidate bytes and overflow behavior; never silently truncate and accept. For semantic map budget width×height×dtype + temporary decode + display, bound allocation before work. For history measure worst-case objects/RLE bytes and peak RSS with repeated undo/redo; preserve existing valid history behavior, introduce byte budget only after explicit contract approval. Test max legal image, 200 instances, dense masks, 5000 vertices, cancellation under pressure, repeated overlays and close/switch. Failure reports reason, clears stale visual state, keeps last valid draft. Exact benchmark hardware, limits and thresholds frozen at A2.
+
+### 13.6. Persistence, compatibility and test-driven rollout
+
+ENG.S01 — Stage A1 decision: source tool/intent/quality evidence must be persisted and bound to exact geometry + revision before new creation tool can be admitted. Existing CV2D draft evidence is separately versioned and currently built for saved DRAFT revisions; do not equate it with new per-object intent. Inspect save, _insert_revision, current draft, revision binding, task evidence, wire schemas, imports/exports, review/CAS/backup/restore and augment consumers. If current contracts cannot express the evidence, stop for explicit minimal versioned extension design, including atomic dirty/history/save, forward/backward compatibility, version fence before mutable DB open and recovery. No new schema/API/DTO authorized by this TZ alone. Old annotations remain byte-identical; no inference of intent from vertex count or legacy tool. Tool prototypes may run in isolated tests but cannot be exposed as qualified features before decision.
+
+ENG.S02 — Test ladder per commit: (1) existing baseline targeted and full regression; (2) pure algorithms with independent fixtures ML.F; (3) Canvas action and QTest actual press/move/release/shortcut/focus; (4) complete gesture + save/reopen/undo/redo, mutation guards, exact content/revision evidence and taxonomy; (5) export/import contract, review/SARA/CAS and task profile negative paths where relevant; (6) actual Qt matrix on macOS/Windows/Ubuntu on commit SHA. D1/D2/D3 remain separate as section 12.7. Actual physical UAT includes mouse/trackpad and display scaling; synthetic/direct method invocation alone is insufficient.
+
+Minimum regression inventory: tests/desktop/test_geometry_tools_r14.py, test_polygon_controls_regression.py, test_professional_polygon_editor.py, test_continuous_masks.py, test_mask_contract_r15.py, test_universal2d_geometry_baseline.py, test_universal2d_geometry_kernels.py, test_universal2d_revision_draft.py, test_cv2d_multi_policy_gui.py, test_cv2d_native_exchange.py, test_cv2d_dataset_recipe.py, test_mock_dataset_export.py, test_sara_review_integrity.py, test_smart_contour_native.py, test_coco_import_preview.py, test_coco_import_transaction.py, relevant storage and role-isolation suites. Inventory latest names/workflows on actual implementation SHA; no claim this list covers all consumers.
+
+ENG.S03 — Matrix per affected tool: valid creation/edit, no-op, cancel, invalid bounds, degenerate, class missing/changed, wrong object, hidden/locked, stale revision, save failure, focus loss, lost release, mode switch, undo/redo with pending vertices, project/material switch, AI late callback, keyboard collision, zoom/pan/HiDPI, old file reopen, exact geometry oracle and review/admission. Assert canonical content digest, revision count, dirty state, history depth and correct signals before/after rejected operations. Separate overlay visibility from underlying ground truth. Each applicable matrix cell must have test ID, fixture, actual result and SHA; justified N/A only agreed before test, no skip as PASS.
+
+ENG.S04 — Deployment/rollback: no force-push, no bypass of required checks. Use small commits in main, each runnable and regression-qualified before dependent increment. If a stage fails, fix in scope or revert its isolated commit(s) without touching historical data; if published format changes require recovery/version fence, use separately approved rollback plan, not destructive downgrade. Code-only revert is insufficient for incompatible storage. New tool controls remain absent/disabled until prerequisite gate, with no route to create unsupported metadata. Document exact-SHA baseline and report any failed/unavailable CI or human UAT honestly.
+
+### 13.7. Consolidated work package and go/no-go
+
+| Internal step | Exit evidence | Status / priority |
+|---|---|---|
+| ENG.R0 — baseline / A0 | Existing project P0 closed, Feature Freeze exception, main exact-SHA baseline | OPEN / P0 |
+| ENG.R1 — inventory + contract decision / A1 | 12/12 risk dispositions mapped to tests, consumer map, intent evidence design approved, existing 13 operations baseline | OPEN / P0 |
+| ENG.R2 — minimal lifecycle foundation / A2 | New guard queries, explicit DRAW dispatch, transient gesture contract, old behavior parity, ML protocol approved | OPEN / P0 |
+| ENG.R3 — derived views / B | AABB, OBB, Semantic 3/3 read-only; resource/cancel/stale checks | OPEN / P1 |
+| ENG.R4 — Rectangle enhancement / C0 | Legacy two-click + drag + resize/translation; profile intent protection | OPEN / P1 |
+| ENG.R5 — Ellipse/Circle / C1 | Fidelity, bounded preview, actual gestures and canonical save | OPEN / P1 |
+| ENG.R6 — Freehand/Lasso / C2 | Sampling, topology, fallback, fidelity and history | OPEN / P1 |
+| ENG.R7 — Manual OBB / C3 | Local axes, rotation/resize, corners, provenance, no hidden transformation | OPEN / P1 |
+| ENG.RQ — D1/D2/D3 | Toolkit 16/16, overlay 3/3, TAX 8/8, COCO 11/11, ML 18/18, ENG risk dispositions 12/12, independent profile admission and physical UAT, required exact-SHA CI | OPEN / P0 |
+
+ENG.G01–03, ENG.U01–03 and ENG.S01–04 form 10 engineering control groups, all required where applicable; 12/12 risk dispositions are independently traceable, not additive test counts. Gate D1 can be reported independently but cannot waive D2/D3. External CV2D exporter and other P0 remediation remain prerequisites; no new feature or contract code in this document-only commit.
+
+**Approval decisions:** minimal common lifecycle helpers and separate selected-object preview computation are recommended design, not mandated file/class architecture; C/L/O shortcuts, 4 logical px drag threshold and new IDs are proposals pending inventory; exact sample/memory budgets, fidelity thresholds and intent persistence contract must be approved before feature exposure. No actual runtime tests, migrations or implementation were performed during this audit.
