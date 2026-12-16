@@ -1,4 +1,4 @@
-// Independent Java 21 oracle for one frozen synthetic fixture, NOT a general parser.
+// Independent Java 21 oracle for three frozen synthetic fixtures, NOT a general parser.
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -86,7 +86,55 @@ class NativePlaneOracle {
         // Independent signed-code oracle: sign-extend through a shift rather than subtracting modulus.
         int[][] cases={{0x7ff,12,2047},{0x800,12,-2048},{0xfff,12,-1},{0xf800,12,-2048},{0xffff,16,-1}};
         for(int[] c:cases) check((c[0]<<(32-c[1])>>(32-c[1]))==c[2],"signed bits");
-        System.out.println("{\"scope\":\"INDEPENDENT_JAVA_SYNTHETIC_GOLDEN_ONLY\",\"manifestSha256\":\""+ms+
-            "\",\"nativeSha256\":\""+ns+"\",\"sourceSha256\":\""+ss+"\",\"status\":\"PASS\"}");
+        var casesOut=new TreeMap<String,Object>();
+        casesOut.put("i16-le",Map.of("manifestSha256",ms,"nativeSha256",ns,"sourceSha256",ss));
+        casesOut.put("u8",unsigned(root,Path.of(args[0]).resolveSibling(
+            "native-plane-synthetic.u8.golden.json"),"u8","|u1","SYNTHETIC_U8",
+            new int[]{0,1,254,255,16,127},1,
+            "330c11b8f1726f683b681813c1545cd646e37d58d901f4de6f11f6e62660d90c"));
+        casesOut.put("u16-le",unsigned(root,Path.of(args[0]).resolveSibling(
+            "native-plane-synthetic.u16-le.golden.json"),"u16-le","<u2","SYNTHETIC_U16_LE",
+            new int[]{0,1,256,4095,32768,65535},2,
+            "30b8cd9e58ccd96f63b7b26b7441fd5339ada115625aa7a287fc33d700984bd4"));
+        System.out.println(json(Map.of("scope","INDEPENDENT_JAVA_SYNTHETIC_GOLDEN_ONLY",
+            "goldenCases",casesOut,"manifestSha256",ms,"nativeSha256",ns,
+            "sourceSha256",ss,"status","PASS")));
+    }
+
+    static Map<String,String> unsigned(Map<String,?> baseline,Path golden,String tag,
+            String dtype,String format,int[] values,int itemsize,String expected) throws Exception {
+        var source=ByteBuffer.allocate(values.length*itemsize).order(ByteOrder.LITTLE_ENDIAN);
+        for(int x:values) {
+            check(x>=0 && x<(1<<(8*itemsize)),"unsigned range");
+            if(itemsize==1) source.put((byte)x);
+            else source.putShort((short)x);
+        }
+        var checkSource=ByteBuffer.wrap(source.array()).order(ByteOrder.LITTLE_ENDIAN);
+        for(int x:values) {
+            int actual=itemsize==1?Byte.toUnsignedInt(checkSource.get()):
+                Short.toUnsignedInt(checkSource.getShort());
+            check(actual==x,"unsigned decode");
+        }
+        String header="{'descr': '"+dtype+"', 'fortran_order': False, 'shape': (2, 3, 1), }";
+        int pad=64-((10+header.length()+1)%64);
+        byte[] h=ascii(header+" ".repeat(pad)+"\n");
+        var plane=ByteBuffer.allocate(10+h.length+source.capacity()).order(ByteOrder.LITTLE_ENDIAN);
+        plane.put((byte)0x93).put(ascii("NUMPY")).put((byte)1).put((byte)0)
+             .putShort((short)h.length).put(h).put(source.array());
+        String ss=sha(source.array()), ns=sha(plane.array());
+        var root=new TreeMap<String,Object>(baseline);
+        root.put("source",Map.of("origin","LOCAL","projectId","synthetic-project","sourceId","source-"+tag,
+            "sourceVersion",1,"sha256",ss,"sizeBytes",source.capacity(),"format",format));
+        root.put("samples",Map.of("encoding","NPY_1_0","sha256",ns,"sizeBytes",plane.capacity(),"height",2,
+            "width",3,"channels",1,"dtype",dtype,"layout","C","channelSemantics","SCALAR"));
+        root.put("decoding",Map.of("decoderId","synthetic-"+tag,"decoderVersion","1",
+            "policySha256",sha(ascii("synthetic-"+tag+"-v1"))));
+        root.put("quantitative",Map.of("state","VERIFIED","transform","IDENTITY","unit","synthetic-unit",
+            "validity",Map.of("kind","ALL_VALID")));
+        byte[] bytes=ascii(json(root));
+        check(Arrays.equals(bytes,Files.readAllBytes(golden)),"unsigned golden byte parity");
+        String ms=sha(bytes);
+        check(ms.equals(expected),"unsigned golden digest");
+        return Map.of("manifestSha256",ms,"nativeSha256",ns,"sourceSha256",ss);
     }
 }

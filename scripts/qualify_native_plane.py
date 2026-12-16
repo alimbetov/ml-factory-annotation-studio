@@ -18,7 +18,18 @@ from scripts.qualify_native_npy import encode, read, require
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 GOLD_SHA = '66a46caeeb85996557bce30103294da9bd443022c86591344a0c67aeb2ff2441'
 VALUES = [-32768, -1024, -1, 0, 1024, 32767]
-POLICY = b'synthetic-i16-le-v1'
+# Fixed source format, decoder policy and stored domain by dtype.
+DTYPE_POLICY = {
+    '<i2': ('SYNTHETIC_I16_LE', 'synthetic-i16-le', 2, -32768, 32767),
+    '|u1': ('SYNTHETIC_U8', 'synthetic-u8', 1, 0, 255),
+    '<u2': ('SYNTHETIC_U16_LE', 'synthetic-u16-le', 2, 0, 65535),
+}
+EXTRA_GOLD = (
+    ('u8', '|u1', 'B', [0,1,254,255,16,127],
+     '330c11b8f1726f683b681813c1545cd646e37d58d901f4de6f11f6e62660d90c'),
+    ('u16-le', '<u2', 'H', [0,1,256,4095,32768,65535],
+     '30b8cd9e58ccd96f63b7b26b7441fd5339ada115625aa7a287fc33d700984bd4'),
+)
 
 
 def digest(raw):
@@ -98,8 +109,11 @@ def validate(raw, source, plane, trusted, validator):
     require(a.dtype.str == sam['dtype'] and a.shape == (h, w, 1), 'plane shape/dtype')
     require(sel['parentGrid'] == {'height': h, 'width': w}
             and sel['roi'] == {'x':0, 'y':0, 'height':h, 'width':w}, 'full grid only')
-    require(len(source) == h*w*2 and source == plane[offset:], 'synthetic source decode')
-    require(m['decoding']['policySha256'] == digest(POLICY), 'decoder policy')
+    fmt, decoder, itemsize, lower, upper = DTYPE_POLICY[sam['dtype']]
+    require(len(source) == h*w*itemsize and source == plane[offset:], 'synthetic source decode')
+    require(src['format'] == fmt and m['decoding']['decoderId'] == decoder
+            and m['decoding']['policySha256'] == digest((decoder+'-v1').encode('ascii')),
+            'decoder policy')
     g, q = m['geometry'], m['quantitative']
     with localcontext() as ctx:
         ctx.prec = 160
@@ -108,7 +122,7 @@ def validate(raw, source, plane, trusted, validator):
             require(dot(cross(u, v), cross(u, v)) > 0, 'degenerate geometry')
         rule = q['validity']
         if rule['kind'] == 'INVALID_STORED_INTERVAL':
-            require(rule['lower'] <= rule['upper'], 'validity interval')
+            require(lower <= rule['lower'] <= rule['upper'] <= upper, 'validity interval')
         if q['state'] == 'VERIFIED':
             require(rule['kind'] != 'UNKNOWN', 'unknown validity')
             if q['transform'] == 'AFFINE':
@@ -236,7 +250,60 @@ def probe():
             pass
         else:
             raise AssertionError('invalid bit policy')
-    return {'scope':'SYNTHETIC_LOCAL_I16_CONTRACT_ONLY','manifestSha256':GOLD_SHA,
+    golden_cases = {'i16-le': {'manifestSha256':GOLD_SHA,'nativeSha256':digest(plane),
+                                'sourceSha256':digest(source)}}
+    expanded_negatives = []
+    for tag, dtype, fmt, values, expected_sha in EXTRA_GOLD:
+        fixture = (FIXTURES/f'native-plane-synthetic.{tag}.golden.json').read_bytes()
+        require(digest(fixture)==expected_sha, 'pinned expanded golden')
+        context = json.loads(fixture)
+        src = struct.pack('<6'+fmt,*values)
+        npy = encode(np.array(values,dtype=dtype).reshape(2,3,1))
+        _, arr = validate(fixture,src,npy,context,validator)
+        require(arr.ravel().tolist()==values, 'expanded stored values')
+        golden_cases[tag]={'manifestSha256':expected_sha,'nativeSha256':digest(npy),
+                           'sourceSha256':digest(src)}
+        def deny(label, candidate, trust, expected_reason, native=npy, source_bytes=src):
+            try:
+                validate(canonical(candidate),source_bytes,native,trust,validator)
+            except ValueError as exc:
+                require(str(exc)==expected_reason, 'wrong rejection layer: '+label)
+                expanded_negatives.append(tag+':'+label)
+            else:
+                raise AssertionError('accepted '+label)
+        changed=copy.deepcopy(context)
+        changed['source']['format']='SYNTHETIC_I16_LE'
+        deny('format_dtype_mismatch',changed,changed,'decoder policy')
+        changed=copy.deepcopy(context)
+        changed['decoding']['decoderId']='synthetic-i16-le'
+        changed['decoding']['policySha256']=digest(b'synthetic-i16-le-v1')
+        deny('decoder_dtype_mismatch',changed,changed,'decoder policy')
+        changed=copy.deepcopy(context)
+        changed['quantitative']['validity']={'kind':'INVALID_STORED_INTERVAL','lower':-1,'upper':0}
+        deny('negative_unsigned_padding',changed,changed,'validity interval')
+        if dtype=='|u1':
+            changed=copy.deepcopy(context)
+            changed['quantitative']['validity']={'kind':'INVALID_STORED_INTERVAL','lower':255,'upper':256}
+            deny('u8_padding_overflow',changed,changed,'validity interval')
+        changed=copy.deepcopy(context)
+        changed['geometry']['origin']=['11','20','30']
+        deny('rehashed_geometry',changed,context,'trusted fixture binding')
+        altered=src[:-1]+bytes([src[-1]^1])
+        changed=copy.deepcopy(context)
+        changed['source']['sha256']=digest(altered)
+        deny('rehashed_source_decode',changed,changed,'synthetic source decode',source_bytes=altered)
+    require(len(expanded_negatives)==11, 'expanded negative inventory')
+    changed=copy.deepcopy(m)
+    changed['quantitative']['validity']={'kind':'INVALID_STORED_INTERVAL','lower':32767,'upper':32768}
+    try:
+        validate(canonical(changed),source,plane,changed,validator)
+    except ValueError as exc:
+        require(str(exc)=='validity interval','signed rejection layer')
+        expanded_negatives.append('i16-le:padding_overflow')
+    else:
+        raise AssertionError('signed padding overflow')
+    return {'scope':'SYNTHETIC_LOCAL_SCALAR_CONTRACT_ONLY','goldenCases':golden_cases,
+            'expandedNegativeRejections':sorted(expanded_negatives),'manifestSha256':GOLD_SHA,
             'nativeSha256':digest(plane),'sourceSha256':digest(source),
             'positiveVariants':cases,'negativeRejections':sorted(negatives),
             'geometryOracles':['edge','lengthSquared','areaSquared','roiOrigin','rotated'],

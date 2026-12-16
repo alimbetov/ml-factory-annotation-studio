@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Synthetic local int16 native plane qualification subset only",
+  "title": "Synthetic local scalar native plane qualification subset only",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -59,7 +59,11 @@
           "maximum": 33554432
         },
         "format": {
-          "const": "SYNTHETIC_I16_LE"
+          "enum": [
+            "SYNTHETIC_I16_LE",
+            "SYNTHETIC_U8",
+            "SYNTHETIC_U16_LE"
+          ]
         }
       }
     },
@@ -179,7 +183,11 @@
           "const": 1
         },
         "dtype": {
-          "const": "<i2"
+          "enum": [
+            "<i2",
+            "|u1",
+            "<u2"
+          ]
         },
         "layout": {
           "const": "C"
@@ -199,7 +207,11 @@
       ],
       "properties": {
         "decoderId": {
-          "const": "synthetic-i16-le"
+          "enum": [
+            "synthetic-i16-le",
+            "synthetic-u8",
+            "synthetic-u16-le"
+          ]
         },
         "decoderVersion": {
           "const": "1"
@@ -342,12 +354,12 @@
                     "lower": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     },
                     "upper": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     }
                   }
                 }
@@ -415,12 +427,12 @@
                     "lower": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     },
                     "upper": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     }
                   }
                 }
@@ -500,12 +512,12 @@
                     "lower": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     },
                     "upper": {
                       "type": "integer",
                       "minimum": -32768,
-                      "maximum": 32767
+                      "maximum": 65535
                     }
                   }
                 }

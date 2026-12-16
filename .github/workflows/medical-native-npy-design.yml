@@ -72,7 +72,7 @@ jobs:
       - run: java scripts/NativePlaneOracle.java scripts/fixtures/native-plane-synthetic.golden.json > native-plane-java.json
       - name: Compare exact synthetic fixture evidence
         run: |
-          python -c "import json,os; p=json.load(open('native-plane-python.json')); j=json.load(open('native-plane-java.json')); assert p['sha']==os.environ['GITHUB_SHA'] and p['status']==j['status']=='PASS'; assert all(p['result'][k]==j[k] for k in ('manifestSha256','nativeSha256','sourceSha256')); print('SYNTHETIC GOLDEN BYTE PARITY PASS',p['sha'])"
+          python -c "import json,os; p=json.load(open('native-plane-python.json')); j=json.load(open('native-plane-java.json')); assert p['sha']==os.environ['GITHUB_SHA'] and p['status']==j['status']=='PASS'; assert p['result']['goldenCases']==j['goldenCases'] and set(j['goldenCases'])=={'i16-le','u8','u16-le'}; assert len(p['result']['negativeRejections'])==38 and len(p['result']['expandedNegativeRejections'])==12; print('SYNTHETIC GOLDEN BYTE PARITY 3/3; manifest negatives 50/50 PASS',p['sha'])"
       - uses: actions/upload-artifact@v4
         with:
           name: native-plane-contract
