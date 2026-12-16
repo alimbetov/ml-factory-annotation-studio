@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as coco_mask
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
@@ -206,6 +206,7 @@ class Canvas(QWidget):
 
     def reset_view(self):
         if self.geometry_gesture_active():
+            self.editBlocked.emit("Завершите или отмените перемещение объекта (Esc), затем измените масштаб.")
             return
         self.zoom = 1.0
         self.pan = QPointF()
@@ -726,24 +727,48 @@ class Canvas(QWidget):
         self.update()
         super().leaveEvent(event)
 
-    def wheelEvent(self, event):
+    def zoom_by(self, factor, anchor=None):
+        """View-only zoom; preserve the anchor and the existing fit-to-16x bounds."""
         if self.geometry_gesture_active():
-            event.accept()
+            self.editBlocked.emit("Завершите или отмените перемещение объекта (Esc), затем измените масштаб.")
             return
-        delta=event.angleDelta().y() or event.pixelDelta().y()
-        if self.image.isNull() or not delta:
+        if self.image.isNull():
+            self.editBlocked.emit("Загрузите или выберите изображение.")
             return
-        anchor = event.position()
+        if not math.isfinite(factor) or factor <= 0:
+            return
+        if anchor is None:
+            anchor = QPointF(self.rect().center())
         rect = self.image_rect()
         u = (anchor.x() - rect.left()) / rect.width()
         v = (anchor.y() - rect.top()) / rect.height()
-        self.zoom = max(1.0, min(16.0, self.zoom * (1.2 ** (max(-480,min(480,delta)) / 120))))
+        previous = self.zoom
+        self.zoom = max(1.0, min(16.0, self.zoom * factor))
         new_rect = self.image_rect()
         self.pan += anchor - QPointF(new_rect.left() + u * new_rect.width(), new_rect.top() + v * new_rect.height())
         if self.zoom == 1.0:
             self.pan = QPointF()
         self.update()
+        if self.zoom == previous:
+            self.editBlocked.emit("Минимальный масштаб: вписать в окно." if factor < 1 else "Достигнут максимальный масштаб ×16.")
+
+    def wheelEvent(self, event):
+        delta=event.angleDelta().y() or event.pixelDelta().y()
+        if not delta:
+            event.ignore()
+            return
+        self.zoom_by(1.2 ** (max(-480,min(480,delta)) / 120), event.position())
         event.accept()
+
+    def event(self, event):
+        if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+            # macOS trackpad pinch is a native gesture, not a wheel event.
+            factor = 1.0 + event.value()
+            if math.isfinite(factor) and factor > 0 and factor != 1:
+                self.zoom_by(factor, event.position())
+            event.accept()
+            return True
+        return super().event(event)
 
     def keyPressEvent(self,event):
         if event.key()==Qt.Key.Key_Space and not event.isAutoRepeat():
@@ -1240,11 +1265,19 @@ class StudioWindow(QMainWindow):
         self.overlay.setMinimumContentsLength(12)
         self.overlay.currentIndexChanged.connect(self.refresh_overlay)
         view_tools.addWidget(self.overlay)
-        reset = QPushButton("Вписать")
-        reset.setToolTip("По размеру окна (F)")
-        reset.clicked.connect(self.canvas.reset_view)
-        icon_button(reset,"fit")
-        view_tools.addWidget(reset)
+        self.zoom_out_btn = QPushButton("Уменьшить")
+        icon_button(self.zoom_out_btn,"zoom-out",label="Уменьшить масштаб")
+        self.zoom_out_btn.clicked.connect(lambda: self.canvas.zoom_by(1/1.2))
+        view_tools.addWidget(self.zoom_out_btn)
+        self.zoom_in_btn = QPushButton("Увеличить")
+        icon_button(self.zoom_in_btn,"zoom-in",label="Увеличить масштаб")
+        self.zoom_in_btn.clicked.connect(lambda: self.canvas.zoom_by(1.2))
+        view_tools.addWidget(self.zoom_in_btn)
+        self.fit_view_btn = QPushButton("Вписать")
+        self.fit_view_btn.setToolTip("По размеру окна (F)")
+        self.fit_view_btn.clicked.connect(self.canvas.reset_view)
+        icon_button(self.fit_view_btn,"fit")
+        view_tools.addWidget(self.fit_view_btn)
         coordinates=QPushButton("XY")
         coordinates.setCheckable(True)
         coordinates.toggled.connect(lambda checked:(setattr(self.canvas,"show_coordinates",checked),self.canvas.update()))
@@ -2699,6 +2732,12 @@ class StudioWindow(QMainWindow):
             if button is self.ai_remove:
                 return "Сначала импортируйте или скачайте веса выбранной модели."
             return "Дождитесь завершения операции с моделью."
+        if button in (self.zoom_in_btn, self.zoom_out_btn, self.fit_view_btn):
+            if self._job is not None:
+                return "Дождитесь завершения текущей операции или отмените её."
+            if self.asset is None:
+                return "Загрузите или выберите изображение."
+            return "Завершите или отмените текущее перемещение (Esc)."
         tracked = (self.ai_run, self.ai_accept, self.finish, self.save_btn,
                    self.undo_btn, self.redo_btn, self.midpoints_btn, self.contour_ai_btn,
                    self.contour_contrast_btn, self.remove_btn, self.reclassify_btn,

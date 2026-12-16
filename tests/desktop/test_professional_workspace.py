@@ -294,3 +294,36 @@ def test_canvas_explains_vertex_edit_block(editor):
                      pos=window.canvas.map_point([20,20]).toPoint())
     assert "Включите разметку" in window.status.text()
     assert window.canvas.objects==before
+
+
+@pytest.mark.parametrize("focus", [False, True])
+def test_view_zoom_buttons_and_wheel_preserve_annotations(editor, focus):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QWheelEvent
+    window=editor
+    window.focus_btn.setChecked(focus)
+    QTest.qWait(30)
+    canvas=window.canvas
+    before=copy.deepcopy(window.asset)
+    objects=copy.deepcopy(canvas.objects)
+    source=window.studio.get_image(before["id"])
+    for button in (window.zoom_out_btn,window.zoom_in_btn,window.fit_view_btn):
+        assert button.isVisible() and button.isEnabled()
+        assert (button.width(),button.height())==(BUTTON_SIZE,BUTTON_SIZE)
+        assert button.text()=="" and button.toolTip() and not button.icon().isNull()
+    QTest.mouseClick(window.zoom_in_btn,Qt.MouseButton.LeftButton)
+    assert canvas.zoom>1
+    QTest.mouseClick(window.zoom_out_btn,Qt.MouseButton.LeftButton)
+    assert canvas.zoom==pytest.approx(1)
+    QTest.mouseClick(window.zoom_out_btn,Qt.MouseButton.LeftButton)
+    assert "Минимальный масштаб" in window.status.text()
+    anchor=canvas.map_point([35,25])
+    event=QWheelEvent(anchor,QPointF(canvas.mapToGlobal(anchor.toPoint())),QPoint(),QPoint(0,120),
+                      Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier,Qt.ScrollPhase.NoScrollPhase,False)
+    QCoreApplication.sendEvent(canvas,event)
+    assert canvas.zoom>1 and event.isAccepted()
+    assert canvas.canonical_point(anchor)==pytest.approx([35,25])
+    QTest.mouseClick(window.fit_view_btn,Qt.MouseButton.LeftButton)
+    assert canvas.zoom==1 and canvas.pan==QPointF()
+    assert canvas.objects==objects and window.asset==before and not window.dirty
+    assert window.studio.get_image(before["id"])==source
