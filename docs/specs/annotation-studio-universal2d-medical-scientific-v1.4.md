@@ -1,7 +1,8 @@
 # MLF-AS-GAZ-UNIVERSAL2D-MEDICAL-SCIENTIFIC — Техническое задание v1.4
 Дата: 2026-12-16. Репозиторий: alimbetov/ml-factory-annotation-studio. Ветка: main. Reviewed baseline: 3b31d549a88ee35b466d6dcd594633044efa0c03.
 
-**Статус: TECHNICAL SPECIFICATION CANDIDATE / OWNER & INDEPENDENT REVIEW REQUIRED / IMPLEMENTATION HOLD.**
+**Статус: v1.4 RQ-PREP.1 — REFINED TECHNICAL SPECIFICATION CANDIDATE / OWNER & INDEPENDENT REVIEW REQUIRED / IMPLEMENTATION HOLD.**
+Редакция RQ-PREP.1: 2026-12-16, проверен SHA 2d152a9ce7d00735469cf3639a297630fa97d73e. Исходная v1.4 сохранена историей Git; уточнения ниже встроены в единственное ТЗ, не отдельная конкурирующая спецификация. Численные примеры и предлагаемые ограничения контракта — кандидаты для согласования, не production limits.
 Назначение: профессионально расширить существующее ядро IMAGE_2D по четырём направлениям — Native Pixels, Spatial Geometry, Medical Privacy, Scientific Quality. Research Use Only / Assisted Only. Не является допуском к диагностике, production, LIVE или обучению на медицинских данных.
 
 ## 1. Нормативная связь и границы
@@ -56,6 +57,40 @@ Raw source bytes остаются отдельным immutable evidence, не з
 
 Таблица — начальный design map, не исчерпывающий semantic inventory. MR.R6/RQ.F2 обязаны закрыть все реальные call sites, SQL, UI, jobs, tests, migration/backup/export/retention; у каждого disposition RETAIN/ADAPT/BLOCK/DEFER, input/output roles, tests, owner и exact-SHA evidence. Новые сущности/поля допустимы только после доказанной необходимости, отсутствия дубля и отдельного утверждения schema/contract. Никакой реализации по этому документу до согласования TR.R0/MED.R2.
 
+### 2.1 Подтверждённые ограничения текущих компонентов и минимальный impact analysis
+
+Static inspection at RQ-PREP.1 baseline; ссылки ниже относятся к существующему коду, не к ещё не реализованному медицинскому функционалу.
+
+| Consumer / current contract | Disposition | Обязательный результат перед изменением |
+|---|---|---|
+| [images.py](../../backend/studio/images.py): JPEG/PNG → RGB/RGBA canonical PNG, EXIF/ICC | RETAIN + ADAPT dispatch | TR.R1 byte-exact legacy regression; native values не проходят raster converter |
+| [standardization.py](../../backend/studio/standardization.py) render_strict / require_original: PNG RGB/RGBA, source_blob/canonical_blob | RETAIN; ADAPT native branch later | Native ROI exact slice and source/grid identity; legacy recipe replay |
+| [sara.py](../../backend/studio/sara.py) context/apply_roi: PNG original replay, canonical comparison | RETAIN; BLOCK native until TR.R5 | Никакой подмены PNG, недоступный parent блокирует SARA; fixed ROI oracle |
+| [cv2d_source_provenance.py](../../backend/studio/cv2d_source_provenance.py) collect_extended/replay_extended: existing source origins, PNG replay and BLOB | RETAIN; ADAPT versioned native lineage | Distinguish local exact parent replay vs external attested parent |
+| [cv2d_submission_schema.py](../../backend/studio/cv2d_submission_schema.py): v3.0/v3.1 strict schema requires images/canonical.png | RETAIN exact; BLOCK native on old wire | New wire only after independent Desktop/Java contract agreement |
+| [source_groups.py](../../backend/studio/source_groups.py): PK(project,source_sha), UNIQUE(project,group_id) | RETAIN historical source groups; ADAPT separately reviewed cohort grouping | Existing uniqueness does not represent many source digests per patient; prove multi-source groups without rewriting old group identity |
+| [cv2d_dataset_recipe.py](../../backend/studio/cv2d_dataset_recipe.py) _check/allocate: exact source group authority; existing group/image locks | RETAIN; ADAPT dependency components | Freeze verified patient/specimen grouping and detect conflicting historical split locks; no new allocator by default |
+| [db.py](../../backend/studio/db.py): schema v7, canonical_blob NOT NULL, connect() opens DB before initialize version check | ADAPT only in Storage R1.3 | Actual old executable denied before mutation, no fake BLOB, exact rollback/restore |
+| [content_store.py](../../backend/studio/content_store.py): stream/verify/copy API, opaque bytes | REUSE | Hash-valid malformed native file must fail format admission; CAS is not decoder or authorization |
+| Outbox/review/summary/export/UI/AI/backup/retention and direct SQL/scripts | INVENTORY OPEN | Enumerate every path including error/cancel/replay and read-only consumers; no claim of semantic closure from this table |
+
+Mandatory inventory output (existing ST.R1/RQ.F2 artifact, not a new register): exact SHA, module + symbol/SQL/route + line, business scenario, input/output role, encoding assumption, source of authority, direct/indirect access, RETAIN/ADAPT/BLOCK/DEFER, proposed minimal change, regression case, reviewer and status. Include dynamically dispatched consumers, Qt thumbnails and native package launchers. Unknown disposition blocks TR.R1.
+
+### 2.2 Минимальный логический состав (TZ.RQ.6)
+| Existing owner / concept | Required responsibility | Decision |
+|---|---|---|
+| Source / assets / material | admitted original, one selected plane identity, exact lineage | extend existing contracts, not new Material registry |
+| Native plane manifest | immutable bounded value document attached to material representation | candidate value object, not independent CRUD entity |
+| Calibration / quantitative metadata | manifest values + validity state, no mutable master | embedded logical contract, no new calibration table by default |
+| Annotation revision / objects / RLE | existing revision truth bound to grid and plane identity | reuse |
+| Work Registry / task lease / review | existing access, workflow, immutable decisions | reuse |
+| Project taxonomy / task policy | category_code/title, explicit coverage and guideline version | reuse |
+| Source group authority / dataset locks | existing source groups plus reviewed multi-source cohort semantics | schema delta OPEN; preserve historical source group identity |
+| Privacy attestation / scientific reference | versioned authority evidence and protocol references; no raw patient mapping | candidate bounded references; physical persistence OPEN |
+| ContentStore / SQLite / delivery | shared ST storage plan and versioned exchange | reuse |
+
+No new Patient, Study, Series, Specimen, Calibration, MedicalAnnotation, MedicalDataset or parallel Review entity approved. A source hierarchy is logical provenance, not a mandate for tables. Any proposed new entity or relation requires concrete BSR, invariant that cannot be expressed by existing model, alternative analysis, cardinality/lifecycle/authority/retention, schema migration and approval. Do not remove UNIQUE(project,group_id) merely to make tests pass: preserve existing source identity and explicitly qualify many-source cohort relation/alias semantics and old split locks first.
+
 ## 3. Направление A — Native Pixels (NP)
 
 | ID | Нормативное требование | Приёмка |
@@ -88,6 +123,27 @@ Raw source bytes остаются отдельным immutable evidence, не з
 
 Canonical encoding candidate: UTF-8 strict, deterministic sorted keys and compact separators, explicit Unicode code-point policy (no implicit normalization; reject unpaired surrogates), no duplicate/unknown fields, nonfinite, implicit coercion or bool-as-int. Bounded exact integer counts/indices; fractional metadata as canonical decimal strings (no exponent, plus sign, signed zero, redundant leading/trailing zeros); lengths/ranges/rounding and vector tolerance require owner-approved schema and independent fixtures. Do not use arbitrary JSON serialization as accepted wire standard. SHA-256 covers exact manifest bytes, no self-hash, no subsequent approval/receipt inside identity. New source/selection/grid/calibration/transform/decoder-policy/pixel change creates new identity and review; display parameters do not. Authorization binds project/material/revision/policy/taxonomy/group/authority at existing submission/review boundary; a matching hash alone cannot authorize. Verify canonical serialization and actual referenced bytes separately. Reject stale/mismatched source/frame/dtype/shape/digest, swapped project, rehashed tamper, missing authority, altered calibration; prove display changes leave identity unchanged. Candidate approval requires full schema + golden UTF-8 vectors + independent Java/Python read/hash + semantic negatives; this document alone not MR.R5 PASS.
 
+### 3.2 MR.R5: concrete internal serialization candidate for qualification
+Proposed narrow initial grammar for synthetic scalar planes, subject to independent review. This is not a public API schema. One fixed root with required keys encoding/source/selection/samples/decoding/geometry/quantitative; no extension keys or optional ambiguous defaults. Each nested variant uses exact allowed fields; unsupported variants rejected, not ignored. Detailed field-by-field schema remains TZ.RQ.1 deliverable; no code based only on logical table.
+
+| Item | Proposed initial contract / negative cases |
+|---|---|
+| Encoding identity | NATIVE_PLANE_1; unknown identifier rejected |
+| Identifiers | existing opaque project/source references (ASCII token 1..128 chars candidate); no filenames, raw patient identifiers or free text |
+| SHA-256 | exactly 64 lowercase hex characters; actual bytes and length independently checked |
+| Integer | strict JSON integer token, not bool/float; nonnegative count/index as appropriate; cap <= 9007199254740991; stricter field bounds apply |
+| Decimal | string matching -?(0 or nonzero digit followed by digits)(optional dot and digits ending nonzero); zero only "0"; no exponent, +, leading zero, trailing fractional zero, -0, NaN/Inf; proposed max 32 chars incl sign/dot and <=16 fractional digits, independent precision review OPEN |
+| Serialization | fixed ASCII keys, lexicographic ASCII key order recursively; strict UTF-8 without BOM; compact separators, no trailing newline, duplicate keys rejected at parse time, exact re-encode equality; reject unpaired surrogates; canonical escaping for quote/backslash and control characters; no Unicode normalization |
+| Manifest size/depth | proposed synthetic design cap 16 KiB UTF-8, depth <=8; bounded parse before allocation, explicit max counts per nested variant; not production budget |
+| Selection | explicit zero-based indices for each admitted axis; single plane no implied frame selection; no ambiguous missing vs null; external source index map mandatory |
+| Geometry/quantitative state | tagged verified/unknown/unsupported variants; unknown has no invented vectors, units or transform; reject conflicting state/payload |
+| Authority | source/plane relation bound by trusted existing authority at use; self-recomputed hash not authorization; no credentials/PHI in manifest |
+
+Canonicalization proof uses independent implementations, not Python output compared to itself. Provide exact byte golden vectors for sorted nested keys, ASCII escaping and rejected duplicate keys, numeric edge cases (1 vs 1.0, -0, decimal string variants), same data different property order/noncanonical raw bytes, stale digest, altered source/selection/dtype/grid/calibration/units and wrong project. Initial canonical manifest strings constrained to allowlisted ASCII tokens and decimal strings; any future free Unicode field requires explicit escaping/order vectors in both Java/Python. Full nested field grammar, exact optionality, size/depth/decimal bounds and key casing must be owner-approved; no use of these proposed numbers as medical precision requirements. Verify actual native file length, dtype, shape and exact SHA independently of manifest schema. A cryptographic digest over changed metadata only creates a new candidate identity; it must still fail if inconsistent with trusted parent/selection/authority. Do not hash UI display, receipt, mutable access status or mutable review outcome into plane identity. Verify authority and revision separately at every affected business commit.
+
+### 3.3 Format admission and deterministic failure
+For each decoder candidate enumerate exact format version, codec/transfer syntax, compression, photometric, samples/channels, endian, BitsAllocated/BitsStored/HighBit and signedness when applicable, source page/frame semantics, decoded dtype, max encoded/decoded bytes, peak worker memory, temporary disk, timeout/cancel, dependency license/SBOM and independently generated fixtures. Default deny unknown combinations. Never assume every DICOM/TIFF with a supported extension is safe. Distinguish unsupported but valid input from corrupt input, resource denial, privacy denial, unauthorized source and integrity mismatch using safe stable diagnostic reasons (logical categories, not new workflow statuses). No raw filenames, tags or pixel content in routine errors. In first proof use synthetic scalar arrays only; real scientific TIFF RGB/other layouts require separate qualification, no automatic support. All decoders remain locked until TR.R7 and relevant MED gate.
+
 ## 4. Направление B — Spatial Geometry (SG)
 
 | ID | Нормативное требование | Приёмка |
@@ -114,6 +170,24 @@ For candidate synthetic P0=(10,20,30) mm, U=(0.5,0,0) mm, V=(0,2,0) mm: displace
 
 Quantitative candidate affine oracle: stored int16 values [-1024, -1, 0, 1000], slope=0.5, intercept=-10; result [-522,-10.5,-10,490] in synthetic declared units, **unless padding/validity excludes a sample**; e.g. if -1024 is padding mark invalid, not valid -522. No claim of HU for this fixture. Actual DICOM transform, LUT, window function, calibration and numerical precision require allowed modality-specific contracts before activation. Unsupported transform blocks quantitative use; display fallback must be explicitly qualified, never silently interprets invalid physical units.
 
+### 4.2 Geometry oracle and failure contract (TZ.RQ.2)
+Separate sample index (integer x/y), pixel-edge continuous coordinates, viewport, and physical coordinates. In a W×H grid an edge can lie on x=W or y=H; a sample index cannot. ROI integer bounds [x0,x0+w) × [y0,y0+h); preserve exact native dtype and validity subset. Reject noninteger, out-of-bounds or nonpositive ROI; no implicit clipping or padding. For raster mask area, count foreground pixels multiplied by calibrated pixel area only if the entire measured region has applicable constant calibration; continuous polygon area a distinct qualified metric, do not claim equality to raster mask area. Empty/unknown coverage distinct.
+
+Additional candidate synthetic independent oracles:
+| Case | Expected outcome |
+|---|---|
+| First center with P0=(10,20,30), U=(0.5,0,0), V=(0,2,0) | edge coordinates (0.5,0.5) -> (10,20,30) |
+| Edge (0,0) in same fixture | (9.75,19,30), not first pixel center |
+| Rotated grid U=(0,0.5,0), V=(-2,0,0), delta=(4,3) | displacement=(-6,2,0), length sqrt(40), area=1 |
+| Nonorthogonal synthetic grid U=(1,0,0), V=(1,1,0), delta=(1,1) | displacement=(2,1,0), length sqrt(5), pixel area=1; only admit such source geometry if separately qualified |
+| Equal/collinear vectors, zero vector, mixed units or conflicting frame | no VERIFIED calibration; block physical metrics; no automatic correction |
+| 3×5 native grid with ROI x0=1,y0=1,w=3,h=2 | output 2×3; center mapping exact; mask and values retain same selection |
+| Padding -1024, signed affine example §4.1 | invalid first sample; no quantitative statistic including padding |
+| Changed display params, zoom/pan, HiDPI | exact native SHA, geometry, revision and RLE unchanged |
+| Wrong SEG source/frame/grid or unverified mapping | reject; no implicit resampling/union |
+
+Numbers are synthetic mathematical oracles, not clinical measurement tolerances. Exact integer coordinate/index, dtype, mask and SHA comparisons required; for decimal/physical calculations compare against independent high-precision reference using prespecified absolute/relative tolerance, units and rounding for each supported source/measurement (OPEN approval). Actual DICOM orientation, row/column spacing, pixel-center mapping, per-frame references, signed stored values, modality vs VOI and photometric inversion must be mapped from the applicable approved standard and decoder version at MED.R4/R5, not inferred by extension or copied from display. Where calibration varies, is missing or not physically applicable to region, show pixel-only and reason; do not imply patient-space accuracy. Window/Level display test oracle to use declared supported function and edge behavior; no clinical presets declared verified here.
+
 ## 5. Направление C — Medical Privacy & Authority (MP)
 
 | ID | Нормативное требование | Приёмка |
@@ -129,6 +203,28 @@ Quantitative candidate affine oracle: stored int16 values [-1024, -1, 0, 1000], 
 | MP.09 | Source retention, controlled backup/access, revocation and recovery governed by authority and applicable policy; no automatic deletion of original or unknown scratch; report limitations | restore/revocation/access proof, no stale permission, no PHI in evidence |
 
 Privacy is a hard boundary, not a quality warning. For verified deidentified inputs, original preserved means exact admitted source bytes, not a mandate to copy identifiable pre-deidentification original into Desktop. Parent identifier mapping stays under separately authorized authority; no new PHI registry or raw patient fields introduced by this TZ. DICOM header anonymization alone insufficient (pixel overlays/private tags/burned-in text); no promise of fully automated detection. Any processing of unverified input outside normal storage requires separately approved bounded privacy workflow; otherwise reject. Unknown groups block patient-level scientific qualification; do not guess from filenames, raw UID strings or digest alone. Group identifiers are not proof of identity or anonymization. Cross-dataset/institution generalization not claimed without coverage and alias agreement. LOCAL/MOCK never LIVE authority, trainingEligible=false.
+
+### 5.1 Threat model and trust boundaries (TZ.RQ.3)
+Assets: admitted raw bytes, native plane/mask, manifest, taxonomy/task policy, receipt/review, group references, cache/staging/backup/delivery and evidence. Actors: untrusted input/decoder, annotator, independent reviewer, Team Lead, authority, local OS/process, export consumer. MOCK identity is simulation, not actual authentication or hostile-user sandbox. Trust boundary begins before ordinary import; no identifiable real data in qualification fixtures. Synthetic sentinel strings only.
+
+| Threat ID / entry point | Control | Required evidence |
+|---|---|---|
+| TH.01 local file / import | admission attestation and scoped source identity before normal workspace writes | denied source leaves no asset/object/thumbnail/outbox; inspect temp/log |
+| TH.02 metadata / filename / burned-in identifier | verified deidentification policy covers metadata/private tags, overlays/pixels, file paths and derived names; no automatic claim from tag removal | independent synthetic sentinel fixtures, reject unverifiable pixel/metadata |
+| TH.03 malformed decoder / container | bounds before decode, strict allowlist, no pickle, unsafe path/extraction or unsupported compression; quarantine only separately approved | bomb/traversal/oversize/unknown encoding, cancellation and no partial publish |
+| TH.04 spoofed prepared plane / replay | verify trusted parent/selection/hash/version/project/group/deid attestation; recheck authority at commit | rehashed tamper, stale grant, foreign project, absent parent evidence |
+| TH.05 role misuse / revoked access | existing role/membership/lease, no self-review, atomic claim/decision; revalidate on submit/review/export/restore | foreign, revoked, stale, concurrent, immutable old receipts |
+| TH.06 cross-scope CAS/cache/dedup | scope authorization separate from digest; no unauthorized hash-existence or content access; no cross-project cache reuse by default | same SHA across projects, unauthorized read/copy/preview denied |
+| TH.07 logs / crash / evidence | safe diagnostic codes and opaque IDs, no raw tags/file paths/pixels/PHI, no unapproved external inference/telemetry | scan synthetic sentinel across logs/artifacts/crash/exports; egress negative |
+| TH.08 backup / local access / retention | admitted scope, OS/ACL and recovery policy, verified restore in separate root; no unsupported encryption/privacy claim | access/restore/revocation/retention tests; actual encryption/key policy separately approved |
+| TH.09 grouping / leakage / linkage | authority-owned opaque cohort group, reviewed alias links, connected components and immutable split locks | multiple sources same patient, transitive links, exact duplicate, unknown group, conflict and rework |
+| TH.10 supply chain / external AI | pinned trusted decoder/model artifacts and licensing, no unsafe checkpoint loading, local qualified inference only | hashes/SBOM/license/adversarial artifact/egress checks |
+
+Proposed sequence: source authorization + deid evidence -> bounded isolated validation (only synthetic/verified deidentified; any unverified-input handling needs separate approved boundary) -> validated plane and manifest -> scope-bound storage publication -> existing revision/outbox/review -> approved dataset/export. Denied source creates no normal persisted content; error evidence uses safe reason only. No promise that software can fully detect burned-in PHI, infer anonymity or guarantee legal compliance. Pseudonymized references may remain sensitive; access/retention and applicable jurisdiction/ethics/usage approvals are independent operational gates. Never put patient identifiers or reversible mapping in fixtures, Git, report or normal Desktop. Actual LIVE auth, encryption at rest/in transit/key recovery, incident response and retention/deletion obligations require separate authority/security design and evidence before real-data use. No change to original retention by this TZ.
+
+### 5.2 Group identity and recipe oracle
+Preserve existing source-group identity; cohort dependency is not identical to source SHA. Candidate verified cohort graph vertices are eligible current reviewed materials. Edges: same verified patient/specimen/experiment group (highest approved dependency), same source lineage, derivative relation, exact canonical digest and explicitly adjudicated duplicate/alias evidence. All connected components indivisible. Scope and alias registry authority explicitly defined; no automatic identity linkage from raw UIDs/names. Unknown group cannot silently become unique independent patient. For patient-level qualification block or exclude per approved protocol with disclosed counts; do not relabel as negative. Existing published snapshot not rewritten. If a newly verified link joins two conflicting frozen splits, new freeze denied, quarantine conflict for owner review/versioned dataset decision; historical claims explicitly reassessed, not silently moved.
+Synthetic example: A1/A2 share patient P, A2/B1 share exact canonical SHA, B1/B2 share patient Q. All four form one component, even if source digests differ. If P TRAIN and Q TEST locked, freeze rejected. Source-based legacy group locks unchanged until separate approved transition. Train/VAL/TEST split before SARA and fitting any data-dependent normalization; derived material inherits group and cannot join VAL/TEST. Report scope of proof; zero verified cohort leakage does not mean global cross-dataset identity completeness.
 
 ## 6. Направление D — Scientific Quality (SQ)
 
@@ -157,11 +253,42 @@ Privacy is a hard boundary, not a quality warning. For verified deidentified inp
 
 No universal medical accuracy cutoff; each benchmark protocol defines metric, threshold, CI, sample size, modality, inclusion/exclusion, failure counting and reference before evaluation. Original autonomous COCO thresholds remain unchanged and quality FAIL separate from technical PASS; research only. Existing assisted 100-material pilot remains baseline gate, not scientific medical reference standard. LiteMedSAM ONNX FP32 sole research candidate; independent MAI.R1–R8 license/weights/export/CPU/quality/human gates, box-only initial scope, no activation here. Manual medical path not blocked solely by an unqualified optional AI model.
 
+### 6.2 Scientific qualification protocol (TZ.RQ.4)
+One versioned protocol per modality/task/target and intended research use, signed off by domain reviewer and dataset/ML owner before opening held-out results. No clinical claims or universal thresholds. Reuse existing policy/summary/manifest; protocol is evidence, not new workflow entity.
+
+| Protocol field | Required decision before experiment |
+|---|---|
+| Population and scope | intended use, source/modality/site/device, cohort unit, inclusion/exclusion and usage/license/privacy |
+| Reference standard | independent expert qualifications, guideline/version, complete vs partial/unknown coverage, repeated reading subset, agreement/adjudication, uncertainty |
+| Split / leakage | frozen cohort manifest, patient/specimen components, seed/recipe and prior locks, pretraining overlap limitations, external holdout if available |
+| Endpoint | primary metric, unit of analysis, object matching/threshold/ignore/empty rules, direction of improvement, meaningful acceptance threshold and sample-size rationale |
+| Statistics | paired/cluster-aware analysis, confidence interval method/level, subgroup plan, missing/failure handling, no post hoc tuning on TEST |
+| Assisted workflow | fixed model hash, projection/prompt protocol; manual vs corrected assisted, raw proposal separately; randomized/counterbalanced order where feasible, same rubric and independent blinded assessment |
+| Efficiency | time from case start to accepted revision including correction, failed proposal and rework; interaction count, refusal and completion denominators |
+| Consumer | actual frozen package bytes, independent loader dtype/channel/units/validity/target mapping, exact geometry oracle, TRAIN-only normalization fit |
+| Reporting | cohort/material/group counts, per-class/support/scale, results and CI, failures and exclusions, domain shift, adverse cases, dataset card/limitations |
+
+Technical integrity hard gates: exact native byte/value and reference identity, zero unauthorized/unknown-as-negative admission, zero cross-split verified dependency within admitted cohort, zero silent geometry/units mismatch, actual consumer acceptance. No averaged quality score can waive them. Scientific quality: threshold, confidence interval rule and sample count chosen in approved protocol; if no qualified experts/data, gate OPEN. For segmentation, define both-empty/one-empty and absent-class treatment before scoring; do not count ignored/unknown region as true negative, report denominators and failed requests. For calibrated HD95/surface Dice require valid physical scale; pixel-only metrics clearly labelled. For anomaly threshold select on VAL, not TEST. Report manual/assisted difference and uncertainty, no claim of AI benefit from technical success alone. Current 100-material human-assisted product pilot is a separate baseline requirement and does not itself define sufficient medical sample size.
+
 ## 7. Source, storage and exchange (cross-cutting)
 
 Reuse Storage R1.3 rather than create another migration. BLOB authoritative until authorized G3 candidate; G4 retirement separate approval; G5 post-retirement evidence. Existing metadata/revisions/legacy raw/canonical semantics preserved. Candidate explicit encoding discriminator + immutable manifest + role-specific references only after semantic closure and approved minimal schema delta; no DB version number fixed here, no fake empty BLOB. Bound per-role encoded/decoded/temp/cache/worker/package/backup budgets; preserve 50 MiB/60 MP raster, 256 MiB CAS object, separate video and LIVE bounds; native proof cap not production expansion. Respect disk admission guard (>=90% critical and estimated required space), no bypass. Measure actual decoder/Qt/AI/SQLite/CAS RSS separately with same fixture, p50/p95, cancellation latency, RTO; numerical budgets need baseline + owner approval. No automatic memory/disk scaling claim from storage proof.
 Complete mandatory object set before metadata transaction; no partial published business material, preserve uncertain/orphan bytes for reconciliation, no distributed transaction. Validate hash/size/scope, exclusive publication, crash recovery, exact backup+restore SQLite and all protected CAS roles, old-client schema fence before mutation, concurrent workspace isolation, no destructive migration. Native prepared derivative must not duplicate inaccessible parent volume. Backup of admitted/deidentified scope only; retention governed existing policies.
 Exchange: retain historical v2/v3.0/v3.1 byte behavior, existing two-file ZIP+summary. New native encoding/version/entry names/limits require consumer agreement; unknown version fails closed, no fallback to PNG, no implicit COCO integer ID as category_code; mlH915 code/title and version retained. Future SEG/native exchange independent decoder and source/plane/grid/instance checks. Java Data Factory foundation remains separately gated; no new endpoint/entity/table inferred; exact API/DTO compatibility and real HTTP authorization later. MOCK remains simulated, no LIVE/training admission.
+
+### 7.1 Storage and contract admission crosswalk (TZ.RQ.7)
+No parallel medical storage transition. Distinguish architecture plan admission (MR.R9/RQ.F1–7), candidate implementation (TR.R4/ST stages) and actual operational cutover (G3/G4/G5). A successful native CAS test is not migration evidence.
+
+| Storage dependency | Medical consequence / evidence |
+|---|---|
+| RQ.F1/F2 full scan + semantic closure | classify every original/native/derived/manifest/mask/archive/backup role and actual consumer; legacy version dispatch |
+| RQ.F3 measured resource baseline | separate encoded source, decoded native plane, validity, Qt display, AI/model worker, export and restore memory/disk/time; agree thresholds first |
+| RQ.F4 minimal schema and version fence | no unapproved DB version/column; prove old client cannot mutate new workspace; explicit legacy exception |
+| RQ.F5 object-set/business commit | all required native/source/manifest refs before metadata commit; crash/replay/stale authorization, protected orphans |
+| RQ.F6 native compatibility | synthetic NPY matrix is supporting evidence; format/geometry/privacy/consumer still independent |
+| RQ.F7 G0–G5 migration/recovery | one non-destructive plan, verified new-root restore, independent authority domain, actual owner approval; no hidden BLOB retirement |
+
+Resource protocol: per-format/role test matrix actual encoded and decoded sizes, maximum supported dimensions, malformed/bomb rejection, peak RSS per process and concurrent-worker envelope, total workspace+WAL+staging+backup+protected legacy copy peak disk, cancel responsiveness, cold/warm p50/p95 and recovery time. Existing disk guard retained. Measure same fixture/OS/FS/hardware, record count and input hashes. Proposal budgets remain OPEN until owner approval; NPY synthetic max 32 MiB actual scalar payload is not proof of large medical runtime or sustained worker RSS. TR.R4 consumes approved storage plan; MED real format activation requires relevant runtime and recovery gates, not just documentation. G4 deletion/compaction separately authorized; no automatic deletion.
 
 ## 8. Business acceptance scenarios (logical; reuse existing Work Registry/BSR, not new statuses)
 | BSR reference | End-to-end route | Observable acceptance |
@@ -246,6 +373,24 @@ ML.R01–03 → NP.01–07/SG.01–08; ML.R04–05 → SQ.01–03/MP.05; ML.R06 
 
 MR.R5–R8 design can proceed while CI/physical baseline is open; implementation cannot bypass TR.R0/MED.R2. MR.R9 design approval is not G3/G4/G5 execution. Storage G0–G5 proceeds only via its gates, with one transition plan; dependent native persistence/production paths remain blocked until applicable storage recovery/schema gates pass. MAI research separately approved; no optional model activation as prerequisite to manual 2D.
 
+### 10.1 Specification qualification before architecture freeze (TZ.RQ.1–9)
+Each deliverable below is evidence for existing MR/MED/TR gate, not another implementation stage. RQ-PREP.1 defines contract candidates and test obligations; does not close independent or owner review. Design-only work may proceed in parallel with baseline CI recovery; do not generate runtime classes/DDL/API until admitted.
+
+| Gate | Mandatory deliverable / acceptance checklist | Current |
+|---|---|---|
+| TZ.RQ.1 / MR.R5 | exact native manifest schema/grammar/limits, format allowlist, canonical golden vectors + independent Java/Python oracle plan, semantic tamper cases, no second pixel master | CANDIDATE, independent schema/oracle OPEN |
+| TZ.RQ.2 / MR.R7 | approved coordinate/units/validity and projection contract, independent asymmetric/rotated/invalid fixtures, tolerance/rounding policy, explicit unsupported cases | CANDIDATE, tolerances & external review OPEN |
+| TZ.RQ.3 / MR.R8 | dataflow/trust boundaries and TH.01–10 controls, synthetic sentinel negative cases, authority group/alias/conflict semantics, privacy/retention/security responsibilities | CANDIDATE, independent security & authority review OPEN |
+| TZ.RQ.4 / MR.R8 | actual domain/modality protocol with reference standard, ethics/usage, frozen split, metric/sample/threshold/CI and assisted comparison, independent consumer definition | TEMPLATE DEFINED, domain approval/data OPEN |
+| TZ.RQ.5 / MR.R6 | exact SHA exhaustive existing ST consumer inventory incl direct SQL/UI/test/jobs, each disposition and regression plan, independent semantic review | PARTIAL verified anchors, full closure OPEN |
+| TZ.RQ.6 / MR.R6/R10 | minimal logical inventory, proof of reuse, only necessary proposed physical/DTO delta with cardinality/constraints/lifecycle and no duplicate registry | CANDIDATE, physical approval OPEN |
+| TZ.RQ.7 / MR.R9 | signed shared Storage R1.3 RQ.F1–7 plan, numerical budgets after actual baseline, G0–G5/restore/fence/security boundaries | CANDIDATE crosswalk, plan approval OPEN |
+| TZ.RQ.8 / MR.R10 | independent architecture, security, domain/ML and consumer review with exact SHA, findings/severity/resolution, explicit ACCEPTED or CHANGES_REQUIRED | OPEN |
+| TZ.RQ.9 / MR.R10 | owner accepts reviewed four-pillar scope, admitted cases/deferrals, approved minimal schema/wire/dependency and resource plan; baseline MR.R1 separately green | OPEN |
+| TR.R1 | existing raster adapter, exact historical behavior; only after baseline and architecture admission | LOCKED |
+
+Review record per gate: SHA, requirement/case IDs, exact file/symbol or artifact, finding/severity, proposed resolution, actual independent reviewer role and decision, owner decision/date; missing evidence OPEN, never self-review labelled independent. Rejected proposal returns to relevant RQ without scope expansion. Existing mandatory physical/human/release evidence not waived by design acceptance.
+
 ## 11. Definition of Done and evidence
 
 For each increment: exact main SHA and clean tree, environment OS/FS/hardware/versions, pinned dependency/model/fixture hashes, command, case IDs and actual PASS/FAIL/SKIP/BLOCKED, raw JUnit/JSON/CI artifacts, measured resource results and approved limits, independent oracle/reference/reviewer/consumer, exclusion register, known defects and owner decision. Record native Qt, frozen package, clean-machine and physical UAT separately; offscreen automation not physical UAT. No PASS based on presence of code or cancelled/skipped/queued runs. No cross-SHA inheritance; doc-only change may explain historical relevance but not produce current evidence. Stop on scope/identity/authority/privacy/compatibility mismatch or unresolved in-scope P0/P1 defects. Keep mandatory release/pilot (including existing seven-day rule) and human-assisted 100-material gate separate.
@@ -260,4 +405,4 @@ MED.R12 requires PQ.01–08 actual accepted for declared active scope, independe
 5. Approve scientific protocol per task/modality, reference cohort, thresholds, sample size, metrics and human-assisted plan before held-out results.
 6. Independent reviewer records ACCEPTED/CHANGES_REQUIRED for MR.R5–R10; owner explicitly admits TR.R1 only after MR.R1 and all required architecture gates. This TZ is a candidate, not that decision.
 
-**Final status: FOUR-PILLAR REQUIREMENTS DEFINED — DESIGN REVIEW OPEN — TR.R1 LOCKED — MEDICAL RUNTIME HOLD.**
+**Final status: v1.4 RQ-PREP.1 — FOUR-PILLAR CONTRACTS REFINED / INDEPENDENT REVIEW & OWNER APPROVAL OPEN / TR.R1 LOCKED / MEDICAL RUNTIME HOLD.**
