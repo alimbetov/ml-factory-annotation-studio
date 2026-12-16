@@ -6,9 +6,9 @@
 - Repository: alimbetov/ml-factory-annotation-studio
 - Sole branch: main
 - Date: 2026-12-16
-- Specification revision: R1.1
+- Specification revision: R1.2 — Medical / Scientific IMAGE_2D Storage Compatibility
 - Inspected runtime baseline: a5fd747c9157c59b61c143ce397aa7f014e05cc5
-- Previous specification: R1.0 / bdfa29af004d507ec86873f3815db356d2cc7c81
+- Previous specification: R1.1 / dc860679af9142bd1b41d2b3397af0fde257b494
 - Status: SPECIFICATION BASELINE / DESIGN QUALIFICATION REQUIRED / IMPLEMENTATION NOT ADMITTED
 - Desktop: Python / PySide6 / SQLite / Local CAS
 - Target Data Factory: Java 21 / Spring Boot / PostgreSQL / RustFS (S3-compatible)
@@ -19,7 +19,7 @@
 
 Полный бизнес-сценарий: Team Lead регистрирует и назначает материал; Annotator получает точную версию, размечает, сохраняет и отправляет; authority выполняет техническую приёмку; независимый Reviewer (в том числе Team Lead при наличии соответствующего полномочия) скачивает точную отправленную ревизию, проверяет и утверждает либо возвращает на доработку; Annotator исправляет замечания новой ревизией; после независимого утверждения материал может быть включён в Approved Pool согласно действующим ограничениям.
 
-Сначала квалифицировать существующий MOCK, затем отдельно согласовать и проверить реальную LIVE-интеграцию с Data Factory. MOCK не является серверной авторизацией или доказательством LIVE. Реализация Java-сервера, новые модели AI, temporal tracking, медицинский runtime и новый six-profile physical dataset export не входят в этот пакет.
+Сначала квалифицировать существующий MOCK, затем отдельно согласовать и проверить реальную LIVE-интеграцию с Data Factory. MOCK не является серверной авторизацией или доказательством LIVE. Реализация Java-сервера, новые модели AI, temporal tracking, медицинский runtime и новый six-profile physical dataset export не входят в этот пакет. R1.2 включает совместимость проектируемого хранилища с будущими медицинскими и научными IMAGE_2D материалами: проектирование native plane identity, privacy, пространственных и количественных метаданных, подготовленных authority planes и versioned exchange. Это требования к дизайну и изолированной синтетической квалификации, а не допуск новых медицинских форматов в Desktop.
 
 ## 2. Исходное состояние и архитектурные ограничения
 
@@ -42,6 +42,14 @@
 - [Dataset dual-file exchange](../contracts/dataset-dual-file-exchange-r1.md)
 - [Dataset recipe candidate](../qualification/universal2d-dataset-recipe-r1.md)
 - [Data Factory foundation](data-factory-foundation-r1.md)
+- [Medical v1.2 — Desktop / Server Responsibility Separation](annotation-studio-universal2d-medical-v1.2.md)
+- [Universal2D Product Direction v1.3](annotation-studio-universal2d-product-direction-v1.3.md)
+- [Native NPY design freeze R0.3](../qualification/universal2d-medical-design-freeze-r0.3.md)
+- [Medical implementation admission IA R0.4](../qualification/universal2d-medical-implementation-admission-r0.4.md)
+
+### 2.2. Согласование прежних медицинских ограничений
+
+Medical v1.2, Product Direction v1.3 и IA R0.4 сохраняют историческую BLOB-семантику, не допускают глобальную миграцию или medical runtime без отдельного решения. CAS Primary — отдельно предложенная storage remediation architecture. R1.2 проектирует её совместимость с медицинским направлением заранее, но не отменяет прежних implementation gates, не утверждает v8 DDL, не допускает медицинские источники в текущий релиз и не изменяет исторические документы. До утверждения ST.R1–R2 и соответствующего MED.R2/TR.R1–R4 сохраняются текущие runtime/storage ограничения. Не проектировать две конкурирующие миграции BLOB→CAS и legacy PNG→native plane: согласовать единый минимальный план версионирования и независимые gates, не перекодируя исторические raster bytes. MED.R1/TR.R0, IA.06/07 и последующие TR/MED gates остаются обязательными.
 
 ### 2.1. Уточнения R1.1 по фактической реализации
 
@@ -123,6 +131,76 @@ workspace/
 Все бизнес-потребители используют согласованный accessor существующего storage/service слоя: resolve exact business reference → validate scope/revision → checked read/stream/materialize. Не давать GUI прямой SQL к BLOB или доступ к произвольному CAS path. Новые абсолютные paths в persisted metadata и wire DTO запрещены. Обращения к bytes из legacy SQL должны быть учтены и переведены до cutover. Не создавать универсальный framework/плагинную систему хранения ради двух режимов; выбрать минимальные изменения существующих классов на ST.R2.
 
 Байты на диске не являются секретными благодаря имени SHA. Сохранять права файлов workspace и изоляцию режима/сессии/проекта; запретить symlink/junction/traversal, передачу credentials, произвольные внешние пути и доступ другого пользователя по известному хешу. Локальный MOCK не является защитой от администратора ОС. Шифрование at rest, управляемые ключи, offline cache expiry и remote wipe не обещать: требования проекта согласовать отдельно, не вводить самодельное шифрование.
+
+### 3.3. Medical / Scientific Native IMAGE_2D — compatibility contract
+
+Одна Universal2D архитектура для промышленного, медицинского и научного CV; без отдельной БД, нового Work Registry, новой taxonomy, второго геометрического редактора или 3D engine. Research Use Only / Assisted Only. Никаких диагнозов, клинических рекомендаций, clinical admission, PACS/EHR или автоматического обучения.
+
+#### 3.3.1. Матрица будущих форматов
+
+| Формат | Предусмотреть в контракте хранения | Допуск |
+|---|---|---|
+| JPEG/PNG и поддерживаемое видео | Существующие exact bytes и legacy replay | RETAIN |
+| TIFF 8/16-bit | Ограниченный native 2D plane/page, точный dtype и выбор страницы | Future P0 |
+| DICOM single-frame | Ограниченное native 2D изображение, stored values, geometry/quantitative metadata | Future P0 |
+| DICOM SEG | Бинарные 2D маски с точной source/frame/grid привязкой, instance/overlap | Future P0 |
+| DICOM multiframe / OME-TIFF | Ограниченный выбор frame/plane, без загрузки всего объёма | Future P1 |
+| BigTIFF, large TIFF/OME-TIFF, SVS | Только отдельно квалифицированные externally prepared 2D plane/ROI | DEFERRED |
+| NIfTI / NRRD | Только future externally prepared 2D plane/mask | DEFERRED |
+| Native 3D, volumetric segmentation/reconstruction | Не входит в Universal2D | HOLD |
+
+P0/P1 относятся к будущему MED scope, не являются обязательством реализовать decoder в ST.R1–R12. Текущие неподдерживаемые форматы должны отклоняться явно. Не считать derived PNG доказательством native format support. Не вводить новые библиотеки DICOM/TIFF/WSI, PACS или сервис подготовки в рамках этого ТЗ.
+
+#### 3.3.2. Единственный неизменяемый native plane
+
+| Представление | Storage / authority |
+|---|---|
+| Допущенный исходный файл | Exact source bytes в scoped CAS; source_sha/source identity/version |
+| Native canonical plane | Один точный canonical object в CAS, candidate restricted NPY; canonical_sha exact encoded bytes |
+| Native plane manifest | Строгие versioned metadata, привязанные к source/plane/object identity; небольшой immutable payload может быть в SQLite |
+| Stored samples / quantitative transform | Native integer samples + проверенные modality transform/units/validity; не создавать второй mutable pixel master |
+| Display image | Временный buffer или rebuildable cache, зависит от window/level/LUT; не canonical или training input |
+| AI model input | Derived transient representation с model/version/ROI/transform provenance |
+| Annotation / mask | Существующие canonical 2D geometry и точный RLE; SEG отдельный versioned exchange object после admission |
+| Training projection | Явно квалифицированная производная, policy/version/transform; не скрытая замена canonical |
+
+Не конвертировать medical uint16/int16 в RGB8 ради хранения. Изменение window/level, contrast, LUT, zoom или model normalization не меняет native pixels, canonical_sha, geometry, annotation revision или medical plane identity. Не применять windowed/normalized pixels как авторитетные количественные данные. Результаты AI переводятся обратно в точную canonical grid по квалифицированному преобразованию; display cache и AI cache не являются источником истины.
+
+Предпочтительный формат native canonical по IA R0.4: restricted NPY 1.0, scalar HWC (H,W,1), C-contiguous, allowlist |u1, <u2, <i2; W/H <=4096, decoded payload <=64 MiB, header <=1024 bytes. Это **provisional synthetic proof bounds**, не production decoder limits. Точный file length, checked dimension/product, supported descriptor и header grammar проверять до allocation; запрет pickle, object/structured/float dtype в данном proof, NPZ, extra/duplicate keys, trailing bytes и неподдерживаемых layouts. Raw source endian сохраняется в исходных bytes; normalized little-endian plane допустим только после доказанного value-preserving decode. RGB/другие dtype/codec combos — отдельная qualification. Повторно использовать pinned NumPy и существующий isolated qualify_native_npy.py; не вводить NP1 или второй runtime codec без основания. Actual target OS/NumPy and independent oracle evidence остаётся OPEN до проверки.
+
+#### 3.3.3. Native plane identity и пространственные данные
+
+Переиспользовать candidate NATIVE_PLANE_1 из IA R0.4. Это логический контракт для ST.R2/MED.R2, не утверждённая публичная версия, DDL или DTO. Обязательные группы:
+
+- source: immutable ID/version, admitted source SHA-256, origin, format, authenticated authority reference для external preparation;
+- selection: однозначная page/frame/plane/channel selection и индексная конвенция;
+- samples: exact canonical NPY SHA-256, byte length, H/W/C, dtype, layout, channel semantics;
+- decoding: decoder/version, transfer syntax/encoding если применимо, value-preserving selection/decode policy;
+- geometry: pixel-edge convention, coordinate-space identity, grid, verified calibration/spacing/origin/directions и mapping к source;
+- quantitative: stored-value semantics, transform identity, validity/padding, units только если подтверждены;
+- binding: project/material/revision/policy/group/authority и exact manifest digest на существующей границе acceptance.
+
+Manifest serialization сохраняет кандидат IA R0.4: deterministic UTF-8 JSON, strict field grammar, без duplicate/unknown keys, nonfinite, ambiguous representation; нормализованные конечные decimal strings для дробных значений и bounded integers. Exact canonical bytes хешируются без self-hash или поздней receipt. Окончательная grammar, decimal precision и cross-language oracle подлежат MED.R2/ST.R2 согласованию. Нельзя смешивать source SHA, encoded plane SHA и manifest identity. Смена source/selection/geometry/quantitative transform меняет identity и требует действующего re-review; изменение display исключено из identity. Одинаковый NPY SHA не объединяет разные калибровки, пациентов/образцы, source provenance или задания.
+
+Измерения в мм, мм² и количественные единицы только при подтверждённой калибровке/transform; иначе pixel units либо NOT_EVALUATED/BLOCKED согласно policy. Не выдумывать spacing, origin, orientation или HU. RLE и будущий SEG должны соответствовать exact grid, frame/plane, orientation и source reference; запрет silent resampling или замены segmentation из соседнего кадра.
+
+#### 3.3.4. Local / server source boundary
+
+Для допущенного standalone 2D источника хранить его проверенные bytes один раз в workspace. Multipage/frame references могут указывать на один оригинал; не копировать целый study/slide/volume в каждую запись. При тяжёлом источнике серверная future preparation (отдельно согласованная) хранит оригинал один раз в RustFS, а Desktop получает только разрешённую ограниченную prepared plane/ROI с exact bytes/hash, parent identity/version/digest, plane selection, transform/grid, dtype/units, group и verified authority lineage.
+
+Если родительский объём не получен, не записывать выдуманный local source path/blob и не заявлять raw/local replay verification. Различать VERIFIED_BYTES и CLIENT_DECLARED/authority-derived reference согласно согласованному контракту; missing authority блокирует соответствующий exchange/dataset claim. SARA допускает только точный source-backed ROI из доступной квалифицированной плоскости, fixed dimensions, без synthetic pixels, default medical no rotation/flip/intensity/elastic; если необходимы недоступные pixels — BLOCKED или отдельно квалифицированная preparation от authority. SARA остаётся approved TRAIN-only; никаких 3D/cross-slice operations.
+
+#### 3.3.5. Privacy и clinical boundary
+
+До normal workspace/cache/outbox допускаются только synthetic или независимо проверенные deidentified inputs. Privacy admission до записи в normal CAS, thumbnails, previews, backups и authority transfer; неподтверждённое содержимое не публикуется. Входной процесс для неизвестных источников требует отдельной квалификации контролируемой области и безопасного отказа; не обещать автоматическое полное обезличивание. Проверять metadata identifiers, private tags/embedded metadata, burned-in text/overlay и все производные/экспортируемые представления согласно будущей MED.R7 policy. Нельзя просто переименовать файл, убрать имя из GUI или использовать SHA как обезличивание.
+
+Сохранять exact bytes **допущенного обезличенного источника**; не путать его с запрещённым оригиналом до обработки. Связь с исходным клиническим идентификатором, если необходима, регулируется отдельно authority, не хранится в обычном Desktop. Использовать непрозрачные project-scoped patient/specimen/study/source group identifiers, не PHI в именах файлов, путях, логах, UI diagnostic, evidence, telemetry, manifest и backups. UID/reference mappings только по согласованной deidentification policy; SEG и manifest сохраняют проверяемую ссылочную согласованность обезличенного набора. Ревьюер получает лишь разрешённую exact revision и необходимые native pixels/metadata, не полный patient study без прав. Local CAS hash не является контролем доступа или шифрованием. Требования к encryption at rest, legal retention/purge и медицинской privacy юрисдикции остаются отдельным gate; нельзя заявлять HIPAA/GDPR/clinical compliance на основании этой архитектуры.
+
+Для medical/scientific datasets пациент/образец (при наличии), study/series/source lineage и group/split authority должны предотвращать leakage между TRAIN/VAL/TEST; отсутствие необходимой проверенной группировки блокирует claim. Не выводить patient identity из filename/hash, не подменять authority group обычной dedup. Не объединять/распределять разные материалы по пациенту на основании similarity. Existing Approved Pool, review, immutable versions, six task profiles и current recipe constraints сохраняются.
+
+#### 3.3.6. Exchange compatibility
+
+Legacy JPEG/PNG/video bytes, v2/v3.0/v3.1 и двухфайловый dataset contract остаются неизменными. Legacy consumer не получает NPY под именем PNG. Будущий medical exchange требует explicit encoding/version dispatch, строгого manifest/schema, exact native plane/annotation/geometry binding, независимого tensor/mask/SEG consumer и согласованного Java DTO/authority validation. Unknown version/encoding → fail closed. No new wire version or API assigned here. Server receipt ≠ независимое утверждение медицинского специалиста/квалифицированного reviewer ≠ training admission. Медицинские критерии качества и квалификация reviewer определяются отдельно MED/PQ, не автоматически из роли Team Lead.
 
 ## 4. Кроссплатформенный контракт
 
@@ -314,6 +392,25 @@ Benchmark BLOB baseline vs CAS candidate на одинаковых матери�
 
 После полной квалификации представить отдельный owner approval request на retirement legacy BLOB и controlled VACUUM (с проверкой capacity). Не выполнять автоматически.
 
+### ST.R1–R12 — Medical compatibility traceability (R1.2)
+
+| Инкремент | Дополнение к storage design / qualification |
+|---|---|
+| ST.R1 | Инвентаризация PNG-only assumptions, source/frame/canonical roles, native candidate consumers, privacy/cache/backup paths |
+| ST.R2 | NPY/manifest design, byte/plane identity, calibration, storage scope, prepared reference contract и legacy fence; согласовать с MED.R2/TR.R1–R4 |
+| ST.R3 | Bounded streaming; proof fixtures exact uint8/uint16/int16 values; отдельные decoded bytes, header, RAM, scratch limits |
+| ST.R4 | Точный read/write/verify на трёх OS, endian/Unicode/path invariance; pinned NumPy target evidence |
+| ST.R5 | All mandatory native object + manifest references before business commit; fault/cancel/hash swap negative cases |
+| ST.R6 | Version fence для old readers, legacy PNG exact bytes; proof native workspace отдельно; не активировать medical migration автоматически |
+| ST.R7 | Native grid / mask / quantitative value parity; display/AI transforms отделены; synthetic proof only до MED admission |
+| ST.R8 | Prepared authority plane exact download и privacy boundary; no full study duplication; реальные server preparation/LIVE отдельно |
+| ST.R9 | Versioned medical exchange design, no legacy NPY dispatch, privacy-safe immutable submission и receipt |
+| ST.R10 | Exact plane/manifest/revision read-only review, no self-review; future medically qualified reviewer отдельно |
+| ST.R11 | Backup/restore native object + manifest + references, privacy policy, missing external parent truthful semantics |
+| ST.R12 | Legacy mandatory evidence + applicable synthetic medical compatibility proof; future real MED gate отдельно |
+
+Сохранить 12 ST инкрементов. Не вводить параллельный медицинский storage subsystem. Точные MED applicability, independent evidence, runtime implementation и resource admission остаются по MED/TR/PQ.
+
 ## 6. Матрица бизнес-сценариев BSR
 
 Все сценарии P0 в рамках соответствующего согласованного этапа. MOCK и LIVE evidence маркировать отдельно; для настоящего server download/upload/review нужен реальный API/storage, а не прямое чтение общего локального DB.
@@ -370,6 +467,27 @@ Benchmark BLOB baseline vs CAS candidate на одинаковых матери�
 
 Минимальные fault classes: process exit после durable intent, mid-stream, после flush, после rename, до/после SQL commit; ENOSPC/permission denied; corrupted existing object; повтор одного SHA; конкурентная запись/второй workspace process; missing element из multi-object комплекта; network failure до/после remote commit; stale context/lease/claim; scope violation; malformed package/backup. Не добавлять искусственные production hooks без необходимости — использовать действующие injection/test harness и disposable fixtures.
 
+### 6.3. Medical storage compatibility acceptance supplement
+
+Дополнительные design/proof cases M-ST.01–M-ST.12 трассируются к существующим BSR и MED/TR/PQ. Не заменяют 28 BSR, не входят в объявленный current medical runtime PASS. На ST.R1–R2 — design acceptance; после соответствующего approval — изолированные synthetic proof cases. Real DICOM/TIFF/SEG, privacy, clinical/domain quality, prepared server source и medical review требуют отдельных MED/LIVE evidence.
+
+| ID | Связь | Expected / negative oracle |
+|---|---|---|
+| M-ST.01 | ST.R2/R3, TR.R2 | Exact uint8/uint16/int16 values и byte SHA после CAS roundtrip; reject malformed header/dtype/shape/trailing bytes |
+| M-ST.02 | ST.R2/R7, TR.R3 | Native manifest binds source/selection/grid/quantitative semantics; swapped source/frame/calibration или rehashed inconsistent manifest → reject |
+| M-ST.03 | ST.R7, PQ.02/03 | Display/AI settings не меняют native object, plane identity, mask/revision; no hidden RGB8 canonical |
+| M-ST.04 | ST.R5/R8, BSR.ST.02/05 | Один разрешённый parent source, отдельные plane references; missing mandatory object/manifest → no partial commit |
+| M-ST.05 | ST.R8, TR.R3 | External prepared plane verified authority lineage; отсутствующий local parent не выдаётся за replay; wrong authority/group → reject |
+| M-ST.06 | ST.R7, TR.R5 | Exact native-grid RLE / source-aware ROI parity; missing calibration не выдаёт физические units; inaccessible ROI → BLOCKED |
+| M-ST.07 | ST.R9, TR.R6 | Legacy PNG consumer rejects native encoding; proposed versioned reader only after approval; swapped plane/SEG reference → reject |
+| M-ST.08 | ST.R8–R11, MED.R7/PQ.04 | Не допускать непроверенное/идентифицирующее содержимое в normal CAS/cache/outbox; synthetic privacy negatives; не заявлять полноценную deidentification по fixture |
+| M-ST.09 | ST.R10, PQ.04/06 | Review exact native plane + manifest + revision; self-review/stale/wrong project denied; future medical reviewer qualification отдельно |
+| M-ST.10 | ST.R10, PQ.05 | Patient/specimen/source group no-leakage по verified scope; missing required grouping → block, no hash-only grouping |
+| M-ST.11 | ST.R6/R11, TR.R4/7 | Legacy unchanged и native object/manifest restore independent of old root; corrupted/missing object, wrong scope/encoding/version → fail closed |
+| M-ST.12 | ST.R3/R4/R12, PQ.07 | Bounded bytes/pixels/RAM/disk, actual OS evidence; unadmitted heavy formats rejected, no volume duplication or 3D activation |
+
+Не использовать реальные идентифицирующие медицинские данные для storage benchmark или CI. Не приписывать исходному NPY proof clinical correctness. Все cases OPEN до фактического evidence и соответствующего допуска.
+
 ## 7. GUI: существующий раздел Storage / Retention
 
 Переиспользовать текущий раздел, не создавать новый модуль. Проектный интерфейс: фактические SQLite/WAL, CAS по типам материалов, cache, staging, Outbox, backup и свободное место; расположение workspace; проверка целостности; backup/restore; перенос workspace; storage report. Не выдавать оценочные показатели за измеренные. Сообщать конкретную причину блокировки и следующее действие. Долгие операции через существующий worker/progress/cancel. Кнопки и визуальный стандарт существующего Desktop сохранить. GUI-концепция не является новой реализацией и не расширяет Feature Freeze.
@@ -409,6 +527,12 @@ LIVE_CAS_RUSTFS_INTEGRATION_QUALIFIED — только после отдельн
 
 Последовательность verdicts: DESIGN READY (ST.R1–R2 approved) → MIGRATION COPY QUALIFIED → CAS PRIMARY CANDIDATE QUALIFIED (pre-retirement, legacy copy защищена) → owner retirement approval → post-retirement exact-SHA evidence → LOCAL_CAS_PRIMARY_TECHNICALLY_QUALIFIED. LIVE gate отдельно, с согласованными OpenAPI/DTO и реальными authority/storage/permissions. Human pilot, commercial release, clinical use, auto-annotation не следуют из этих статусов.
 
+### 8.2. Medical readiness — отдельные границы допуска
+
+CAS design compatibility не равна medical ingestion или clinical qualification. Сначала ST.R1–R2 и current product gates; затем согласованные ST runtime remediation и synthetic native proof при выполнении соответствующих admission requirements. Сохранить MED.R1/TR.R0, MED.R2/TR.R1–R4, IA.06/07, TR.R5–R7, MED.R3–R10/R12 и applicable PQ.01–08. Не переносить isolated NPY exploratory PASS на новый SHA/OS или clinical use. LiteMedSAM ONNX FP32 остаётся единственным first-priority medical research candidate, не активируется, не является зависимостью Local CAS или manual medical 2D.
+
+Storage admission для текущего raster/video продукта не требует реализации новых медицинских decoder/AI/clinical/3D. Future medical admission требует дополнительно native byte/value/geometry/manifest parity, privacy, exact SEG/frame association, independent scientific consumer, qualified domain review, patient/specimen grouping и explicit versioned contract. Любое несогласованное изменение medical schema/wire/dependency блокируется. Уровни: STORAGE_DESIGN_MEDICAL_COMPATIBILITY_CANDIDATE (проектный, не persisted enum) → отдельный owner/independent MED design admission → synthetic transition qualification → MED actual bounded 2D qualification. Все новые медицинские evidence OPEN/HOLD; никаких новых runtime статусов.
+
 ## 9. Порядок исполнения и ближайший gate
 
 | Инкремент | Deliverable | Приоритет |
@@ -430,5 +554,9 @@ LIVE_CAS_RUSTFS_INTEGRATION_QUALIFIED — только после отдельн
 ST.R1–R2 должны представить на утверждение: полный consumer inventory; storage role/scope map; минимальную schema delta и schema-version compatibility; обязательные business commit sets; способ использования текущих publication/job journals; migration G0–G5 и актуальный rollback/recovery; backup format и restore contract; OS/FS support matrix; size/disk/RAM limits, benchmark protocol и измеримые thresholds; MOCK reviewer workspace boundary и LIVE DTO gap list. Отдельно указать, какие существующие компоненты переиспользуются и почему новое поле/таблица необходимы, если предложены.
 
 Не фиксировать новые SQL tables, endpoint names, новый enum, permanent storage directory или новые Java entities до согласования. Existing BSR 28, ST.R1–R12, Feature Freeze и Assisted Only сохранены. R1.1 уточняет acceptance, sequencing и failure boundaries, а не расширяет функциональный объём.
+
+### 9.2. R1.2 — дополнение к ST.R2 design approval
+
+Представить единый storage design для legacy raster/video и future bounded native IMAGE_2D: mapping native manifest/encoding и exact object references; minimal schema/version compatibility и old-reader fence; privacy admission/storage classification; prepared parent reference и review binding; patient/specimen grouping traceability; budget и independent NPY oracle; legacy/native exchange dispatch; перечень M-ST cases, applicable MED/TR/PQ gates и deferred formats. Никакой новой physical schema, decoder, storage service, model или public wire version до соответствующего согласования. Не считать R1.2 автоматическим изменением утверждённого MED scope или lift Feature Freeze.
 
 Документ фиксирует согласованное направление для дальнейшей проработки, не подтверждает runtime implementation, результаты тестирования, допуск миграции или release.
