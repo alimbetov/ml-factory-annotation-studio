@@ -190,6 +190,9 @@ def test_sam_positive_negative_box_actual_prompt_routing(editor):
     window, errors = editor
     canvas = window.canvas
     initial = copy.deepcopy(window.asset)
+    assert "кликните по объекту" in window.tool_buttons["AI_POS"].toolTip()
+    assert "нижние кнопки с лупой" in window.tool_buttons["AI_POS"].toolTip()
+    assert "отрицательную AI-точку" in window.tool_buttons["AI_NEG"].toolTip()
     tool(window, "AI_POS")
     positive = vertex(window, (250, 250))
     assert len(canvas.ai_points) == 1 and canvas.ai_points[0][2] == 1

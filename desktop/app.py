@@ -1371,7 +1371,11 @@ class StudioWindow(QMainWindow):
         for code,label,key in (("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")):
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
-            button.setToolTip(self.tool.itemText(self.tool.findData(code))+" ("+key+")")
+            tooltip=self.tool.itemText(self.tool.findData(code))+" ("+key+")"
+            if code in {"AI_POS", "AI_NEG"}:
+                polarity="положительную" if code=="AI_POS" else "отрицательную"
+                tooltip+=f": кликните по объекту, чтобы поставить {polarity} AI-точку. Масштаб меняют нижние кнопки с лупой."
+            button.setToolTip(tooltip)
             icon_button(button,code,label=self.tool.itemText(self.tool.findData(code)))
             button.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda checked=False,c=code:self.select_tool(c))
