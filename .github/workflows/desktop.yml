@@ -74,7 +74,30 @@ jobs:
       - name: Mandatory Team Lead membership and source assignment
         run: python -m pytest -q -rs tests/desktop/test_team_lead.py
       - name: Mandatory independent two-role review smoke
-        run: python -m pytest -q -rs tests/desktop/test_two_role_review_smoke.py
+        run: python -m pytest -q -rs --junitxml=two-role-review-junit.xml tests/desktop/test_two_role_review_smoke.py
+      - name: Mandatory storage and file lifecycle smoke
+        run: >-
+          python -m pytest -q -rs --junitxml=file-lifecycle-junit.xml
+          tests/desktop/test_storage_retention.py::test_actual_legacy_mirror_crash_retention_and_retry
+          tests/desktop/test_storage_retention_r1c.py::test_managed_backup_registry_and_restore
+          tests/desktop/test_storage_retention_r1c.py::test_managed_export_and_external_protection
+          tests/desktop/test_storage_retention_r1c.py::test_actual_managed_coco_and_backup_reopen
+          tests/desktop/test_professional_workspace.py::test_remove_uploaded_photo_from_workspace_preserves_history
+          tests/desktop/test_mock_intake.py
+          tests/desktop/test_local_video_submission.py
+          tests/desktop/test_server_video_submission.py
+      - name: Verify mandatory lifecycle evidence (no skips)
+        run: |
+          python -c "import os,subprocess,xml.etree.ElementTree as ET; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; reports=[(p,n,list(ET.parse(p).iter('testcase'))) for p,n in [('two-role-review-junit.xml',1),('file-lifecycle-junit.xml',11)]]; assert all(len(cases)==n and all(not any(c.find(k) is not None for k in ('failure','error','skipped')) for c in cases) for p,n,cases in reports), 'missing or non-passing mandatory cases'; print('FILE LIFECYCLE 11/11 + TWO ROLE 1/1 PASS',os.environ['GITHUB_SHA'])"
+      - name: Upload mandatory lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: file-lifecycle-${{ matrix.os }}
+          path: |
+            file-lifecycle-junit.xml
+            two-role-review-junit.xml
+          if-no-files-found: warn
       - name: Mandatory collaborative contract and authority race qualification
         run: python -m pytest -q -rs tests/contracts/test_project_taxonomy_consumer_r03.py tests/desktop/test_numeric_mock_wire.py tests/desktop/test_collaborative_final_rq.py
       - name: Mandatory material work registry and manual status refresh

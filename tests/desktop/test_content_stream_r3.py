@@ -158,7 +158,7 @@ def test_legacy_double_link_fails_closed(tmp_path):
     assert alias.read_bytes()==raw
 
 
-@pytest.mark.parametrize("operation",["put","copy"])
+@pytest.mark.parametrize("operation",["put","legacy","copy"])
 @pytest.mark.parametrize("boundary",["before_rename","after_rename"])
 def test_process_exit_at_exclusive_publication_boundary(tmp_path,operation,boundary):
     # Real child termination: no Python finally, no mock power-loss claim.
@@ -182,6 +182,8 @@ def interrupt(src,dst):
 c._publish_no_replace=interrupt
 if operation=="put":
     store.put_stream(io.BytesIO(b"process exit boundary"*65536),expected_sha=sha)
+elif operation=="legacy":
+    store.put(b"process exit boundary"*65536)
 else:
     store.copy_verified(sha,Path(target))
 raise AssertionError("Missing crash boundary")
@@ -190,24 +192,38 @@ raise AssertionError("Missing crash boundary")
                            operation,boundary,sha],capture_output=True,timeout=60)
     assert result.returncode==73,result.stderr.decode(errors="replace")
     store=ContentStore(root)
-    published=store.path_for(sha) if operation=="put" else target
+    published=store.path_for(sha) if operation in ("put","legacy") else target
     if boundary=="before_rename":
         assert not published.exists()
         # Uncommitted staging survives real exit, not silently garbage collected.
-        pending=list(root.glob(".stream-pending-*")) if operation=="put" else list(tmp_path.glob(".verified-copy-*"))
+        if operation=="legacy":
+            pending=list(published.parent.glob(".pending-*"))
+            assert not list(root.glob(".pending-*"))
+        elif operation=="put":
+            pending=list(root.glob(".stream-pending-*"))
+        else:
+            pending=list(tmp_path.glob(".verified-copy-*"))
         assert len(pending)==1 and pending[0].read_bytes()==raw
-        if operation=="put":
+        if operation=="legacy":
+            assert store.put(raw)==sha
+        elif operation=="put":
             assert store.put_stream(BoundedReader(raw),expected_sha=sha)==(sha,len(raw))
         else:
             assert store.copy_verified(sha,target)==len(raw)
+        assert pending[0].read_bytes()==raw  # retry never silently collects old scratch
     else:
         assert published.exists() and published.read_bytes()==raw
         assert published.stat().st_nlink==1
-        if operation=="put":
+        before=published.stat()
+        if operation=="legacy":
+            assert store.put(raw)==sha
+        elif operation=="put":
             assert store.put_stream(BoundedReader(raw),expected_sha=sha)==(sha,len(raw))
         else:
             with pytest.raises(FileExistsError):
                 store.copy_verified(sha,target)
+        assert published.stat().st_ino==before.st_ino
+        assert published.stat().st_mtime_ns==before.st_mtime_ns
     assert published.read_bytes()==raw
     assert store.verify(sha)==len(raw)
 

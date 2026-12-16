@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import pytest
 from backend.studio.service import Studio
 from backend.studio.retention import WorkspaceRetention,RetentionPolicy,DAY
@@ -120,3 +122,60 @@ def test_missing_authoritative_duplicate_after_quarantine(tmp_path):
         now[0]+=8*DAY
         with pytest.raises(PermissionError):r.purge(identifier)
         assert (studio.workspace/"retention-quarantine"/identifier).is_file()
+
+
+def test_actual_legacy_mirror_crash_retention_and_retry(tmp_path):
+    """Actual WRITTEN journal crash, legacy scratch eligibility, unknown protection."""
+    root=tmp_path/"workspace"
+    with Studio(root) as studio:
+        raw=studio.get_image("demo-image")
+        sha=digest(raw)
+        assert not studio.content.store.path_for(sha).exists()
+    child=r"""
+import os,sys
+from pathlib import Path
+from backend.studio.service import Studio
+def crash(state):
+    if state=="WRITTEN":
+        os._exit(73)
+with Studio(Path(sys.argv[1])) as studio:
+    studio.content.mirror(failure_hook=crash)
+raise AssertionError("WRITTEN boundary not reached")
+"""
+    result=subprocess.run([sys.executable,"-c",child,str(root)],
+                          capture_output=True,timeout=60)
+    assert result.returncode==73,result.stderr.decode(errors="replace")
+    now=2000000000.
+    with Studio(root) as studio:
+        store=studio.content.store
+        published=store.path_for(sha)
+        assert not published.exists()
+        pending=list(published.parent.glob(".pending-*"))
+        assert len(pending)==1 and pending[0].read_bytes()==raw
+        assert studio.content.incomplete()==1
+        path=pending[0]
+        relative=path.relative_to(root).as_posix()
+        # Previously abandoned root-level legacy scratch and experimental
+        # stream scratch stay protected even with matching SQLite bytes.
+        unknowns=[store.root/".pending-abcdefgh",store.root/".stream-pending-abcdefgh"]
+        for unknown in unknowns:
+            unknown.write_bytes(raw)
+        for candidate in [path,*unknowns]:
+            os.utime(candidate,(now-2*DAY,now-2*DAY))
+        retention=WorkspaceRetention(studio,clock=lambda:now)
+        assert retention.report()["scratchCandidates"]==[
+            {"path":relative,"sha256":sha,"bytes":len(raw)}]
+        for unknown in unknowns:
+            with pytest.raises(ValueError,match="Not a CAS scratch path"):
+                retention.quarantine(unknown.relative_to(root).as_posix())
+        identifier=retention.quarantine(relative)
+        assert not path.exists()
+        assert retention.restore(identifier)=="RESTORED"
+        assert path.read_bytes()==raw
+        assert studio.content.mirror()==1
+        assert studio.content.incomplete()==0
+        assert store.read(sha)==raw
+        assert studio.get_image("demo-image")==raw
+        assert path.read_bytes()==raw
+        assert all(unknown.read_bytes()==raw for unknown in unknowns)
+        assert retention.report()["materialEligible"]==0

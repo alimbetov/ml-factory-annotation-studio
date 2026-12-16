@@ -233,7 +233,11 @@ class ContentStore:
             # Preserve existing no-on_written behavior for an existing object.
             self._finish_object(sha,len(data),MAX_OBJECT_BYTES)
             return sha
-        fd,temporary=tempfile.mkstemp(prefix=".pending-",dir=self.root)
+        # Preserve the existing legacy scratch contract used by Retention.
+        # Stream staging remains separate and must not become purge-eligible.
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path=self.path_for(sha)
+        fd,temporary=tempfile.mkstemp(prefix=".pending-",dir=path.parent)
         try:
             with os.fdopen(fd,"wb") as stream:
                 if stream.write(data)!=len(data):raise OSError("Short content write")
