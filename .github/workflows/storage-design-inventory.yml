@@ -1,0 +1,27 @@
+name: Storage design inventory and BLOB baseline
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/qualify_storage_design.py'
+      - '.github/workflows/storage-design-inventory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m scripts.qualify_storage_design --fixture --output storage-design-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: storage-design-evidence
+          path: storage-design-evidence.json
+          if-no-files-found: error
