@@ -25,3 +25,6 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D Medical & Scientific Extension v1.0 (2026-12-16)
 [MLF-AS-GAZ-UNIVERSAL2D-MEDICAL — specification v1.0](annotation-studio-universal2d-medical-v1.0.md) — owner-requested next-stage scope, DESIGN CANDIDATE / IMPLEMENTATION HOLD; six format groups, IMAGE_2D only, Assisted Only / Research Use Only. Existing Universal2D R0.3, v1.8, mlH915, SARA-only, strict historical wire contracts, authority and Feature Freeze remain active. MED.R1–R2 require final baseline qualification and owner design admission before implementation. No current release expansion, LIVE or clinical admission.
+
+## Universal2D Medical & Scientific Extension v1.1 (2026-12-16)
+[Consolidated specification v1.1](annotation-studio-universal2d-medical-v1.1.md) supersedes medical v1.0 for future design only; owner-agreed eight format groups including NIfTI/NRRD P1 — native 2D Slice Extraction Only. ML.R01–R15 remediation requirements and AT.01–50; MED.R11A/R11B precede final MED.R12. DESIGN CANDIDATE / IMPLEMENTATION HOLD, repeat ML/architecture review and owner admission OPEN. Existing Feature Freeze, six IMAGE_2D ML profiles, SARA-only, Assisted Only, mlH915, strict wire schemas and Data Factory priority retained. No volumetric editing/export or clinical/LIVE admission.
