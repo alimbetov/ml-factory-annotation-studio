@@ -2,9 +2,11 @@
 ## Professional Geometry Toolkit & mlH915 Integration
 
 **ID:** MLF-AS-GAZ-UNIVERSAL2D-GEOMETRY-PORTFOLIO-R1–R7  
-**Версия:** 1.3 / ML & safe engineering integration audit — проект для согласования · 16.12.2026  
+**Версия:** 1.4 / Foundation closure matrix — проект для согласования · 16.12.2026  
 **Область:** Annotation Studio, alimbetov/ml-factory-annotation-studio, main.  
-**Базовый SHA:** 7b2d5dc5bc1e348999ef06a9b7dfe37b2c587047.
+**Исходный design baseline SHA (v1.0):** 7b2d5dc5bc1e348999ef06a9b7dfe37b2c587047.  
+**Последний SHA readiness review из приложенного заключения:** ff9e1074df35dcd3b7fe4a3bafadd01cf6dd883d.  
+SHA в разделах 12–13 обозначают исторические статические снимки. ENG.R0 должен зафиксировать текущий HEAD `main` как исполняемый baseline и обновить привязанные к строкам ссылки; ни один исторический SHA сам по себе не является доказательством приёмки.
 
 ### 1. Цель и границы пакета
 Расширить средства ручной разметки и контроля производной геометрии без дублирования ядра, классификатора, истории или системы хранения. Обеспечить единый жизненный цикл от выбора класса до проверенного экспорта. Разработка только после закрытия действующих P0 и явного согласования исключения из Feature Freeze.
@@ -100,7 +102,7 @@
 
 | Этап | Состав и выходной гейт | Приоритет |
 |---|---|---|
-| A — Foundation | R1 + TAX.01–08 inventory; baseline CI, карта handlers/consumers, согласованный admission и допуски. Закрыть текущие P0 до новых инструментов. | P0 |
+| A — Foundation | A0: закрыть текущие P0, зафиксировать исключение из Feature Freeze и exact-SHA baseline. A1: R1 + TAX.01–08 inventory, карта handlers/consumers, RTM и решения TZ.01/.02/.06/.07. A2: утвердить fidelity, human benchmark и resource budgets TZ.03–.05. Новые инструменты не показывать и не допускать к созданию до прохождения зависимых гейтов. | P0 |
 | B — Derived Views | R2–R4: Rectangle enhancement, AABB, OBB, Semantic Map; independent oracles, Qt tests, read-only overlays. | P1 |
 | C — New Tools | R5–R7: Lasso, Ellipse, OBB; общий gesture lifecycle, taxonomy binding, provenance и policy regression; поинкрементные тесты. | P1 |
 | D — Final RQ | Consolidated regression, exact SHA, review/admission, SARA, CAS, dataset recipe, physical UAT. Решение о допуске владельцем. | P0 |
@@ -138,7 +140,7 @@
 PASS только по фактическим результатам, с SHA, командами, конфигурацией, JUnit/артефактами, отчётом UAT и независимой проверкой. Все гейты в момент составления ТЗ — OPEN, не отчёт о реализации.
 
 ### 10. Основания и решения для согласования
-На базовом SHA: desktop/app.py, backend/studio/geometry.py, backend/studio/cv2d_geometry.py, backend/studio/cv2d_dataset_recipe.py, docs/specs/mlH915.md, docs/contracts/project-taxonomy-mlh915-2.schema.json (design candidate). Открыты: допуски аппроксимации, профильный provenance, параметры benchmark, возможные ограничения инструментов по классу. ТЗ изменяет только документацию репозитория, не БД, исходный код или действующие контракты; R8–R9 — только отдельный backlog.
+Источники для инвентаризации ENG.R1: desktop/app.py, backend/studio/geometry.py, backend/studio/cv2d_geometry.py, backend/studio/cv2d_dataset_recipe.py, docs/specs/mlH915.md и docs/contracts/project-taxonomy-mlh915-2.schema.json (design candidate). Открытые решения TZ.01–TZ.07 перечислены в разделе 13.7; они закрываются решением и evidence, а не текстовым статусом. Для persistence, atomicity, numeric fidelity, benchmark, resource bounds и Semantic Map coverage требуется owner/domain approval до соответствующего этапа. Любая class-specific policy остаётся отдельным versioned change, если бизнес докажет её необходимость. Эта редакция меняет только документацию репозитория, не БД, исходный код или действующие контракты; R8–R9 — отдельный backlog.
 
 <!-- PAGE -->
 ## 11. COCO Compatibility & Geometry Fidelity Contract
@@ -425,8 +427,8 @@ ENG.S04 — Deployment/rollback: no force-push, no bypass of required checks. Us
 | Internal step | Exit evidence | Status / priority |
 |---|---|---|
 | ENG.R0 — baseline / A0 | Existing project P0 closed, Feature Freeze exception, main exact-SHA baseline | OPEN / P0 |
-| ENG.R1 — inventory + contract decision / A1 | 12/12 risk dispositions mapped to tests, consumer map, intent evidence design approved, existing 13 operations baseline | OPEN / P0 |
-| ENG.R2 — minimal lifecycle foundation / A2 | New guard queries, explicit DRAW dispatch, transient gesture contract, old behavior parity, ML protocol approved | OPEN / P0 |
+| ENG.R1 — inventory + contract decision / A1 | 12/12 risk dispositions mapped to tests; consumer map; TZ.01/.02/.06 contract decisions; versioned RTM for TZ.07; existing 13 operations baseline | OPEN / P0 |
+| ENG.R2 — minimal lifecycle foundation / A2 | New guard queries, explicit DRAW dispatch, transient gesture contract, old behavior parity; atomicity evidence and owner-approved ML fidelity, benchmark and resource protocols for TZ.02–.05 | OPEN / P0 |
 | ENG.R3 — derived views / B | AABB, OBB, Semantic 3/3 read-only; resource/cancel/stale checks | OPEN / P1 |
 | ENG.R4 — Rectangle enhancement / C0 | Legacy two-click + drag + resize/translation; profile intent protection | OPEN / P1 |
 | ENG.R5 — Ellipse/Circle / C1 | Fidelity, bounded preview, actual gestures and canonical save | OPEN / P1 |
@@ -434,6 +436,20 @@ ENG.S04 — Deployment/rollback: no force-push, no bypass of required checks. Us
 | ENG.R7 — Manual OBB / C3 | Local axes, rotation/resize, corners, provenance, no hidden transformation | OPEN / P1 |
 | ENG.RQ — D1/D2/D3 | Toolkit 16/16, overlay 3/3, TAX 8/8, COCO 11/11, ML 18/18, ENG risk dispositions 12/12, independent profile admission and physical UAT, required exact-SHA CI | OPEN / P0 |
 
-ENG.G01–03, ENG.U01–03 and ENG.S01–04 form 10 engineering control groups, all required where applicable; 12/12 risk dispositions are independently traceable, not additive test counts. Gate D1 can be reported independently but cannot waive D2/D3. External CV2D exporter and other P0 remediation remain prerequisites; no new feature or contract code in this document-only commit.
+### Foundation closure register — audit findings TZ.01–TZ.07
+
+The following register makes the remaining audit findings executable as ENG.R1/R2 exit criteria. The proposed values in sections 12.3 and 12.5 remain proposals until the stated owner/domain approval. All rows remain OPEN until their evidence is produced; editing this specification does not mark any row PASS.
+
+| ID | Decision or invariant to close | Required exit evidence | Gate |
+|---|---|---|---|
+| TZ.01 | Choose the existing evidence authority when it can bind intent to the exact project, material/image digest, revision, object and geometry digest. If it cannot, design the smallest versioned extension with owner approval. Identify writers/readers, serialization, version fence, backward compatibility, recovery and review/export consumers. Do not add unversioned fields to strict v1 objects or infer intent from shape/tool alone. | A1 decision record and consumer map; A2 save/reopen proof against the exact revision. If no compatible persistence contract is approved, new creation tools remain unavailable. | A1 decision / A2 proof |
+| TZ.02 | Treat geometry, applicable intent/evidence, dirty state and history as one draft mutation. Specify rollback behavior for validation, storage, cancellation and crash; preserve one Undo entry per committed operation and zero mutation for cancel/no-op/failure. | A1 mutation/transaction boundary; A2 failure-injection evidence for create, edit, reclassify, delete, undo/redo, save/reopen and rejected partial writes; compare geometry/evidence/revision/history before and after. | A1 contract / A2 proof |
+| TZ.03 | Freeze the coordinate/raster convention and numeric acceptance before measuring approximation. ML.F03 proposes symmetric Hausdorff ≤0.5 px, IoU ≥0.98 and area error ≤2% for reference masks with at least 100 foreground pixels; small/thin/fragile regions require exact raster equality or reference-preserving RLE fallback. Failure means fallback or reject, never silent relaxation. | Owner-approved, versioned tolerance protocol; independent fixtures and expected outputs; recorded fallback/reject cases. Any post-result threshold change requires a full rerun. | A2 before fidelity qualification |
+| TZ.04 | Reconcile the proposed ML.Q01–05 protocol with the existing authorized pilot: reuse its images/reference truth when comparable, or document why a separate baseline is required. Pre-register sampling/strata, blind reference and adjudication, paired workflow, primary quality/time metrics, confidence intervals and decision thresholds. The 120-image / 2 annotator / 1 adjudicator design is provisional until approved. | Owner/domain-approved protocol and pilot manifest/hashes; comparable baseline or a documented limitation; report per-stratum results and uncertainty. No claim beyond represented domains; insufficient sample is OPEN/INCONCLUSIVE. | A2 before data collection |
+| TZ.05 | Set hard budgets for Lasso duration/raw samples/candidate bytes, preview and Semantic Map allocations, concurrent work, temporary memory and history/RSS. Keep existing ceilings (200 objects, 5000 polygon vertices, 50 history entries) unless separately approved; never silently truncate or exceed an allocation. Define cancel, timeout and overflow behavior. | Approved resource table tied to supported image sizes and hardware; p95 and peak-RSS measurements plus pressure/cancellation tests. Budget failure preserves the last valid draft and reports a reason. | A2 before tool exposure |
+| TZ.06 | Define revision-bound coverage intent: WHOLE_DOMAIN or FOREGROUND_ONLY. Unknown, partial or stale areas stay IGNORE; they are never inferred as Background. Geometry/class/image mutations must atomically revalidate coverage evidence or invalidate it; conflicting classes block map/export until resolved. | A1 semantic truth table and mutation invalidation rules; A2 tests for create/edit/reclassify/delete/import/transform, stale evidence, cross-class conflict, IGNORE/Background and profile export block. | A1 contract / A2 proof |
+| TZ.07 | Maintain one versioned Requirements Traceability Matrix for GEO, COCO, TAX, ML, ENG and tests. Each row records requirement ID, acceptance predicate, scope/profile, implementation owner/touchpoint, test and fixture, gate, evidence path/hash, exact SHA and PASS/FAIL/OPEN/BLOCKED status; N/A requires prior justification. Test/group counts are not additive coverage. | RTM created at A1 and updated at every gate; every in-scope requirement links to implementation or an approved non-code disposition, test, and exact-SHA evidence. | A1 artifact / continuous |
+
+ENG.G01–03, ENG.U01–03 and ENG.S01–04 form 10 engineering control groups, all required where applicable; the 12 risk dispositions and 7 audit findings are independently traceable, not additive test counts. Gate D1 can be reported independently but cannot waive D2/D3. External CV2D exporter and other P0 remediation remain prerequisites; no new feature or contract code in this document-only commit.
 
 **Approval decisions:** minimal common lifecycle helpers and separate selected-object preview computation are recommended design, not mandated file/class architecture; C/L/O shortcuts, 4 logical px drag threshold and new IDs are proposals pending inventory; exact sample/memory budgets, fidelity thresholds and intent persistence contract must be approved before feature exposure. No actual runtime tests, migrations or implementation were performed during this audit.
