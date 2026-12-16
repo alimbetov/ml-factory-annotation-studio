@@ -1206,9 +1206,10 @@ class StudioWindow(QMainWindow):
         self.asset_list.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Expanding)
         self.asset_list.currentItemChanged.connect(self.asset_selected)
         left_l.addWidget(self.asset_list, 1)
-        self.discard_derivative_btn=QPushButton("Удалить производное фото")
+        self.discard_derivative_btn=QPushButton("Убрать фото из списка")
         self.discard_derivative_btn.setObjectName("discard_derivative_photo")
         self.discard_derivative_btn.setEnabled(False)
+        self.discard_derivative_btn.setAccessibleName("Убрать выбранное фото из рабочего списка")
         self.discard_derivative_btn.clicked.connect(self.discard_derivative_photo)
         left_l.addWidget(self.discard_derivative_btn)
         self.summary = QLabel()
@@ -1902,17 +1903,32 @@ class StudioWindow(QMainWindow):
         identifier,revision=self.asset["id"],self.asset["revision"]
         if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
             return
-        if QMessageBox.question(self,"Удалить производное фото",
-                f"Удалить из рабочей области:\n{self.asset['name']}?\n\n"
-                "Оригинал и другие изображения сохранятся. Повторная генерация будет доступна. "
-                "Байты и история останутся в SQLite.",
+        derivative=self.asset["kind"]=="AUGMENTED_IMAGE"
+        title="Убрать производное фото" if derivative else "Убрать загруженное фото"
+        detail=("Оригинал и другие изображения сохранятся. Повторная генерация будет доступна."
+                if derivative else "Исходные байты и история сохранятся в рабочей базе; место на диске не освободится.")
+        if QMessageBox.question(self,title,
+                f"Убрать из рабочего списка:\n{self.asset['name']}?\n\n{detail}",
                 QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             return
         try:
-            parent=self.studio.discard_derivative(identifier,revision)
-            self.load_asset(parent)
-            self.status.setText("Производное фото удалено из рабочего списка.")
+            if derivative:
+                parent=self.studio.discard_derivative(identifier,revision)
+                self.load_asset(parent)
+                self.status.setText("Производное фото убрано из рабочего списка.")
+            else:
+                self.studio.discard_asset(identifier,revision)
+                remaining=self.studio.list_assets()
+                if remaining:
+                    self.load_asset(remaining[0]["id"])
+                else:
+                    self.asset=None
+                    self.canvas.image=QImage()
+                    self.canvas.objects=[]
+                    self.canvas.update()
+                    self.refresh_assets()
+                self.status.setText("Фото убрано из рабочего списка; байты и история сохранены.")
         except Exception as exc:
             self.show_error(exc)
             self.update_state()
@@ -2837,13 +2853,16 @@ class StudioWindow(QMainWindow):
         concept_ui.update(self)
         self.update_object_actions()
         self.mask_history_btn.setEnabled(active and self._job is None)
-        discard_reason="Выберите локальный черновик производного изображения SARA."
+        discard_reason="Выберите локальный черновик SARA или импортированное исходное фото. Байты останутся в базе."
         can_discard=False
-        if active and self.asset["kind"]=="AUGMENTED_IMAGE" and self._job is None and not self.dirty and not pending:
+        if active and self._job is None and not self.dirty and not pending:
             try:
-                reason=self.studio.discard_derivative_reason(self.asset["id"])
+                if self.asset["kind"]=="AUGMENTED_IMAGE":
+                    reason=self.studio.discard_derivative_reason(self.asset["id"])
+                else:
+                    reason=self.studio.discard_asset_reason(self.asset["id"])
                 can_discard=reason is None
-                discard_reason=reason or "Удалить выбранное производное из рабочего списка; оригинал сохранится."
+                discard_reason=reason or "Убрать выбранное фото из рабочего списка; байты и история сохранятся."
             except Exception as exc:
                 discard_reason=str(exc)
         self.discard_derivative_btn.setEnabled(can_discard)

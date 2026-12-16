@@ -10,6 +10,7 @@ from backend.studio.service import Studio
 from desktop.app import StudioWindow
 from desktop.studio_icons import BUTTON_SIZE, ICON_SIZE
 from desktop import app as editor_module
+from backend.studio.db import transaction
 
 
 @pytest.fixture
@@ -186,6 +187,36 @@ def test_inspector_toggle_and_focus_restore(editor):
     window.inspector_btn.setChecked(True)
     assert window.right_panel.isVisible()
     assert window.asset==initial and not window.dirty
+
+
+def test_remove_uploaded_photo_from_workspace_preserves_history(editor,monkeypatch):
+    window=editor
+    identifier=window.asset["id"]
+    revision=window.asset["revision"]
+    source=window.studio.get_image(identifier)
+    assert window.discard_derivative_btn.isEnabled()
+    assert window.discard_derivative_btn.text()=="Убрать фото из списка"
+    assert window.discard_derivative_btn.accessibleName()=="Убрать выбранное фото из рабочего списка"
+    questions=[]
+    def confirm(*args):
+        questions.append(args[2])
+        return QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox,"question",confirm)
+    window.discard_derivative_btn.click()
+    assert window.asset["id"]==identifier and window.studio.get_image(identifier)==source
+    assert "байты" in questions[0] and "место на диске не освободится" in questions[0]
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
+    window.discard_derivative_btn.click()
+    assert window.asset["id"]=="demo-image" and not window.canvas.image.isNull()
+    assert identifier not in {row["id"] for row in window.studio.list_assets()}
+    with pytest.raises(ValueError,match="убран из рабочего списка"):
+        window.studio.get_asset(identifier)
+    with transaction(window.studio.db_path) as db:
+        row=db.execute("SELECT revision FROM discarded_assets WHERE asset_id=?",(identifier,)).fetchone()
+        retained=db.execute("SELECT length(canonical_blob),length(source_blob) FROM assets WHERE id=?",(identifier,)).fetchone()
+    assert row["revision"]==revision and min(retained)>0
+    with pytest.raises(ValueError,match="убран из рабочего списка"):
+        window.studio.save(identifier,revision,[])
 
 
 def test_compact_vector_icons_and_active_tool(editor):

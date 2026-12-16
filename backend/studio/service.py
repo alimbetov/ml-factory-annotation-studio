@@ -112,6 +112,8 @@ class Studio:
             raise ValueError("Изображение не найдено")
         if db.execute("SELECT 1 FROM discarded_derivatives WHERE asset_id=?",(identifier,)).fetchone():
             raise ValueError("Производное изображение удалено из рабочей области")
+        if db.execute("SELECT 1 FROM discarded_assets WHERE asset_id=?",(identifier,)).fetchone():
+            raise ValueError("Файл убран из рабочего списка")
         return asset
 
     @staticmethod
@@ -180,6 +182,7 @@ class Studio:
                 AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
                 WHERE a.project_id=? AND NOT EXISTS
                 (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
+                AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)
                 ORDER BY a.created_at,a.id""",(PROJECT_ID,))
             return [self._current(db,row,revision_row=row if row["revision"] is not None else None,
                                   prefetched=True) for row in rows]
@@ -223,6 +226,42 @@ class Studio:
             db.execute("INSERT INTO discarded_derivatives VALUES (?,?,?)",
                        (identifier,rev["revision"],utc_now()))
             return asset["parent_id"]
+
+    @staticmethod
+    def _discard_asset_reason(db,asset):
+        if asset["kind"]!="CANONICAL_IMAGE" or asset["parent_id"] is not None or asset["source_format"]=="VIDEO_FRAME":
+            return "Можно убрать только исходное загруженное фото; кадры и производные защищены."
+        if not asset["source_id"].startswith("source-"):
+            return "Можно убрать только фото, импортированное с этого устройства."
+        if db.execute("SELECT 1 FROM annotation_revisions WHERE asset_id=? AND status='APPROVED'",(asset["id"],)).fetchone():
+            return "Подтверждённое изображение защищено от удаления."
+        if db.execute("SELECT 1 FROM assets WHERE parent_id=?",(asset["id"],)).fetchone():
+            return "У изображения есть зависимые материалы."
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_outbox'").fetchone():
+            if db.execute("SELECT 1 FROM semantic_outbox WHERE asset_id=?",(asset["id"],)).fetchone():
+                return "Изображение связано с пакетом отправки."
+        if db.execute("SELECT 1 FROM desktop_jobs WHERE state='RUNNING'").fetchone():
+            return "Дождитесь завершения текущей операции."
+        rev=latest_revision(db,asset["id"])
+        if rev is None or rev["status"]!="DRAFT":
+            return "Убирать можно только локальные черновики."
+        return None
+
+    def discard_asset_reason(self,identifier):
+        with transaction(self.db_path) as db:
+            return self._discard_asset_reason(db,self._asset(db,identifier))
+
+    def discard_asset(self,identifier,expected):
+        """Hide a local imported image draft while preserving its bytes and history."""
+        if not self.lock.is_locked:raise PermissionError("Workspace lock required")
+        with transaction(self.db_path,write=True) as db:
+            asset=self._asset(db,identifier)
+            rev=self._expect(db,asset,expected)
+            reason=self._discard_asset_reason(db,asset)
+            if reason:raise ValueError(reason)
+            db.execute("INSERT INTO discarded_assets VALUES (?,?,?)",
+                       (identifier,rev["revision"],utc_now()))
+            return None
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:
@@ -905,7 +944,8 @@ class Studio:
             total, approved = db.execute("""SELECT count(*), coalesce(sum(CASE WHEN
                 (SELECT status FROM annotation_revisions r WHERE r.asset_id=a.id ORDER BY revision DESC LIMIT 1)
                 = 'APPROVED' THEN 1 ELSE 0 END),0) FROM assets a WHERE project_id=?
-                AND NOT EXISTS (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)""", (PROJECT_ID,)).fetchone()
+                AND NOT EXISTS (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
+                AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)""", (PROJECT_ID,)).fetchone()
             for asset in db.execute("""SELECT id,project_id,kind,parent_id,parent_revision,group_id,source_id,source_sha
                     FROM assets WHERE project_id=? AND kind='AUGMENTED_IMAGE' AND
                     (SELECT status FROM annotation_revisions WHERE asset_id=assets.id ORDER BY revision DESC LIMIT 1)='APPROVED'""",(PROJECT_ID,)):
