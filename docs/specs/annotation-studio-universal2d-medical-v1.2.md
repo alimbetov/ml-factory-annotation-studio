@@ -1,0 +1,55 @@
+# MLF-AS-GAZ-UNIVERSAL2D-MEDICAL — v1.2 Desktop / Server Responsibility Separation
+Date: 2026-12-16. Branch: main. Reviewed baseline: 9f00f64ff2835cf82d595cb2ac5449bd69f22350.
+Status: OWNER-AGREED 2D DIRECTION / DESIGN CANDIDATE / IMPLEMENTATION HOLD. Assisted Only / Research Use Only.
+This scope and transition amendment supersedes conflicting requirements in [medical v1.1](annotation-studio-universal2d-medical-v1.1.md). All nonconflicting medical data integrity and scientific requirements remain applicable to admitted 2D scenarios. v1.0/v1.1 remain immutable historical documents. No current release scope change, dependency admission, new server subsystem, physical schema change or Feature Freeze waiver. Data Factory priority and [Universal2D R0.3](annotation-studio-universal2d-r0-r12.md), [v1.8](annotation-studio-v1.8.md), mlH915 and authority invariants remain.
+
+## 1. Scope decision
+Desktop is an IMAGE_2D annotation client, not a volumetric research platform. Heavy multidimensional sources and full-slide containers are not native Desktop deliverables. Prepared 2D planes/ROI may be admitted from an independently qualified authority or external preparation workflow, without claiming native support for the parent format. Future server preparation is a design direction, not an approved implementation or new service. Full 3D investigation is a separate research backlog item on HOLD; no 3D engine, reconstruction, volumetric masks/metrics, cross-slice interpolation, 3D export or training implementation under Universal2D.
+
+| Format / use | Desktop target | Priority |
+|---|---|---|
+| JPEG / PNG and existing raster/video workflow | unchanged | RETAIN |
+| TIFF 8/16-bit | bounded qualified 2D native planes/pages | P0 |
+| DICOM single-frame | bounded qualified 2D image | P0 |
+| DICOM SEG | binary 2D masks with exact source/frame/grid mapping | P0 |
+| DICOM multiframe | bounded qualified frame selection; no volume reconstruction | P1 |
+| OME-TIFF | bounded 2D plane selection; no unbounded multichannel/volume loading | P1 |
+| BigTIFF / large TIFF / large OME-TIFF | future prepared 2D plane or ROI | DEFERRED |
+| SVS | future prepared 2D ROI | DEFERRED |
+| NIfTI / NRRD | future prepared 2D plane/mask only | DEFERRED |
+| Volumetric medical research | independent future research with separate owner admission | RESEARCH HOLD |
+| EDF/WFDB, ECG/EEG, diagnosis, PACS/EHR | excluded | EXCLUDED |
+
+P0/P1 refer to the future medical 2D extension, not the current product release. No size limit increase by default: define measured admission budgets at MED.R2, fail closed on overflow. Existing DICOM exclusion in current Universal2D release remains until separate admission. No NIfTI, NRRD, SVS, BigTIFF native Desktop adapters or mandatory NiBabel/pynrrd/OpenSlide dependencies in this increment. Historic v1.1 §19 is retained solely as deferred research reference, not current acceptance scope. Source-aware spatial provenance still applies to prepared external planes.
+
+## 2. Authority and storage boundary
+Desktop retains existing SQLite assets.source_blob/canonical_blob semantics for historical workspaces. Never place an entire volume/slide in every extracted slice row. No mass conversion, no destructive migration, no new storage service or global storage refactor. Evaluate existing content_store.py only if a measured requirement justifies it; preserve historical reads, bytes and backups. Bound encoded bytes, decoded pixels, temporary storage, worker RAM, cache and cancellation before enabling any new decoder. A local source material may be a bounded standalone 2D file; server-supplied prepared plane is a separately identified derivative with authenticated parent provenance, not a claim that raw parent bytes were downloaded or replayed locally. If authority verification is not available, explicitly mark provenance unverified and block affected exchange/dataset claims.
+Future Data Factory direction: original source once in existing RustFS/object storage; immutable references, source manifest and group authority in existing project model. Server-side preparation of native planes/ROI, masks and lineage only after separate architecture/business-scenario agreement, measured dependency/storage/security qualification and versioned API design. No Java/Vaadin/PostgreSQL schema, service, API or worker stack mandated here. No new microservices, broker, database or Python server assumed. Server remains owner of authoritative review, group/split and training admission. MOCK fixtures never establish LIVE authority.
+Privacy before normal workspace/cache/outbox: only synthetic or independently verified deidentified inputs until medical admission gate; parent identifiers/UID mappings governed, no PHI in routine logs/export. No clinical admission.
+
+## 3. Native pixel transition (TR.R0–R7)
+Static review at baseline found images.py accepts JPEG/PNG and creates RGB/RGBA PNG; source_local.py restricts raw registration; standardization.py and sara.py require RGB/RGBA PNG; cv2d_source_provenance.py only replays existing raster/video lineage; cv2d_submission_schema.py v3.0/v3.1 and export.py assume PNG. These are current scope constraints, not defects. Native medical data cannot be made valid by renaming or silently converting to RGB8.
+| Gate | Required outcome |
+|---|---|
+| TR.R0 | existing Universal2D Final Seal and owner admission |
+| TR.R1 | legacy raster adapter contract, identical historical behavior and bytes |
+| TR.R2 | bounded native 2D stored/quantitative/display/AI/training representations; dtype, units, validity, exact pixel and geometry identity |
+| TR.R3 | source and plane identity, selected frame/page, spatial mapping, prepared derivative authority reference |
+| TR.R4 | minimal storage impact and migration/recovery design; keep existing SQLite path; no volume duplication |
+| TR.R5 | qualified native 2D CropMaster and SARA; exact source ROI only by default, no padding/resampling/intensity mutation; approved TRAIN publication |
+| TR.R6 | versioned medical exchange and independent consumer; strict historical v2/v3.0/v3.1 unchanged |
+| TR.R7 | transition seal: historical regression, backup/restore, cancellation, Qt and packaged 3 OS, fresh exact-SHA evidence |
+
+TR.R0–R7 require owner-approved minimal design before implementation. TR.R0 aligns with MED.R1; TR.R1–R4 contract design belongs to MED.R2, with executable transition only after owner architecture freeze. No real medical format activation until transition admitted. Synthetic bounded arrays suffice for pixel representation qualification. New wire contract versions, actual physical schema and class list remain OPEN. Reuse one canonical image identity and one revision, geometry, task policy, taxonomy, Work Registry, review and dataset pipeline. A server prepared derivative needs exact source/plane/transform/dtype/units/group identity and authority evidence; no fake legacy raw verification. SARA cannot read inaccessible parent pixels or fabricate missing context. Any ROI must be fully supported by the admitted 2D source; otherwise BLOCKED or request a separately qualified preparation from authority. Existing two-file dataset package preserved through versioned extension, no silent legacy schema changes.
+
+## 4. Medical AI candidate
+LiteMedSAM ONNX FP32 is the sole first-priority medical research candidate, not active Desktop feature, not mandatory dependency and not a substitute for existing models. Official source revision b0fab476e54e631dd412b25e0db9fdf2a2b0f54c ([upstream](https://github.com/bowang-lab/MedSAM/tree/b0fab476e54e631dd412b25e0db9fdf2a2b0f54c)); code Apache-2.0, specific checkpoint license and trusted weight digest OPEN. Research export precedent [NeuroDesk](https://github.com/NeuroDesk/cvpr-sam-on-laptop-2024/tree/d622930043abc767df7ff4a3da21afe9595a465a) is not a qualified artifact. Initial capability box-only; no point/refinement/automatic acceptance claims. Existing model manager/registry reused after admission. EfficientSAM INT8 remains retired; no restoration, no PyTorch Desktop expansion. Trusted isolated export only; no pickle or untrusted checkpoint loading in production.
+MAI.R1 license/source/checkpoint; R2 pinned artifacts; R3 actual encoder/decoder export; R4 numerical/mask parity; R5 CPU latency/RAM; R6 comparative medical reference; R7 human-assisted quality; R8 independent owner admission. All OPEN except source/code inspection evidence; no runtime benchmark or weight verification claim. Use qualified deidentified or synthetic 2D references. No need for NIfTI/NRRD native support to research 2D model. No active runtime integration until proven modality-specific advantage and explicit admission; research does not gate manual medical 2D completion if not approved.
+
+## 5. Roadmap and acceptance reconciliation
+MED.R1 current final seal; MED.R2 minimal 2D architecture design and review; TR.R0–R7 transition as above; MED.R3 bounded TIFF; MED.R4 bounded DICOM single-frame; MED.R5 display/calibration; MED.R6 2D SEG; MED.R7 privacy qualification; MED.R8 reference benchmark; MED.R9 medical SARA/dataset recipe; MED.R10 bounded OME and separately qualified bounded DICOM multiframe P1; MED.R12 final 2D qualification. Before MED.R7 only synthetic/preverified deidentified inputs, with privacy boundary from first import.
+MED.R11/R11A/R11B (SVS/NIfTI/NRRD) DEFERRED, no current dependency for MED.R12. No new 3D work package or automatic server implementation. Deferred server preparation only via separately approved Data Factory scope. MAI.R1–R8 independent research after explicit resource/scope admission.
+v1.1 AT.01–50 retained for traceability; no artificial PASS. AT.14, AT.37–42 and AT.50 native volumetric/large-slide portions deferred; AT.04–07, AT.13, AT.43, AT.49 restricted to admitted bounded 2D cases (defer BigTIFF/SVS and unqualified multiframe aspects); AT.50 additionally requires rejection of unadmitted heavy inputs and absence of volumetric workflow if applicable. All other applicable ML.R01–15 integrity, reference standard, metrics, grouping and independent review controls retained; SVS-specific scale checks deferred. MED.R2 must enumerate exact active/deferred test cases and eligibility before implementation, not invent a passing count. New transition acceptance adds legacy exact-byte replay, bounded budgets, no parent duplication, external provenance tamper/missing authority, no synthetic pixels, version dispatch and storage recovery. All gates remain OPEN until evidence; no production/LIVE/training/clinical claim. No claim that 3D research is merely a stack of independent 2D segmentations: 3D coherence, geometry, storage, models and metrics require separately designed acceptance.
+
+## 6. Decisions still requiring owner approval
+Bounded format and dtype matrix, numeric resource budgets, physical storage/DTO/wire design, independent decoder/consumer qualification, supported modality/task thresholds, actual server preparation scope, and LiteMedSAM weight rights/admission. This is documentation only; no runtime, test, deployment or schema change. Current Feature Freeze stays ACTIVE.

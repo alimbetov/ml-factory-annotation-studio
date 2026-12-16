@@ -28,3 +28,6 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D Medical & Scientific Extension v1.1 (2026-12-16)
 [Consolidated specification v1.1](annotation-studio-universal2d-medical-v1.1.md) supersedes medical v1.0 for future design only; owner-agreed eight format groups including NIfTI/NRRD P1 — native 2D Slice Extraction Only. ML.R01–R15 remediation requirements and AT.01–50; MED.R11A/R11B precede final MED.R12. DESIGN CANDIDATE / IMPLEMENTATION HOLD, repeat ML/architecture review and owner admission OPEN. Existing Feature Freeze, six IMAGE_2D ML profiles, SARA-only, Assisted Only, mlH915, strict wire schemas and Data Factory priority retained. No volumetric editing/export or clinical/LIVE admission.
+
+## Universal2D Medical & Scientific Extension v1.2 (2026-12-16)
+[Desktop / Server Responsibility Separation v1.2](annotation-studio-universal2d-medical-v1.2.md) — supersedes conflicting future scope in v1.1. Bounded native 2D Desktop only; heavy SVS/BigTIFF/NIfTI/NRRD processing deferred, future prepared planes/ROI subject to separate Data Factory admission; 3D research HOLD. TR.R0–R7 native pixel transition, LiteMedSAM sole RESEARCH_CANDIDATE, EfficientSAM INT8 RETIRED. Existing Feature Freeze and strict historical contracts unchanged. No runtime/server/DB/API activation.
