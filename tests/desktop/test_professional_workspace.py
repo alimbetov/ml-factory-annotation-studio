@@ -170,14 +170,16 @@ def test_compact_focus_keeps_critical_controls_and_restores_chrome(editor):
 def test_inspector_toggle_and_focus_restore(editor):
     window=editor
     initial=copy.deepcopy(window.asset)
+    separator=window.editor_view_layout.itemAt(window.editor_view_layout.indexOf(window.show_overlays)+1)
+    assert separator.spacerItem() is not None and separator.spacerItem().sizeHint().width()>=8
     window.inspector_btn.setChecked(False)
     assert not window.right_panel.isVisible()
     window.focus_btn.setChecked(True)
     QTest.qWait(20)
-    assert window.editor_view_layout.indexOf(window.status)>=0
+    assert window.editor_status_layout.indexOf(window.status)>=0
     assert window.tool_rail.width()==BUTTON_SIZE
     window.focus_btn.setChecked(False)
-    assert window.editor_view_layout.indexOf(window.status)>=0
+    assert window.editor_status_layout.indexOf(window.status)>=0
     window.status.setText("Full operation message")
     assert window.status.toolTip()=="Full operation message"
     assert not window.right_panel.isVisible()
