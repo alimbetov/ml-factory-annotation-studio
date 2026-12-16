@@ -50,7 +50,7 @@ def test_stream_roundtrip_progress_and_no_overwrite(tmp_path):
     ({},b""),
     ({"max_bytes":True},b"a"),
     ({"expected_size":0},b"a"),
-])
+],ids=["max-size","short","long","wrong-sha","empty","bool-limit","zero-size"])
 def test_reject_bad_stream_without_publication(tmp_path,kwargs,data):
     store=ContentStore(tmp_path/"objects")
     with pytest.raises(ValueError):

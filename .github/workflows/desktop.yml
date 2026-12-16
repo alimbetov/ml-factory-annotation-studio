@@ -86,14 +86,22 @@ jobs:
           tests/desktop/test_mock_intake.py
           tests/desktop/test_local_video_submission.py
           tests/desktop/test_server_video_submission.py
-      - name: Verify mandatory lifecycle evidence (no skips)
-        run: |
-          python -c "import os,subprocess,xml.etree.ElementTree as ET; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; reports=[(p,n,list(ET.parse(p).iter('testcase'))) for p,n in [('two-role-review-junit.xml',1),('file-lifecycle-junit.xml',11)]]; assert all(len(cases)==n and all(not any(c.find(k) is not None for k in ('failure','error','skipped')) for c in cases) for p,n,cases in reports), 'missing or non-passing mandatory cases'; print('FILE LIFECYCLE 11/11 + TWO ROLE 1/1 PASS',os.environ['GITHUB_SHA'])"
+      - name: Verify mandatory lifecycle evidence (exact case identities, no skips)
+        run: python -m scripts.check_storage_qualification desktop --output lifecycle-admission.json
       - name: Upload mandatory lifecycle evidence
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: file-lifecycle-${{ matrix.os }}
+          path: |
+            file-lifecycle-junit.xml
+            two-role-review-junit.xml
+            lifecycle-admission.json
+          if-no-files-found: error
+      - name: Upload partial lifecycle diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: file-lifecycle-diagnostics-${{ matrix.os }}
           path: |
             file-lifecycle-junit.xml
             two-role-review-junit.xml
