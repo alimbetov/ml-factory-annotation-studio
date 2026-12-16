@@ -2,7 +2,7 @@
 ## Professional Geometry Toolkit & mlH915 Integration
 
 **ID:** MLF-AS-GAZ-UNIVERSAL2D-GEOMETRY-PORTFOLIO-R1–R7  
-**Версия:** 1.0 / проект для согласования · 16.12.2026  
+**Версия:** 1.1 / проект для согласования · 16.12.2026  
 **Область:** Annotation Studio, alimbetov/ml-factory-annotation-studio, main.  
 **Базовый SHA:** 7b2d5dc5bc1e348999ef06a9b7dfe37b2c587047.
 
@@ -96,6 +96,8 @@
 
 ### 7. Этапы пакетной реализации
 
+Контракт COCO.01–13 (раздел 11) является частью пакета: обязательные COCO.01–11 распределены по этапам A–D, COCO.12–13 — отдельный FUTURE backlog.
+
 | Этап | Состав и выходной гейт | Приоритет |
 |---|---|---|
 | A — Foundation | R1 + TAX.01–08 inventory; baseline CI, карта handlers/consumers, согласованный admission и допуски. Закрыть текущие P0 до новых инструментов. | P0 |
@@ -126,6 +128,7 @@
 | Toolkit | 13/13 существующих, 3/3 новых, Rectangle enhancement и 3/3 overlays PASS |
 | Geometry | Canonical integrity, history, raster parity, independent OBB/Semantic oracles PASS |
 | mlH915 | TAX.01–08 PASS, code/title, mapping, legacy compatibility, project isolation |
+| COCO | COCO.01–11: 11/11 PASS, независимые профильные consumers, fidelity, round trip и historical compatibility; COCO.12–13 FUTURE |
 | Workflow | Review, SARA, storage/CAS, dataset recipe, profile admission PASS |
 | Evidence | Actual Qt 3/3 OS, required CI exact SHA GREEN, physical UAT 3/3, отчёт human quality |
 | Release | 0 открытых P0, 0 несогласованных изменений схемы/API; владелец утверждает допуск |
@@ -133,4 +136,81 @@
 PASS только по фактическим результатам, с SHA, командами, конфигурацией, JUnit/артефактами, отчётом UAT и независимой проверкой. Все гейты в момент составления ТЗ — OPEN, не отчёт о реализации.
 
 ### 10. Основания и решения для согласования
-На базовом SHA: desktop/app.py, backend/studio/geometry.py, backend/studio/cv2d_geometry.py, backend/studio/cv2d_dataset_recipe.py, docs/specs/mlH915.md, docs/contracts/project-taxonomy-mlh915-2.schema.json (design candidate). Открыты: допуски аппроксимации, профильный provenance, параметры benchmark, возможные ограничения инструментов по классу. ТЗ не изменяет репозиторий, БД или действующие контракты; R8–R9 — только отдельный backlog.
+На базовом SHA: desktop/app.py, backend/studio/geometry.py, backend/studio/cv2d_geometry.py, backend/studio/cv2d_dataset_recipe.py, docs/specs/mlH915.md, docs/contracts/project-taxonomy-mlh915-2.schema.json (design candidate). Открыты: допуски аппроксимации, профильный provenance, параметры benchmark, возможные ограничения инструментов по классу. ТЗ изменяет только документацию репозитория, не БД, исходный код или действующие контракты; R8–R9 — только отдельный backlog.
+
+<!-- PAGE -->
+## 11. COCO Compatibility & Geometry Fidelity Contract
+
+COCO — основной формат обмена объектными аннотациями, а не формат хранения жестов редактора. В текущем пакете каноническая геометрия остаётся Polygon / Mask(RLE). Поддержка инструмента, выразимость результата в COCO, пригодность для ML-задачи и квалификация конкретного потребителя — четыре независимых условия. Ни одна строка этой матрицы не означает фактический PASS экспорта или training admission.
+
+### 11.1. Матрица совместимости всех 18 инструментов
+
+| Инструмент / операция | Контракт результата COCO | Ограничение / этап |
+|---|---|---|
+| Polygon | segmentation: polygon; bbox, area | R1; проверка растеризации |
+| Rectangle | bbox XYWH; polygon только для подтверждённой сегментации | R1/R2; bounding-only не считать маской |
+| Mask Brush | segmentation: RLE | R1; lossless pixel equality |
+| Mask Eraser | segmentation: RLE | R1; holes, multipart, empty rejection |
+| AI Positive | Принятая маска: RLE или проверенный Polygon | R1; prompt не ground truth |
+| AI Negative | Принятая маска: RLE или проверенный Polygon | R1; prompt не ground truth |
+| AI Box | Принятая маска: RLE или проверенный Polygon | R1; prompt box не ground truth |
+| Move Vertex | Изменённый Polygon | R1; пересчёт bbox/area |
+| Insert Vertex | Изменённый Polygon | R1; пересчёт bbox/area |
+| Delete Vertex | Изменённый Polygon | R1; пересчёт bbox/area |
+| Midpoints | Изменённый Polygon | R1; геометрическая и растровая эквивалентность при точной вставке |
+| AI Contour | Подтверждённый Polygon / RLE по фактическому результату | R1; ручное принятие, review |
+| Contrast Contour | Подтверждённый Polygon | R1; валидация новой границы |
+| Ellipse / Circle | Polygon или RLE | R6; аппроксимация, потеря параметрической формы допустима по контракту |
+| Freehand / Lasso | Polygon или RLE | R5; замыкание, контролируемое упрощение |
+| Manual Oriented Box | Четыре угла во внутреннем Polygon; COCO bbox — AABB; segmentation только при подтверждённой семантике | R7; COCO не имеет нативного rotated bbox; YOLO OBB — отдельный профиль |
+| Polyline | При согласованной толщине — RLE/Polygon области | FUTURE R8; центральная линия не имеет нативного COCO-представления |
+| Keypoints | keypoints, num_keypoints; categories.keypoints и skeleton | FUTURE R9; отдельный COCO Keypoints контракт |
+
+AABB Overlay, Derived OBB и Semantic Map — режимы просмотра, не самостоятельные инструменты создания ground truth. COCO Instances не является универсальным представлением семантической или panoptic карты; такие задачи используют собственные согласованные профили. Polyline/Keypoints не входят в R1–R7.
+
+### 11.2. Обязательные требования
+
+| ID | Требование и проверяемый результат | Этап / приоритет |
+|---|---|---|
+| COCO.01 | Polygon: корректные пары координат, замкнутый смысл области без обязательного дублирования первой вершины, валидность, bbox/area из согласованного растрового контракта. Независимый decode и сравнение с ожидаемой маской. | A/B/C · P0 |
+| COCO.02 | RLE: size=[height,width], корректная counts, без потери пикселей при encode/decode/save/reopen; holes, multipart, край изображения, однопиксельный объект. Не заменять точный RLE приближённым полигоном. iscrowd отражает смысл crowd, а не способ кодирования. RLE+iscrowd=0 квалифицировать отдельно по каждому потребителю; при несовместимости блокировать профиль, не менять iscrowd. | A/C/D · P0 |
+| COCO.03 | AABB: стандартный bbox=[x,y,width,height] в пикселях, положительные размеры, согласованные границы и площадь; независимый occupied-cell oracle для сегментации, отдельно проверяемый box-only контракт для detection. Не подменять bbox нормализованными YOLO-координатами или углом OBB. | B/D · P0 |
+| COCO.04 | Ellipse/Circle: детерминированный Polygon/RLE; независимый эталон фигуры, максимальное отклонение границы и raster difference/IoU в согласованном допуске. Выход за допуск — явный RLE-вариант или отказ. Не заявлять lossless восстановление параметрического эллипса. | C · P0 |
+| COCO.05 | Freehand/Lasso: исходная траектория → валидный замкнутый контур; контролируемое упрощение с проверкой отклонения, площади и растра. При нарушении допуска — исходная детализация в пределах лимитов, явный RLE-вариант или отказ. | C · P0 |
+| COCO.06 | OBB: сохранить четыре вершины канонического ручного Polygon, доказать порядок углов, прямоугольность и нормализацию отдельного OBB-адаптера; COCO bbox остаётся AABB. COCO polygon может представить четыре угла только в допустимом сегментационном контексте. COCO bbox-only не сохраняет ориентацию. Не требовать восстановления угла из AABB или точного восстановления OBB из растеризованной маски. | B/C/D · P0 |
+| COCO.07 | mlH915: для нового H9_333_V1 назначаемого INSTANCE/BOTH класса category_id — integer полного category_code, согласованный с categories[].id; точный title и ведущие нули сохраняются в закреплённом snapshot/metadata. Проверить уникальность ID внутри датасета и отсутствие dangling references. Legacy mapping неизменяем; training ranks не равны COCO ID. | A/D · P0 |
+| COCO.08 | Geometry Intent & Task Admission: хранить и проверять назначение геометрии и provenance через существующий или предварительно согласованный минимальный контракт. Bbox-only и приблизительный контур не допускаются как точная segmentation; не подставлять искусственную маску или площадь объекта. Для detection-only применять отдельный согласованный bbox-контракт и проверять его потребителя. AI — только ручное принятие + exact-revision review. Не обходить legacy guard. | A/C/D · P0 |
+| COCO.09 | Independent Consumer: actual pycocotools load, annToMask/decode, bbox/area checks и проверка связности IDs; отдельно фактический loader каждого заявленного экспортного профиля, включая RLE+iscrowd=0. Зафиксировать версии, fixtures, raw results и SHA. Успех JSON Schema или pycocotools не доказывает совместимость всех ML-loader'ов. | D · P0 |
+| COCO.10 | Export/Import Round Trip: для поддерживаемого профиля export → независимый consumer → Studio import → повторная проверка геометрии и идентичности класса. RLE — ноль отличающихся пикселей; Polygon — согласованные координаты/растр; bbox — согласованная XYWH; IDs могут перенумеровываться только по явному mapping. Метаданные, отсутствующие в стандартном COCO, сохранять и проверять через действующий package/snapshot contract, не обещать их восстановление из bare COCO JSON. Неподдерживаемые типы отклонять явно. | D · P0 |
+| COCO.11 | Historical Compatibility: существующие workspace, v1/legacy packages, category mapping и approved revisions неизменны; проверить исторические golden fixtures, отсутствие скрытой миграции и сохранение действующих ограничений импорта/экспорта. | A/D · P0 |
+| COCO.12 | Keypoints: отдельное ТЗ на именованные точки, порядок, visibility 0/1/2, num_keypoints, skeleton, bbox/area, flip-семантику, привязку шаблона к pinned taxonomy и независимый consumer. Не подменять ключевые точки вершинами Polygon. | R9 · FUTURE |
+| COCO.13 | Polyline: отдельный контракт на незамкнутую линию, центральную ось, длину, толщину, трансформации, экспорт и сохранение исходной геометрии. RLE области не эквивалентен исходной линии. | R8 · FUTURE |
+
+### 11.3. Профили и границы применимости
+
+| ML-задача | Представление | Правило допуска |
+|---|---|---|
+| Object Detection | COCO bbox / профиль YOLO Detection | Проверенная область/box, профильный loader |
+| Instance Segmentation | COCO Polygon / RLE | Подтверждённая точная область; независимый mask oracle |
+| Semantic Segmentation | Indexed mask / отдельно согласованный COCO Stuff adapter | Class mapping, background/IGNORE и конфликтная политика |
+| Oriented Object Detection | YOLO OBB или иной отдельно согласованный формат | COCO Instances не имеет нативного rotated bbox |
+| Image Classification | Classification manifest | MATERIAL/BOTH; не выводить ground truth из наличия фигуры |
+| Anomaly Detection | Согласованный anomaly profile | Действующая Task Policy и проверка normal/anomaly semantics |
+| Panoptic Segmentation | COCO Panoptic | Не входит в данный пакет; отдельный контракт |
+| Pose / Landmark Detection | COCO Keypoints | FUTURE R9 |
+| Line / Crack centerline | Polyline-specific format | FUTURE R8 |
+
+Таблица описывает целевые представления, не расширяет автоматически перечень активных экспортных профилей. Не включать новые форматы, training/inference или LIVE без отдельного допуска. Использовать действующие профили Dataset Recipe и сохранять их ограничения.
+
+### 11.4. Evidence и финальный COCO Gate
+
+- На этапе A: инвентаризация geometry/export/import/task-policy consumers, поддерживаемых профилей, existing legacy guards, provenance, исторических fixtures; согласовать числовые допуски аппроксимации и профильный контракт bbox-only до реализации.
+- На этапе B: независимые AABB/OBB и semantic oracles; derived views не изменяют canonical bytes, revision или admission.
+- На этапе C: реальные Qt gestures новых инструментов и fidelity evidence по каждому типу; границы, отверстия, multipart, отмена, edit/reopen, аугментация, запрещённый экспорт приблизительных фигур. Профильные ограничения сохраняются при reclassify и SARA.
+- На этапе D: exact-SHA evidence для COCO.01–COCO.11 (11/11 PASS), матрица всех 16 операций текущего пакета, независимые потребители, round trip для поддерживаемых профилей, negative admission и historical regression. COCO.12–13 остаются FUTURE, не являются PASS или обязательным допуском текущего пакета.
+
+Приёмка блокируется при любом нарушении канонической геометрии, ошибке идентичности класса, несанкционированном профильном экспорте или неподтверждённой совместимости заявленного потребителя. Неподдерживаемый профиль остаётся заблокированным; нельзя заменять тест результата декларацией или скрытым обходом guard.
+
+Нормативные внешние ориентиры: [COCO Data Format](https://cocodataset.org/#format-data), [COCO API / pycocotools](https://github.com/cocodataset/cocoapi). Локальные authority: действующая спецификация mlH915, geometry.py, cv2d_geometry.py, Task Policy, Dataset Recipe, package и review contracts. Внешняя поддержка формата не означает admission в Studio.
+
+**Статус добавления:** требования COCO.01–11 — OPEN; COCO.12–13 — FUTURE. Версия 1.1 является дополнением ТЗ, не отчётом о реализации. Feature Freeze, границы R1–R7 и действующие P0-блокеры сохраняются.
