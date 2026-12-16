@@ -1,6 +1,9 @@
 """Isolated ST.R3 candidate tests, no Studio schema or CAS-primary admission."""
 import hashlib
 import io
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -105,7 +108,7 @@ def test_concurrent_candidate_writers_retry_without_replacing(tmp_path):
 
 @pytest.mark.parametrize("dtype",["uint8","<u2","<i2"])
 def test_native_npy_exact_byte_and_value_parity(tmp_path,dtype):
-    np=pytest.importorskip("numpy")
+    import numpy as np
     values=np.array([0,1,127,255] if dtype=="uint8" else
                     [0,1,32768,65535] if dtype=="<u2" else
                     [-32768,-1024,0,32767],dtype=dtype).reshape(2,2,1)
@@ -121,3 +124,102 @@ def test_native_npy_exact_byte_and_value_parity(tmp_path,dtype):
     restored=np.load(path,allow_pickle=False)
     assert restored.dtype==values.dtype and restored.shape==values.shape
     np.testing.assert_array_equal(restored,values)
+
+
+
+def test_exclusive_rename_race_preserves_existing_file(tmp_path,monkeypatch):
+    from backend.studio import content_store
+    store=ContentStore(tmp_path/"objects")
+    raw=b"expected immutable content"
+    sha=hashlib.sha256(raw).hexdigest()
+    actual=content_store._publish_no_replace
+    def race(source,target):
+        target.write_bytes(b"foreign content")
+        actual(source,target)
+    monkeypatch.setattr(content_store,"_publish_no_replace",race)
+    with pytest.raises(ValueError,match="checksum"):
+        store.put_stream(BoundedReader(raw))
+    assert store.path_for(sha).read_bytes()==b"foreign content"
+    assert not list(store.root.glob(".stream-pending-*"))
+
+
+def test_legacy_double_link_fails_closed(tmp_path):
+    store=ContentStore(tmp_path/"objects")
+    raw=b"legacy candidate object"
+    sha,size=store.put_stream(BoundedReader(raw))
+    alias=store.root/".stream-pending-legacy"
+    os.link(store.path_for(sha),alias)
+    with pytest.raises(ValueError,match="exclusive"):
+        store.verify(sha)
+    with pytest.raises(ValueError,match="exclusive"):
+        store.put_stream(BoundedReader(raw))
+    assert alias.exists() and store.path_for(sha).exists()
+    assert alias.read_bytes()==raw
+
+
+@pytest.mark.parametrize("operation",["put","copy"])
+@pytest.mark.parametrize("boundary",["before_rename","after_rename"])
+def test_process_exit_at_exclusive_publication_boundary(tmp_path,operation,boundary):
+    # Real child termination: no Python finally, no mock power-loss claim.
+    root=tmp_path/"objects";target=tmp_path/"copied.bin"
+    raw=b"process exit boundary"*65536
+    sha=hashlib.sha256(raw).hexdigest()
+    store=ContentStore(root)
+    if operation=="copy":
+        store.put_stream(BoundedReader(raw))
+    child=r"""
+import io,os,sys
+from pathlib import Path
+from backend.studio import content_store as c
+root,target,operation,boundary,sha=sys.argv[1:]
+store=c.ContentStore(Path(root))
+publish=c._publish_no_replace
+def interrupt(src,dst):
+    if boundary=="before_rename":os._exit(73)
+    publish(src,dst)
+    os._exit(73)
+c._publish_no_replace=interrupt
+if operation=="put":
+    store.put_stream(io.BytesIO(b"process exit boundary"*65536),expected_sha=sha)
+else:
+    store.copy_verified(sha,Path(target))
+raise AssertionError("Missing crash boundary")
+"""
+    result=subprocess.run([sys.executable,"-c",child,str(root),str(target),
+                           operation,boundary,sha],capture_output=True,timeout=60)
+    assert result.returncode==73,result.stderr.decode(errors="replace")
+    store=ContentStore(root)
+    published=store.path_for(sha) if operation=="put" else target
+    if boundary=="before_rename":
+        assert not published.exists()
+        # Uncommitted staging survives real exit, not silently garbage collected.
+        pending=list(root.glob(".stream-pending-*")) if operation=="put" else list(tmp_path.glob(".verified-copy-*"))
+        assert len(pending)==1 and pending[0].read_bytes()==raw
+        if operation=="put":
+            assert store.put_stream(BoundedReader(raw),expected_sha=sha)==(sha,len(raw))
+        else:
+            assert store.copy_verified(sha,target)==len(raw)
+    else:
+        assert published.exists() and published.read_bytes()==raw
+        assert published.stat().st_nlink==1
+        if operation=="put":
+            assert store.put_stream(BoundedReader(raw),expected_sha=sha)==(sha,len(raw))
+        else:
+            with pytest.raises(FileExistsError):
+                store.copy_verified(sha,target)
+    assert published.read_bytes()==raw
+    assert store.verify(sha)==len(raw)
+
+
+def test_staged_tampering_refused_before_publish(tmp_path,monkeypatch):
+    store=ContentStore(tmp_path/"objects")
+    original=store._verify_staged
+    def tamper(path,sha,size,max_bytes,checkpoint):
+        from pathlib import Path
+        Path(path).write_bytes(b"x"*size)
+        return original(path,sha,size,max_bytes,checkpoint)
+    monkeypatch.setattr(store,"_verify_staged",tamper)
+    raw=b"abc"
+    with pytest.raises(ValueError,match="checksum"):
+        store.put_stream(BoundedReader(raw))
+    assert not list(store.root.glob("*/*"))

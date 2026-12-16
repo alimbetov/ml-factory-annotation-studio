@@ -1,6 +1,8 @@
 """Content-addressed storage primitive; not yet the active Studio BLOB backend."""
 from __future__ import annotations
 
+import ctypes
+import errno
 import hashlib
 import os
 import re
@@ -69,6 +71,40 @@ def _path_handle_identity(path,flags):
         os.close(fd)
 
 
+def _publish_no_replace(source, target):
+    """Same-volume exclusive rename; never fall back to replace or hard links.
+
+    The two-name crash window of link/unlink is absent. Unsupported OS/FS
+    must fail closed. This is atomic namespace publication, not power-loss
+    durability or business commitment.
+    """
+    if os.name == "nt":
+        # Python uses a non-replacing rename on Windows.
+        os.rename(source,target)
+        return
+    libc=ctypes.CDLL(None,use_errno=True)
+    src,dst=os.fsencode(source),os.fsencode(target)
+    if sys.platform=="linux":
+        fn=getattr(libc,"renameat2",None)
+        if fn is None:raise OSError(errno.ENOTSUP,"Exclusive rename unavailable")
+        fn.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+        fn.restype=ctypes.c_int
+        # AT_FDCWD=-100, RENAME_NOREPLACE=1 (Linux UAPI).
+        result=fn(-100,src,-100,dst,1)
+    elif sys.platform=="darwin":
+        fn=getattr(libc,"renamex_np",None)
+        if fn is None:raise OSError(errno.ENOTSUP,"Exclusive rename unavailable")
+        fn.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]
+        fn.restype=ctypes.c_int
+        # RENAME_EXCL=0x00000004 (Darwin sys/stdio.h).
+        result=fn(src,dst,0x00000004)
+    else:
+        raise OSError(errno.ENOTSUP,"Exclusive rename unavailable")
+    if result!=0:
+        error=ctypes.get_errno()
+        raise OSError(error,os.strerror(error),os.fspath(target))
+
+
 class ContentStore:
     def __init__(self, root: Path):
         root=Path(root)
@@ -87,12 +123,13 @@ class ContentStore:
         return path
 
     def _checked_read(self,sha,*,max_bytes,expected_size,collect,checkpoint,
-                      sink=None,progress=lambda _:None):
+                      sink=None,progress=lambda _:None,resolve_path=None):
         if type(max_bytes) is not int or not 0<max_bytes<=MAX_OBJECT_BYTES:
             raise ValueError("Invalid content read budget")
         if expected_size is not None and (type(expected_size) is not int or not 0<=expected_size<=max_bytes):
             raise ValueError("Invalid expected content size")
-        path=self.path_for(sha)
+        resolve=resolve_path if resolve_path is not None else lambda: self.path_for(sha)
+        path=resolve()
         before=path.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1:
             raise ValueError("Not an exclusive regular content object")
@@ -106,9 +143,9 @@ class ContentStore:
         with os.fdopen(fd,"rb") as stream:
             opened,opened_size=_handle_identity(stream.fileno())
             if (opened_size!=before.st_size or
-                    _identity(self.path_for(sha).stat(follow_symlinks=False))!=_identity(before) or
+                    _identity(resolve().stat(follow_symlinks=False))!=_identity(before) or
                     (os.name!="nt" and opened!=_identity(before)) or
-                    (os.name=="nt" and _path_handle_identity(self.path_for(sha),flags)!=(opened,opened_size))):
+                    (os.name=="nt" and _path_handle_identity(resolve(),flags)!=(opened,opened_size))):
                 raise ValueError("Content object changed")
             checkpoint()
             checksum=hashlib.sha256()
@@ -129,11 +166,11 @@ class ContentStore:
                         progress(size)
                 if stream.read(1):raise ValueError("Content object grew")
             final,final_size=_handle_identity(stream.fileno())
-            after=self.path_for(sha).stat(follow_symlinks=False)
+            after=resolve().stat(follow_symlinks=False)
             if (size!=before.st_size or final_size!=opened_size or final!=opened or
                     after.st_nlink!=1 or not stat.S_ISREG(after.st_mode) or
                     _identity(after)!=_identity(before) or
-                    (os.name=="nt" and _path_handle_identity(self.path_for(sha),flags)!=(opened,opened_size))):
+                    (os.name=="nt" and _path_handle_identity(resolve(),flags)!=(opened,opened_size))):
                 raise ValueError("Content object changed")
             if checksum.hexdigest()!=sha:raise ValueError("Content checksum mismatch")
         return data if collect else size
@@ -180,6 +217,17 @@ class ContentStore:
                 os.unlink(temporary)
 
 
+    def _verify_staged(self, path, sha, size, max_bytes, checkpoint):
+        path=Path(path)
+        def resolve():
+            if any(p.is_symlink() or getattr(p,"is_junction",lambda:False)()
+                   for p in (path.parent,path)):
+                raise ValueError("Symbolic link in staged content")
+            return path
+        return self._checked_read(sha,max_bytes=max_bytes,expected_size=size,
+                                  collect=False,checkpoint=checkpoint,
+                                  resolve_path=resolve)
+
     def put_stream(self, source, *, expected_sha=None, expected_size=None,
                    max_bytes=MAX_OBJECT_BYTES, checkpoint=lambda:None,
                    progress=lambda _:None):
@@ -221,6 +269,7 @@ class ContentStore:
                 if expected_sha is not None and sha!=expected_sha:
                     raise ValueError("Content checksum mismatch")
                 target.flush();os.fsync(target.fileno())
+            self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
             checkpoint()
             # Reuse the installed cross-platform lock implementation. Candidate
             # writers serialize only publication, never long stream reads.
@@ -235,16 +284,15 @@ class ContentStore:
                 if path.exists():
                     self.verify(sha,expected_size=size,max_bytes=max_bytes,checkpoint=checkpoint)
                     return sha,size
-                # Atomic create-if-absent, never replace existing content.
-                # Hard-link unsupported filesystems fail closed. A crash between
-                # link/unlink can leave two links: verify rejects until recovery.
-                # ST.R5 must qualify that recovery before operational admission.
+                # Atomic exclusive rename: no two-link crash window.
+                # Recheck staging after acquiring the candidate writer lock.
+                self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
+                checkpoint()
                 try:
-                    os.link(temporary,path)
+                    _publish_no_replace(temporary,path)
                 except FileExistsError:
                     self.verify(sha,expected_size=size,max_bytes=max_bytes,checkpoint=checkpoint)
                     return sha,size
-                os.unlink(temporary)
                 self._sync_directory(path.parent)
                 self._sync_directory(self.root)
                 # Publication boundary: finish verification, do not claim rollback
@@ -283,21 +331,10 @@ class ContentStore:
                                         collect=False,checkpoint=checkpoint,
                                         sink=output,progress=progress)
                 output.flush();os.fsync(output.fileno())
-            # Independently verify the staged output before exposing its name.
-            checksum=hashlib.sha256();copied=0
-            with open(temporary,"rb") as staged:
-                while True:
-                    checkpoint()
-                    chunk=staged.read(min(CHUNK,size-copied+1))
-                    if not chunk:break
-                    copied+=len(chunk)
-                    if copied>size:raise ValueError("Staged copy grew")
-                    checksum.update(chunk)
-            if copied!=size or checksum.hexdigest()!=sha:
-                raise ValueError("Staged copy checksum mismatch")
+            # Verify staged bytes and exclusive handle identity before exposure.
+            self._verify_staged(temporary,sha,size,max_bytes,checkpoint)
             checkpoint()
-            os.link(temporary,target)
-            os.unlink(temporary)
+            _publish_no_replace(temporary,target)
             self._sync_directory(target.parent)
             return size
         finally:
