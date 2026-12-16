@@ -47,10 +47,7 @@ def test_junit_rejects_invalid_evidence(tamper):
 
 @pytest.mark.parametrize("tamper",["sha","os","duplicate","scope","runtime"])
 def test_rss_rejects_wrong_scope_or_identity(tamper):
-    row={"bytes":8*1024**2}
-    report={"sha":"a"*40,"os":"Linux","python":"3.12.0",
-            "scope":"ISOLATED_SYNTHETIC_STREAMING_NOT_CAS_ADMISSION",
-            "resourceThresholdAdmission":"OPEN","cases":[row,{"bytes":64*1024**2},{"bytes":256*1024**2}]}
+    report=rss_fixture()
     if tamper=="sha":
         report["sha"]="b"*40
     elif tamper=="os":
@@ -60,8 +57,11 @@ def test_rss_rejects_wrong_scope_or_identity(tamper):
     elif tamper=="runtime":
         report["python"]="3.13.0"
     else:
-        report["cases"][1]=row
-    with pytest.raises(ValueError):
+        report["cases"][1]=dict(report["cases"][0])
+    reason={"sha":"RSS SHA/platform/runtime mismatch","os":"RSS SHA/platform/runtime mismatch",
+            "runtime":"RSS SHA/platform/runtime mismatch","scope":"RSS scope mismatch",
+            "duplicate":"RSS case identity"}[tamper]
+    with pytest.raises(ValueError,match=reason):
         validate_rss(json.dumps(report).encode(),"a"*40,"Linux",RUN)
 
 
@@ -118,7 +118,12 @@ def test_rss_rejects_full_evidence_tamper(tamper):
     raw=json.dumps(report).encode()
     if tamper=="duplicate-key":
         raw=b'{"sha":"'+b'a'*40+b'",'+raw[1:]
-    with pytest.raises(ValueError):
+    reason={"run":"RSS run provenance mismatch","attempt":"RSS run provenance mismatch",
+            "metric":"RSS metric identity","digest":"RSS fixture digest",
+            "peak":"RSS peak consistency","increment":"RSS peak consistency",
+            "time":"RSS timing","nonfinite":"Nonfinite JSON constant",
+            "boolean":"RSS byte metric","duplicate-key":"Duplicate JSON key"}[tamper]
+    with pytest.raises(ValueError,match=reason):
         validate_rss(raw,"a"*40,"Linux",RUN)
 
 
