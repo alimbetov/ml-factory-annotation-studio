@@ -126,3 +126,23 @@ def test_empty_incoming_actions_explain_refusal(ui,monkeypatch):
         assert "Выберите задание" in ui.lease_label.text()
     ui.import_fixture()
     assert "Выберите один или несколько" in ui.lease_label.text()
+
+
+
+def test_shell_worker_startup_failure_restores_navigation(ui, monkeypatch):
+    from desktop import app as editor_module
+
+    errors = []
+    monkeypatch.setattr(ui, "show_error", lambda error: errors.append(str(error)))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected startup failure")
+
+    monkeypatch.setattr(editor_module.StudioJob, "start", fail)
+    ui.start_job("startup failure", lambda control: None, lambda result: None)
+    assert ui._job is None and ui._job_done is None
+    assert ui.navigation.isEnabled() and ui.project_selector.isEnabled()
+    assert ui.splitter.isEnabled() and ui.acceptDrops()
+    assert errors == ["injected startup failure"]
+    assert not any(button.isEnabled() for button in ui.outbox_actions.values())
+    assert not ui.outgoing_stage.isEnabled()

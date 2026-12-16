@@ -2000,12 +2000,12 @@ class ClientWindow(StudioWindow):
         self.pages.setCurrentWidget(self.editor_page)
         try:
             super().start_job(label, operation, on_success, cancellable=cancellable)
+        finally:
+            self.navigation.setEnabled(self._job is None)
+            self.project_selector.setEnabled(self._job is None)
             self.update_history_actions()
             self.update_outbox_actions()
-        except Exception:
-            self.navigation.setEnabled(True)
-            self.project_selector.setEnabled(True)
-            raise
+            self.update_outgoing_actions()
 
     def finish_job(self):
         try:
@@ -2015,6 +2015,7 @@ class ClientWindow(StudioWindow):
             self.project_selector.setEnabled(self._job is None)
             self.update_history_actions()
             self.update_outbox_actions()
+            self.update_outgoing_actions()
 
 
 class TaxonomyAdminDialog(QDialog):

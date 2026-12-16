@@ -78,3 +78,90 @@ def test_worker_failure_and_retry_keep_gui_alive(tmp_path, monkeypatch):
             window._job.wait(5000)
             app.processEvents()
         window.close()
+
+
+
+@pytest.mark.parametrize("stage", ["constructor", "start"])
+def test_worker_startup_failure_recovers_gui_and_allows_retry(tmp_path, monkeypatch, stage):
+    from desktop import app as editor_module
+    from PySide6.QtCore import Qt
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow(Studio(tmp_path / "work"))
+    errors, completed = [], []
+    monkeypatch.setattr(window, "show_error", lambda error: errors.append(str(error)))
+    window.show()
+    original = window.asset.copy()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected startup failure")
+
+    def unexpected(control):
+        pytest.fail("Failed startup must not execute operation")
+
+    try:
+        with monkeypatch.context() as patch:
+            if stage == "constructor":
+                patch.setattr(editor_module, "StudioJob", fail)
+            else:
+                patch.setattr(editor_module.StudioJob, "start", fail)
+            window.start_job("startup failure", unexpected, completed.append)
+        assert window._job is None and window._job_done is None
+        assert window.splitter.isEnabled() and window.acceptDrops()
+        assert not window.job_progress.isVisible() and not window.job_cancel.isVisible()
+        assert errors == ["injected startup failure"] and not completed
+        QTest.mouseClick(window.zoom_in_btn, Qt.MouseButton.LeftButton)
+        assert window.canvas.zoom > 1
+        assert window.asset == original and not window.dirty
+        window.start_job("retry", lambda control: 42, completed.append)
+        for _ in range(1000):
+            if window._job is None:
+                break
+            QTest.qWait(10)
+        assert window._job is None and completed == [42]
+        assert window.splitter.isEnabled() and window.acceptDrops()
+    finally:
+        if window._job:
+            window._job.wait(5000)
+            app.processEvents()
+        window.close()
+
+
+def test_worker_cancel_button_restores_controls(tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow(Studio(tmp_path / "work"))
+    errors, completed = [], []
+    monkeypatch.setattr(window, "show_error", lambda error: errors.append(str(error)))
+    entered, release = threading.Event(), threading.Event()
+    window.show()
+
+    def operation(control):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("test timeout")
+        control.checkpoint()
+        return 42
+
+    try:
+        window.start_job("cancel test", operation, completed.append)
+        assert entered.wait(2)
+        assert window.job_cancel.isEnabled() and not window.splitter.isEnabled()
+        QTest.mouseClick(window.job_cancel, Qt.MouseButton.LeftButton)
+        assert not window.job_cancel.isEnabled()
+        release.set()
+        for _ in range(1000):
+            if window._job is None:
+                break
+            QTest.qWait(10)
+        assert window._job is None and not completed and not errors
+        assert window.splitter.isEnabled() and window.acceptDrops()
+        assert not window.job_cancel.isVisible() and not window.job_progress.isVisible()
+        assert "отменена" in window.status.text()
+    finally:
+        release.set()
+        if window._job:
+            window._job.wait(5000)
+            app.processEvents()
+        window.close()

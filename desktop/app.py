@@ -1748,17 +1748,31 @@ class StudioWindow(QMainWindow):
         if self._job is not None:
             return
         self._ai_timer.stop()
-        self._job_done = on_success
-        self._job = StudioJob(operation, self, journal=self.studio, label=label)
-        self.splitter.setEnabled(False)
-        self.setAcceptDrops(False)
-        self.status.setText(label)
-        self.job_progress.show()
-        self.job_cancel.setEnabled(cancellable)
-        self.job_cancel.show()
-        self._job.progress.connect(self.status.setText)
-        self._job.finished.connect(self.finish_job)
-        self._job.start()
+        job = None
+        try:
+            job = StudioJob(operation, self, journal=self.studio, label=label)
+            job.progress.connect(self.status.setText)
+            job.finished.connect(self.finish_job)
+            self._job, self._job_done = job, on_success
+            self.splitter.setEnabled(False)
+            self.setAcceptDrops(False)
+            self.status.setText(label)
+            self.job_progress.show()
+            self.job_cancel.setEnabled(cancellable)
+            self.job_cancel.show()
+            job.start()
+        except Exception as exc:
+            if job is not None and job.isRunning():
+                raise
+            self._job = self._job_done = None
+            self.job_progress.hide()
+            self.job_cancel.hide()
+            self.splitter.setEnabled(True)
+            self.setAcceptDrops(True)
+            if job is not None:
+                job.deleteLater()
+            self.update_state()
+            self.show_error(exc)
 
     def cancel_job(self):
         if self._job is not None:
