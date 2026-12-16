@@ -66,3 +66,61 @@ def test_restore_rejects_provenance_tamper_even_with_correct_backup_sha(tmp_path
     with pytest.raises(ValueError,match="Restore provenance"):
         restore_workspace(backup,tmp_path/"restore",digest_file(backup))
     assert not (tmp_path/"restore").exists()
+
+
+@pytest.mark.parametrize("boundary",["before_rename","after_rename"])
+def test_restore_actual_process_exit_at_exclusive_publication(tmp_path,boundary):
+    """Real process termination, not power loss or CAS restore qualification."""
+    import subprocess
+    import sys
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        raw=studio.get_image("demo-image")
+        studio.backup_workspace(backup)
+    sha=digest_file(backup)
+    dest=tmp_path/"restored"
+    child=r"""
+import os,sys
+from pathlib import Path
+import backend.studio.workspace_restore as restore
+actual=restore._publish_no_replace
+def interrupt(src,dst):
+    if sys.argv[4]=="before_rename":os._exit(75)
+    actual(src,dst)
+    os._exit(75)
+restore._publish_no_replace=interrupt
+restore.restore_workspace(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3])
+raise AssertionError("Publication boundary not reached")
+"""
+    result=subprocess.run([sys.executable,"-c",child,str(backup),str(dest),sha,boundary],
+                          capture_output=True,timeout=60)
+    assert result.returncode==75,result.stderr.decode(errors="replace")
+    target=dest/"studio.sqlite3"
+    partial=dest/".restore-partial.sqlite3"
+    assert digest_file(backup)==sha
+    if boundary=="before_rename":
+        assert not target.exists() and partial.is_file()
+    else:
+        assert target.is_file() and not partial.exists()
+        assert target.stat().st_nlink==1
+        with Studio(dest) as studio:
+            assert studio.get_image("demo-image")==raw
+
+
+def test_restore_exclusive_publication_preserves_existing_target(tmp_path,monkeypatch):
+    import backend.studio.workspace_restore as restore
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        studio.backup_workspace(backup)
+    sha=digest_file(backup)
+    actual=restore._publish_no_replace
+    def competing_writer(src,dst):
+        dst.write_bytes(b"foreign")
+        actual(src,dst)
+    monkeypatch.setattr(restore,"_publish_no_replace",competing_writer)
+    dest=tmp_path/"restored"
+    with pytest.raises(FileExistsError):
+        restore.restore_workspace(backup,dest,sha)
+    assert (dest/"studio.sqlite3").read_bytes()==b"foreign"
+    assert not (dest/".restore-partial.sqlite3").exists()
+    assert digest_file(backup)==sha

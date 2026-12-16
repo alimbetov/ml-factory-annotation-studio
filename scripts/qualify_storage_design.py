@@ -111,13 +111,14 @@ def access_candidates(node):
                    (s.lineno,s.col_offset)<(item.lineno,item.col_offset)]
         enclosing.sort(key=lambda s:(s.lineno,s.col_offset,-s.end_lineno))
         row={"line":item.lineno,"column":item.col_offset,
+             "endLine":item.end_lineno,"endColumn":item.end_col_offset,
              "symbol":".".join(s.name for s in enclosing) or "<module>",
              "kind":kind,"name":name,"disposition":"REVIEW_REQUIRED",
              "receiverResolution":"UNRESOLVED" if isinstance(item,ast.Call) else "ROLE_KEY_ONLY"}
         if sql_form is not None:
             row["sqlForm"]=sql_form
         hits.append(row)
-    return sorted(hits,key=lambda r:(r["line"],r["column"],r["kind"],r["name"]))
+    return sorted(hits,key=lambda r:(r["line"],r["column"],r["endLine"],r["endColumn"],r["kind"],r["name"]))
 
 
 def inspect_tree(root, ref):

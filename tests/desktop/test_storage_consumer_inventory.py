@@ -1,5 +1,6 @@
 """AST inventory regression; does not claim complete semantic consumer closure."""
 import ast
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 
 from scripts.qualify_storage_design import access_candidates, inspect_tree
+from scripts.check_inventory_evidence import validate
 
 
 class ConsumerInventoryTest(unittest.TestCase):
@@ -52,6 +54,39 @@ def work(self, stream, row):
                          {"CAS_WRITE_CANDIDATE","CAS_VERIFY_CANDIDATE",
                           "CAS_READ_CANDIDATE","AMBIGUOUS_READ","ROLE_KEY"})
         self.assertTrue(all(x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+
+    def test_nested_call_ranges_are_distinct(self):
+        hits=access_candidates(ast.parse('store.read().read()'))
+        self.assertEqual(len(hits),2)
+        self.assertEqual(len({(h["line"],h["column"],h["endLine"],h["endColumn"])
+                              for h in hits}),2)
+
+    def test_inventory_gate_identity_and_negative_cases(self):
+        sha="a"*40
+        run={"runId":"1","attempt":"1","job":"inventory"}
+        tree={"reader.py":"b"*40}
+        sites=access_candidates(ast.parse('db.execute("SELECT 1")'))
+        report={"sha":sha,"run":run,"trackedChanges":[],"scanStatus":"PASS",
+                "semanticClosure":"OPEN","failures":[],"filesScanned":1,
+                "files":[{"file":"reader.py","blob":"b"*40}],
+                "accessInventory":{"files":[{"file":"reader.py","blob":"b"*40,"sites":sites}],
+                                   "countsByKind":{"SQL":1},"sites":1}}
+        self.assertEqual(validate(report,sha,run,tree),tree)
+        for case,reason in (("sha","Inventory provenance"),("run","Inventory provenance"),
+                            ("dirty","Inventory provenance"),("closure","Inventory scope"),
+                            ("file","Committed tree identity"),("duplicate","Site identity"),
+                            ("counts","Site counts")):
+            with self.subTest(case=case):
+                bad=copy.deepcopy(report)
+                if case=="sha":bad["sha"]="c"*40
+                elif case=="run":bad["run"]["attempt"]="2"
+                elif case=="dirty":bad["trackedChanges"]=[" M reader.py"]
+                elif case=="closure":bad["semanticClosure"]="PASS"
+                elif case=="file":bad["files"][0]["blob"]="c"*40
+                elif case=="duplicate":bad["accessInventory"]["files"][0]["sites"]*=2
+                else:bad["accessInventory"]["sites"]=2
+                with self.assertRaisesRegex(ValueError,reason):
+                    validate(bad,sha,run,tree)
 
     def test_exact_tree_not_working_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
