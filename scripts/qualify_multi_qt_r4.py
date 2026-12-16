@@ -18,6 +18,8 @@ def main():
     p.add_argument("dataset",type=Path);p.add_argument("weights",type=Path);p.add_argument("output",type=Path)
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     os.environ["MLF_MODELS"]=str(a.weights)
+    if a.engine == "mobilesam":
+        os.environ["MLF_MOBILESAM_REFERENCE"]="1"
     if a.engine!="grabcut":install_weights(a.engine,a.weights)
     app=QApplication.instance() or QApplication([])
     window=StudioWindow(Studio(a.output/"workspace"));window.show();app.processEvents()
@@ -40,7 +42,10 @@ def main():
     try:
         asset=window.studio.import_file(a.dataset/"images"/"coffee.png")
         window.load_asset(asset["id"]);app.processEvents()
-        window.ai_model.setCurrentIndex(window.ai_model.findData(a.engine))
+        index=window.ai_model.findData(a.engine)
+        assert index >= 0, f"Engine {a.engine} unavailable in explicit reference profile"
+        window.ai_model.setCurrentIndex(index)
+        assert window.ai_model.currentData() == a.engine
         i,_=window.studio.segmentation_input(asset["id"])
         click("AI_BOX",.20*i.width,.10*i.height);click("AI_BOX",.75*i.width,.75*i.height)
         run();window.ai_reject.click()

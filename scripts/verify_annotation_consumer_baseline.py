@@ -25,9 +25,20 @@ def ops(doc):
 
 def main():
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
-    for item in lock["sourceFiles"] + lock.get("taxonomySourceFiles", []):
+    pins = lock["sourceFiles"] + lock.get("taxonomySourceFiles", [])
+    amendments = lock.get("sourceAmendments", [])
+    by_path = {item["path"]: item for item in amendments}
+    require(len(by_path) == len(amendments), "Duplicate source amendment")
+    for path, amendment in by_path.items():
+        prior = [item for item in pins if item["path"] == path]
+        require(prior and all(item["gitBlobSha"] == amendment["previousGitBlobSha"] for item in prior),
+                "Invalid source amendment: " + path)
+        require(bool(amendment.get("reason")) and re.fullmatch(r"[0-9a-f]{40}", amendment.get("reviewedRevision","")),
+                "Missing amendment provenance: " + path)
+    for item in pins:
+        expected_pin = by_path.get(item["path"], item)
         raw = read(item["path"])
-        require(len(raw) == item["bytes"] and blob_sha(raw) == item["gitBlobSha"], "Consumer baseline drift: " + item["path"])
+        require(len(raw) == expected_pin["bytes"] and blob_sha(raw) == expected_pin["gitBlobSha"], "Consumer baseline drift: " + item["path"])
     consumer = json.loads(read(lock["canonicalConsumerOpenApi"]))
     embedded_source = read(lock["embeddedPythonContract"]).decode("utf-8")
     marker = re.search(r"^_DOCUMENT = json.loads\((.*)\)$", embedded_source, re.M)

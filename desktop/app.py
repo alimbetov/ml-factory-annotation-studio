@@ -81,6 +81,18 @@ class RadialDirectionDialog(QDialog):
         return direction,label
 
 
+class AnnotationObjectList(QListWidget):
+    """Resolve a double-click against the actual clicked row, not the previous press."""
+    def mouseDoubleClickEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and item is not None:
+            self.setCurrentItem(item)
+            self.itemDoubleClicked.emit(item)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class Canvas(QWidget):
     changed = Signal()
     pendingChanged = Signal()
@@ -1370,7 +1382,7 @@ class StudioWindow(QMainWindow):
         self.pending_label = QLabel()
         self.pending_label.setObjectName("muted")
         right_l.addWidget(self.pending_label)
-        self.object_list = QListWidget()
+        self.object_list = AnnotationObjectList()
         self.object_list.setObjectName("object_list")
         self.object_list.setMaximumHeight(120)
         self.object_list.currentRowChanged.connect(self.refresh_overlay)
@@ -1438,7 +1450,12 @@ class StudioWindow(QMainWindow):
             "grabcut":"GrabCut (без весов)",
             "efficientsam-fp32":"EfficientSAM FP32 (experimental)",
             "efficientsam-int8":"EfficientSAM INT8 (experimental)"}
-        for model in desktop_engine_ids(onnx_only=onnx_only):
+        models = desktop_engine_ids(onnx_only=onnx_only)
+        # Isolated reference workflow only; never expose Torch MobileSAM in ONNX-only builds.
+        if not onnx_only and os.environ.get("MLF_MOBILESAM_REFERENCE") == "1":
+            models = (*models, "mobilesam")
+            model_labels["mobilesam"] = "MobileSAM (legacy reference only)"
+        for model in models:
             self.ai_model.addItem(model_labels[model],model)
         self.ai_model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.ai_model.setMinimumContentsLength(14)
@@ -2248,7 +2265,10 @@ class StudioWindow(QMainWindow):
         self.start_job("Удаление весов…",operation,lambda _:self.status.setText("Веса удалены"))
 
     def ai_prompt_ready(self):
-        model=self.ai_model.currentData();cap=engine_spec(model).capability
+        model=self.ai_model.currentData()
+        if model is None:
+            return False
+        cap=engine_spec(model).capability
         pts=self.canvas.ai_points;box=self.canvas.ai_box
         if self.ai_roi.isChecked() and box is None:return False
         if not (pts or box) or (pts and not cap.points) or (box and not cap.box):return False
@@ -2617,8 +2637,14 @@ class StudioWindow(QMainWindow):
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
-        model=self.ai_model.currentData();spec=engine_spec(model);target=self.ai_checkpoint(model)
-        if hasattr(self,"ai_info"):
+        model=self.ai_model.currentData()
+        spec=engine_spec(model) if model is not None else None
+        target=self.ai_checkpoint(model) if spec is not None else None
+        if hasattr(self,"ai_info") and spec is None:
+            self.ai_info.setText("Модель не выбрана")
+            for widget in (self.ai_install,self.ai_import,self.ai_remove):
+                widget.setEnabled(False)
+        elif hasattr(self,"ai_info"):
             state="без весов" if target is None else ("артефакт найден; SHA проверяется при загрузке" if weights_present(spec,target) else "веса отсутствуют")
             self.ai_info.setText(f"{spec.runtime} CPU · {spec.code_license} · веса: {spec.weight_license or 'не квалифицированы' if target else 'не нужны'} · {state} · лимит {spec.capability.max_points} prompt slots")
             self.ai_install.setEnabled(target is not None and not is_model_pack(spec))

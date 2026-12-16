@@ -1928,7 +1928,8 @@
     "Do not change runtime, generated fixture OpenAPI or package schemas in this design package.",
     "R0.3-TAX changes candidate only; original consumer sourceRevision/sourceFiles unchanged. Target references refreshed after exact structural comparison.",
     "Numeric code/title profile: original pinned consumer unchanged; target references refreshed.",
-    "R0.4 runtime taxonomy validation amendment: only explicit mlH915 MOCK profile gets stricter validation; previous r0.3 lock preserved. Historical consumer and target reference locks unchanged. New design.4 candidates separate."
+    "R0.4 runtime taxonomy validation amendment: only explicit mlH915 MOCK profile gets stricter validation; previous r0.3 lock preserved. Historical consumer and target reference locks unchanged. New design.4 candidates separate.",
+    "FINAL-SEAL-FIX: historical source pins retained; two narrowly reviewed H9 material-only source amendments apply to current verification. No OpenAPI/DTO change or LIVE admission; runtime qualification pending."
   ],
   "targetHistory": [
     {
@@ -1986,5 +1987,23 @@
       "bytes": 13771
     }
   ],
-  "taxonomySourceRevision": "mlH915 alignment R1 — parent 940c3cda3492c6187e9b3d330915bbf5ebcb3890"
+  "taxonomySourceRevision": "mlH915 alignment R1 — parent 940c3cda3492c6187e9b3d330915bbf5ebcb3890",
+  "sourceAmendments": [
+    {
+      "path": "backend/studio/project_taxonomy.py",
+      "previousGitBlobSha": "5aabdeb019833906d37c2dc300e42873b30cf483",
+      "gitBlobSha": "8d8cae6c4a10638a31d2fd516d67dff03d1f7dd1",
+      "bytes": 23887,
+      "reviewedRevision": "a4d299a25fa230f0bfa3fa5fcac35c6d360e8c51",
+      "reason": "Explicit material-only active H9 taxonomy activation; default requires assignable instance class as before."
+    },
+    {
+      "path": "backend/studio/semantic_binding.py",
+      "previousGitBlobSha": "3d96144634ba7cc3b10f443411f456a5263b2360",
+      "gitBlobSha": "552be66eea07684a0e56eba5f32e7573c6138273",
+      "bytes": 14747,
+      "reviewedRevision": "a4d299a25fa230f0bfa3fa5fcac35c6d360e8c51",
+      "reason": "Explicit material-only active H9 binding; default requires assignable instance class as before."
+    }
+  ]
 }
