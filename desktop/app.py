@@ -541,8 +541,12 @@ class Canvas(QWidget):
         self.changed.emit()
         self.update()
 
+    def _history_snapshot(self):
+        """The existing single geometry/evidence snapshot; no parallel history."""
+        return copy.deepcopy((self.objects,self.mask_operation))
+
     def _remember(self):
-        self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+        self._undo.append(self._history_snapshot())
         if len(self._undo) > 50:
             self._undo.pop(0)
         self._redo.clear()
@@ -572,7 +576,7 @@ class Canvas(QWidget):
             self.pendingChanged.emit()
         else:
             self._pending_redo.clear()
-            self._redo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+            self._redo.append(self._history_snapshot())
             self.objects,self.mask_operation = self._undo.pop()
             self.vertex_index = -1
             self.changed.emit()
@@ -585,7 +589,7 @@ class Canvas(QWidget):
             self.pending.append(self._pending_redo.pop())
             self.pendingChanged.emit()
         else:
-            self._undo.append((copy.deepcopy(self.objects),copy.deepcopy(self.mask_operation)))
+            self._undo.append(self._history_snapshot())
             self.objects,self.mask_operation = self._redo.pop()
             self.vertex_index = -1
             self.changed.emit()
@@ -1875,7 +1879,7 @@ class StudioWindow(QMainWindow):
     def confirm_discard(self):
         if self.canvas.pointer_capture_active():
             return False
-        if not self.dirty and not self.canvas.has_unfinished_geometry():
+        if not (self.dirty or self.draft_changed()) and not self.canvas.has_unfinished_geometry():
             return True
         return QMessageBox.question(self, "Несохранённая разметка", "Есть несохранённые изменения. Отменить их?") == QMessageBox.StandardButton.Yes
 
@@ -2311,10 +2315,15 @@ class StudioWindow(QMainWindow):
             if self.canvas.isVisible():
                 self.canvas.setFocus()
 
+    def draft_changed(self):
+        """Compare the current editor state with its durable revision."""
+        return self.asset is not None and (self.canvas.objects != self.asset["objects"]
+                                          or self.canvas.mask_operation is not None)
+
     def on_canvas_changed(self):
+        # clear_ai itself refreshes action availability. Publish dirty state first.
+        self.dirty = self.draft_changed()
         self.clear_ai()
-        self.dirty = self.asset is not None and (self.canvas.objects != self.asset["objects"]
-                                                or self.canvas.mask_operation is not None)
         self.refresh_object_list()
         self.update_state()
 
@@ -2874,7 +2883,7 @@ class StudioWindow(QMainWindow):
         if (self.asset is None or self._job is not None or self.dirty
                 or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
                 or context[0]!=smart_contour_ui.editor_context(self)
-                or context[1]!=self.asset or self.canvas.objects!=self.asset["objects"]):
+                or context[1]!=self.asset or self.draft_changed()):
             self.status.setText("Контекст подтверждения изменился. Операция отменена.")
             return False
         if index is not None and (self.object_list.currentRow()!=index
@@ -3236,6 +3245,7 @@ class StudioWindow(QMainWindow):
         """Local confirmation is only valid for a completed, saved draft."""
         return bool(self.asset is not None and self._job is None
                     and not self.canvas.edit_block_reason and not self.dirty
+                    and not self.draft_changed()
                     and not self.canvas.has_unfinished_geometry()
                     and self.asset["revision"] > 0 and self.asset["status"] == "DRAFT"
                     and (self.canvas.objects or self.asset.get("imageDisposition") == "NEGATIVE"))

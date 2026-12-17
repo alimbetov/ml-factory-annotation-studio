@@ -1165,3 +1165,53 @@ def test_batch_reload_failure_preserves_other_errors(editor,monkeypatch):
     assert warnings==["second material failed"]
     assert len(errors)==1 and "Запись завершена" in errors[0]
     assert window.studio.get_asset(asset["id"])==asset
+
+def test_dirty_is_published_before_ai_action_refresh(editor,monkeypatch):
+    window,errors=editor
+    rectangle(window)
+    window.save()
+    original=copy.deepcopy(window.canvas.objects)
+    seen=[]
+    def observe():
+        seen.append(window.dirty)
+    with monkeypatch.context() as patch:
+        patch.setattr(window,"clear_ai",observe)
+        window.canvas._remember()
+        window.canvas.objects[0]["points"][0][0]+=1
+        window.on_canvas_changed()
+        window.canvas.undo()
+        assert window.canvas.objects==original
+    assert seen==[True,False]
+    assert not window.dirty and not errors
+
+
+def test_pending_mask_evidence_is_not_a_clean_saved_context(editor,monkeypatch):
+    """Synthetic evidence-only transient state; no claim of a valid operation."""
+    from PySide6.QtWidgets import QMessageBox
+    window,errors=editor
+    rectangle(window)
+    window.save()
+    saved=copy.deepcopy(window.asset)
+    context=window.saved_modal_context()
+    assert window.can_approve_current()
+    # Exercise a direct boundary before a queued changed notification updates
+    # the cached dirty flag. Geometry itself remains identical.
+    window.canvas.mask_operation={"operation":"TEST_ONLY","outputs":[]}
+    try:
+        assert not window.dirty and window.draft_changed()
+        assert not window.can_approve_current()
+        assert not window.saved_modal_current(context)
+        assert not window.saved_target_current(context,saved)
+        prompts=[]
+        def cancel(*args,**kwargs):
+            prompts.append(args[1])
+            return QMessageBox.StandardButton.Cancel
+        monkeypatch.setattr(QMessageBox,"question",cancel)
+        assert not window.confirm_discard()
+        assert not window.resolve_workspace_edits()
+        assert len(prompts)==2
+        assert window.studio.get_asset(saved["id"])==saved
+        assert not errors
+    finally:
+        window.canvas.mask_operation=None
+        window.on_canvas_changed()

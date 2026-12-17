@@ -348,17 +348,18 @@ class ClientWindow(StudioWindow):
         if self.canvas.pointer_capture_active():
             self.status.setText("Завершите или отмените текущий жест (Esc).")
             return False
-        if not self.dirty and not self.canvas.has_unfinished_geometry():
+        changed=self.dirty or self.draft_changed()
+        if not changed and not self.canvas.has_unfinished_geometry():
             return True
         buttons=QMessageBox.StandardButton.Discard|QMessageBox.StandardButton.Cancel
-        if self.dirty and not self.canvas.has_unfinished_geometry():
+        if changed and not self.canvas.has_unfinished_geometry():
             buttons|=QMessageBox.StandardButton.Save
         result=QMessageBox.question(self,"Несохранённая разметка",
             "Сохранить завершённую разметку, отказаться от изменений или остаться в проекте?",
             buttons,QMessageBox.StandardButton.Cancel)
         if result==QMessageBox.StandardButton.Save and buttons & QMessageBox.StandardButton.Save:
             self.save()
-            return not self.dirty and not self.canvas.has_unfinished_geometry()
+            return not self.dirty and not self.draft_changed() and not self.canvas.has_unfinished_geometry()
         if result==QMessageBox.StandardButton.Discard:
             if self.asset is not None:self.load_asset(self.asset["id"])
             else:self.canvas.cancel_pending()
@@ -1301,7 +1302,7 @@ class ClientWindow(StudioWindow):
         from desktop.smart_contour_ui import editor_context
         if (editor_context(self)!=context[0] or self.asset!=context[1]
                 or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry()
-                or (self.asset is not None and self.canvas.objects!=self.asset["objects"])
+                or self.draft_changed()
                 or self.studio.get_asset(target["id"])!=target):
             self.status.setText("Контекст подтверждения изменился. Операция отменена.")
             return False
