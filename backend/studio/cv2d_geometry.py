@@ -574,18 +574,29 @@ def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
     from shapely.ops import unary_union
     from shapely.errors import GEOSException
     _dimensions(width,height)
-    if width*height>2_000_000:
-        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
-    checked=_normalized(obj,width,height,categories)
+    large=width*height>2_000_000
+    checked=validate_objects([obj],width,height,categories,decode_mask=not large)[0]
     if checked!=obj:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     if checked.get("geometryType")!="MASK":
         return checked
-    ref=coco_stats(checked,width,height)["rle"]
+    stats=coco_stats(checked,width,height,decode_mask=not large)
+    ref=stats["rle"]
     checkpoint()
-    pixels=coco_mask.decode(ref)
+    x=y=0;rw,rh=width,height
+    if large:
+        from .iste_geometry import Mask,Budget
+        from .iste_runtime import crop
+        from .iste_spatial import dense
+        x,y,rw,rh=map(int,stats["bbox"])
+        if rw*rh>2_000_000:return checked
+        budget=Budget(50_000_000,50_000_000,checkpoint)
+        pixels=dense(crop(Mask(height,width,ref["counts"].decode("ascii")),
+                          (x,y,rw,rh),budget),budget)
+    else:
+        pixels=coco_mask.decode(ref)
     # Sweep along the longer dimension; each rectangle covers an exact pixel run.
-    transpose=height>width
+    transpose=rh>rw
     a=pixels.T if transpose else pixels
     padded=np.pad(a,((0,0),(1,1)),constant_values=0)
     transitions=padded[:,1:]!=padded[:,:-1]
@@ -611,20 +622,27 @@ def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
         return checked
     if ring.geom_type!="Polygon" or ring.interiors or not ring.is_valid:
         return checked
-    points=[list(p) for p in list(ring.exterior.coords)[:-1]]
+    points=[[p[0]+x,p[1]+y] for p in list(ring.exterior.coords)[:-1]]
     if not 3<=len(points)<=5000:return checked
     # Avoid native polygon edge sampling on extreme aspect ratios.
     steps=sum(math.ceil(5*max(abs(a[0]-b[0]),abs(a[1]-b[1])))+2
               for a,b in zip(points,points[1:]+points[:1]))
-    if 64*steps+8*width*height>128*1024*1024:return checked
+    if 64*steps+8*rw*rh>128*1024*1024:return checked
     start=min(range(len(points)),key=lambda i:tuple(points[i]))
     points=points[start:]+points[:start]
     try:
         candidate=_normalized({"id":obj["id"],"categoryId":obj["categoryId"],"points":points},
                               width,height,categories)
         raster=coco_stats(candidate,width,height)["rle"]
-        intersection=int(coco_mask.area(coco_mask.merge([ref,raster],intersect=True)))
-        if int(coco_mask.area(ref))+int(coco_mask.area(raster))-2*intersection==0:
+        if large:
+            from .iste_geometry import Mask,combine,area
+            a=Mask(height,width,ref["counts"].decode("ascii"))
+            b=Mask(height,width,raster["counts"].decode("ascii"))
+            equal=not area(combine(a,b,"difference",budget),budget) and not area(combine(b,a,"difference",budget),budget)
+        else:
+            intersection=int(coco_mask.area(coco_mask.merge([ref,raster],intersect=True)))
+            equal=int(coco_mask.area(ref))+int(coco_mask.area(raster))-2*intersection==0
+        if equal:
             checkpoint()
             return candidate
     except GeometryError:
@@ -722,6 +740,45 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     return {"objects":output,"changes":changes,"before":before,"after":after,
             "candidatePixels":area(new.mask,budget),
             "targetId":new.id,"policyMode":mode}
+
+
+def iste_local_preview(before,after,width,height,categories,changes,*,checkpoint=lambda:None):
+    """Exact canonical ROI for the existing confirmation dialog; no global raster.
+
+    All changed object extents are included, not a clipped view of the gesture.
+    The global mutation guard remains mandatory independently of this display.
+    """
+    from .iste_geometry import Mask,Budget,area
+    from .iste_runtime import crop
+    _dimensions(width,height)
+    changed={v["id"] for v in changes}
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    def entries(objects):
+        for o in objects:
+            checkpoint()
+            stats=coco_stats(o,width,height,decode_mask=False)
+            yield o,tuple(map(int,stats["bbox"])),Mask(height,width,stats["rle"]["counts"].decode("ascii"))
+    states=[list(entries(objects)) for objects in (before,after)]
+    bounds=[b for state in states for o,b,_ in state if o["id"] in changed]
+    if bounds:
+        x=min(b[0] for b in bounds);y=min(b[1] for b in bounds)
+        rw=max(b[0]+b[2] for b in bounds)-x
+        rh=max(b[1]+b[3] for b in bounds)-y
+    else:x=y=0;rw=rh=1
+    if not 0<rw*rh<=2_000_000:raise GeometryError("ISTE_LOCAL_PREVIEW_LIMIT")
+    box=(x,y,rw,rh);indices={k:i+1 for i,k in enumerate(sorted(categories))}
+    rasters=[]
+    for state in states:
+        local=[]
+        for o,(ox,oy,ow,oh),mask in state:
+            if ox+ow<=x or oy+oh<=y or ox>=x+rw or oy>=y+rh:continue
+            m=crop(mask,box,budget)
+            if area(m,budget):
+                local.append({"id":o["id"],"categoryId":o["categoryId"],"geometryType":"MASK",
+                              "maskRle":{"size":[rh,rw],"counts":m.counts}})
+        raster,_=semantic_mask(local,rw,rh,indices,checkpoint=checkpoint)
+        rasters.append(raster)
+    return {"before":rasters[0],"after":rasters[1],"previewBox":list(box)}
 
 
 def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,candidate,*,checkpoint=lambda:None):

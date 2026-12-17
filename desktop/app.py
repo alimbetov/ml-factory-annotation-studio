@@ -620,6 +620,8 @@ class Canvas(QWidget):
             raise ValueError("Откройте изображение")
         if w*h>60_000_000:
             raise ValueError("Размер изображения превышает допустимый предел маски")
+        if self.iste_guard is not None and w*h>2_000_000:
+            raise ValueError("ISTE: локальный Brush для большого изображения ещё не квалифицирован")
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
@@ -761,12 +763,12 @@ class Canvas(QWidget):
         if self.iste_chain_required and self.iste_guard is None:
             raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         manual=getattr(self.iste_guard,"prepare_manual",None)
-        if (self.iste_chain_required or self.iste_pending_ai is not None) and iste_pending is None and callable(manual) and iste_tool in (
+        if (self.iste_chain_required or self.iste_pending_ai is not None or getattr(self.iste_guard,"large_image",False)) and iste_pending is None and callable(manual) and iste_tool in (
                 "DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","DELETE"):
             objects,intent_updates,iste_pending=manual(objects,iste_tool)
             if objects==self.objects:return False
             iste_tool="ISTE_MANUAL"
-        if self.iste_chain_required and iste_pending is None:
+        if (self.iste_chain_required or getattr(self.iste_guard,"large_image",False)) and iste_pending is None:
             raise ValueError("ISTE_CHAIN_EVIDENCE_REQUIRED")
         if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")
                 or not callable(getattr(self.iste_guard,"extend_chain",None))):

@@ -627,3 +627,26 @@ def test_iste_sparse_large_region_and_snap_without_full_decode(monkeypatch):
     assert edge is not None and snapped==[x+20.,y+10.5]
     with pytest.raises(ValueError,match="ISTE_EDITOR_PREVIEW_LIMIT"):
         iste_region_candidate([foreign],candidate,w,h,cats,claims,set(),"protect",preview=True)
+
+def test_iste_large_exact_local_preview_and_recovery(monkeypatch):
+    from backend.studio.cv2d_geometry import iste_local_preview,iste_region_candidate,iste_recover_polygon
+    from backend.studio.iste_geometry import Budget,encode
+    w,h=10000,6000;x,y=8000,4000;cats={"a":"A","b":"B"}
+    raw=encode(h,w,((col*h+y,col*h+y+20) for col in range(x,x+20)),Budget(100000,100000))
+    foreign={"id":"foreign","categoryId":"a","geometryType":"MASK","maskRle":{"size":[h,w],"counts":raw.counts}}
+    claims={"foreign":{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}}
+    candidate={"id":"new","categoryId":"b","points":[[x+10,y],[x+30,y],[x+30,y+20],[x+10,y+20]]}
+    original=coco_mask.decode
+    def bounded_decode(rle,*args,**kwargs):
+        assert rle["size"][0]*rle["size"][1]<=2_000_000
+        return original(rle,*args,**kwargs)
+    monkeypatch.setattr(coco_mask,"decode",bounded_decode)
+    result=iste_region_candidate([foreign],candidate,w,h,cats,claims,set(),"protect",preview=False)
+    p=iste_local_preview([foreign],result["objects"],w,h,cats,result["changes"])
+    assert p["previewBox"]==[x+20,y,10,20]
+    assert p["before"].shape==(20,10) and np.all(p["before"]==255)
+    assert np.all(p["after"]==2)
+    recovered=iste_recover_polygon(foreign,w,h,cats)
+    assert recovered.get("points") and recovered["id"]=="foreign"
+    assert coco_stats(recovered,w,h,decode_mask=False)["rle"]["counts"].decode("ascii")==raw.counts
+    assert iste_recover_polygon(foreign,w,h,cats)==recovered

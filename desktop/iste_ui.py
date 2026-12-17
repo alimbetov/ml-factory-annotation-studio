@@ -68,6 +68,9 @@ def _preview(window,result,categories,ai,*,ai_commit=False):
         column.addWidget(label)
     details=QPlainTextEdit();details.setReadOnly(True)
     lines=["Кандидат: %d px"%result["candidatePixels"],"Затронутые объекты:"]
+    if "previewBox" in result:
+        x,y,w,h=result["previewBox"]
+        lines.append("Точный локальный Preview: X=%d Y=%d, %d × %d px. Статистика классов ниже относится только к ROI."%(x,y,w,h))
     for change in result["changes"]:
         lines.append("%s · %s: %d → %d px"%(change["id"],categories[change["categoryId"]],
                                           change["before"],change["after"]))
@@ -136,7 +139,9 @@ def run(window):
         category=c.category
         protected=frozenset(c.locked_objects|c.hidden_objects)
         if category not in categories:raise ValueError("ISTE: класс вне Semantic Policy")
-        if target["width"]*target["height"]>2_000_000:raise ValueError("ISTE_EDITOR_PREVIEW_LIMIT")
+        large=target["width"]*target["height"]>2_000_000
+        if large and (not manual or guard is None):
+            raise ValueError("ISTE: для большого изображения требуется Protect и локальный Polygon Preview")
         request=window.ai_request_context() if ai else None
         proposal=window.ai_proposal if ai else None
         prompts=Prompts(tuple(c.ai_points),c.ai_box) if ai else None
@@ -191,7 +196,11 @@ def run(window):
                 control.checkpoint()
             result=iste_region_candidate(source[0],candidate,target["width"],target["height"],categories,
                                         source[2],protected,mode,checkpoint=control.checkpoint,
-                                        proposal=proposal,prompts=prompts,expected_image=identity)
+                                        proposal=proposal,prompts=prompts,expected_image=identity,preview=not large)
+            if large:
+                from backend.studio.cv2d_geometry import iste_local_preview
+                result.update(iste_local_preview(source[0],result["objects"],target["width"],target["height"],
+                                                 categories,result["changes"],checkpoint=control.checkpoint))
             control.checkpoint()
             return result
         def success(result):
@@ -215,7 +224,7 @@ def run(window):
                        (source[0]==target["objects"] and source[2]==c.saved_geometry_intent)))
             tool="ISTE_SPATIAL" if chain else "ISTE_EXPLICIT"
             evidence=result["binding"] if chain else None
-            if not pair and guard is not None and (c.iste_chain_required or pending_evidence is not None):
+            if not pair and guard is not None and (large or c.iste_chain_required or pending_evidence is not None):
                 from backend.studio.cv2d_geometry import iste_manual_candidate
                 out,updates,evidence=iste_manual_candidate(source[0],target["width"],target["height"],
                     categories,source[2],protected,"TRANSFER" if mode=="transfer" else "DRAW",candidate)
@@ -343,6 +352,7 @@ def enable_protect(window):
         if objects!=base_objects or claims!=base_claims:
             raise ValueError("ISTE_CHAIN_HISTORY_BASE_MISMATCH")
     guard.policy_sha=sha
+    guard.large_image=w*h>2_000_000
     guard.verify_base=verify_base
     guard.prepare_manual=prepare_manual
     guard.extend_chain=extend_chain
@@ -395,7 +405,7 @@ def recover_selected(window):
             if not current():raise ValueError("ISTE: контекст изменился после подтверждения")
             objects=copy.deepcopy(source[0]);objects[index]=result
             updates={obj["id"]:source[2][obj["id"]]};evidence=None;tool="ISTE_EXPLICIT"
-            if c.iste_chain_required or pending_evidence is not None:
+            if getattr(guard,"large_image",False) or c.iste_chain_required or pending_evidence is not None:
                 from backend.studio.cv2d_geometry import iste_manual_candidate
                 out,updates,evidence=iste_manual_candidate(source[0],target["width"],target["height"],
                     categories,source[2],protected,"RECOVER",obj["id"])
@@ -411,6 +421,7 @@ def recover_selected(window):
 def can_shared(window):
     c=window.canvas
     if (c.iste_guard is None or not window.asset or window._job is not None
+            or window.asset["width"]*window.asset["height"]>2_000_000
             or c.edit_block_reason or c.pointer_capture_active()
             or c.tool_mode!="DRAW" or len(c.pending)<2 or c.mask_operation is not None):
         return False
@@ -496,6 +507,7 @@ def can_identity(window,operation_name,*,partition=None):
     """Narrow native candidate scope; no implicit reference/attribute transfer."""
     c=window.canvas
     if (operation_name not in ("merge","split") or c.iste_guard is None
+            or (window.asset and window.asset["width"]*window.asset["height"]>2_000_000)
             or not callable(getattr(c.iste_guard,"extend_chain",None))
             or not window.asset or window._job is not None or c.edit_block_reason
             or (c.has_unfinished_geometry() and not (operation_name=="split" and partition is not None
