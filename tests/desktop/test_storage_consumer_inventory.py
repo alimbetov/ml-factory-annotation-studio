@@ -170,6 +170,41 @@ class Canvas:
         self.assertNotIn("fixture-private",json.dumps(hits))
         self.assertTrue(all(r["disposition"]=="REVIEW_REQUIRED" for r in hits))
 
+    def test_runtime_geometry_and_derived_consumer_candidates(self):
+        hits=access_candidates(ast.parse("""
+from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft as commit
+from backend.studio.cv2d_preview import verify_derived_authority_proof as verify_proof
+class Editor:
+    def save(self, signal, db):
+        self.canvas.geometry_intent = {}
+        self.canvas.geometry_intent["private-fixture"] = {}
+        self.canvas._derived_view = None
+        self.canvas._box_gesture = None
+        callback = commit
+        signal.connect(self._check_derived_authority)
+        verify_proof(db)
+        return callback, commit(db), self._history_transfer([],[])
+    def read(self, state):
+        return runtime_geometry_state(state), state.get("authorityProof")
+"""))
+        pairs={(r["kind"],r["name"]) for r in hits}
+        self.assertTrue({
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","geometry_intent"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","_derived_view"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","_box_gesture"),
+            ("GEOMETRY_REFERENCE_CANDIDATE","commit"),
+            ("GEOMETRY_REVISION_WRITE_CANDIDATE","commit"),
+            ("GEOMETRY_REFERENCE_CANDIDATE","_check_derived_authority"),
+            ("GEOMETRY_CONTEXT_CANDIDATE","verify_proof"),
+            ("GEOMETRY_HISTORY_CANDIDATE","_history_transfer"),
+            ("GEOMETRY_REVISION_READ_CANDIDATE","runtime_geometry_state"),
+            ("GEOMETRY_KEY_CANDIDATE","authorityProof"),
+        } <= pairs)
+        self.assertEqual(sum(r["kind"]=="GEOMETRY_STATE_MUTATION_CANDIDATE"
+                             and r["name"]=="geometry_intent" for r in hits),2)
+        self.assertTrue(all(r["disposition"]=="REVIEW_REQUIRED" for r in hits))
+        self.assertNotIn("private-fixture",json.dumps(hits))
+
     def test_nested_call_ranges_are_distinct(self):
         hits=access_candidates(ast.parse('store.read().read()'))
         self.assertEqual(len(hits),2)
