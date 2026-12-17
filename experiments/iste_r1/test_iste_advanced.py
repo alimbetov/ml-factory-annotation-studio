@@ -106,3 +106,22 @@ def test_200_objects_and_dense_mask():
     a=np.indices((256,256)).sum(axis=0)%2;b=1-a
     am,bm=encoded(a,q()),encoded(b,q());assert area(combine(am,bm,'union',q()),q())==a.size
     assert area(combine(am,bm,'intersection',q()),q())==0
+
+
+def test_shared_winding_exact():
+    a=np.zeros((8,10),bool);a[:,:5]=1;b=~a;r=np.zeros_like(a);r[1:7,2:8]=1
+    chain=[(5,1),(5,2),(6,2),(6,3),(6,4),(5,4),(4,4),(4,5),(4,6),(5,6),(5,7)]
+    old=(reg('a','A',a),reg('b','B',b));out=shared(old,'a','b',encoded(r,q()),chain,q())
+    expected=a.copy();expected[2:4,5]=1;expected[4:6,4]=0
+    assert np.array_equal(raster(out[0]),expected) and np.array_equal(raster(out[1]),~expected)
+
+
+def test_shared_disconnected_corridor_denied():
+    a=np.zeros((8,10),bool);a[:,:5]=1;b=~a;r=np.zeros_like(a);r[1:7,2:8]=1;r[4,0]=1
+    old=(reg('a','A',a),reg('b','B',b));chain=[(5,y) for y in range(1,8)]
+    with pytest.raises(ValueError,match='DISCONNECTED'): shared(old,'a','b',encoded(r,q()),chain,q())
+
+
+@pytest.mark.parametrize('a',[np.array([[2]],np.uint8),np.array([[1.0]]),np.array([1],np.uint8)])
+def test_reject_nonbinary_spatial_encoding(a):
+    with pytest.raises(ValueError,match='BINARY_MASK'): encoded(a,q())
