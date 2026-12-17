@@ -2498,16 +2498,20 @@ def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
             assert altered["objects"][proposal.proposal_id]["sourceTool"]=="AI_POS"
             altered["objects"][proposal.proposal_id]["sourceTool"]="AI_BOX"
             tampered=encoded(altered)
-            db.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=? WHERE asset_id=? AND revision=?",
-                       (tampered,digest(tampered),*key))
+            # Simulate offline tampering beyond the normal immutable SQL
+            # trigger boundary. Roll back both the mutation and trigger DDL.
+            db.execute("SAVEPOINT iste_intent_tamper")
             try:
+                db.execute("DROP TRIGGER geometry_intent_no_update")
+                db.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=? WHERE asset_id=? AND revision=?",
+                           (tampered,digest(tampered),*key))
                 with pytest.raises(ValueError,match="ISTE_AI_ACCEPTED_INTENT_MISMATCH"):
                     read(db,*key)
                 with pytest.raises(ValueError,match="ISTE_AI_ACCEPTED_INTENT_MISMATCH"):
                     verify(db,tables,lambda:None)
             finally:
-                db.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=? WHERE asset_id=? AND revision=?",
-                           (original["payload"],original["payload_sha"],*key))
+                db.execute("ROLLBACK TO iste_intent_tamper")
+                db.execute("RELEASE iste_intent_tamper")
             verify(db,tables,lambda:None)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==published
