@@ -2488,6 +2488,27 @@ def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
         with transaction(studio.db_path) as db:
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             verify(db,tables,lambda:None)
+            # A structurally valid replacement origin with a freshly computed
+            # checksum must not be accepted as the original AI operation.
+            import json
+            from backend.studio.ai_provenance import encoded,digest,read
+            key=(identifier,published["revision"])
+            original=db.execute("SELECT payload,payload_sha FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",key).fetchone()
+            altered=json.loads(original["payload"])
+            assert altered["objects"][proposal.proposal_id]["sourceTool"]=="AI_POS"
+            altered["objects"][proposal.proposal_id]["sourceTool"]="AI_BOX"
+            tampered=encoded(altered)
+            db.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=? WHERE asset_id=? AND revision=?",
+                       (tampered,digest(tampered),*key))
+            try:
+                with pytest.raises(ValueError,match="ISTE_AI_ACCEPTED_INTENT_MISMATCH"):
+                    read(db,*key)
+                with pytest.raises(ValueError,match="ISTE_AI_ACCEPTED_INTENT_MISMATCH"):
+                    verify(db,tables,lambda:None)
+            finally:
+                db.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=? WHERE asset_id=? AND revision=?",
+                           (original["payload"],original["payload_sha"],*key))
+            verify(db,tables,lambda:None)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==published
         assert studio.ai_provenance(identifier,published["revision"])[0]["iste"]==pending

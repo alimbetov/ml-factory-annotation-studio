@@ -203,7 +203,30 @@ def _verify_iste_record(db,evidence,original,*,checkpoint=lambda:None):
     codes={row["category_code"] for row in policy["classes"]}
     categories={row["categoryId"]:row["name"] for row in snapshot_for(db,pin)["categories"]
                 if row["code"] in codes}
-    proposal,prompts=replay_iste(value,before,after,identity,categories,claims,sha,checkpoint=checkpoint)
+    prior_claims={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
+                  for key,entry in claims.items()}
+    proposal,prompts=replay_iste(value,before,after,identity,categories,prior_claims,sha,checkpoint=checkpoint)
+    # Geometry replay alone does not establish that the saved Intent describes
+    # the same operation. Verify the accepted revision's sidecar independently
+    # of its self-reported checksum, on both read and restore.
+    from .cv2d_task_policy import MAX_BYTES
+    accepted_intent=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+        WHERE asset_id=? AND revision=? AND typeof(payload)='blob'
+        AND length(payload) BETWEEN 1 AND ?""",(identifier,revision,MAX_BYTES)).fetchone()
+    if accepted_intent is None or digest(accepted_intent["payload"])!=accepted_intent["payload_sha"]:
+        raise ValueError("ISTE_AI_ACCEPTED_INTENT_CHECKSUM")
+    accepted=json.loads(accepted_intent["payload"])
+    expected_claims=iste_intent_claims(before,after,prior_claims,proposal,prompts)
+    expected_entries={o["id"]:dict(expected_claims[o["id"]],
+                                    canonicalObjectSha256=digest(encoded(o))) for o in after}
+    if (encoded(accepted)!=accepted_intent["payload"]
+            or accepted.get("annotationRevision")!=revision
+            or accepted.get("imageId")!=identifier
+            or accepted.get("imageSha256")!=identity.sha256
+            or accepted.get("taxonomySha256")!=pin["sha"]
+            or accepted.get("policySha256s")!=[sha]
+            or accepted.get("objects")!=expected_entries):
+        raise ValueError("ISTE_AI_ACCEPTED_INTENT_MISMATCH")
     if (proposal.proposal_id!=evidence["proposalId"] or proposal.image.sha256!=evidence["canonicalSha256"]
             or proposal.model!=evidence["engine"] or proposal.model_sha256!=evidence["modelFingerprint"]
             or proposal.score!=evidence["proposalScore"] or value["prompts"]!=evidence["prompts"]
