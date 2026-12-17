@@ -2550,6 +2550,29 @@ def test_geometry_state_copy_isolation_and_fallback():
     assert state[2]["a"]["intent"]=="REGION_CONTOUR"
 
 
+def test_geometry_state_copy_partial_memo_fallback():
+    import copy
+    from desktop.app import Canvas
+    point = [1.25, 2.0]
+    invalid = [3, True]
+    mixed = [point, invalid, [5, 6]]
+    canonical = [point, [7, 8]]
+    state = ([{"points": mixed}, {"points": canonical}, {"points": mixed}],
+             None, {"alias": point}, {"invalid": invalid})
+    cloned = Canvas._copy_geometry_state(state)
+    assert cloned == copy.deepcopy(state)
+    assert cloned[0][0]["points"] is cloned[0][2]["points"]
+    assert cloned[0][0]["points"][0] is cloned[0][1]["points"][0]
+    assert cloned[2]["alias"] is cloned[0][0]["points"][0]
+    assert cloned[3]["invalid"] is cloned[0][0]["points"][1]
+    cloned[0][0]["points"][0][0] = 99
+    cloned[3]["invalid"][1] = False
+    assert point == [1.25, 2.0]
+    assert invalid == [3, True]
+    assert Canvas._copy_geometry_state(()) == ()
+    assert Canvas._copy_geometry_state(([], None, {})) == ([], None, {})
+
+
 def test_history_size_fast_path_exact_utf8_and_budget():
     import json
     from PySide6.QtWidgets import QApplication

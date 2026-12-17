@@ -748,31 +748,46 @@ class Canvas(QWidget):
 
     @staticmethod
     def _copy_geometry_state(state):
-        """Independent draft copy; accelerate canonical numeric vertex lists.
+        """Single-pass numeric vertex copy, preserving deepcopy isolation.
 
-        All other fields retain deepcopy semantics, including ISTE evidence.
-        A per-call memo preserves aliases inside the copied state, never
-        between live geometry and history.
+        Partial fast-path copies remain valid memo entries on fallback.
+        Only a fully validated points list is registered in the memo.
         """
-        memo={}
-        for obj in state[0]:
+        memo = {}
+        state_items = state[0] if state else ()
+
+        for obj in state_items:
             if type(obj) is not dict:
                 continue
-            points=obj.get("points")
-            if type(points) is not list or id(points) in memo:
+
+            points = obj.get("points")
+            if type(points) is not list:
                 continue
-            if not all(type(p) is list and len(p)==2 and
-                       type(p[0]) in (int,float) and type(p[1]) in (int,float)
-                       for p in points):
+
+            pid = id(points)
+            if pid in memo:
                 continue
-            copied=[]
-            for point in points:
-                key=id(point)
-                if key not in memo:
-                    memo[key]=point.copy()
-                copied.append(memo[key])
-            memo[id(points)]=copied
-        return copy.deepcopy(state,memo)
+
+            copied = []
+            for p in points:
+                if type(p) is not list or len(p) != 2:
+                    break
+                x, y = p
+                if type(x) is not int and type(x) is not float:
+                    break
+                if type(y) is not int and type(y) is not float:
+                    break
+
+                pt_id = id(p)
+                cp = memo.get(pt_id)
+                if cp is None:
+                    cp = [x, y]
+                    memo[pt_id] = cp
+                copied.append(cp)
+            else:
+                memo[pid] = copied
+
+        return copy.deepcopy(state, memo)
 
     def _history_snapshot(self,size):
         """Same stack, including the pending AI record when present."""
