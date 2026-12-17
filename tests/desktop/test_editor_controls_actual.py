@@ -1122,3 +1122,46 @@ def test_object_menu_context_fence(editor,monkeypatch,change):
     assert (key in window.canvas.hidden_objects)==(change=="none")
     assert (key in window.canvas.locked_objects)==(change=="locking")
     assert window.canvas.objects==[obj] and not errors
+
+@pytest.mark.parametrize("stage",["picker","confirm","capture","unchanged"])
+def test_local_batch_import_context_fence(editor,monkeypatch,stage):
+    from PySide6.QtWidgets import QFileDialog
+    window,errors=editor
+    jobs=[]
+    monkeypatch.setattr(window,"start_job",lambda *args,**kwargs:jobs.append(args))
+    def pick(*args,**kwargs):
+        if stage=="picker":window._ai_epoch+=1
+        return ["fixture.png"],""
+    def confirm():
+        if stage=="confirm":window._ai_epoch+=1
+        if stage=="capture":
+            monkeypatch.setattr(window.canvas,"pointer_capture_active",lambda:True)
+        return True
+    monkeypatch.setattr(QFileDialog,"getOpenFileNames",pick)
+    monkeypatch.setattr(window,"confirm_discard",confirm)
+    window.import_local_batch()
+    assert len(jobs)==(1 if stage=="unchanged" else 0)
+    assert not errors
+    # Reset synthetic capture for fixture teardown.
+    if stage=="capture":
+        monkeypatch.setattr(window.canvas,"pointer_capture_active",lambda:False)
+
+
+def test_batch_reload_failure_preserves_other_errors(editor,monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    window,errors=editor
+    asset=window.studio.get_asset(window.asset["id"])
+    warnings=[]
+    monkeypatch.setattr(QMessageBox,"warning",lambda *args: warnings.append(args[2]))
+    def fail(*args):
+        raise ValueError("injected batch reload failure")
+    monkeypatch.setattr(window,"load_asset",fail)
+    window._show_batch([asset],["second material failed"])
+    assert "Импортировано/открыто: 1" in window.batch_summary.text()
+    assert "Ошибок: 1" in window.batch_summary.text()
+    assert "Требуется повторное открытие" in window.batch_summary.text()
+    assert "Запись завершена" in window.status.text()
+    assert window.asset is None and not window.canvas.isEnabled()
+    assert warnings==["second material failed"]
+    assert len(errors)==1 and "Запись завершена" in errors[0]
+    assert window.studio.get_asset(asset["id"])==asset

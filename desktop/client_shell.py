@@ -34,6 +34,7 @@ from backend.studio.project_taxonomy import (TaxonomyCache, TaxonomyAuthority, T
     preview_legacy_categories, MAX_BYTES as TAXONOMY_MAX_BYTES)
 from backend.studio.service import DesktopStudio
 from desktop.app import StudioWindow, Canvas
+from desktop.smart_contour_ui import editor_context
 from desktop.taxonomy_picker import category_label, category_status, visible_categories
 from desktop.connection_profile import ConnectionProfile, load_profile
 from desktop.connection_dialog import ConnectionDialog
@@ -1773,13 +1774,19 @@ class ClientWindow(StudioWindow):
         self.start_job("MOCK retry…", operation, lambda assets: self._show_batch(assets, []), cancellable=False)
 
     def _show_batch(self, assets, errors):
-        if assets and not self.reload_published_asset(assets[-1]):return
         summary = f"Импортировано/открыто: {len(assets)} | Ошибок: {len(errors)}"
-        self.status.setText(summary)
+        # Report durable results independently of editor reload. Preserve the
+        # recovery message and fail-closed editor if a committed asset cannot open.
         self.batch_summary.setText(summary)
+        reopened = not assets or self.reload_published_asset(assets[-1])
+        if not reopened:
+            self.batch_summary.setText(summary + " | Требуется повторное открытие")
+        else:
+            self.status.setText(summary)
         if errors:
             QMessageBox.warning(self, "Результат импорта", "\n".join(errors))
-        self.open_page(self.transfers_page)
+        if reopened:
+            self.open_page(self.transfers_page)
 
     def import_fixture(self):
         sources = [item.data(Qt.ItemDataRole.UserRole) for item in self.catalog.selectedItems()]
@@ -1789,17 +1796,23 @@ class ClientWindow(StudioWindow):
         if not sources:
             self.lease_label.setText("Выберите один или несколько материалов для загрузки.")
             return
-        if not self.confirm_discard():
+        context=editor_context(self)
+        intake=self.intake
+        interval=self.interval.value()
+        if not self.confirm_discard() or not self.import_context_current(context):
             return
-        interval = self.interval.value()
+        if (self.intake is not intake or self.interval.value()!=interval
+                or [item.data(Qt.ItemDataRole.UserRole) for item in self.catalog.selectedItems()]!=sources):
+            self.status.setText("Контекст импорта изменился. Операция отменена.")
+            return
         self.open_page(self.editor_page)
 
         def operation(control):
             assets, errors = [], []
-            self.intake.enqueue(sources, interval)
+            intake.enqueue(sources, interval)
             for source in sources:
                 try:
-                    assets.extend(self.intake.receive(source, interval, progress=control.progress))
+                    assets.extend(intake.receive(source, interval, progress=control.progress))
                 except Exception as exc:
                     errors.append(f"{source.name}: {exc}")
             return assets, errors
@@ -1808,12 +1821,16 @@ class ClientWindow(StudioWindow):
                        lambda result: self._show_batch(*result), cancellable=False)
 
     def import_local_batch(self):
-        if self._job is not None or not self.confirm_discard():
+        if self._job is not None or self.canvas.pointer_capture_active():
             return
+        context=editor_context(self)
         paths, _ = QFileDialog.getOpenFileNames(self, "Импорт материалов", "",
                                                "Материалы (*.png *.jpg *.jpeg *.mp4 *.mov *.avi)")
-        if not paths:
+        if not paths or not self.import_context_current(context):
             return
+        if not self.confirm_discard() or not self.import_context_current(context):
+            return
+        studio=self.studio
         interval = self.interval.value()
         self.open_page(self.editor_page)
 
@@ -1824,9 +1841,9 @@ class ClientWindow(StudioWindow):
                 try:
                     control.progress(path.name)
                     if path.suffix.lower() in (".mp4", ".mov", ".avi"):
-                        assets.extend(self.studio.import_video(path, interval, progress=control.progress))
+                        assets.extend(studio.import_video(path, interval, progress=control.progress))
                     else:
-                        assets.append(self.studio.import_file(path))
+                        assets.append(studio.import_file(path))
                 except Exception as exc:
                     errors.append(f"{path.name}: {exc}")
             return assets, errors

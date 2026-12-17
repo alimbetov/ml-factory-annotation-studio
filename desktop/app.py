@@ -2156,7 +2156,8 @@ class StudioWindow(QMainWindow):
             self.import_path(Path(filename))
 
     def import_context_current(self,context):
-        if self._job is not None or smart_contour_ui.editor_context(self)!=context:
+        if (self._job is not None or self.canvas.pointer_capture_active()
+                or smart_contour_ui.editor_context(self)!=context):
             self.status.setText("Контекст импорта изменился. Операция отменена.")
             return False
         return True
