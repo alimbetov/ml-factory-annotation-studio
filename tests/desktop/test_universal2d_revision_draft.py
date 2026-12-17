@@ -1716,7 +1716,38 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             assert all(window.overlay.findData(v)>=0 for v in ("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
             assert window.category.findData("PL-DAMAGE")>=0
             window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
+            # Full toolkit in one rail: every fixed-size control must be
+            # reachable at both supported logical window sizes.
+            from desktop.studio_icons import BUTTON_SIZE
+            from PySide6.QtCore import QPoint,QRect
+            scroll=window.tool_rail_scroll
+            assert scroll is not None and scroll.widget() is window.tool_rail
+            rail_buttons=(*window.tool_buttons.values(),window.midpoints_btn,
+                          window.contour_ai_btn,window.contour_contrast_btn)
+            assert len(rail_buttons)==16
+            for width,height in ((1280,800),(1440,900)):
+                window.resize(width,height)
+                app.processEvents()
+                assert window.width()<=width and window.height()<=height
+                assert window.canvas.width()>0 and window.canvas.height()>0
+                for control in rail_buttons:
+                    assert control.width()==BUTTON_SIZE and control.height()==BUTTON_SIZE
+                    assert control.accessibleName() and control.toolTip()
+                    scroll.ensureWidgetVisible(control,0,0)
+                    app.processEvents()
+                    target=QRect(control.mapTo(scroll.viewport(),QPoint(0,0)),control.size())
+                    assert scroll.viewport().rect().contains(target),control.accessibleName()
+            # New shortcuts are canvas-only; selection still uses the rail
+            # command and versioned workspace guard.
+            keys={"ELLIPSE":Qt.Key.Key_C,"FREEHAND":Qt.Key.Key_L,"OBB":Qt.Key.Key_O}
+            for code,key in keys.items():
+                window.canvas.setFocus()
+                QTest.keyClick(window.canvas,key)
+                assert window.canvas.tool_mode==code and window.tool_buttons[code].isChecked()
+                assert window.tool_labels[code][1] in ("C","L","O")
             button=window.tool_buttons[mode]
+            scroll.ensureWidgetVisible(button,0,0)
+            app.processEvents()
             assert button.isVisible() and button.isEnabled()
             QTest.mouseClick(button,Qt.MouseButton.LeftButton)
             assert window.canvas.tool_mode==mode and button.isChecked()
