@@ -30,7 +30,10 @@ TOKENS = re.compile(
     r"cv2d_policy_versions|cv2d_revision_drafts|evidence_sha|policies_sha|provenance_sha|"
     r"sqlite3|backup_workspace|restore_workspace|ContentStore|WorkspaceContent|"
     r"read_bytes|write_bytes|BytesIO|ZipFile|file_digest|SELECT\s+\*|"
-    r"canonical_sha|source_sha|frame_sha)\b", re.IGNORECASE
+    r"canonical_sha|source_sha|frame_sha|annotation_revisions|objects_json|"
+    r"revision_taxonomy|semantic_revision_bindings|mask_operation_events|"
+    r"geometryType|maskRle|pixelCoverage|objectCoverage|negativeConfirmed|"
+    r"revisionContentSha256|geometryIntent)\b", re.IGNORECASE
 )
 # Known structured exceptions are NOT automatically admitted by this report.
 HEAVY = {
@@ -74,6 +77,71 @@ ROLE_KEYS = {column for _,column in HEAVY} | {
 }
 
 
+# Existing exact-tree inventory also supplies ENG.R1.1 candidates.
+# Names are intentionally conservative hints, not a resolved call graph.
+GEOMETRY_CALLS = {
+    "_insert_revision":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "save_task_draft":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "set_semantic_attributes":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "bind_project_taxonomy":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "set_material_categories":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "rebind_project_taxonomy":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "accept_proposal":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "mark_negative":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "approve_mock":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "augment_parameterized":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "augment_rotation_profile":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "augment_batch":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "commit_coco_import":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "rework":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "save":"AMBIGUOUS_GEOMETRY_SAVE",
+    "latest_revision":"GEOMETRY_REVISION_READ_CANDIDATE",
+    "revision_binding":"GEOMETRY_REVISION_READ_CANDIDATE",
+    "read_current_task_draft":"GEOMETRY_REVISION_READ_CANDIDATE",
+    "get_asset":"GEOMETRY_REVISION_READ_CANDIDATE",
+    "validate_objects":"GEOMETRY_VALIDATION_CANDIDATE",
+    "coco_stats":"GEOMETRY_CONVERSION_CANDIDATE",
+    "aabb_views":"GEOMETRY_CONVERSION_CANDIDATE",
+    "oriented_box":"GEOMETRY_CONVERSION_CANDIDATE",
+    "semantic_mask":"GEOMETRY_CONVERSION_CANDIDATE",
+    "geometry_wire":"GEOMETRY_CONVERSION_CANDIDATE",
+    "geometry_local":"GEOMETRY_CONVERSION_CANDIDATE",
+    "build_evidence":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "build_evidence_set":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "verify_evidence":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "verify_evidence_set":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "preview_tasks":"GEOMETRY_PREVIEW_CANDIDATE",
+    "preview_task":"GEOMETRY_PREVIEW_CANDIDATE",
+    "stage_cv2d":"GEOMETRY_EXPORT_CANDIDATE",
+    "export_semantic_revision":"GEOMETRY_EXPORT_CANDIDATE",
+    "collect_snapshot":"GEOMETRY_EXPORT_CANDIDATE",
+    "finish_polygon":"GEOMETRY_EDITOR_CANDIDATE",
+    "paint_stroke":"GEOMETRY_EDITOR_CANDIDATE",
+    "insert_edge_midpoint":"GEOMETRY_EDITOR_CANDIDATE",
+    "delete_vertex":"GEOMETRY_EDITOR_CANDIDATE",
+    "move_vertex":"GEOMETRY_EDITOR_CANDIDATE",
+    "remove_object":"GEOMETRY_EDITOR_CANDIDATE",
+    "_remember":"GEOMETRY_HISTORY_CANDIDATE",
+    "undo":"GEOMETRY_HISTORY_CANDIDATE",
+    "redo":"GEOMETRY_HISTORY_CANDIDATE",
+    "load_asset":"GEOMETRY_CONTEXT_CANDIDATE",
+    "reload_published_asset":"GEOMETRY_CONTEXT_CANDIDATE",
+    "saved_target_current":"GEOMETRY_CONTEXT_CANDIDATE",
+    "saved_modal_current":"GEOMETRY_CONTEXT_CANDIDATE",
+    "has_unfinished_geometry":"GEOMETRY_CONTEXT_CANDIDATE",
+    "pointer_capture_active":"GEOMETRY_CONTEXT_CANDIDATE",
+}
+GEOMETRY_KEYS = {
+    "objects_json","objects","points","geometryType","maskRle","categoryId",
+    "annotationRevision","revisionContentSha256","pixelCoverage","objectCoverage",
+    "negativeConfirmed","imageDisposition","geometryIntent","taxonomySha256",
+}
+GEOMETRY_STATE = {
+    "objects","pending","undo_stack","redo_stack","mask_operation",
+    "dirty","_ai_epoch","tool_mode","asset",
+}
+
+
 def access_candidates(node):
     """Locate syntactic access sites, including nested functions and row aliases.
 
@@ -85,6 +153,23 @@ def access_candidates(node):
         if isinstance(item,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)):
             scopes.append(item)
     hits = []
+    # Keep imported aliases as candidates even if a local symbol shadows them.
+    aliases = {}
+    direct_callees = set()
+    for item in ast.walk(node):
+        if isinstance(item,ast.ImportFrom):
+            for alias in item.names:
+                if alias.name in GEOMETRY_CALLS:
+                    aliases.setdefault(alias.asname or alias.name,set()).add(alias.name)
+        elif isinstance(item,ast.Call):
+            direct_callees.add(id(item.func))
+
+    def geometry_name(name):
+        if name in GEOMETRY_CALLS:
+            return name
+        candidates=aliases.get(name,set())
+        return next(iter(candidates)) if len(candidates)==1 else None
+
     for item in ast.walk(node):
         kind = name = None
         sql_form = None
@@ -92,6 +177,14 @@ def access_candidates(node):
             f = item.func
             name = f.attr if isinstance(f,ast.Attribute) else f.id if isinstance(f,ast.Name) else None
             kind = ACCESS_CALLS.get(name)
+            target=geometry_name(name)
+            if kind is None and target is not None:
+                kind=GEOMETRY_CALLS[target]
+            if kind is None and isinstance(f,ast.Attribute) and name in (
+                    "append","extend","insert","remove","pop","clear","sort","reverse","update"):
+                receiver=f.value
+                if isinstance(receiver,ast.Attribute) and receiver.attr in GEOMETRY_STATE:
+                    kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",receiver.attr
             if isinstance(f,ast.Attribute) and name in ("put","read","verify"):
                 receiver=f.value
                 # Naming is a hint, not receiver type resolution.
@@ -102,11 +195,25 @@ def access_candidates(node):
             if kind=="SQL":
                 arg = item.args[0] if item.args else None
                 sql_form = "LITERAL" if isinstance(arg,ast.Constant) and isinstance(arg.value,str) else "DYNAMIC_OR_UNRESOLVED"
-            if name in ("get","pop") and item.args and isinstance(item.args[0],ast.Constant) and isinstance(item.args[0].value,str) and item.args[0].value in ROLE_KEYS:
-                kind,name="ROLE_KEY",item.args[0].value
+            if name in ("get","pop") and item.args and isinstance(item.args[0],ast.Constant) and isinstance(item.args[0].value,str):
+                key=item.args[0].value
+                if key in ROLE_KEYS:
+                    kind,name="ROLE_KEY",key
+                elif key in GEOMETRY_KEYS:
+                    kind,name="GEOMETRY_KEY_CANDIDATE",key
         elif isinstance(item,ast.Subscript) and isinstance(item.slice,ast.Constant):
-            if isinstance(item.slice.value,str) and item.slice.value in ROLE_KEYS:
-                kind,name="ROLE_KEY",item.slice.value
+            key=item.slice.value
+            if isinstance(key,str):
+                if key in ROLE_KEYS:
+                    kind,name="ROLE_KEY",key
+                elif key in GEOMETRY_KEYS:
+                    kind,name="GEOMETRY_KEY_CANDIDATE",key
+        elif isinstance(item,ast.Attribute) and isinstance(item.ctx,(ast.Store,ast.Del)) and item.attr in GEOMETRY_STATE:
+            kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",item.attr
+        elif isinstance(item,(ast.Name,ast.Attribute)) and isinstance(item.ctx,ast.Load) and id(item) not in direct_callees:
+            name=item.attr if isinstance(item,ast.Attribute) else item.id
+            if geometry_name(name) is not None:
+                kind="GEOMETRY_REFERENCE_CANDIDATE"
         if kind is None:
             continue
         enclosing=[s for s in scopes if s.lineno<=item.lineno<=s.end_lineno and
@@ -116,7 +223,7 @@ def access_candidates(node):
              "endLine":item.end_lineno,"endColumn":item.end_col_offset,
              "symbol":".".join(s.name for s in enclosing) or "<module>",
              "kind":kind,"name":name,"disposition":"REVIEW_REQUIRED",
-             "receiverResolution":"UNRESOLVED" if isinstance(item,ast.Call) else "ROLE_KEY_ONLY"}
+             "receiverResolution":"UNRESOLVED" if isinstance(item,(ast.Call,ast.Name,ast.Attribute)) else "ROLE_KEY_ONLY"}
         if sql_form is not None:
             row["sqlForm"]=sql_form
         hits.append(row)

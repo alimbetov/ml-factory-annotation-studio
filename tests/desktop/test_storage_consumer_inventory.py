@@ -103,6 +103,38 @@ def read(row):
             self.assertEqual(report["purge"],"BLOCKED")
             self.assertNotIn("fixture",json.dumps(report))
 
+    def test_geometry_calls_callbacks_aliases_and_state_candidates(self):
+        hits=access_candidates(ast.parse("""
+from backend.studio.geometry import validate_objects as check_geometry
+from backend.studio.cv2d_revision_draft import save_task_draft
+class Editor:
+    def mutate(self, studio, row, signal):
+        checked=check_geometry(row["objects"],32,32)
+        self.objects=checked
+        self.objects.append({"id":"private-fixture"})
+        signal.connect(self.finish_polygon)
+        return studio.save("private-fixture",1,checked)
+    def persist(self):
+        return save_task_draft(self.studio,self.session,self.authority,"private-fixture",1,[])
+    def coverage(self,row):
+        return row.get("pixelCoverage"),row["revisionContentSha256"]
+"""))
+        pairs={(x["kind"],x["name"]) for x in hits}
+        self.assertTrue({
+            ("GEOMETRY_VALIDATION_CANDIDATE","check_geometry"),
+            ("GEOMETRY_KEY_CANDIDATE","objects"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","objects"),
+            ("GEOMETRY_REFERENCE_CANDIDATE","finish_polygon"),
+            ("AMBIGUOUS_GEOMETRY_SAVE","save"),
+            ("GEOMETRY_REVISION_WRITE_CANDIDATE","save_task_draft"),
+            ("GEOMETRY_KEY_CANDIDATE","pixelCoverage"),
+            ("GEOMETRY_KEY_CANDIDATE","revisionContentSha256"),
+        } <= pairs)
+        self.assertEqual(sum(x["kind"]=="GEOMETRY_STATE_MUTATION_CANDIDATE" for x in hits),2)
+        self.assertTrue(all(x["disposition"]=="REVIEW_REQUIRED" for x in hits))
+        self.assertNotIn("private-fixture",json.dumps(hits))
+        self.assertEqual(access_candidates(ast.parse('def unrelated():\n    return 42\n')),[])
+
     def test_nested_call_ranges_are_distinct(self):
         hits=access_candidates(ast.parse('store.read().read()'))
         self.assertEqual(len(hits),2)
