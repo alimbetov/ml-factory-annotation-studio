@@ -127,3 +127,16 @@ def test_editor_capsule_exact(radius):
     assert np.array_equal(capsule_stroke(h,w,points,radius,budget()),expected)
     with pytest.raises(ValueError,match="BUDGET"):
         capsule_stroke(h,w,points,radius,Budget(1,1))
+
+def test_editor_general_trace_matches_explicit_grid_barrier():
+    from backend.studio.iste_spatial import shared_trace
+    a,b,_,_=fixture()
+    old=(region('a','A',a),region('b','B',b))
+    diagonal=[(4,1),(4,2),(5,3),(5,4),(4,4),(4,5)]
+    orthogonal=[(4,1),(4,2),(5,2),(5,3),(5,4),(4,4),(4,5)]
+    out=shared_trace(old,'a','b',diagonal,budget(),diagonal=True)
+    expected=shared_trace(old,'a','b',orthogonal,budget())
+    assert out==expected
+    assert np.array_equal(dense(out[0].mask,budget())|dense(out[1].mask,budget()),a|b)
+    with pytest.raises(ValueError,match="ORTHOGONAL"):
+        shared_trace(old,'a','b',diagonal,budget())

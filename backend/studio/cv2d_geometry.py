@@ -767,9 +767,9 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     by_id={r.id:r for r in old}
     if not isinstance(protected,(set,frozenset)) or not protected<=set(by_id) or target_id not in by_id or target_id in protected:
         raise GeometryError("ISTE_TARGET")
-    if operation=="shared":
+    if operation in ("shared","shared_general"):
         if radius is not None or seed is not None:raise GeometryError("ISTE_SPATIAL_FIELDS")
-        result=shared_trace(old,target_id,other_id,trace,budget)
+        result=shared_trace(old,target_id,other_id,trace,budget,diagonal=operation=="shared_general")
     elif operation in ("expand","shrink"):
         if other_id is not None or trace is not None or seed is not None or target_id not in bounds or type(radius) is not int or not 1<=radius<=16:
             raise GeometryError("ISTE_MORPHOLOGY")

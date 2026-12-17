@@ -170,11 +170,12 @@ def brush(regions,target,points,radius,mode,budget):
     return plan(old,Region(target.id,target.category,encoded(a,budget),target.locked),mode,budget)
 
 
-def shared_trace(regions,a_id,b_id,points,budget,margin=2):
-    """Bounded editor route: explicitly orthogonal grid trace, two fixed anchors.
+def shared_trace(regions,a_id,b_id,points,budget,margin=2,*,diagonal=False):
+    """Bounded two-anchor grid trace. Legacy orthogonal replay is unchanged.
 
-    No implicit diagonal staircase or inferred closed-loop repair. The writable
-    rectangle is derived from the trace and must be fully supported by A/B.
+    Explicit diagonal mode uses deterministic integer grid conversion.
+    The corridor must be supported by A/B; anchored-component validation
+    rejects unsupported, crossing or ambiguous edits.
     """
     old=tuple(regions)
     by_id={r.id:r for r in old}
@@ -194,21 +195,29 @@ def shared_trace(regions,a_id,b_id,points,budget,margin=2):
     if len(trace)<2:raise ValueError("ISTE_SHARED_TRACE")
     x0,y0=trace[0];x1,y1=trace[-1]
     xs=[p[0] for p in trace];ys=[p[1] for p in trace]
-    if x0==x1 and y0!=y1 and {y0,y1}=={min(ys),max(ys)}:
+    if y0!=y1 and (x0==x1 or diagonal) and {y0,y1}=={min(ys),max(ys)} and (
+            not diagonal or abs(y1-y0)>=abs(x1-x0) or {x0,x1}!={min(xs),max(xs)}):
         left,right=max(0,min(xs)-margin),min(w,max(xs)+margin)
         top,bottom=min(ys),max(ys)
-    elif y0==y1 and x0!=x1 and {x0,x1}=={min(xs),max(xs)}:
+    elif x0!=x1 and (y0==y1 or diagonal) and {x0,x1}=={min(xs),max(xs)}:
         left,right=min(xs),max(xs)
         top,bottom=max(0,min(ys)-margin),min(h,max(ys)+margin)
     else:raise ValueError("ISTE_SHARED_TRACE_ANCHORS")
     chain=[trace[0]]
     for (x,y),(u,v) in zip(trace,trace[1:]):
-        if x!=u and y!=v:raise ValueError("ISTE_SHARED_TRACE_ORTHOGONAL")
-        steps=abs(u-x)+abs(v-y)
+        if x!=u and y!=v and not diagonal:raise ValueError("ISTE_SHARED_TRACE_ORTHOGONAL")
+        nx,ny=abs(u-x),abs(v-y)
+        steps=nx+ny
         if len(chain)+steps>10000:raise ValueError("ISTE_CHAIN")
         budget.charge(work=steps)
         dx=(u>x)-(u<x);dy=(v>y)-(v<y)
-        chain.extend((x+i*dx,y+i*dy) for i in range(1,steps+1))
+        # Integer crossing order; corner ties use explicit X-first ordering.
+        ix=iy=0
+        while ix<nx or iy<ny:
+            if iy==ny or (ix<nx and (2*ix+1)*ny<=(2*iy+1)*nx):
+                ix+=1
+            else:iy+=1
+            chain.append((x+ix*dx,y+iy*dy))
     budget.charge(work=h*w)
     corridor=np.zeros((h,w),np.uint8)
     corridor[top:bottom,left:right]=1

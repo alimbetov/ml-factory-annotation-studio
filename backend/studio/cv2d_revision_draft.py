@@ -777,7 +777,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
             current=iste_replay_identity(before,identity.width,identity.height,categories,
                                        before_claims,protected,evidence,checkpoint=checkpoint)
             claims=iste_identity_claims(before,current,before_claims)
-        elif kind in ("SHARED","EXPAND","SHRINK","GAP","FILL"):
+        elif kind in ("SHARED","SHARED_GENERAL","EXPAND","SHRINK","GAP","FILL"):
             require(evidence.get("operation")==kind.lower(),"ISTE_CHAIN_OPERATION")
             current=iste_replay_spatial(before,identity.width,identity.height,categories,before_claims,
                                         protected,evidence,checkpoint=checkpoint)

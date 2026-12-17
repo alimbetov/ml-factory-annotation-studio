@@ -161,12 +161,12 @@ def run(window):
                     and window.studio.get_asset(target["id"])==target
                     and policy_context(window)==authority)
         modes=["Protect","Transfer"] if ai or (manual and pending_evidence is None) else []
-        if shared_ready:modes.append("Shared Boundary")
+        if shared_ready:modes.extend(["Shared Boundary","Shared Boundary · General Trace"])
         mode,ok=QInputDialog.getItem(window,"ISTE","Режим территории:",modes,0,False)
         if not ok or not current():return
         mode=mode.lower()
         pair=None
-        if mode=="shared boundary":
+        if mode in ("shared boundary","shared boundary · general trace"):
             eligible=[o for o in source[0] if o["id"] not in protected
                       and source[2].get(o["id"],{}).get("intent")=="REGION_CONTOUR"]
             first=_pick_region(window,eligible,categories,"Первая территория")
@@ -180,7 +180,8 @@ def run(window):
         def operation(control):
             if pair:
                 return iste_spatial_candidate(source[0],target["width"],target["height"],categories,
-                    source[2],protected,"shared",pair[0],other_id=pair[1],trace=pending,
+                    source[2],protected,"shared_general" if mode.endswith("general trace") else "shared",
+                    pair[0],other_id=pair[1],trace=pending,
                     checkpoint=control.checkpoint)
             identity=None
             if ai:
