@@ -26,6 +26,12 @@ on:
       - 'scripts/benchmark_onnx_profiles.py'
       - 'scripts/qualify_model_pack.py'
       - '.github/workflows/sam-onnx.yml'
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+
 permissions:
   contents: read
 jobs:

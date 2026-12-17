@@ -6,11 +6,18 @@ on:
   pull_request:
     branches: [main]
 
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+
 permissions:
   contents: read
 
 jobs:
   python-qt-coco:
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -58,7 +65,7 @@ jobs:
       - name: ENG.R2 versioned lifecycle and independent fidelity exact-SHA
         timeout-minutes: 30
         run: >-
-          python -m pytest -vv -rs --junitxml=eng-r2-junit.xml
+          python -m pytest -vv -s -rs --junitxml=eng-r2-junit.xml
           tests/desktop/test_universal2d_revision_draft.py
           tests/desktop/test_universal2d_geometry_baseline.py
           tests/desktop/test_professional_polygon_editor.py
@@ -73,7 +80,7 @@ jobs:
         env:
           QT_SCALE_FACTOR: '2'
         run: >-
-          python -m pytest -vv -rs --junitxml=eng-rq-hidpi-junit.xml
+          python -m pytest -vv -s -rs --junitxml=eng-rq-hidpi-junit.xml
           tests/desktop/test_universal2d_revision_draft.py
           -k "test_rq_integrated_geometry_rail_actual_save_reopen or test_rq_native_derived_sequence_and_legacy_feedback"
       - name: ENG.RQ HiDPI exact case inventory
@@ -81,9 +88,10 @@ jobs:
         run: python -c "import xml.etree.ElementTree as E; cases=E.parse('eng-rq-hidpi-junit.xml').findall('.//testcase'); assert len(cases)==5; assert not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)"
       - name: Mandatory actual project editor controls
         timeout-minutes: 30
-        run: python -m pytest -vv -rs tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
+        run: python -m pytest -vv -s -rs --junitxml=editor-controls-junit.xml tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
       - name: Mandatory professional polygon editor exact-SHA qualification
-        run: python -m pytest -vv -rs -o junit_family=xunit1 --junitxml=polygon-editor-junit.xml tests/desktop/test_professional_polygon_editor.py tests/desktop/test_polygon_controls_regression.py
+        timeout-minutes: 30
+        run: python -m pytest -vv -s -rs -o junit_family=xunit1 --junitxml=polygon-editor-junit.xml tests/desktop/test_professional_polygon_editor.py tests/desktop/test_polygon_controls_regression.py
       - name: Record polygon qualification provenance
         if: always()
         run: python -c "import json,os,platform,subprocess; from pathlib import Path; Path('polygon-editor-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),os=platform.platform(),run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']"
@@ -159,7 +167,18 @@ jobs:
         run: python -m pytest -q -rs tests/desktop/test_sara_four_origins.py
       - name: Four-origin Qt SARA qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_qt_seal.py
-      - run: python -m pytest -q -rs tests/contracts tests/simulations tests/desktop
+      - name: Full Desktop regression
+        timeout-minutes: 90
+        run: python -m pytest -q -s -rs --junitxml=desktop-regression-junit.xml tests/contracts tests/simulations tests/desktop
+      - name: Upload regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-regression-${{ matrix.os }}
+          path: |
+            editor-controls-junit.xml
+            desktop-regression-junit.xml
+          if-no-files-found: warn
       - name: Install qualification measurement dependency
         run: python -m pip install psutil==7.0.0
       - name: Synthetic catalog scaling and actual crash recovery (Linux)

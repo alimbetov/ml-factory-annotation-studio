@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
     paths: ['backend/studio/sara.py','scripts/qualify_sara_real_photo.py','scripts/qualify_sara_real_photo_pilot.py','scripts/audit_dataset_leakage.py','backend/studio/mock_dataset_export.py','tests/desktop/test_local_video.py','tests/desktop/test_sara*.py','.github/workflows/sara-real-photo.yml']
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+
 permissions:
   contents: read
 jobs:
