@@ -27,6 +27,22 @@ def verify_database(db,*,checkpoint=lambda:None):
     # digests before permitting a restored workspace to open.
     additional=(("project_taxonomy_snapshots","payload","sha"),
                 ("semantic_outbox","archive","archive_sha"))
+    if "cv2d_revision_drafts" in tables:
+        from .cv2d_task_policy import MAX_SET_BYTES
+        # Immutable structured evidence is authoritative local data, not CAS
+        # cache. Reject NULL, non-BLOB or empty values before streaming.
+        # Preserve the existing evidence/policy bounds; provenance has no
+        # separate draft-size ceiling in the current persisted contract.
+        for column in ("evidence","policies","provenance"):
+            if db.execute(f"""SELECT 1 FROM cv2d_revision_drafts
+                WHERE typeof({column})!='blob' OR length({column})<=0 LIMIT 1""").fetchone():
+                raise ValueError("Invalid CV2D draft BLOB descriptor: "+column)
+            if column!="provenance" and db.execute(f"""SELECT 1 FROM cv2d_revision_drafts
+                WHERE length({column})>? LIMIT 1""",(MAX_SET_BYTES,)).fetchone():
+                raise ValueError("CV2D draft BLOB size limit: "+column)
+        additional+=(("cv2d_revision_drafts","evidence","evidence_sha"),
+                     ("cv2d_revision_drafts","policies","policies_sha"),
+                     ("cv2d_revision_drafts","provenance","provenance_sha"))
     descriptors=BLOBS+tuple(item for item in additional if item[0] in tables)
     for table,column,hash_column in descriptors:
         for rowid,expected,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM {table} WHERE {column} IS NOT NULL"):
@@ -36,7 +52,8 @@ def verify_database(db,*,checkpoint=lambda:None):
             with db.blobopen(table,column,rowid,readonly=True) as blob:
                 while chunk:=blob.read(1024*1024):
                     checkpoint();sha.update(chunk)
-            if sha.hexdigest()!=expected:raise ValueError("Backup BLOB checksum mismatch")
+            if sha.hexdigest()!=expected:
+                raise ValueError("Backup BLOB checksum mismatch: "+table+"."+column)
             count+=1;total+=size
     if db.execute("SELECT 1 FROM assets WHERE canonical_blob IS NULL LIMIT 1").fetchone():raise ValueError("Missing authoritative image")
     for table,column,size_column in (("project_taxonomy_snapshots","payload","size"),

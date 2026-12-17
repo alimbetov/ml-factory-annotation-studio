@@ -153,3 +153,94 @@ def test_source_format_mismatch_rolls_back(tmp_path):
         with pytest.raises(ValueError,match="SOURCE_FORMAT_MISMATCH"):
             save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
         assert studio.get_asset(identifier)["revision"]==draft["revision"]
+
+
+def _backup_cv2d_draft(tmp_path, *, superseded=False):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    backup=tmp_path/"cv2d-backup.sqlite3"
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        revision=saved["asset"]["revision"]
+        if superseded:
+            studio.save(identifier,revision,[])
+        with transaction(studio.db_path) as db:
+            row=tuple(db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                 (identifier,revision)).fetchone())
+        studio.backup_workspace(backup)
+    return backup,row
+
+
+@pytest.mark.parametrize("superseded",[False,True])
+def test_restore_cv2d_draft_blobs_preserves_exact_historical_bytes(tmp_path,superseded):
+    from backend.studio.workspace_restore import restore_workspace
+    from contextlib import closing
+    backup,expected=_backup_cv2d_draft(tmp_path,superseded=superseded)
+    before=digest(backup.read_bytes())
+    destination=tmp_path/"restored"
+    result=restore_workspace(backup,destination,before)
+    assert result["status"]=="SQLITE_RESTORED_FILES_NOT_RESTORED"
+    assert result["sharedAuthorityRestored"] is False
+    assert result["remoteReceiptRevalidationRequired"] is True
+    assert digest(backup.read_bytes())==before
+    with Studio(destination) as studio:
+        with transaction(studio.db_path) as db:
+            assert tuple(db.execute("SELECT * FROM cv2d_revision_drafts").fetchone())==expected
+    # All three existing BLOB roles participate in the verified count.
+    with closing(sqlite3.connect(backup)) as db:
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        roles=[("assets","canonical_blob"),("assets","source_blob"),
+               ("video_sources","source_blob"),("video_frames","frame_blob"),
+               ("project_taxonomy_snapshots","payload"),("semantic_outbox","archive"),
+               ("cv2d_revision_drafts","evidence"),("cv2d_revision_drafts","policies"),
+               ("cv2d_revision_drafts","provenance")]
+        sizes=[db.execute(f"SELECT count({column}), COALESCE(sum(length({column})),0) FROM {table}").fetchone()
+               for table,column in roles if table in tables]
+    assert result["verifiedBlobCount"]==sum(x[0] for x in sizes)
+    assert result["verifiedBlobBytes"]==sum(x[1] for x in sizes)
+
+
+@pytest.mark.parametrize("column",["evidence","policies","provenance"])
+@pytest.mark.parametrize("mutation",["bytes","digest","text","empty"])
+def test_restore_cv2d_draft_blobs_reject_corruption_before_publication(tmp_path,column,mutation):
+    from backend.studio.workspace_restore import restore_workspace
+    from contextlib import closing
+    backup,_=_backup_cv2d_draft(tmp_path)
+    with closing(sqlite3.connect(backup)) as db:
+        db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+        raw=db.execute(f"SELECT {column} FROM cv2d_revision_drafts").fetchone()[0]
+        if mutation=="bytes":
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}=?",(raw+b" ",))
+        elif mutation=="digest":
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}_sha=?",("0"*64,))
+        elif mutation=="text":
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}=?",(raw.decode("utf-8"),))
+        else:
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}=?,{column}_sha=?",(b"",digest(b"")))
+        db.commit()
+    before=digest(backup.read_bytes())
+    destination=tmp_path/"restored"
+    with pytest.raises(ValueError,match="Backup BLOB checksum mismatch|Invalid CV2D draft BLOB descriptor"):
+        restore_workspace(backup,destination,before)
+    assert not destination.exists()
+    assert digest(backup.read_bytes())==before
+
+
+@pytest.mark.parametrize("column",["evidence","policies"])
+def test_restore_cv2d_draft_blobs_reject_oversize_even_with_matching_digest(tmp_path,column):
+    from backend.studio.workspace_restore import restore_workspace
+    from backend.studio.cv2d_task_policy import MAX_SET_BYTES
+    from contextlib import closing
+    backup,_=_backup_cv2d_draft(tmp_path)
+    raw=b"x"*(MAX_SET_BYTES+1)
+    with closing(sqlite3.connect(backup)) as db:
+        db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+        db.execute(f"UPDATE cv2d_revision_drafts SET {column}=?,{column}_sha=?",(raw,digest(raw)))
+        db.commit()
+    before=digest(backup.read_bytes())
+    destination=tmp_path/"restored"
+    with pytest.raises(ValueError,match="CV2D draft BLOB size limit"):
+        restore_workspace(backup,destination,before)
+    assert not destination.exists()
+    assert digest(backup.read_bytes())==before
