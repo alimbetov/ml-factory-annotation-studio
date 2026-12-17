@@ -17,10 +17,14 @@ def dense(mask, budget):
 
 
 def encoded(array, budget):
+    if array.ndim != 2 or array.dtype.kind not in "bui":
+        raise ValueError('ISTE_BINARY_MASK')
     h,w = array.shape
     if not 0 < h*w <= MAX_PIXELS:
         raise ValueError('ISTE_SPATIAL_LIMIT')
     budget.charge(work=h*w)
+    if np.any((array != 0) & (array != 1)):
+        raise ValueError('ISTE_BINARY_MASK')
     def spans():
         start = None
         for i,v in enumerate(array.ravel(order='F')):
@@ -61,6 +65,10 @@ def shared(regions, a_id, b_id, corridor, chain, budget):
     aa,bb,rr=(dense(m,budget).astype(bool) for m in (a.mask,b.mask,corridor))
     h,w=aa.shape; support=aa|bb
     if not rr.any() or np.any(rr & ~support): raise ValueError('ISTE_CORRIDOR')
+    import cv2
+    budget.charge(work=h*w)
+    if cv2.connectedComponents(rr.astype(np.uint8),connectivity=4)[0]!=2:
+        raise ValueError('ISTE_SHARED_DISCONNECTED')
     for other in old:
         if other.id not in (a_id,b_id) and np.any(rr & dense(other.mask,budget).astype(bool)):
             raise ValueError('ISTE_SHARED_THIRD')
