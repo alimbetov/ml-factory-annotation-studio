@@ -900,3 +900,81 @@ def test_failed_material_switch_keeps_active_image_and_selection(editor,monkeypa
         assert len(errors)==1 and "different-material" in errors[0]
     assert window.studio.get_asset(original["id"])==original
     assert window.studio.get_asset(target["id"])==target
+
+def test_published_save_with_failed_list_refresh_stays_blocked(editor,monkeypatch):
+    window,errors=editor
+    rectangle(window)
+    identifier=window.asset["id"];revision=window.asset["revision"]
+    objects=copy.deepcopy(window.canvas.objects)
+    def fail(*args):raise ValueError("injected storage list failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(window.studio,"get_image",fail)
+        patch.setattr(window.studio,"list_assets",fail)
+        window.save()
+        assert window.asset is None and window.canvas.image.isNull()
+        assert not window.canvas.objects and not window.canvas.isEnabled()
+        assert not window.dirty and not window.save_btn.isEnabled()
+        assert len(errors)==1 and "Запись завершена" in errors[0] and "обновление списка" in errors[0]
+        window.save()
+    durable=window.studio.get_asset(identifier)
+    assert durable["revision"]==revision+1 and durable["objects"]==objects
+    window.load_asset(identifier)
+    assert window.canvas.isEnabled() and window.asset==durable
+
+
+def test_material_install_failure_blocks_mixed_context(editor,monkeypatch):
+    window,errors=editor
+    rectangle(window);press(window.save_btn)
+    identifier=window.asset["id"]
+    apply=window._apply_category_state
+    def fail(state):
+        apply(state)
+        raise ValueError("injected Qt commit failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(window,"_apply_category_state",fail)
+        with pytest.raises(ValueError,match="injected Qt commit"):
+            window.load_asset(identifier)
+        assert window.asset is None and window.canvas.image.isNull()
+        assert not window.canvas.objects and not window.canvas.isEnabled()
+        assert not window.save_btn.isEnabled() and not window.approve_btn.isEnabled()
+    window.load_asset(identifier)
+    assert window.asset==window.studio.get_asset(identifier) and window.canvas.isEnabled()
+    assert not errors
+
+
+def test_empty_material_reset_clears_transient_editor_state(editor):
+    window,errors=editor
+    rectangle(window)
+    canvas=window.canvas
+    assert canvas.objects and canvas._undo
+    canvas.hidden_objects.add(canvas.objects[0]["id"])
+    canvas.locked_objects.add(canvas.objects[0]["id"])
+    canvas.ai_points=[(20.,20.,1)]
+    window.reset_material_context("Рабочий список пуст.")
+    assert window.asset is None and not window.dirty and not canvas.isEnabled()
+    assert canvas.image.isNull() and not canvas.objects
+    assert not canvas._undo and not canvas._redo and canvas.mask_operation is None
+    assert not canvas.hidden_objects and not canvas.locked_objects
+    assert not canvas.ai_points and not canvas.pending and not canvas.pointer_capture_active()
+    assert window.object_list.count()==0 and not window.save_btn.isEnabled() and not errors
+    window.load_asset("demo-image")
+    assert canvas.isEnabled() and window.asset is not None
+
+
+def test_preparation_modal_stale_context_cannot_schedule(editor,monkeypatch):
+    from desktop import app as desktop_app
+    window,errors=editor
+    jobs=[]
+    class Dialog:
+        recipe={"unused":True}
+        preview_sha="unused"
+        def __init__(self,*args,**kwargs):pass
+        def exec(self):
+            window._ai_epoch+=1
+            return True
+    monkeypatch.setattr(window.studio,"preparation_policy",lambda *args:(False,None))
+    monkeypatch.setattr(desktop_app,"PreparationDialog",Dialog)
+    monkeypatch.setattr(window,"start_job",lambda *args,**kwargs:jobs.append(args))
+    window.prepare_dialog()
+    assert not jobs and not errors
+    assert window.asset["revision"]==0

@@ -870,7 +870,7 @@ class ClientWindow(StudioWindow):
             cv2d=self.review.own_package_is_cv2d(self.session,operation)
             asset = self.review.rework(self.studio, self.session, operation,cv2d=cv2d)
             self.open_page(self.editor_page)
-            self.load_asset(asset["id"])
+            self.reload_published_asset(asset)
         except Exception as exc:
             self.show_error(exc)
 
@@ -1601,18 +1601,33 @@ class ClientWindow(StudioWindow):
             from backend.studio.cv2d_preview import preview_tasks
             from backend.studio.cv2d_revision_draft import save_task_draft
             from desktop.cv2d_task_dialog import TaskFactsDialog
-            policies=list_current(self.authority,self.session)
+            from desktop.smart_contour_ui import editor_context
+            studio,session,authority=self.studio,self.session,self.authority
+            context=self.saved_modal_context()
+            target=studio.get_asset(identifier)
+            if target["revision"]!=revision:raise ValueError("Ревизия материала изменилась")
+            def current():
+                if (editor_context(self)!=context[0] or self.asset!=context[1]
+                        or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry()
+                        or (self.asset is not None and self.canvas.objects!=self.asset["objects"])
+                        or studio.get_asset(identifier)!=target):
+                    self.status.setText("Контекст Task Evidence изменился. Операция отменена.")
+                    return False
+                return True
+            policies=list_current(authority,session)
             if not policies:
                 QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")
                 return
             dialog=TaskFactsDialog(policies,self)
             if dialog.exec()!=QDialog.DialogCode.Accepted:return
             claims=dialog.claims()
+            if not current():return
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")
-                return preview_tasks(self.studio,self.session,self.authority,identifier,revision,claims,
+                return preview_tasks(studio,session,authority,identifier,revision,claims,
                                     checkpoint=control.checkpoint)
             def success(reports):
+                if not current():return
                 preview=QDialog(self);preview.setWindowTitle("Universal2D · Candidate QC")
                 preview.setObjectName("cv2d_multi_policy_preview")
                 layout=QVBoxLayout(preview)
@@ -1639,8 +1654,9 @@ class ClientWindow(StudioWindow):
                 if preview.exec()!=QDialog.DialogCode.Accepted:return
                 if QMessageBox.question(self,"Universal2D",f"Создать новую ревизию с {len(reports)} выбранными политиками? "
                     "Предыдущий набор Evidence не переносится.")!=QMessageBox.StandardButton.Yes:return
+                if not current():return
                 def persist(control):
-                    return save_task_draft(self.studio,self.session,self.authority,identifier,revision,claims,
+                    return save_task_draft(studio,session,authority,identifier,revision,claims,
                                            checkpoint=control.checkpoint,before_commit=control.publish)
                 def saved(result):
                     if not self.reload_published_asset(result["asset"]):return
@@ -1713,8 +1729,7 @@ class ClientWindow(StudioWindow):
         self.start_job("MOCK retry…", operation, lambda assets: self._show_batch(assets, []), cancellable=False)
 
     def _show_batch(self, assets, errors):
-        if assets:
-            self.load_asset(assets[-1]["id"])
+        if assets and not self.reload_published_asset(assets[-1]):return
         summary = f"Импортировано/открыто: {len(assets)} | Ошибок: {len(errors)}"
         self.status.setText(summary)
         self.batch_summary.setText(summary)

@@ -1943,42 +1943,48 @@ class StudioWindow(QMainWindow):
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
         if self.studio.get_asset(identifier)!=asset:
             raise ValueError("Материал изменился во время загрузки; откройте его повторно")
-        concept_ui.reset(self)
-        smart_contour_ui.reset(self)
-        self._ai_timer.stop()
-        self._ai_epoch+=1
-        self._ai_proposal_context=None
-        self.ai_proposal=self.ai_refine=None
-        same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
-        view=(self.canvas.zoom,QPointF(self.canvas.pan)) if same else None
-        selected=self.canvas.objects[self.object_list.currentRow()]["id"] if same and 0<=self.object_list.currentRow()<len(self.canvas.objects) else None
-        flags = (set(self.canvas.hidden_objects), set(self.canvas.locked_objects)) if same else None
-        # No nested Canvas update_state while material and geometry are replaced.
-        blocked=self.canvas.blockSignals(True)
         try:
-            self._apply_category_state(category_state)
-            self.canvas._install_asset_image(image,objects)
-            self.asset=asset
-            self.dirty=False
-        finally:
-            self.canvas.blockSignals(blocked)
-        if flags is not None:
-            existing = {o["id"] for o in self.canvas.objects}
-            self.canvas.hidden_objects, self.canvas.locked_objects = (f & existing for f in flags)
-        self.sara_review_btn.setChecked(False)
-        self.sara_review_btn.setVisible(sara_visible)
-        if view is not None:
-            self.canvas.zoom,self.canvas.pan=view
-            self.canvas.update()
-        self.dirty = False
-        self.refresh_object_list()
-        if selected is not None:
-            for index,obj in enumerate(self.canvas.objects):
-                if obj["id"]==selected:
-                    self.object_list.setCurrentRow(index)
-                    break
-        self.refresh_assets(identifier)
-        self.update_state()
+            concept_ui.reset(self)
+            smart_contour_ui.reset(self)
+            self._ai_timer.stop()
+            self._ai_epoch+=1
+            self._ai_proposal_context=None
+            self.ai_proposal=self.ai_refine=None
+            same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
+            view=(self.canvas.zoom,QPointF(self.canvas.pan)) if same else None
+            selected=self.canvas.objects[self.object_list.currentRow()]["id"] if same and 0<=self.object_list.currentRow()<len(self.canvas.objects) else None
+            flags = (set(self.canvas.hidden_objects), set(self.canvas.locked_objects)) if same else None
+            # No nested Canvas update_state while material and geometry are replaced.
+            blocked=self.canvas.blockSignals(True)
+            try:
+                self._apply_category_state(category_state)
+                self.canvas._install_asset_image(image,objects)
+                self.asset=asset
+                self.dirty=False
+                self.canvas.edit_block_reason=""
+                self.canvas.setEnabled(True)
+            finally:
+                self.canvas.blockSignals(blocked)
+            if flags is not None:
+                existing = {o["id"] for o in self.canvas.objects}
+                self.canvas.hidden_objects, self.canvas.locked_objects = (f & existing for f in flags)
+            self.sara_review_btn.setChecked(False)
+            self.sara_review_btn.setVisible(sara_visible)
+            if view is not None:
+                self.canvas.zoom,self.canvas.pan=view
+                self.canvas.update()
+            self.dirty = False
+            self.refresh_object_list()
+            if selected is not None:
+                for index,obj in enumerate(self.canvas.objects):
+                    if obj["id"]==selected:
+                        self.object_list.setCurrentRow(index)
+                        break
+            self.refresh_assets(identifier)
+            self.update_state()
+        except Exception:
+            self.reset_material_context("Не удалось переключить материал. Откройте его повторно.")
+            raise
 
     def discard_derivative_photo(self):
         if not self.discard_derivative_btn.isEnabled() or self.asset is None or self._job is not None:
@@ -1986,6 +1992,7 @@ class StudioWindow(QMainWindow):
         identifier,revision=self.asset["id"],self.asset["revision"]
         if self.dirty or self.canvas.has_unfinished_geometry():
             return
+        context=self.saved_modal_context()
         derivative=self.asset["kind"]=="AUGMENTED_IMAGE"
         title="Убрать производное фото" if derivative else "Убрать загруженное фото"
         detail=("Оригинал и другие изображения сохранятся. Повторная генерация будет доступна."
@@ -1996,40 +2003,46 @@ class StudioWindow(QMainWindow):
                 QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             return
         try:
+            if not self.saved_modal_current(context):return
             if derivative:
                 parent=self.studio.discard_derivative(identifier,revision)
-                self.load_asset(parent)
-                self.status.setText("Производное фото убрано из рабочего списка.")
             else:
                 self.studio.discard_asset(identifier,revision)
-                remaining=self.studio.list_assets()
-                if remaining:
-                    self.load_asset(remaining[0]["id"])
-                else:
-                    self.asset=None
-                    self.canvas.image=QImage()
-                    self.canvas.objects=[]
-                    self.canvas.update()
-                    self.refresh_assets()
-                self.status.setText("Фото убрано из рабочего списка; байты и история сохранены.")
+                parent=None
         except Exception as exc:
             self.show_error(exc)
             self.update_state()
+            return
+        try:
+            remaining=self.studio.list_assets() if parent is None else None
+            if parent is not None:
+                self.load_asset(parent)
+            elif remaining:
+                self.load_asset(remaining[0]["id"])
+            else:
+                self.reset_material_context("Рабочий список пуст.")
+                self.refresh_assets()
+            self.status.setText("Фото убрано из рабочего списка; байты и история сохранены.")
+        except Exception as exc:
+            self.recover_published_asset("материал убран из списка",exc)
 
     def prepare_dialog(self):
         if self.asset is None or self._job is not None or self.asset["revision"]!=0 or self.dirty or self.canvas.has_unfinished_geometry():
             return
         identifier,revision=self.asset["id"],self.asset["revision"]
+        context=self.saved_modal_context()
+        studio=self.studio
         try:
-            _,policy=self.studio.preparation_policy(identifier)
+            _,policy=studio.preparation_policy(identifier)
             dialog=PreparationDialog(self.studio.get_image(identifier),self,strict=self.studio.strict_standardization,
                                      target_sizes=None if policy is None else policy["targetSizes"])
             if not dialog.exec() or dialog.recipe is None:
                 return
+            if not self.saved_modal_current(context):return
             recipe,sha=dialog.recipe,dialog.preview_sha
             self.start_job("Подготовка изображения…",
-                lambda control:self.studio.prepare_image(identifier,revision,recipe,before_commit=control.publish,preview_sha=sha),
-                lambda result:self.load_asset(result["id"]))
+                lambda control:studio.prepare_image(identifier,revision,recipe,before_commit=control.publish,preview_sha=sha),
+                self.reload_published_asset)
         except Exception as exc:
             self.show_error(exc)
 
@@ -2039,23 +2052,27 @@ class StudioWindow(QMainWindow):
             return
         try:
             from backend.studio.dimensionality import plan_tiles
+            context=self.saved_modal_context()
+            studio=self.studio
+            identifier,revision=self.asset["id"],self.asset["revision"]
             size,ok=QInputDialog.getItem(self,"Tiling","Размер окна (px)",["512","640","1024"],0,False)
             if not ok:return
             size=int(size)
             overlap,ok=QInputDialog.getInt(self,"Tiling","Перекрытие (px)",size//4,0,size-1,1)
             if not ok:return
-            tiles=plan_tiles(self.asset["width"],self.asset["height"],size,overlap)
+            if not self.saved_modal_current(context):return
+            tiles=plan_tiles(context[1]["width"],context[1]["height"],size,overlap)
             if len(tiles)<2:raise ValueError("Изображение помещается в одно окно; используйте Crop")
             if QMessageBox.question(self,"Tiling",
                 f"Создать {len(tiles)} неразмеченных фрагментов без resize? "
                 f"Перекрытие не менее {overlap} px, общий source/group сохранён. "
                 "Аннотируйте перекрывающиеся области согласно правилам проекта. "
                 "Не используйте разные split для одного источника.")!=QMessageBox.StandardButton.Yes:return
-            identifier=self.asset["id"]
+            if not self.saved_modal_current(context):return
             def success(children):
-                self.load_asset(children[0]["id"])
-                self.status.setText(f"Tiling: создано {len(children)} фрагментов; исходник сохранён.")
-            self.start_job("Tiling…",lambda control:self.studio.prepare_tiles(identifier,0,size,overlap,
+                if self.reload_published_asset(children[0]):
+                    self.status.setText(f"Tiling: создано {len(children)} фрагментов; исходник сохранён.")
+            self.start_job("Tiling…",lambda control:studio.prepare_tiles(identifier,revision,size,overlap,
                  checkpoint=control.checkpoint,progress=control.progress,before_commit=control.publish),success)
         except Exception as exc:
             self.show_error(exc)
@@ -2068,6 +2085,8 @@ class StudioWindow(QMainWindow):
                 or self.canvas.ai_points or self.canvas.ai_box or self.ai_proposal is not None):
             return
         identifier=self.asset["id"]
+        context=self.saved_modal_context()
+        studio=self.studio
         try:
             filename,_=QFileDialog.getOpenFileName(self,"Внешний COCO JSON","","COCO (*.json)")
             if not filename: return
@@ -2075,7 +2094,7 @@ class StudioWindow(QMainWindow):
             images,categories,anns=catalog(raw)
             choices={f"{key} · {row['file_name']} · {row['width']} × {row['height']}":key
                      for key,row in images.items() if (row["width"],row["height"])==
-                     (self.asset["width"],self.asset["height"])}
+                     (context[1]["width"],context[1]["height"])}
             if not choices: raise ValueError("Нет изображения соответствующего размера")
             value,ok=QInputDialog.getItem(self,"COCO image","Выберите запись изображения",list(choices),0,False)
             if not ok: return
@@ -2083,7 +2102,8 @@ class StudioWindow(QMainWindow):
             filename,_=QFileDialog.getOpenFileName(self,"Точный канонический PNG для выбранной записи","","PNG (*.png)")
             if not filename: return
             with Path(filename).open("rb") as f: reference=f.read(MAX_BYTES+1)
-            rows=self.studio.taxonomy_for(identifier)
+            if not self.saved_modal_current(context):return
+            rows=studio.taxonomy_for(identifier)
             targets={f"{row['name']} [{row['id']}]":row["id"] for row in rows}
             mapping={}
             used=sorted({row["category_id"] for row in anns.values() if row["image_id"]==image_id})
@@ -2094,10 +2114,11 @@ class StudioWindow(QMainWindow):
                 if not ok: return
                 if value not in targets: raise ValueError("Требуется явное сопоставление каждого класса")
                 mapping[key]=targets[value]
+            if not self.saved_modal_current(context):return
             args=(identifier,0,raw,reference,image_id,mapping)
             def inspect(control):
                 control.checkpoint()
-                return self.studio.preview_coco_import(*args)
+                return studio.preview_coco_import(*args)
             def review(result):
                 if not result["canCommit"]:
                     raise ValueError("Пустая разметка или detection-only: импорт не поддерживается")
@@ -2116,12 +2137,11 @@ class StudioWindow(QMainWindow):
                 dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
                 dialog.setDefaultButton(QMessageBox.StandardButton.No)
                 if dialog.exec()!=QMessageBox.StandardButton.Yes: return
-                if self.asset is None or self.asset["id"]!=identifier or self.dirty:
-                    raise ValueError("Материал изменился")
+                if not self.saved_modal_current(context):return
                 self.start_job("Сохранение COCO…",
-                    lambda control:self.studio.commit_coco_import(*args,result["previewSha256"],
+                    lambda control:studio.commit_coco_import(*args,result["previewSha256"],
                         confirmed=True,before_commit=control.publish),
-                    lambda saved:self.load_asset(saved["id"]))
+                    self.reload_published_asset)
             self.start_job("Проверка COCO…",inspect,review)
         except Exception as exc:
             self.show_error(exc)
@@ -2138,8 +2158,8 @@ class StudioWindow(QMainWindow):
             control.progress("Чтение и нормализация изображения…")
             return self.studio.import_file(path, before_commit=control.publish)
         def success(asset):
-            self.load_asset(asset["id"])
-            self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
+            if self.reload_published_asset(asset):
+                self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
         self.start_job("Импорт…", operation, success)
 
     def video_dialog(self):
@@ -2163,8 +2183,8 @@ class StudioWindow(QMainWindow):
             return self.studio.import_video(path, interval, checkpoint=control.checkpoint,
                                             progress=control.progress, before_commit=control.publish)
         def success(assets):
-            self.load_asset(assets[0]["id"])
-            self.status.setText(f"Видео сохранено локально. Извлечено кадров: {len(assets)}; проверьте разметку.")
+            if assets and self.reload_published_asset(assets[0]):
+                self.status.setText(f"Видео сохранено локально. Извлечено кадров: {len(assets)}; проверьте разметку.")
         self.start_job("Импорт видео…", operation, success)
 
     def dragEnterEvent(self, event):
@@ -3072,29 +3092,66 @@ class StudioWindow(QMainWindow):
             self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  {self.asset.get('imageDisposition', 'UNLABELED')}  ·  ревизия {self.asset['revision']}{mask_note}")
             self.image_meta.setToolTip(self.image_meta.text())
 
+    def reset_material_context(self, reason):
+        """Clear editor authority without reading the workspace or emitting state callbacks."""
+        self.asset=None
+        self.dirty=False
+        self.canvas.setEnabled(False)
+        self.canvas.edit_block_reason=reason
+        self._ai_timer.stop()
+        self._ai_epoch+=1
+        self._ai_proposal_context=None
+        self.ai_proposal=self.ai_refine=self.ai_roi_evidence=None
+        # Block mutations before any ancillary refresh; none of these steps reads SQLite.
+        for name in ("save_btn","approve_btn","finish","undo_btn","redo_btn","remove_btn",
+                     "reclassify_btn","ai_run","ai_accept","prepare_btn","tiles_btn",
+                     "postprocess_btn","separate_btn","coco_import_btn","augment_btn",
+                     "negative_btn","discard_derivative_btn","editor_task_btn","video_preview_btn",
+                     "midpoints_btn","contour_ai_btn","contour_contrast_btn","mask_history_btn",
+                     "project_category_picker","tool","sc_detect","sc_select"):
+            widget=getattr(self,name,None)
+            if widget is not None:widget.setEnabled(False)
+        blocked=self.canvas.blockSignals(True)
+        try:
+            self.canvas._install_asset_image(QImage(),[])
+            self.canvas.overlay_mode="POLYGON"
+        finally:
+            self.canvas.blockSignals(blocked)
+        concept_ui.reset(self)
+        smart_contour_ui.reset(self)
+        for widget,action in (
+                (self.object_list,self.object_list.clear),
+                (self.overlay,lambda:self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))),
+                (self.sara_review_btn,lambda:self.sara_review_btn.setChecked(False))):
+            blocked=widget.blockSignals(True)
+            try:action()
+            finally:widget.blockSignals(blocked)
+        self.sara_review_btn.setVisible(False)
+        self.image_title.setText("Откройте материал")
+        self.image_meta.setText(reason)
+        self.status.setText(reason)
+
+    def recover_published_asset(self, description, error):
+        """Publication succeeded: recovery failure must not be described as rollback."""
+        message=f"Запись завершена ({description}), но обновление редактора не удалось: {error}"
+        try:
+            self.reset_material_context("Запись в БД завершена; требуется повторное открытие.")
+        except Exception as exc:
+            message+=f"; очистка редактора: {exc}"
+        try:
+            self.refresh_assets()
+        except Exception as exc:
+            message+=f"; обновление списка: {exc}"
+        self.status.setText(message)
+        self.show_error(message)
+        return False
+
     def reload_published_asset(self,result):
         """A completed backend write must never be reported as a rolled-back save."""
         try:
             self.load_asset(result["id"])
         except Exception as exc:
-            self.asset=None
-            self.dirty=False
-            blocked=self.canvas.blockSignals(True)
-            try:
-                self.canvas._install_asset_image(QImage(),[])
-                self.canvas.edit_block_reason="Откройте сохранённый материал повторно."
-            finally:
-                self.canvas.blockSignals(blocked)
-            self.clear_ai()
-            self.refresh_object_list()
-            self.refresh_assets()
-            self.image_title.setText("Откройте сохранённый материал")
-            self.image_meta.setText("Запись в БД завершена; требуется повторное открытие.")
-            self.sara_review_btn.setChecked(False)
-            self.sara_review_btn.setVisible(False)
-            self.status.setText(f"Ревизия {result['revision']} сохранена. Повторно откройте материал.")
-            self.show_error(f"Запись завершена (ревизия {result['revision']}), но повторное открытие не удалось: {exc}")
-            return False
+            return self.recover_published_asset(f"ревизия {result['revision']}",exc)
         return True
 
     def save(self):
@@ -3190,8 +3247,11 @@ class StudioWindow(QMainWindow):
         if not self.augment_btn.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE" or self.asset["operation"]!="PREPARE":
             return
         from backend.studio.rotation_augmentation import PROFILES
+        context=self.saved_modal_context()
+        studio=self.studio
+        identifier,revision=self.asset["id"],self.asset["revision"]
         try:
-            project_bound,policy=self.studio.preparation_policy(self.asset["id"])
+            project_bound,policy=studio.preparation_policy(identifier)
         except Exception as exc:
             self.show_error(exc);return
         profiles=[name for name,interval in PROFILES.items() if policy is None
@@ -3220,16 +3280,16 @@ class StudioWindow(QMainWindow):
         choice,ok=QInputDialog.getItem(self,"Вариации","Фотометрические варианты (независимые)",list(options),0,False)
         if not ok:return
         variants=options[choice]
-        identifier,revision=self.asset["id"],self.asset["revision"]
+        if not self.saved_modal_current(context):return
         def operation(control,token):
-            return self.studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,confirmation_token=token,
+            return studio.augment_rotation_profile(identifier,revision,profile,step=step,variants=variants,confirmation_token=token,
                 checkpoint=control.checkpoint,before_commit=control.publish)
         def success(results):
-            self.load_asset(results[0]["id"])
-            self.status.setText(f"Создано {len(results)} уникальных черновиков; дубликаты пропущены. Проверьте каждый перед утверждением.")
+            if results and self.reload_published_asset(results[0]):
+                self.status.setText(f"Создано {len(results)} уникальных черновиков; дубликаты пропущены. Проверьте каждый перед утверждением.")
         def preview(control):
             control.checkpoint()
-            result=self.studio.inspect_rotation_profile(identifier,revision,profile,step=step,variants=variants,checkpoint=control.checkpoint)
+            result=studio.inspect_rotation_profile(identifier,revision,profile,step=step,variants=variants,checkpoint=control.checkpoint)
             control.checkpoint()
             return result
         def confirm(result):
@@ -3240,6 +3300,7 @@ class StudioWindow(QMainWindow):
                 self.show_error(ValueError(f"Нет безопасных уникальных вариантов: {result['report']['duplicates']} дубликатов, {result['report']['unsafe']} небезопасных"));return
             sample.update(plan=result["plan"],report=result["report"])
             if RotationPreviewDialog(sample,self).exec()!=QDialog.DialogCode.Accepted:return
+            if not self.saved_modal_current(context):return
             self.start_job("Профиль поворотов…",lambda control:operation(control,result["confirmationToken"]),success)
         self.start_job("Предпросмотр профиля…",preview,confirm)
 
