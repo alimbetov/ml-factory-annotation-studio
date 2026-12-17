@@ -2245,3 +2245,34 @@ def test_iste_guarded_writer_rejects_conflict(tmp_path):
             save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
                          [a],facts,intent,iste_policy_sha="stale")
         assert studio.get_asset(identifier)==saved
+
+
+def test_iste_existing_region_protect_brush_and_eraser():
+    """Native COCO candidate conversion, independent exact raster oracle."""
+    import numpy as np
+    from pycocotools import mask as cm
+    from backend.studio.geometry import mask_from_array,coco_stats
+    from backend.studio.cv2d_geometry import iste_region_candidate
+    h,w=12,20
+    a=np.zeros((h,w),np.uint8);a[:,0:8]=1
+    b=np.zeros_like(a);b[2:10,10:15]=1
+    def obj(identifier,category,m):
+        return {"id":identifier,"categoryId":category,"geometryType":"MASK",
+                "maskRle":mask_from_array(m,w,h)}
+    old=[obj("a","A",a),obj("b","B",b)]
+    claims={i:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for i in ("a","b")}
+    categories={"A":"A","B":"B"}
+    stroke=np.zeros_like(a);stroke[4:8,2:13]=1
+    out=iste_region_candidate(old,obj("b","B",b|stroke),w,h,categories,claims,{"a"},
+                              "protect",replace_existing=True,preview=False)["objects"]
+    expected=(b|stroke)&~a
+    assert out[0]==old[0]
+    assert np.array_equal(cm.decode(coco_stats(out[1],w,h)["rle"]),expected)
+    erased=expected.copy();erased[5:7,10:12]=0
+    final=iste_region_candidate(out,obj("b","B",erased),w,h,categories,claims,{"a"},
+                                "protect",replace_existing=True,preview=False)["objects"]
+    assert final[0]==old[0]
+    assert np.array_equal(cm.decode(coco_stats(final[1],w,h)["rle"]),erased)
+    with pytest.raises(ValueError,match="ISTE_TARGET"):
+        iste_region_candidate(old,obj("b","B",b|stroke),w,h,categories,claims,{"b"},
+                              "protect",replace_existing=True,preview=False)
