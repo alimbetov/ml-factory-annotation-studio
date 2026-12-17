@@ -341,21 +341,27 @@ class ClientWindow(StudioWindow):
 
     def resolve_workspace_edits(self):
         """Explicit decision; save is unavailable for unfinished geometry."""
-        if not self.dirty and not self.canvas.pending and not self.canvas.stroke:
+        # Match the existing editor close/material-switch guard. A live drag
+        # is not a saved or disposable clean draft; don't open a modal that
+        # could implicitly cancel it through focus loss.
+        if self.canvas.geometry_gesture_active():
+            self.status.setText("Завершите или отмените перемещение объекта (Esc).")
+            return False
+        if not self.dirty and not self.canvas.has_unfinished_geometry():
             return True
         buttons=QMessageBox.StandardButton.Discard|QMessageBox.StandardButton.Cancel
-        if self.dirty and not self.canvas.pending and not self.canvas.stroke:
+        if self.dirty and not self.canvas.has_unfinished_geometry():
             buttons|=QMessageBox.StandardButton.Save
         result=QMessageBox.question(self,"Несохранённая разметка",
             "Сохранить завершённую разметку, отказаться от изменений или остаться в проекте?",
             buttons,QMessageBox.StandardButton.Cancel)
         if result==QMessageBox.StandardButton.Save and buttons & QMessageBox.StandardButton.Save:
             self.save()
-            return not self.dirty and not self.canvas.pending and not self.canvas.stroke
+            return not self.dirty and not self.canvas.has_unfinished_geometry()
         if result==QMessageBox.StandardButton.Discard:
             if self.asset is not None:self.load_asset(self.asset["id"])
             else:self.canvas.cancel_pending()
-            return not self.dirty and not self.canvas.pending and not self.canvas.stroke
+            return not self.dirty and not self.canvas.has_unfinished_geometry()
         return False
 
     def request_project_switch(self,index):
@@ -480,7 +486,7 @@ class ClientWindow(StudioWindow):
         if hasattr(self,"editor_task_btn"):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
                 and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
-                and not self.canvas.pending and not self.canvas.stroke and self.canvas._vertex_drag is None))
+                and not self.canvas.has_unfinished_geometry()))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
@@ -888,7 +894,7 @@ class ClientWindow(StudioWindow):
         if item is not None and self.outgoing_mode.currentData()=="V2":self.open_source_family(item.data(Qt.ItemDataRole.UserRole)[0])
 
     def open_source_family(self,identifier):
-        if self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+        if self._job is not None or self.dirty or self.canvas.has_unfinished_geometry():
             return
         from desktop.source_family_dialog import SourceFamilyDialog
         try:
@@ -1293,7 +1299,7 @@ class ClientWindow(StudioWindow):
         item = self.workspace_items.currentItem()
         if item is None or self._job is not None:
             return
-        if self.dirty or self.canvas.pending or self.canvas.stroke:
+        if self.dirty or self.canvas.has_unfinished_geometry():
             QMessageBox.warning(self,"Атрибуты","Сохраните или отмените изменения в редакторе.")
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
@@ -1587,7 +1593,7 @@ class ClientWindow(StudioWindow):
 
     def open_task_evidence(self,identifier,revision):
         if self._job is not None:return
-        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+        if self.dirty or self.canvas.has_unfinished_geometry():
             QMessageBox.warning(self,"Universal2D","Сначала сохраните или завершите текущую операцию редактора.")
             return
         try:
@@ -1770,7 +1776,7 @@ class ClientWindow(StudioWindow):
                        lambda result: self._show_batch(*result), cancellable=False)
 
     def _ready_to_submit(self,*,cv2d=False):
-        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+        if self.dirty or self.canvas.has_unfinished_geometry():
             QMessageBox.warning(self, "Черновик",
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False

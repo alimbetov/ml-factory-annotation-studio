@@ -190,6 +190,14 @@ class Canvas(QWidget):
     def geometry_gesture_active(self):
         return self._vertex_drag is not None or self.translation is not None
 
+    def has_unfinished_geometry(self):
+        """Existing incomplete contour, brush stroke or active geometry drag.
+
+        AI prompts, pan, dirty saved-state comparison and background jobs
+        are separate concerns. Pending-vertex undo remains legal.
+        """
+        return bool(self.pending or self.stroke or self.geometry_gesture_active())
+
     def cancel_geometry_gesture(self):
         active = self.geometry_gesture_active()
         self._vertex_drag = self._drag_preview = None
@@ -306,7 +314,7 @@ class Canvas(QWidget):
     def set_tool(self, mode):
         if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}:
             raise ValueError("Неизвестный инструмент")
-        if self.pending or self.stroke or self.geometry_gesture_active():
+        if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
         if self.tool_mode != mode:
             self._pending_redo.clear()
@@ -558,7 +566,7 @@ class Canvas(QWidget):
         self.update()
 
     def remove_object(self, index):
-        if not self.edit_block_reason and not self.pending and not self.stroke and not self.geometry_gesture_active() and 0 <= index < len(self.objects) and not self.object_protected(index):
+        if not self.edit_block_reason and not self.has_unfinished_geometry() and 0 <= index < len(self.objects) and not self.object_protected(index):
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -1825,7 +1833,7 @@ class StudioWindow(QMainWindow):
     def confirm_discard(self):
         if self.canvas.geometry_gesture_active():
             return False
-        if not self.dirty and not self.canvas.pending and not self.canvas.stroke:
+        if not self.dirty and not self.canvas.has_unfinished_geometry():
             return True
         return QMessageBox.question(self, "Несохранённая разметка", "Есть несохранённые изменения. Отменить их?") == QMessageBox.StandardButton.Yes
 
@@ -1908,7 +1916,7 @@ class StudioWindow(QMainWindow):
         if not self.discard_derivative_btn.isEnabled() or self.asset is None or self._job is not None:
             return
         identifier,revision=self.asset["id"],self.asset["revision"]
-        if self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None:
+        if self.dirty or self.canvas.has_unfinished_geometry():
             return
         derivative=self.asset["kind"]=="AUGMENTED_IMAGE"
         title="Убрать производное фото" if derivative else "Убрать загруженное фото"
@@ -1941,7 +1949,7 @@ class StudioWindow(QMainWindow):
             self.update_state()
 
     def prepare_dialog(self):
-        if self.asset is None or self.asset["revision"]!=0 or self.dirty or self.canvas.pending or self.canvas.stroke:
+        if self.asset is None or self._job is not None or self.asset["revision"]!=0 or self.dirty or self.canvas.has_unfinished_geometry():
             return
         identifier,revision=self.asset["id"],self.asset["revision"]
         try:
@@ -1959,7 +1967,7 @@ class StudioWindow(QMainWindow):
 
     def tiles_dialog(self):
         if (self.asset is None or self.asset["revision"]!=0 or self._job is not None or self.dirty
-                or self.canvas.pending or self.canvas.stroke):
+                or self.canvas.has_unfinished_geometry()):
             return
         try:
             from backend.studio.dimensionality import plan_tiles
@@ -1988,7 +1996,7 @@ class StudioWindow(QMainWindow):
         from backend.studio.coco_import_preview import catalog,MAX_JSON
         from backend.studio.images import MAX_BYTES
         if (self.asset is None or self.asset["revision"]!=0 or self._job is not None
-                or self.dirty or self.canvas.pending or self.canvas.stroke
+                or self.dirty or self.canvas.has_unfinished_geometry()
                 or self.canvas.ai_points or self.canvas.ai_box or self.ai_proposal is not None):
             return
         identifier=self.asset["id"]
@@ -2194,7 +2202,7 @@ class StudioWindow(QMainWindow):
 
     def object_menu(self, position):
         item = self.object_list.itemAt(position)
-        if item is None or self._job is not None or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None:
+        if item is None or self._job is not None or self.canvas.has_unfinished_geometry():
             return
         row = self.object_list.row(item)
         self.object_list.setCurrentRow(row)
@@ -2225,7 +2233,7 @@ class StudioWindow(QMainWindow):
         self.canvas.update()
 
     def select_list_polygon(self, item):
-        if self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None:
+        if self.canvas.has_unfinished_geometry():
             return
         self.canvas.edge_hint = None
         self.canvas.list_polygon_edit = False
@@ -2236,7 +2244,7 @@ class StudioWindow(QMainWindow):
         row = self.object_list.row(item)
         if (self.asset is None or self._job is not None or not self.tool.isEnabled()
                 or not self.canvas.isEnabled() or self.canvas.edit_block_reason
-                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
+                or self.canvas.has_unfinished_geometry()
                 or not 0 <= row < len(self.canvas.objects)):
             return
         obj = self.canvas.objects[row]
@@ -2394,7 +2402,7 @@ class StudioWindow(QMainWindow):
 
     def run_ai(self):
         self._ai_timer.stop()
-        if self._job is not None or self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner:
+        if self._job is not None or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
             return
         self.update_state()
         if not self.ai_run.isEnabled() or not self.ai_prompt_ready():return
@@ -2431,7 +2439,7 @@ class StudioWindow(QMainWindow):
                     or self.ai_roi.isChecked()!=use_roi or self.ai_model.currentData()!=model or self.category.currentData()!=category
                     or proposal.category!=category or proposal.model!=model
                     or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
-                    or self.canvas.pending or self.canvas.stroke or self.canvas.ai_corner is not None):
+                    or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner is not None):
                 self.ai_refine=None
                 self.status.setText("Устаревшее AI-предложение отброшено")
                 return
@@ -2445,7 +2453,7 @@ class StudioWindow(QMainWindow):
 
     def accept_ai(self):
         if (self._job is not None or not self.ai_accept.isEnabled() or self.ai_proposal is None
-                or self.asset is None or self.dirty or self.canvas.pending or self.canvas.stroke):
+                or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry()):
             return
         proposal=self.ai_proposal
         try:
@@ -2491,8 +2499,7 @@ class StudioWindow(QMainWindow):
             return
         index = self.object_list.currentRow()
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
-                   and not self.canvas.pending and not self.canvas.stroke
-                   and not self.canvas.geometry_gesture_active()
+                   and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)
                    and not self.canvas.object_protected(index))
         self.remove_btn.setEnabled(allowed)
@@ -2515,7 +2522,7 @@ class StudioWindow(QMainWindow):
 
     def can_refine_polygon(self):
         if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
-                or self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None
+                or self.canvas.has_unfinished_geometry()
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
             return False
         obj = self.canvas.objects[self.canvas.selected_index]
@@ -2652,7 +2659,7 @@ class StudioWindow(QMainWindow):
     def reclassify_object(self):
         index = self.object_list.currentRow()
         category = self.category.currentData()
-        if self._job is not None or self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active():
+        if self._job is not None or self.canvas.has_unfinished_geometry():
             return
         if self.canvas.edit_block_reason or self.canvas.object_protected(index) or not 0 <= index < len(self.canvas.objects) or category not in self.canvas.categories:
             return
@@ -2690,7 +2697,7 @@ class StudioWindow(QMainWindow):
         self.start_job("Статистика…",operation,success)
 
     def postprocess_mask(self):
-        if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:
+        if self.asset is None or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry():
             return
         index=self.object_list.currentRow()
         if self.canvas.edit_block_reason or self.canvas.object_protected(index):
@@ -2717,7 +2724,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def separate_instances(self):
-        if self.asset is None or self._job is not None or self.dirty or self.canvas.pending or self.canvas.stroke:return
+        if self.asset is None or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry():return
         index=self.object_list.currentRow()
         if self.canvas.edit_block_reason or self.canvas.object_protected(index) or not 0<=index<len(self.canvas.objects):return
         try:
@@ -2790,7 +2797,7 @@ class StudioWindow(QMainWindow):
             return "Дождитесь завершения текущей операции или отмените её."
         if self.canvas.edit_block_reason:
             return self.canvas.edit_block_reason
-        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active())
+        pending = bool(self.canvas.has_unfinished_geometry())
         if button is self.finish:
             return "Выберите инструмент «Полигон» и поставьте не менее трёх вершин."
         if pending:
@@ -2838,7 +2845,7 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "augment_btn") or not hasattr(self,"export_btn"):
             return
         active = self.asset is not None
-        pending = bool(self.canvas.pending or self.canvas.stroke or self.canvas._vertex_drag is not None or self.canvas.translation is not None)
+        pending = bool(self.canvas.has_unfinished_geometry())
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
@@ -2918,7 +2925,7 @@ class StudioWindow(QMainWindow):
             self.image_meta.setToolTip(self.image_meta.text())
 
     def save(self):
-        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.pending or self.canvas.stroke or self.canvas.geometry_gesture_active():
+        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
@@ -2928,7 +2935,7 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def mark_negative(self):
-        if self.asset is None or self.dirty or self.canvas.objects or self.canvas.pending or self.canvas.stroke:
+        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.dirty or self.canvas.objects or self.canvas.has_unfinished_geometry():
             return
         if QMessageBox.question(self, "Отрицательный пример", "Подтверждаете, что на изображении отсутствуют все целевые объекты проекта?") != QMessageBox.StandardButton.Yes:
             return
@@ -2963,8 +2970,7 @@ class StudioWindow(QMainWindow):
         """Local confirmation is only valid for a completed, saved draft."""
         return bool(self.asset is not None and self._job is None
                     and not self.canvas.edit_block_reason and not self.dirty
-                    and not self.canvas.pending and not self.canvas.stroke
-                    and not self.canvas.geometry_gesture_active()
+                    and not self.canvas.has_unfinished_geometry()
                     and self.asset["revision"] > 0 and self.asset["status"] == "DRAFT"
                     and (self.canvas.objects or self.asset.get("imageDisposition") == "NEGATIVE"))
 

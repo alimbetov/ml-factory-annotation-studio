@@ -22,7 +22,7 @@ def pack_config():
 
 def idle(window):
     return (window.asset is not None and window._job is None and not window.dirty
-            and not window.canvas.pending and not window.canvas.stroke and window.canvas._vertex_drag is None
+            and not window.canvas.has_unfinished_geometry()
             and window.canvas.ai_corner is None and not window.canvas.edit_block_reason)
 
 class ReviewDialog(QDialog):

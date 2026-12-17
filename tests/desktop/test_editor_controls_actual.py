@@ -507,3 +507,65 @@ def test_direct_local_approval_rejects_unfinished_editor(editor,monkeypatch,stat
         canvas.edit_block_reason=reason
         canvas.cancel_pending()
     assert window.can_approve_current()
+
+@pytest.mark.parametrize("gesture",["vertex","translation"])
+def test_live_capture_blocks_competing_editor_actions(editor,monkeypatch,gesture):
+    """Existing saved draft + actual Qt capture: no competing service/modal action."""
+    from PySide6.QtWidgets import QMessageBox
+    from desktop import smart_contour_ui,video_preview_ui,source_family_dialog
+    from desktop import mask_postprocess_dialog,instance_separation_dialog
+
+    window,errors=editor
+    rectangle(window)
+    press(window.save_btn)
+    tool(window,"MOVE")
+    canvas=window.canvas
+    canvas.list_polygon_edit=True
+    saved=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    p=canvas.objects[0]["points"]
+    start=point(window,p[0] if gesture=="vertex" else [(p[0][0]+p[2][0])/2,(p[0][1]+p[2][1])/2])
+    end=point(window,(150,150) if gesture=="vertex" else (330,300))
+    assert not canvas.has_unfinished_geometry() and not window.dirty
+    assert window.editor_task_btn.isEnabled()
+    assert smart_contour_ui.allowed(window) and video_preview_ui.idle(window)
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(canvas,end,20)
+    try:
+        assert canvas.geometry_gesture_active() and canvas.has_unfinished_geometry()
+        assert (canvas._vertex_drag is not None)==(gesture=="vertex")
+        assert (canvas.translation is not None)==(gesture=="translation")
+        assert not window.dirty
+        assert not window.editor_task_btn.isEnabled()
+        assert not smart_contour_ui.allowed(window) and not video_preview_ui.idle(window)
+        calls=[];warnings=[]
+        def unexpected(*args,**kwargs):
+            calls.append(True)
+            raise AssertionError("Competing action must not start")
+        with monkeypatch.context() as patch:
+            patch.setattr(QMessageBox,"warning",lambda *args,**kwargs:warnings.append(args[1]))
+            patch.setattr(QMessageBox,"question",unexpected)
+            patch.setattr(window.studio,"save",unexpected)
+            patch.setattr(window,"start_job",unexpected)
+            patch.setattr(source_family_dialog,"SourceFamilyDialog",unexpected)
+            patch.setattr(mask_postprocess_dialog,"MaskPostprocessDialog",unexpected)
+            patch.setattr(instance_separation_dialog,"InstanceSeparationDialog",unexpected)
+            assert window.resolve_workspace_edits() is False
+            assert window._ready_to_submit(cv2d=True) is False
+            window.open_task_evidence(saved["id"],saved["revision"])
+            window.open_source_family(saved["id"])
+            window.postprocess_mask()
+            window.separate_instances()
+            window.run_ai()
+            window.save()
+            assert not calls and len(warnings)==2 and not errors
+        assert canvas.geometry_gesture_active() and window.asset==saved
+        assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    finally:
+        canvas.cancel_geometry_gesture()
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert not canvas.has_unfinished_geometry() and not window.dirty
+    assert window.asset==saved and window.resolve_workspace_edits()
+    assert window.editor_task_btn.isEnabled()
+    assert smart_contour_ui.allowed(window) and video_preview_ui.idle(window)
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before

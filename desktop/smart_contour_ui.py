@@ -76,8 +76,8 @@ def manual_prompt_changed(window):
 
 def allowed(window):
     return (window.asset is not None and window._job is None and not window.dirty
-            and not window.canvas.edit_block_reason and not window.canvas.pending and not window.canvas.stroke
-            and window.canvas._vertex_drag is None and window.canvas.ai_corner is None
+            and not window.canvas.edit_block_reason and not window.canvas.has_unfinished_geometry()
+            and window.canvas.ai_corner is None
             and window.category.currentData() is not None)
 
 def update(window):
