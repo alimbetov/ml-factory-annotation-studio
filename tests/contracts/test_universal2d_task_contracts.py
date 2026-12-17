@@ -548,3 +548,27 @@ def test_geometry_intent_does_not_change_existing_cv2d_evidence():
     verify_geometry_intent(raw,digest(raw),d,t,rev,{digest(p):p})
     assert build_evidence(d,t,p,digest(p),rev,facts)==old
     assert "geometryIntent" not in rev["objects"][0]
+
+@pytest.mark.parametrize("intent,tool",[
+    ("REGION_CONTOUR","DRAW"),("AXIS_ALIGNED_BOUND","BOX"),
+    ("ORIENTED_BOUND","OBB"),("APPROXIMATE_REGION","ELLIPSE"),
+    ("UNKNOWN","UNKNOWN")])
+@pytest.mark.parametrize("profile",["INSTANCE_SEGMENTATION","SEMANTIC_SEGMENTATION"])
+def test_intent_profile_requires_region_without_changing_task_evidence(intent,tool,profile):
+    from backend.studio.cv2d_task_policy import build_geometry_intent,check_geometry_intent_profiles
+    d,t=tax();p=policy(d,t,profile);q=policy(d,t,"OBJECT_DETECTION")
+    pins={digest(p):p,digest(q):q}
+    rev=revision(d,objects=[rect("o","d")])
+    facts={"pixelCoverage":"FOREGROUND_ONLY"} if profile=="SEMANTIC_SEGMENTATION" else {
+        "objectCoverage":"COMPLETE","negativeConfirmed":False}
+    original=build_evidence(d,t,p,digest(p),rev,facts)
+    raw=build_geometry_intent(d,t,rev,pins,{"o":{"intent":intent,"sourceTool":tool}})
+    checks=check_geometry_intent_profiles(raw,digest(raw),d,t,rev,pins)
+    region=intent=="REGION_CONTOUR"
+    assert checks[digest(p)]["status"]==("REVIEW_REQUIRED" if region else "BLOCKED")
+    assert checks[digest(p)]["nonRegionObjectIds"]==([] if region else ["o"])
+    assert checks[digest(q)]["status"]=="REVIEW_REQUIRED"
+    assert all(not x["reviewVerified"] and not x["trainingEligible"] for x in checks.values())
+    assert build_evidence(d,t,p,digest(p),rev,facts)==original
+    with pytest.raises(ValueError):
+        check_geometry_intent_profiles(raw,digest(raw),d,t,dict(rev,annotationRevision=2),pins)

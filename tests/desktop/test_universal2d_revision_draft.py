@@ -410,6 +410,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                 result=append_candidate()
                 assert result["asset"]["revision"]==expected
                 assert result["results"][sha]["status"]=="CANDIDATE_READY"
+                assert result["intentProfileChecks"][sha]["status"]=="REVIEW_REQUIRED"
                 assert not result["reviewVerified"] and not result["trainingEligible"]
                 db.commit()
         # Source v7 and its revisions were never changed by the candidate.
@@ -483,3 +484,24 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             with transaction(copy_path,write=True):
                 pytest.fail("v8 reached v7 transaction")
         assert copy_path.read_bytes()==before
+
+def test_task_draft_rechecks_taxonomy_after_publication_callback(tmp_path,monkeypatch):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        original=TaxonomyAuthority.current
+        changed=False
+        def current(instance,s):
+            descriptor,raw=original(instance,s)
+            return (descriptor,raw+b" ") if changed else (descriptor,raw)
+        monkeypatch.setattr(TaxonomyAuthority,"current",current)
+        def before_commit():
+            nonlocal changed
+            changed=True
+        with pytest.raises(ValueError,match="CV2D_TAXONOMY_CHANGED_DURING_DRAFT"):
+            save_task_draft(studio,session,authority,identifier,draft["revision"],[claim],
+                            before_commit=before_commit)
+        assert studio.get_asset(identifier)==draft
+        with transaction(studio.db_path) as db:
+            assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='cv2d_revision_drafts'").fetchone()

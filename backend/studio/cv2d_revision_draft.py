@@ -14,6 +14,7 @@ from .source_groups import group_for
 from .training_class_mapping import canonical, json_object, require
 from .cv2d_task_policy import (build_evidence_set, verify_evidence_set,
                                build_geometry_intent, verify_geometry_intent,
+                               _intent_profile_checks,
                                MAX_POLICIES, MAX_SET_BYTES, MAX_BYTES)
 
 TABLE="cv2d_revision_drafts"
@@ -164,6 +165,9 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
         require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
                 "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         before_commit()
+        _scope(studio,session,authority)
+        require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
+                "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         _insert_task_evidence(db,identifier,expected+1,raw,bundle,provenance)
         return {"asset":studio._current(db,asset),"evidenceSha256":digest(raw),
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
@@ -323,11 +327,13 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         from .cv2d_policy_authority import verify_pins
         with transaction(authority.db) as remote:
             authority.check_member(session,remote)
-            verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=True)
+            pins=verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=True)
+        intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
         db.execute("ROLLBACK TO geometry_intent_candidate_save")
         db.execute("RELEASE geometry_intent_candidate_save")
         raise
     return {"asset":asset,"evidenceSha256":digest(raw),"geometryIntentSha256":intent_sha,
-            "results":results,"reviewVerified":False,"trainingEligible":False}
+            "results":results,"intentProfileChecks":intent_checks,
+            "reviewVerified":False,"trainingEligible":False}

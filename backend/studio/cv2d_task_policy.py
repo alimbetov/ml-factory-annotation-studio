@@ -448,3 +448,25 @@ def verify_geometry_intent(raw,sha,descriptor,taxonomy_raw,revision,pinned_polic
     expected=build_geometry_intent(descriptor,taxonomy_raw,revision,pinned_policies,claims)
     require(raw==expected,"GEOMETRY_INTENT_CONTEXT_MISMATCH")
     return value
+
+def _intent_profile_checks(pinned_policies,claims):
+    """Candidate diagnostics on validated claims, never review or admission."""
+    checks={}
+    for sha,raw in sorted(pinned_policies.items()):
+        profile=json_object(raw)["taskProfile"]
+        ids=sorted(key for key,claim in claims.items()
+                   if claim["intent"]!="REGION_CONTOUR") if profile in (
+                       "INSTANCE_SEGMENTATION","SEMANTIC_SEGMENTATION") else []
+        checks[sha]={"status":"BLOCKED" if ids else "REVIEW_REQUIRED",
+                     "nonRegionObjectIds":ids,"reviewVerified":False,"trainingEligible":False}
+    return checks
+
+
+def check_geometry_intent_profiles(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies):
+    """Verify exact record before reporting its profile constraints.
+
+    Region-only segmentation is necessary, not sufficient. Existing task
+    results and wire remain unchanged; CANDIDATE_READY is not intent admission.
+    """
+    value=verify_geometry_intent(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies)
+    return _intent_profile_checks(pinned_policies,value["objects"])

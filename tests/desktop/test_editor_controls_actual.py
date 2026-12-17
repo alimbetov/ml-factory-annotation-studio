@@ -1102,3 +1102,23 @@ def test_import_modal_changed_context_cannot_schedule(editor,monkeypatch,route):
         else:window.import_video_path(Path("fixture.mp4"),2)
     assert not jobs and not errors
     assert window.asset["revision"]==0
+
+@pytest.mark.parametrize("change",["epoch","selection","locking","none"])
+def test_object_menu_context_fence(editor,monkeypatch,change):
+    from PySide6.QtWidgets import QMenu
+    window,errors=editor
+    rectangle(window)
+    window.object_list.setCurrentRow(0)
+    obj=copy.deepcopy(window.canvas.objects[0])
+    key=obj["id"]
+    position=window.object_list.visualItemRect(window.object_list.item(0)).center()
+    def select(menu,*args):
+        if change=="epoch":window._ai_epoch+=1
+        elif change=="selection":window.object_list.setCurrentRow(-1)
+        elif change=="locking":window.canvas.locked_objects.add(key)
+        return menu.actions()[0]
+    monkeypatch.setattr(QMenu,"exec",select)
+    window.object_menu(position)
+    assert (key in window.canvas.hidden_objects)==(change=="none")
+    assert (key in window.canvas.locked_objects)==(change=="locking")
+    assert window.canvas.objects==[obj] and not errors

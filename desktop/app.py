@@ -2329,9 +2329,14 @@ class StudioWindow(QMainWindow):
         if item is None or self._job is not None or self.canvas.has_unfinished_geometry():
             return
         row = self.object_list.row(item)
+        if not 0 <= row < len(self.canvas.objects):
+            return
         self.object_list.setCurrentRow(row)
         obj = self.canvas.objects[row]
         identifier = obj["id"]
+        context = smart_contour_ui.editor_context(self)
+        hidden = identifier in self.canvas.hidden_objects
+        locked = identifier in self.canvas.locked_objects
         menu = QMenu(self)
         visibility = menu.addAction("Показать" if identifier in self.canvas.hidden_objects else "Скрыть")
         locking = menu.addAction("Разблокировать" if identifier in self.canvas.locked_objects else "Заблокировать")
@@ -2339,6 +2344,17 @@ class StudioWindow(QMainWindow):
         lenses = menu.addMenu("Лупа")
         levels = {lenses.addAction("Выкл." if n == 0 else f"{n}×"): n for n in (0,2,4,8,16)}
         selected = menu.exec(self.object_list.viewport().mapToGlobal(position))
+        if selected is None:
+            return
+        if (context != smart_contour_ui.editor_context(self) or self._job is not None
+                or self.canvas.has_unfinished_geometry()
+                or self.object_list.currentRow() != row
+                or not 0 <= row < len(self.canvas.objects)
+                or self.canvas.objects[row]["id"] != identifier
+                or (identifier in self.canvas.hidden_objects) != hidden
+                or (identifier in self.canvas.locked_objects) != locked):
+            self.status.setText("Контекст меню изменился. Операция отменена.")
+            return
         if selected == visibility:
             self.canvas.hidden_objects.symmetric_difference_update({identifier})
         elif selected == locking:
