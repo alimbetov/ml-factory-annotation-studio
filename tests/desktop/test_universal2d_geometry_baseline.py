@@ -384,6 +384,10 @@ def test_iste_identity_candidate_merge_split_replay():
     objects=[obj("a","class-1",a),obj("b","class-1",b),obj("locked","class-2",locked)]
     claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for o in objects}
     original=copy.deepcopy(objects)
+    mismatch=copy.deepcopy(claims);mismatch["a"]["sourceTool"]="DRAW"
+    with pytest.raises(GeometryError,match="ISTE_MERGE_INTENT_MISMATCH"):
+        iste_identity_candidate(objects,w,h,categories,mismatch,{"locked"},"merge",["b","a"],"b")
+    assert objects==original
     merged=iste_identity_candidate(objects,w,h,categories,claims,{"locked"},"merge",["b","a"],"b")
     assert objects==original and [o["id"] for o in merged["objects"]]==["b","locked"]
     assert merged["objects"][1]==objects[2]

@@ -449,6 +449,7 @@ def identity_selected(window,operation_name):
     protected=frozenset(c.hidden_objects|c.locked_objects)
     context=editor_context(window);image_key=c.image.cacheKey()
     w,h=target["width"],target["height"]
+    if w*h>2_000_000:raise ValueError("ISTE_EDITOR_PREVIEW_LIMIT")
     with transaction(window.studio.db_path) as db:
         if db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(target["id"],)).fetchone():
             raise ValueError("ISTE_IDENTITY_DEPENDENT_MATERIAL")

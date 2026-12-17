@@ -839,6 +839,8 @@ def iste_identity_candidate(objects,width,height,categories,claims,protected,ope
     if operation=="merge":
         if len(ids)<2 or new_id is not None or new_category is not None or selector is not None:
             raise GeometryError("ISTE_MERGE")
+        if any(claims[i]!=claims[survivor_id] for i in ids):
+            raise GeometryError("ISTE_MERGE_INTENT_MISMATCH")
         result=merge(old,ids,survivor_id,budget)
         lineage=[{"outputId":survivor_id,"sourceIds":ids}]
     elif operation=="split":
