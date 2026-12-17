@@ -85,26 +85,44 @@ def run(window):
         identifier=window.asset["id"];revision=window.asset["revision"]
         category=window.category.currentData()
         prompt=Prompts(tuple(window.canvas.ai_points),window.canvas.ai_box)
+        studio,session,authority,sam=window.studio,window.session,window.authority,window.sam
+        taxonomy=window.taxonomy_descriptor
+        epoch=window._ai_epoch
+
+        def current_context():
+            return (enabled() and idle(window) and window.studio is studio
+                    and window.session==session and window.authority is authority
+                    and window.taxonomy_descriptor==taxonomy and window._ai_epoch==epoch
+                    and (window.asset["id"],window.asset["revision"])==(identifier,revision)
+                    and window.category.currentData()==category and not window.ai_roi.isChecked()
+                    and Prompts(tuple(window.canvas.ai_points),window.canvas.ai_box)==prompt)
+
+        def context_or_discard():
+            if current_context():return True
+            window.status.setText("Устаревшее Video AI-предложение отброшено")
+            return False
+
         # Whole canonical frame only, not ROI inference or modified source pixels.
         if window.ai_roi.isChecked():raise ValueError("Отключите локальный AI ROI для видеотрекинга")
-        prompt.arrays(window.studio.segmentation_input(identifier)[0])
+        prompt.arrays(studio.segmentation_input(identifier)[0])
         count,ok=QInputDialog.getInt(window,"SAM 2.1 Video","Число кадров, включая ключевой (2–16):",4,2,16)
-        if not ok:return
+        if not ok or not context_or_discard():return
         def operation(control):
-            ids=forward_ids(window.studio,identifier,count)
-            return window.sam.preview_video(window.studio,window.session,window.authority,pack,parameters,ids,{"track1":(category,prompt)},control)
+            ids=forward_ids(studio,identifier,count)
+            return sam.preview_video(studio,session,authority,pack,parameters,ids,{"track1":(category,prompt)},control)
         def success(results):
-            if not idle(window) or (window.asset["id"],window.asset["revision"])!=(identifier,revision):return
+            if not context_or_discard():return
             dialog=ReviewDialog(window,results)
-            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            if dialog.exec()!=QDialog.DialogCode.Accepted or not context_or_discard():return
             frame,proposal=dialog.selected()
-            if proposal is None:return
+            if proposal is None or proposal.category!=category:return
             if QMessageBox.question(window,"Video AI","Сохранить только выбранную маску как новый черновик?")!=QMessageBox.StandardButton.Yes:return
+            if not context_or_discard():return
             def persist(control):
                 control.checkpoint()
                 # Existing publication boundary disables cancellation before draft write.
                 control.publish()
-                return accept_frame(window.studio,window.session,window.authority,frame,proposal,confirmed=True)
+                return accept_frame(studio,session,authority,frame,proposal,confirmed=True)
             def saved(asset):
                 window.open_page(window.editor_page);window.load_asset(asset["id"])
                 window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
