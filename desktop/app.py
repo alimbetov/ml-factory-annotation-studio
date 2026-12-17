@@ -181,6 +181,7 @@ class Canvas(QWidget):
         self.saved_intent_present=False
         self.intent_enabled=False
         self.iste_guard=None
+        self.iste_pending_ai=None
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -215,6 +216,7 @@ class Canvas(QWidget):
         self.saved_intent_present=False
         self.intent_enabled=False
         self.iste_guard=None
+        self.iste_pending_ai=None
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -683,9 +685,14 @@ class Canvas(QWidget):
     def _history_state(self):
         return self.objects,self.mask_operation,self.geometry_intent
 
+    def _history_payload(self):
+        state=self._history_state()
+        return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
+
     def _history_snapshot(self,size):
-        """One snapshot, with its preflight byte count; no second history."""
-        return (*copy.deepcopy(self._history_state()),size)
+        """Same stack, including the pending AI record when present."""
+        state=(*copy.deepcopy(self._history_state()),size)
+        return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
     def _history_preflight(self,sizes,live_size):
         # Any reachable Undo/Redo position excludes exactly one live state.
@@ -699,7 +706,14 @@ class Canvas(QWidget):
         try:
             if self.iste_guard is not None:
                 self.iste_guard(source[-1][0],None,"HISTORY")
-            size=self._history_size(self._history_state())
+            target_pending=source[-1][4] if len(source[-1])>4 else None
+            if target_pending is not None:
+                from backend.studio.ai_provenance import encoded
+                from backend.studio.images import digest
+                if (self.iste_guard is None or target_pending["policySha256"]!=self.iste_guard.policy_sha
+                        or digest(encoded(source[-1][0]))!=target_pending["afterSha256"]):
+                    raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+            size=self._history_size(self._history_payload())
             sizes=[entry[3] for entry in self._undo+self._redo]
             if sum(sizes)-source[-1][3]+size>self.HISTORY_BYTE_LIMIT:
                 raise ValueError("История геометрии: превышен бюджет 256 MiB")
@@ -709,15 +723,28 @@ class Canvas(QWidget):
             return False
         destination.append(snapshot)
         self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
+        self.iste_pending_ai=target_pending
         return True
 
-    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,iste_tool=None):
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,iste_tool=None,iste_pending=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
+        if self.iste_pending_ai is not None:
+            raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
+        if iste_pending is not None:
+            from backend.studio.ai_provenance import encoded
+            from backend.studio.images import digest
+            if (self.iste_guard is None or iste_tool!="ISTE_AI" or replace_mask
+                    or iste_pending["policySha256"]!=self.iste_guard.policy_sha
+                    or digest(encoded(self.objects))!=iste_pending["beforeSha256"]
+                    or digest(encoded(objects))!=iste_pending["afterSha256"]):
+                raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+        elif iste_tool=="ISTE_AI":
+            raise ValueError("ISTE_AI_EVIDENCE_REQUIRED")
         if self.iste_guard is not None:
             if replace_mask or self.mask_operation is not None:
                 raise ValueError("ISTE: сохраните или отмените операцию маски")
@@ -735,11 +762,11 @@ class Canvas(QWidget):
         # Keep existing 50-entry retention. Byte overflow rejects the new
         # operation instead of silently discarding additional valid history.
         # Check all reachable Undo/Redo positions before any deep copies.
-        before_size=self._history_size(self._history_state())
-        next_size=self._history_size((objects,mask,claims))
+        before_size=self._history_size(self._history_payload())
+        next_size=self._history_size((objects,mask,claims) if iste_pending is None else (objects,mask,claims,iste_pending))
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
-        next_objects,next_mask,next_claims=copy.deepcopy((objects,mask,claims))
+        next_objects,next_mask,next_claims,next_pending=copy.deepcopy((objects,mask,claims,iste_pending))
         snapshot=self._history_snapshot(before_size)
         self._undo.append(snapshot)
         if len(self._undo)>50:
@@ -747,6 +774,7 @@ class Canvas(QWidget):
         self._redo.clear()
         self._pending_redo.clear()
         self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
+        self.iste_pending_ai=next_pending
         return True
 
     def history_preserves_locks(self, history):
@@ -3108,6 +3136,7 @@ class StudioWindow(QMainWindow):
         """Compare the current editor state with its durable revision."""
         return self.asset is not None and (self.canvas.objects != self.asset["objects"]
                                           or self.canvas.mask_operation is not None
+                                          or self.canvas.iste_pending_ai is not None
                                           or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
 
     def on_canvas_changed(self):
