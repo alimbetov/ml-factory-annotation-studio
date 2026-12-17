@@ -562,9 +562,75 @@ def manual_obb_edit(frame,handle,origin,target,width,height,*,snap=False):
     return result
 
 
+def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
+    """Optional bounded exact vector recovery. Never approximate a saved mask.
+
+    A single simple ring is representable by the current Polygon contract.
+    Holes, disconnected or point-touching components, excess complexity and
+    native raster mismatch preserve the original RLE, including its identity.
+    """
+    from shapely.geometry import box
+    from shapely.geometry.polygon import orient
+    from shapely.ops import unary_union
+    _dimensions(width,height)
+    if width*height>2_000_000:
+        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    checked=_normalized(obj,width,height,categories)
+    if checked!=obj:
+        raise GeometryError("ISTE_CANONICAL_INPUT")
+    if checked.get("geometryType")!="MASK":
+        return checked
+    ref=coco_stats(checked,width,height)["rle"]
+    checkpoint()
+    pixels=coco_mask.decode(ref)
+    # Sweep along the longer dimension; each rectangle covers an exact pixel run.
+    transpose=height>width
+    a=pixels.T if transpose else pixels
+    padded=np.pad(a,((0,0),(1,1)),constant_values=0)
+    transitions=padded[:,1:]!=padded[:,:-1]
+    if int(np.count_nonzero(transitions))>4096:
+        return checked
+    rows,edges=np.nonzero(transitions)
+    rectangles=[]
+    for i in range(0,len(edges),2):
+        if i%128==0:checkpoint()
+        y=int(rows[i]);lo=int(edges[i]);hi=int(edges[i+1])
+        if rows[i+1]!=y or not lo<hi:
+            return checked
+        rectangles.append(box(y,lo,y+1,hi) if transpose else box(lo,y,hi,y+1))
+    checkpoint()
+    if not rectangles:return checked
+    region=unary_union(rectangles)
+    checkpoint()
+    if region.geom_type!="Polygon" or region.interiors or not region.is_valid:
+        return checked
+    ring=orient(region.simplify(0,preserve_topology=True),sign=1.)
+    if ring.geom_type!="Polygon" or ring.interiors or not ring.is_valid:
+        return checked
+    points=[list(p) for p in list(ring.exterior.coords)[:-1]]
+    if not 3<=len(points)<=5000:return checked
+    # Avoid native polygon edge sampling on extreme aspect ratios.
+    steps=sum(math.ceil(5*max(abs(a[0]-b[0]),abs(a[1]-b[1])))+2
+              for a,b in zip(points,points[1:]+points[:1]))
+    if 64*steps+8*width*height>128*1024*1024:return checked
+    start=min(range(len(points)),key=lambda i:tuple(points[i]))
+    points=points[start:]+points[:start]
+    try:
+        candidate=_normalized({"id":obj["id"],"categoryId":obj["categoryId"],"points":points},
+                              width,height,categories)
+        raster=coco_stats(candidate,width,height)["rle"]
+        intersection=int(coco_mask.area(coco_mask.merge([ref,raster],intersect=True)))
+        if int(coco_mask.area(ref))+int(coco_mask.area(raster))-2*intersection==0:
+            checkpoint()
+            return candidate
+    except GeometryError:
+        pass
+    return checked
+
+
 def iste_region_candidate(objects, candidate, width, height, categories, claims, protected,
                           mode, *, checkpoint=lambda:None, proposal=None, prompts=None,
-                          expected_image=None, replace_existing=False, preview=True):
+                          expected_image=None, replace_existing=False, preview=True, polygon_edit=False):
     """Explicit bounded editor proposal; not a policy, writer or admission authority.
 
     Keep canonical bytes of unchanged objects. A changed donor loses its prior
@@ -585,6 +651,9 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     if existing is not None and (not replace_existing or mode!="protect" or proposal is not None
                                  or existing["categoryId"]!=checked["categoryId"]):
         raise GeometryError("ISTE_NEW_REGION_REQUIRED")
+    if polygon_edit and (existing is None or not replace_existing or not existing.get("points")
+                         or "maskRle" in existing or not checked.get("points") or "maskRle" in checked):
+        raise GeometryError("ISTE_POLYGON_EDIT_REQUIRED")
     if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
         raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
     budget=Budget(50_000_000,50_000_000,checkpoint)
@@ -606,17 +675,29 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     source={o["id"]:o for o in objects}
     previous={r.id:r for r in old}
     output=[]; changes=[]
+    recovery_pixels=8_000_000
     for r in result:
         checkpoint()
         prior=previous.get(r.id)
         if prior is not None and r is prior:
-            output.append(source[r.id])
-            continue
+            # A deliberate vertex edit may change the vector representation
+            # without changing one pixel. Keep it only if the entire candidate
+            # support equals the original; a fully clipped candidate is no-op.
+            if not (polygon_edit and r.id==new.id and checked!=source[r.id]
+                    and r.mask==new.mask):
+                output.append(source[r.id])
+                continue
         if r.id==new.id and r.mask==new.mask:
             obj=checked
         else:
             obj={"id":r.id,"categoryId":r.category,"geometryType":"MASK",
                  "maskRle":{"size":[height,width],"counts":r.mask.counts}}
+            # Preserve editability for polygon-origin candidates and donors.
+            original=checked if r.id==new.id else source[r.id]
+            if (original.get("points") and "maskRle" not in original
+                    and recovery_pixels>=width*height):
+                recovery_pixels-=width*height
+                obj=iste_recover_polygon(obj,width,height,categories,checkpoint=checkpoint)
         output.append(obj)
         changes.append({"id":r.id,"categoryId":r.category,
                         "before":area(prior.mask,budget) if prior else 0,
