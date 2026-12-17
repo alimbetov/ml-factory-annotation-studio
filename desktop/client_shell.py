@@ -196,6 +196,12 @@ class ClientWindow(StudioWindow):
         self.iste_btn.setToolTip("Явная операция Protect/Transfer для текущей Semantic Policy; AI только Preview")
         self.iste_btn.clicked.connect(self.open_iste_candidate)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_btn)
+        self.iste_protect_btn=QPushButton("ISTE · Protect")
+        self.iste_protect_btn.setObjectName("iste_protect_mode")
+        self.iste_protect_btn.setCheckable(True)
+        self.iste_protect_btn.setToolTip("Текущая ревизия: автоматически ограничивать Polygon / Lasso / Brush чужими территориями; точный RLE при обрезании. Остальные несовместимые мутации отклоняются.")
+        self.iste_protect_btn.clicked.connect(self.toggle_iste_protect)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_protect_btn)
         from desktop import video_preview_ui
         self.video_preview_btn=QPushButton("Video AI · Preview (candidate)")
         self.video_preview_btn.setObjectName("video_ai_preview")
@@ -495,6 +501,14 @@ class ClientWindow(StudioWindow):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
                 and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
                 and not self.canvas.has_unfinished_geometry()))
+        if hasattr(self,"iste_protect_btn"):
+            active=self.canvas.iste_guard is not None
+            self.iste_protect_btn.setChecked(active)
+            self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled
+                and self._job is None and not self.canvas.edit_block_reason
+                and (active or (not self.dirty and not self.canvas.has_unfinished_geometry()
+                    and not self.canvas._undo and not self.canvas._redo
+                    and self.asset["width"]*self.asset["height"]<=2_000_000))))
         if hasattr(self,"iste_btn"):
             self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
                 and not self.canvas.edit_block_reason and self.asset["width"]*self.asset["height"]<=2_000_000
@@ -1688,6 +1702,20 @@ class ClientWindow(StudioWindow):
         if item is None or self._job is not None:return
         self.open_task_evidence(*item.data(Qt.ItemDataRole.UserRole))
 
+    def toggle_iste_protect(self,checked):
+        from desktop.iste_ui import enable_protect
+        try:
+            if checked:
+                enable_protect(self)
+                self.status.setText("ISTE Protect включён для текущей ревизии. Новые контуры и кисть автоматически ограничиваются чужими территориями.")
+            elif self.canvas.iste_guard is not None:
+                if self.dirty or self.canvas.has_unfinished_geometry():
+                    raise ValueError("ISTE: сохраните или отмените черновик перед отключением режима")
+                self.canvas.iste_guard=None
+                self.status.setText("ISTE Protect выключен")
+        except Exception as exc:self.show_error(exc)
+        finally:self.update_state()
+
     def open_iste_candidate(self):
         from desktop import iste_ui
         iste_ui.run(self)
@@ -1719,6 +1747,8 @@ class ClientWindow(StudioWindow):
         return self.canvas.intent_enabled
 
     def _versioned_saved_mutation(self,target,current,mutation,label,*,taxonomy_cache=None):
+        if self.canvas.iste_guard is not None:
+            raise ValueError("ISTE: отдельная сохранённая мутация недоступна в режиме Protect")
         from backend.studio.cv2d_policy_authority import list_current
         from backend.studio.cv2d_revision_draft import save_runtime_semantic_draft
         from desktop.cv2d_task_dialog import TaskFactsDialog
@@ -1749,6 +1779,8 @@ class ClientWindow(StudioWindow):
         self.start_job("Universal2D · "+label+"…",persist,saved)
 
     def accept_ai(self):
+        if self.canvas.iste_guard is not None:
+            return self.open_iste_candidate()
         if not self.canvas.saved_intent_present:return super().accept_ai()
         if not self.can_accept_ai() or not self.ai_accept.isEnabled():return
         from backend.studio.segmentation import Prompts
@@ -1768,6 +1800,9 @@ class ClientWindow(StudioWindow):
         except Exception as exc:self.show_error(exc)
 
     def mark_negative(self):
+        if self.canvas.iste_guard is not None:
+            self.show_error("ISTE: отрицательная ревизия требует выхода из режима Protect")
+            return
         if not self.canvas.saved_intent_present:return super().mark_negative()
         if (not self.negative_btn.isEnabled() or self.asset is None or self._job is not None
                 or self.canvas.objects or self.draft_changed() or self.canvas.has_unfinished_geometry()):return
@@ -1791,6 +1826,11 @@ class ClientWindow(StudioWindow):
             target=copy.deepcopy(self.asset)
             context=editor_context(self)
             objects,mask,intent=copy.deepcopy(self.canvas._history_state())
+            iste_guard=self.canvas.iste_guard
+            iste_sha=None
+            if iste_guard is not None:
+                iste_guard(objects,None,"SAVE")
+                iste_sha=iste_guard.policy_sha
             policies=list_current(authority,session)
             if not policies:raise ValueError("Нет опубликованных Task Policies: Geometry Intent не сохранён")
             dialog=TaskFactsDialog(policies,self)
@@ -1803,11 +1843,18 @@ class ClientWindow(StudioWindow):
                     or self.canvas._history_state()!=(objects,mask,intent)
                     or studio.get_asset(target["id"])!=target):
                 raise ValueError("Контекст черновика изменился; сохранение отменено")
+            if self.canvas.iste_guard is not iste_guard:
+                raise ValueError("ISTE: изменился режим сохранения")
+            if iste_guard is not None:
+                iste_guard(objects,None,"SAVE")
+                if len(claims)!=1 or claims[0][1]!=iste_sha:
+                    raise ValueError("ISTE: сохранение требует текущую Semantic Policy")
             intent=self._complete_intent_claims(objects,intent)
             def persist(control):
                 return save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
                     objects,claims,intent,mask_operation=mask,
-                    checkpoint=control.checkpoint,before_commit=control.publish)
+                    checkpoint=control.checkpoint,before_commit=control.publish,
+                    **({"iste_policy_sha":iste_sha} if iste_sha is not None else {}))
             def saved(result):
                 if self.reload_published_asset(result["asset"]):
                     self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
