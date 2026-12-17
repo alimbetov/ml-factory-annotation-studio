@@ -70,3 +70,37 @@ The difference of high-water marks can be zero even when allocations occur; thes
 | Durable save | cv2d_revision_draft versioned transaction | current AI evidence PK(asset_id,revision), ordinary save zero AI events; approved versioned revision evidence and authority needed, not solved in lab |
 
 New experimental workflow .github/workflows/iste-territory-lab.yml runs only on the lab branch; requires native imports and zero skipped tests across Linux/macOS/Windows. Linux/macOS resource runs separate; Windows resource probe not supported by resource module. Workflow dependency pins are lab-only (NumPy/COCO aligned to backend pins, selected OpenCV headless pin). No production dependency or release flag changed. Actual GitHub workflow result must be checked at final candidate SHA. Geometry and main branches remain unchanged. Do not merge or activate before specification/architecture decision and foundation admissions.
+
+
+## Advanced Territory Intelligence Laboratory — increment 3 (17 December 2026)
+
+Actual local Linux Python 3.13.5, NumPy 2.3.5, OpenCV 4.13.0: final `python -m pytest -q test_iste_geometry.py test_iste_spatial.py test_iste_advanced.py`: **41 passed, 1 skipped in 13.70s**. Native COCO remains unavailable; previous exact SHA 82c0b31 workflow 50061959773 was queued at initial review. CI now requires 42 collected, zero skipped/errors/failures on each of three OS; actual results not inferred. New/changed source and tests verified by matching local Git blob hashes.
+
+| Scope | Disposition |
+|---|---|
+| .01–.04 | existing interval ownership/Protect/Transfer/nested set operations; additional 120 deterministic random multiclass scenarios (including deny), locked donor preservation |
+| .05 | two exact anchored partition fixtures, including winding grid-edge path; disconnected corridor denied, existing negative tests retained |
+| .06 | existing canonical snap candidate only |
+| .07 | actual pure Transfer stroke and selected-object Eraser; no implicit background, locked/empty target denied |
+| .08 | explicit unowned connected gap proposal, bounded area and Manhattan thickness proxy, two distance maps, ties remain unresolved; not automatic gap detection or commit; actual coverage/closure authority still required |
+| .09 | exact complement candidate in fixed corridor, third support denied; no model inference, anchor/topology acceptance or prompt lifecycle qualified |
+| .10 | removal primitive via Eraser; Uncertainty Zone with local IGNORE evidence remains HOLD |
+| .11 | OpenCV Watershed proposal with explicit unresolved support; class seed ownership and union check; no automatic ridge assignment |
+| .12 | bounded connected-component fill within explicit allowed mask; reject border escape; no inferred image barriers or class |
+| .13/.14 | exact union with explicit survivor, selector partition with explicit new ID/class; product identity/reference/attribute/lineage authorization still OPEN |
+| .15/.16 | disk dilation/erosion, exact writable ROI, Protect/Transfer expand, Shrink only Protect; current full bounded canvas ≤2MP, no tiled mapping |
+ 
+Additional binary-mask validation rejects nonbinary values, floating dtype and non-2D arrays. Shared requires one 4-connected corridor. None of these lab functions writes a canonical annotation, AI acceptance event, taxonomy or policy.
+
+### Measured workloads
+
+Fresh local child processes, one end-to-end sample each (including generation and validation), no percentile or GUI SLA claim.
+
+| Case | Workload | Elapsed ms | RSS high-water before / after MiB | Result |
+|---|---|---:|---|---|
+| objects | 60MP, 200 disjoint 50-pixel intervals, 4 classes, Protect no-op and validation | 540.235 | 93.766 / 93.891 | Exact no-op and identity PASS |
+| dense | 1MP, 2 complementary alternating masks, 500000 foreground intervals per mask, 2000001 encoded chars total, three set operations | 5906.766 | 93.637 / 97.387 | Expected areas 1000000/0/500000; difference equals input bytes |
+
+Work/char accounting for operations respectively 1295662/1175058 and 11000030/8000027; setup has separate quotas, not included. Resource probes are not equivalent to production allocation accounting. Dense mask cost and quadratic validation are actual optimization targets, not PASS against UI p95. No combined dense 60MP/200 objects, no 60MP tiled spatial operation. Windows resource experiment remains unavailable with resource module. No new production dependencies/schema, no GUI integration. Experimental algorithm coverage is not ISTE functional acceptance; DEC.01–06, native COCO CI, exact-SHA, policy, lifecycle/evidence, resources and human pilot remain open.
+
+Do not merge experimental branch or bypass Geometry Portfolio admission. Next work should focus on measured run-count and validation bottlenecks, then complete topology/prompt/authority contracts rather than add new features.
