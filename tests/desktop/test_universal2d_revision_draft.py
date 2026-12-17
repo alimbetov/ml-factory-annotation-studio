@@ -571,3 +571,26 @@ def test_task_reader_rejects_revision_superseded_during_verification(tmp_path,mo
         assert studio.get_asset(identifier)["revision"]==rev+1
         with transaction(studio.db_path) as db:
             assert db.execute("SELECT COUNT(*) FROM cv2d_revision_drafts").fetchone()[0]==1
+
+@pytest.mark.parametrize("column",["policies","evidence","provenance"])
+def test_task_evidence_descriptor_guard_precedes_payload_fetch(tmp_path,column):
+    from backend.studio.cv2d_revision_draft import _task_evidence_row
+    from backend.studio.cv2d_task_policy import MAX_SET_BYTES
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        rev=saved["asset"]["revision"]
+        with transaction(studio.db_path,write=True) as db:
+            original=db.execute("SELECT provenance FROM cv2d_revision_drafts").fetchone()[0]
+            db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}=zeroblob(?)",
+                       (MAX_SET_BYTES+1,))
+            statements=[]
+            db.set_trace_callback(statements.append)
+            reason="CV2D_DRAFT_CONTEXT_MISMATCH" if column=="provenance" else "CV2D_DRAFT_SIZE"
+            with pytest.raises(ValueError,match=reason):
+                _task_evidence_row(db,identifier,rev,original)
+            assert not any("SELECT * FROM cv2d_revision_drafts" in sql for sql in statements)
+            db.set_trace_callback(None)

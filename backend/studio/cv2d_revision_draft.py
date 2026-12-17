@@ -175,17 +175,25 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
 
 
 def _task_evidence_row(db,identifier,number,provenance):
-    """Shared persisted-evidence boundary for current, intent and wire readers."""
+    """Shared bounded persisted-evidence boundary; caller owns the snapshot."""
     require(db.in_transaction,"CV2D_DRAFT_TRANSACTION_REQUIRED")
     require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
             is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    # SQLite evaluates descriptors without transferring arbitrary payloads to
+    # Python. A second SELECT is safe in the same read/write transaction.
+    info=db.execute("""SELECT typeof(policies),length(policies),
+                              typeof(evidence),length(evidence),
+                              typeof(provenance),length(provenance)
+                       FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?""",
+                    (identifier,number)).fetchone()
+    require(info is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    require(info[0]=="blob" and 0<info[1]<=MAX_SET_BYTES
+            and info[2]=="blob" and 0<info[3]<=MAX_SET_BYTES,"CV2D_DRAFT_SIZE")
+    require(isinstance(provenance,bytes) and bool(provenance)
+            and info[4]=="blob" and info[5]==len(provenance),"CV2D_DRAFT_CONTEXT_MISMATCH")
     row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
                    (identifier,number)).fetchone()
-    require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-    require(all(isinstance(row[k],bytes) and 0<len(row[k])<=MAX_SET_BYTES
-                for k in ("policies","evidence")),"CV2D_DRAFT_SIZE")
-    require(isinstance(row["provenance"],bytes) and bool(row["provenance"])
-            and digest(row["policies"])==row["policies_sha"]
+    require(digest(row["policies"])==row["policies_sha"]
             and digest(row["evidence"])==row["evidence_sha"]
             and digest(row["provenance"])==row["provenance_sha"]
             and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
@@ -304,11 +312,12 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
             studio,db,session,authority,identifier,number,current=current)
         require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
                 is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+        info=db.execute("""SELECT typeof(payload),length(payload) FROM geometry_intent_evidence
+            WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+        require(info is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+        require(info[0]=="blob" and 0<info[1]<=MAX_BYTES,"GEOMETRY_INTENT_SIZE")
         row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
             WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
-        require(row is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
-        require(isinstance(row["payload"],bytes) and 0<len(row["payload"])<=MAX_BYTES,
-                "GEOMETRY_INTENT_SIZE")
         value=verify_geometry_intent(row["payload"],row["payload_sha"],
                                      descriptor,taxonomy,revision,pins)
         # Currentness is a separate check, not part of immutable record bytes.
