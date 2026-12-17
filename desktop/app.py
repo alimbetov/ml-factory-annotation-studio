@@ -116,6 +116,9 @@ class Canvas(QWidget):
         self.image = QImage()
         self._paint_cache = {}
         self._derived_view = None
+        self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
+        self._box_gesture=None
+        self._box_preview=None
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self._pending_redo: list[list[float]] = []
@@ -177,6 +180,7 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
+        self._box_gesture=self._box_preview=None
         self._derived_view=None
         self._paint_cache.clear()
         self.image = image
@@ -213,7 +217,7 @@ class Canvas(QWidget):
         self.pendingChanged.emit()
 
     def geometry_gesture_active(self):
-        return self._vertex_drag is not None or self.translation is not None
+        return self._vertex_drag is not None or self.translation is not None or self._box_gesture is not None
 
     def pointer_capture_active(self):
         """Existing one-button vertex, translation or raster stroke capture."""
@@ -229,6 +233,7 @@ class Canvas(QWidget):
 
     def cancel_geometry_gesture(self):
         active = self.pointer_capture_active()
+        self._box_gesture=self._box_preview=None
         self.stroke = []
         self._vertex_drag = self._drag_preview = None
         self.translation = self.translation_preview = self.edge_hint = None
@@ -708,13 +713,13 @@ class Canvas(QWidget):
         return before == after
 
     def can_undo(self):
-        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
-                and self.translation is None and bool(self.pending or self._undo)
+        return (not self.edit_block_reason and not self.pointer_capture_active()
+                and bool(self.pending or self._undo)
                 and (bool(self.pending) or self.history_preserves_locks(self._undo)))
 
     def can_redo(self):
-        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
-                and self.translation is None and bool(self._pending_redo or (not self.pending and self._redo and self.history_preserves_locks(self._redo))))
+        return (not self.edit_block_reason and not self.pointer_capture_active()
+                and bool(self._pending_redo or (not self.pending and self._redo and self.history_preserves_locks(self._redo))))
 
     def undo(self):
         if not self.can_undo():
@@ -775,6 +780,118 @@ class Canvas(QWidget):
             raise ValueError("Изображение не открыто")
         return [min(float(self.image.width()), max(0.0, (point.x() - rect.left()) * self.image.width() / rect.width())),
                 min(float(self.image.height()), max(0.0, (point.y() - rect.top()) * self.image.height() / rect.height()))]
+
+    def raw_image_point(self,point):
+        rect=self.image_rect()
+        if rect.isEmpty():raise ValueError("Изображение не открыто")
+        return [(point.x()-rect.left())*self.image.width()/rect.width(),
+                (point.y()-rect.top())*self.image.height()/rect.height()]
+
+    def selected_box_bounds(self):
+        from backend.studio.cv2d_geometry import rectangle_bounds
+        if (not self.professional_box or not self.intent_enabled or self.image.isNull()
+                or not 0<=self.selected_index<len(self.objects)):return None
+        obj=self.objects[self.selected_index]
+        return rectangle_bounds(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+
+    @staticmethod
+    def box_handles(bounds):
+        x,y,u,v=bounds;mx=(x+u)/2;my=(y+v)/2
+        return {"NW":(x,y),"N":(mx,y),"NE":(u,y),"E":(u,my),
+                "SE":(u,v),"S":(mx,v),"SW":(x,v),"W":(x,my)}
+
+    def _box_press(self,point):
+        if not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED"):
+            raise ValueError("BOX: включите режим контуров.")
+        raw=self.raw_image_point(point)
+        bounds=self.selected_box_bounds() if not self.pending else None
+        handle=None;source=None
+        if bounds is not None:
+            hits=[]
+            for name,xy in self.box_handles(bounds).items():
+                delta=self.map_point(xy)-point
+                distance=delta.x()**2+delta.y()**2
+                if distance<=8**2:hits.append((distance,name))
+            x,y,u,v=bounds
+            handle=min(hits)[1] if hits else "MOVE" if x<=raw[0]<=u and y<=raw[1]<=v else None
+            if handle:
+                if self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index):
+                    raise ValueError("BOX: объект скрыт, заблокирован или ожидает сохранения.")
+                source=copy.deepcopy(self.objects[self.selected_index])
+        self._box_gesture={"screen":QPointF(point),"origin":raw,"anchor":copy.deepcopy(self.pending),
+                           "handle":handle,"bounds":bounds,"source":source,
+                           "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
+                           "category":self.category,"image":self.image.cacheKey()}
+        self._box_preview=None
+        self.preview_error=""
+        self.pendingChanged.emit()
+        self.update()
+
+    def _box_candidate(self,gesture,point):
+        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit
+        target=self.raw_image_point(point)
+        w,h=self.image.width(),self.image.height()
+        if gesture["handle"]:
+            return rectangle_edit(gesture["bounds"],gesture["handle"],gesture["origin"],target,w,h)
+        origin=gesture["anchor"][0] if gesture["anchor"] else gesture["origin"]
+        return rectangle_points(origin,target,w,h)
+
+    def _box_move(self,point):
+        gesture=self._box_gesture
+        try:
+            if (not gesture["handle"] and not gesture["anchor"]
+                    and (point-gesture["screen"]).manhattanLength()<4):
+                self._box_preview=None
+                self.preview_error=""
+            else:
+                self._box_preview=self._box_candidate(gesture,point)
+                self.preview_error=""
+        except ValueError as exc:
+            self._box_preview=None
+            self.preview_error=str(exc)
+        self.update()
+
+    def _box_release(self,point):
+        gesture=self._box_gesture
+        self._box_gesture=self._box_preview=None
+        self.preview_error=""
+        try:
+            if (self.edit_block_reason or self.tool_mode!="BOX" or self.image.cacheKey()!=gesture["image"]
+                    or self.pending!=gesture["anchor"] or self.category!=gesture["category"]
+                    or not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED")):
+                raise ValueError("BOX: контекст жеста изменился.")
+            dragged=(point-gesture["screen"]).manhattanLength()>=4
+            if gesture["handle"]:
+                source=gesture["source"]
+                if (not 0<=self.selected_index<len(self.objects) or self.objects[self.selected_index]!=source
+                        or self.geometry_intent.get(source["id"])!=gesture["claim"]
+                        or self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)):
+                    raise ValueError("BOX: выбранный объект изменился.")
+                if not dragged:return
+                points=self._box_candidate(gesture,point)
+                checked=validate_objects([dict(source,points=points)],self.image.width(),
+                                         self.image.height(),self.categories)[0]
+                if checked==source:return
+                objects=list(self.objects);objects[self.selected_index]=checked
+                if self._commit_draft(objects,intent_updates={source["id"]:gesture["claim"]}):
+                    self.changed.emit()
+            elif not gesture["anchor"] and not dragged:
+                raw=self.raw_image_point(point)
+                if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+                    raise ValueError("BOX: точка вне изображения.")
+                self._pending_redo.clear()
+                self.pending=[gesture["origin"]]
+            else:
+                self.pending=self._box_candidate(gesture,point)
+                try:self.finish_polygon()
+                except Exception:
+                    self.pending=gesture["anchor"]
+                    raise
+        except Exception as exc:
+            self.editBlocked.emit(str(exc))
+        finally:
+            self.pendingChanged.emit()
+            self.update()
 
     def _draw_cached_layer(self,painter,slot,content_key,draw):
         """Reuse a bounded viewport raster, never an authoritative image/mask.
@@ -922,6 +1039,20 @@ class Canvas(QWidget):
                     draw_vertices(painter)
         if not vertices_drawn:
             self._paint_cache.pop("vertices",None)
+        if (self.professional_box and self.tool_mode=="BOX" and self.overlays_visible
+                and self.overlay_mode in ("POLYGON","COMBINED") and not self.edit_block_reason):
+            bounds=self.selected_box_bounds()
+            if self._box_preview is not None:
+                painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(QPolygonF([map_point(p) for p in self._box_preview]))
+            elif (bounds is not None and not self.pending and not self.object_protected(self.selected_index)
+                  and not self.mask_output_awaits_save(self.selected_index)):
+                painter.setPen(QPen(QColor("#70b7ff"),1.5))
+                painter.setBrush(QColor("white"))
+                for xy in self.box_handles(bounds).values():
+                    center=map_point(xy)
+                    painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
         aabb=self._current_derived_aabb()
         if aabb is not None:
             x1,y1,x2,y2=aabb["torchvisionXYXY"]
@@ -1120,6 +1251,10 @@ class Canvas(QWidget):
 
     def mouseMoveEvent(self, event):
         self.cursor_point = event.position()
+        if self._box_gesture is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._box_move(event.position())
+            event.accept()
+            return
         if self.translation is not None and event.buttons() & Qt.MouseButton.LeftButton:
             origin, _, points = self.translation
             self.translation_preview = self.translated_points(origin, self.canonical_point(event.position()), points)
@@ -1155,6 +1290,10 @@ class Canvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if self._box_gesture is not None and event.button()==Qt.MouseButton.LeftButton:
+            self._box_release(event.position())
+            event.accept()
+            return
         if self.translation is not None and event.button() == Qt.MouseButton.LeftButton:
             origin, identifier, points = self.translation
             self.translation = self.translation_preview = None
@@ -1333,6 +1472,10 @@ class Canvas(QWidget):
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
             elif self.tool_mode == "BOX":
+                if self.professional_box:
+                    self._box_press(point)
+                    event.accept()
+                    return
                 if not self.pending:
                     self._pending_redo.clear()
                     self.pending = [canonical]
@@ -1372,6 +1515,11 @@ class Canvas(QWidget):
             raise ValueError(self.edit_block_reason)
         if self.pointer_capture_active() or self.tool_mode not in {"DRAW", "BOX"}:
             raise ValueError("Завершите текущий жест и выберите инструмент создания полигона.")
+        if self.professional_box and self.tool_mode=="BOX":
+            from backend.studio.cv2d_geometry import rectangle_bounds
+            if rectangle_bounds({"points":self.pending},{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"},
+                                 self.image.width(),self.image.height()) is None:
+                raise ValueError("BOX: требуется прямоугольник из четырёх углов.")
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
@@ -1389,6 +1537,7 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self._box_gesture=self._box_preview=None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
         self._vertex_drag = self._drag_preview = None
@@ -1700,7 +1849,7 @@ class StudioWindow(QMainWindow):
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (ЛКМ/ПКМ или 2 клика)", "MOVE"),
                             ("Вставить вершину в середину ребра", "INSERT"), ("Удалить вершину", "DELETE"),
-                            ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
+                            ("Прямоугольник (2 угла / drag)" if self.canvas.professional_box else "Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
         self.tool.currentIndexChanged.connect(self.change_tool)
@@ -1775,6 +1924,12 @@ class StudioWindow(QMainWindow):
         self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)
         self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
+        if self.canvas.professional_box:
+            self.box_info=QLabel()
+            self.box_info.setObjectName("rectangle_inspector")
+            self.box_info.setWordWrap(True)
+            self.box_info.setVisible(False)
+            right_l.addWidget(self.box_info)
         history = QHBoxLayout()
         self.undo_btn = QPushButton("Undo")
         self.redo_btn = QPushButton("Redo")
@@ -3134,6 +3289,12 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "remove_btn"):
             return
         index = self.object_list.currentRow()
+        if hasattr(self,"box_info"):
+            bounds=self.canvas.selected_box_bounds()
+            self.box_info.setVisible(bounds is not None)
+            if bounds is not None:
+                x,y,u,v=bounds
+                self.box_info.setText(f"BOX · X {x:.2f} · Y {y:.2f} px\nW {u-x:.2f} · H {v-y:.2f} px\nS {(u-x)*(v-y):.2f} px² (геометрическая площадь)")
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)

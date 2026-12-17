@@ -1363,3 +1363,34 @@ def test_eng_r3_development_selector_actual_worker(tmp_path,monkeypatch,mode):
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.close();window.deleteLater();app.processEvents()
+
+
+def test_eng_c0_versioned_rectangle_reopen_retains_edit_provenance(tmp_path):
+    from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit,rectangle_bounds
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        claims=[(p,sha,facts)]
+        obj={"id":"box","categoryId":"PL-DAMAGE","points":rectangle_points((5,3),(22,12),64,48)}
+        intent={"box":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                         [obj],claims,intent,migrate=True)["asset"]
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==saved
+        version,orig,present=runtime_geometry_state(studio,session,authority,identifier,
+                                          saved["revision"],include_presence=True)
+        assert (version,orig,present)==(8,intent,True)
+        bounds=rectangle_bounds(saved["objects"][0],orig["box"],64,48)
+        assert bounds==(5.,3.,22.,12.)
+        edited=dict(saved["objects"][0],points=rectangle_edit(bounds,"SE",(22,12),(25,15),64,48))
+        revised=save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                                            [edited],claims,intent)["asset"]
+        assert revised["revision"]==saved["revision"]+1
+        assert rectangle_bounds(revised["objects"][0],orig["box"],64,48)==(5.,3.,25.,15.)
+        assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                                      include_presence=True)==(8,intent,True)

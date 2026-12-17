@@ -242,3 +242,52 @@ def semantic_draft_view(objects,width,height,class_indices,intent,*,background_c
                  backgroundConfirmed=bool(background_confirmed and not excluded),
                  reviewVerified=False,trainingEligible=False)
     return mask,stats
+
+
+def rectangle_points(first,second,width,height,*,normalize=True):
+    """Canonical pixel-edge rectangle, no clamping or integer rounding.
+
+    normalize is for creation from two opposite corners only. Resize and
+    translation must preserve the axis order (no inverted handle crossing).
+    Existing canonical validation remains the final occupied-pixel gate.
+    """
+    _dimensions(width,height)
+    x,y=first;u,v=second
+    if not all(math.isfinite(p) for p in (x,y,u,v)):
+        raise GeometryError("BOX_NONFINITE")
+    if normalize:x,u=min(x,u),max(x,u);y,v=min(y,v),max(y,v)
+    if not (0<=x<u<=width and 0<=y<v<=height):
+        raise GeometryError("BOX_BOUNDS_OR_INVERSION")
+    return [[x,y],[u,y],[u,v],[x,v]]
+
+
+def rectangle_bounds(obj,claim,width,height):
+    """Only explicit BOX provenance plus exact canonical axis shape qualifies."""
+    if claim!={"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}:
+        return None
+    if "maskRle" in obj or obj.get("geometryType")=="MASK":return None
+    points=obj.get("points",[])
+    if len(points)!=4:return None
+    try:
+        xs,ys=zip(*points)
+        x,y,u,v=min(xs),min(ys),max(xs),max(ys)
+        expected=rectangle_points((x,y),(u,v),width,height,normalize=False)
+        if set(map(tuple,points))!=set(map(tuple,expected)):return None
+        if any((a[0]==b[0])==(a[1]==b[1]) for a,b in zip(points,points[1:]+points[:1])):return None
+    except (TypeError,ValueError,GeometryError):return None
+    return x,y,u,v
+
+
+def rectangle_edit(bounds,handle,origin,target,width,height):
+    """Stable opposite edge/axis; MOVE translates the entire box without clamp."""
+    x,y,u,v=bounds
+    dx,dy=target[0]-origin[0],target[1]-origin[1]
+    if handle=="MOVE":x+=dx;u+=dx;y+=dy;v+=dy
+    else:
+        if handle not in ("NW","N","NE","E","SE","S","SW","W"):
+            raise GeometryError("BOX_HANDLE")
+        if "W" in handle:x+=dx
+        if "E" in handle:u+=dx
+        if "N" in handle:y+=dy
+        if "S" in handle:v+=dy
+    return rectangle_points((x,y),(u,v),width,height,normalize=False)

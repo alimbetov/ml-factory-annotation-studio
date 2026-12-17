@@ -521,3 +521,89 @@ def test_display_cache_vertex_mutation_and_overlay_budget(canvas,monkeypatch):
         canvas.set_overlay("MASK",0)
     assert not canvas._paint_cache
     assert canvas.objects==before
+
+
+@pytest.mark.parametrize("handle,delta,expected",[
+    ("NW",(10,20),(110,120,300,250)),("N",(10,20),(100,120,300,250)),
+    ("NE",(10,20),(100,120,310,250)),("E",(10,20),(100,100,310,250)),
+    ("SE",(10,20),(100,100,310,270)),("S",(10,20),(100,100,300,270)),
+    ("SW",(10,20),(110,100,300,270)),("W",(10,20),(110,100,300,250)),
+    ("MOVE",(10,20),(110,120,310,270))])
+def test_eng_c0_rectangle_stable_opposite_edges(handle,delta,expected):
+    from backend.studio.cv2d_geometry import rectangle_edit
+    x,y,u,v=expected
+    assert rectangle_edit((100,100,300,250),handle,(0,0),delta,600,400)==[
+        [x,y],[u,y],[u,v],[x,v]]
+
+
+def test_eng_c0_rectangle_no_inversion_or_inferred_provenance():
+    from backend.studio.cv2d_geometry import rectangle_bounds,rectangle_points,rectangle_edit
+    claim={"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}
+    obj={"points":[[2,2],[10,2],[10,8],[2,8]]}
+    assert rectangle_bounds(obj,None,20,20) is None
+    assert rectangle_bounds(obj,{"intent":"REGION_CONTOUR","sourceTool":"DRAW"},20,20) is None
+    assert rectangle_bounds(obj,claim,20,20)==(2,2,10,8)
+    assert rectangle_bounds(dict(obj,points=[obj["points"][i] for i in (0,2,1,3)]),claim,20,20) is None
+    assert rectangle_bounds(dict(obj,maskRle={}),claim,20,20) is None
+    assert rectangle_points((10,8),(2,2),20,20)==obj["points"]
+    for handle,target in [("W",(9,0)),("E",(-9,0)),("N",(0,7)),("MOVE",(-3,0))]:
+        with pytest.raises(GeometryError):
+            rectangle_edit((2,2,10,8),handle,(0,0),target,20,20)
+    with pytest.raises(GeometryError):rectangle_points((0,0),(21,1),20,20)
+    with pytest.raises(GeometryError):rectangle_points((0,0),(0,1),20,20)
+
+
+@pytest.mark.parametrize("creation",["drag","two_click"])
+def test_eng_c0_actual_qt_rectangle_creation_edit_history(canvas,creation):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.professional_box=True
+    canvas.intent_enabled=True
+    canvas.objects=[];canvas.selected_index=-1
+    canvas.set_tool("BOX")
+    canvas.show();QApplication.processEvents()
+    errors=[];canvas.editBlocked.connect(errors.append);canvas.editFailed=lambda exc:errors.append(str(exc))
+    a=canvas.map_point((100,100)).toPoint();b=canvas.map_point((300,250)).toPoint()
+    if creation=="drag":
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=a)
+        assert canvas.pointer_capture_active() and not canvas.can_undo()
+        QTest.mouseMove(canvas,b)
+        assert canvas.objects==[]
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=b)
+    else:
+        QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=a)
+        assert len(canvas.pending)==1
+        QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=b)
+    assert len(canvas.objects)==1 and not errors
+    assert len(canvas._undo)==1 and not canvas.pending
+    original=copy.deepcopy(canvas.objects)
+    identifier=original[0]["id"]
+    assert canvas.geometry_intent[identifier]=={"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}
+    canvas.set_overlay("POLYGON",0)
+    bounds=canvas.selected_box_bounds()
+    assert bounds is not None
+    x,y,u,v=bounds
+    start=canvas.map_point((u,(y+v)/2)).toPoint()
+    end=canvas.map_point((u+40,(y+v)/2)).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    assert canvas._box_gesture["handle"]=="E"
+    QTest.mouseMove(canvas,end)
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert not errors
+    changed=canvas.selected_box_bounds()
+    assert changed[:2]==bounds[:2] and changed[3]==v and changed[2]>u
+    assert len(canvas._undo)==2
+    assert canvas.geometry_intent[identifier]=={"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}
+    canvas.undo();assert canvas.objects==original
+    canvas.redo();assert canvas.selected_box_bounds()==changed
+    # A cancelled drag never modifies the canonical draft or history.
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    start=canvas.map_point((changed[2],(y+v)/2)).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    canvas.cancel_geometry_gesture()
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+    canvas.locked_objects.add(identifier)
+    QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=start)
+    assert not canvas.pointer_capture_active() and errors
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
