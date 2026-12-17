@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QDialog,QDialogButtonBox,QHBoxLayout,QLabel,QVBoxLayout,
                                QInputDialog,QPlainTextEdit)
 
-from backend.studio.cv2d_geometry import iste_region_candidate
+from backend.studio.cv2d_geometry import iste_region_candidate, iste_validate_draft
 from backend.studio.cv2d_policy_authority import list_current
 from backend.studio.db import transaction
 from backend.studio.semantic_binding import revision_binding
@@ -145,9 +145,68 @@ def run(window):
             # Existing history invalidates changed donor claims. DRAW is the actual
             # origin of the newly drawn region, not a new persisted ISTE operation code.
             updates={result["targetId"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
-            if c._commit_draft(result["objects"],intent_updates=updates):
+            if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_EXPLICIT"):
                 c.pending=[];c.changed.emit();c.pendingChanged.emit();c.update()
                 c.polygonFinished.emit()
                 window.status.setText("ISTE · "+mode+" · локальный черновик; Save через существующий Task Evidence")
         window.start_job("Universal2D · ISTE Preview…",operation,success)
     except Exception as exc:window.show_error(exc)
+
+
+def enable_protect(window):
+    """Explicit, material-local development mode. Not a persisted policy flag."""
+    c=window.canvas
+    if (window._job is not None or window.dirty or c.has_unfinished_geometry()
+            or c._undo or c._redo or c.edit_block_reason or c.mask_operation is not None):
+        raise ValueError("ISTE: включайте режим на чистой сохранённой ревизии")
+    scope=policy_context(window)
+    sha,categories,has_attributes=scope
+    if has_attributes:
+        raise ValueError("ISTE: типизированные атрибуты требуют контракта переноса")
+    if any(c.geometry_intent.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in c.objects):
+        raise ValueError("ISTE: необходим подтверждённый region intent всех объектов")
+    target=copy.deepcopy(window.asset)
+    owners=(window.studio,window.session,window.authority)
+    w,h=target["width"],target["height"]
+    iste_validate_draft(c.objects,w,h,categories)
+
+    def guard(objects,updates,tool):
+        if (not c.intent_enabled or c.edit_block_reason or window.asset!=target
+                or (window.studio,window.session,window.authority)!=owners
+                or window.studio.get_asset(target["id"])!=target
+                or policy_context(window)!=scope):
+            raise ValueError("ISTE: изменился контекст режима; откройте материал повторно")
+        old={o["id"]:o for o in c.objects}
+        new={o["id"]:o for o in objects}
+        protected=c.hidden_objects|c.locked_objects
+        if any(old.get(i)!=new.get(i) for i in protected):
+            raise ValueError("ISTE: защищённый объект изменён")
+        if tool in ("DRAW","FREEHAND","BRUSH","ERASER"):
+            changed=[o for o in objects if old.get(o["id"])!=o]
+            if len(changed)!=1 or set(old)-set(new):
+                raise ValueError("ISTE: требуется одна редактируемая территория")
+            candidate=changed[0]; identifier=candidate["id"]
+            if identifier in old:
+                if tool not in ("BRUSH","ERASER"):
+                    raise ValueError("ISTE: выбранный инструмент не поддерживает замену")
+                if c.geometry_intent.get(identifier,{}).get("intent")!="REGION_CONTOUR":
+                    raise ValueError("ISTE: сначала подтвердите исходный region intent")
+            elif tool=="ERASER" or (updates or {}).get(identifier,{}).get("intent")!="REGION_CONTOUR":
+                raise ValueError("ISTE: требуется явный region intent")
+            result=iste_region_candidate(c.objects,candidate,w,h,categories,c.geometry_intent,
+                                        protected,"protect",replace_existing=identifier in old,preview=False)
+            out=result["objects"]
+            if out==c.objects:
+                return c.objects,None
+            # BRUSH/ERASER is the actual source operation, not an inferred origin.
+            return out,{identifier:{"intent":"REGION_CONTOUR","sourceTool":tool}}
+        if tool not in ("HISTORY","ISTE_EXPLICIT","SAVE"):
+            # Other tools may remove a region but must not silently create or
+            # reclassify a territory without the region-specific route.
+            if any(old.get(o["id"])!=o for o in objects):
+                raise ValueError("ISTE: используйте Polygon, Lasso, Brush или явный Transfer")
+        iste_validate_draft(objects,w,h,categories)
+        return objects,updates
+
+    c.iste_guard=guard
+    return sha
