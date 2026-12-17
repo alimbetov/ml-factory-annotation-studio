@@ -342,7 +342,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
     from contextlib import closing
     from backend.studio import cv2d_revision_draft as module
     from backend.studio.cv2d_revision_draft import (_context,_policy_bundle,
-        _save_geometry_intent_candidate,_read_intent_candidate)
+        _save_geometry_intent_candidate,_read_intent_candidate,_migrate_intent_candidate_copy)
     from backend.studio.cv2d_task_policy import verify_geometry_intent,verify_evidence_set
     from backend.studio.cv2d_policy_authority import publish,verify_pins
     from backend.studio.project_taxonomy import TAXONOMY_ADMINS
@@ -398,7 +398,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             assert db.execute("PRAGMA user_version").fetchone()[0]==7
-            db.execute("PRAGMA user_version=8")
+            _migrate_intent_candidate_copy(db)
             changed=[dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])]
             intent={} if failpoint=="invalid_intent" else {
                 "object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
@@ -424,8 +424,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                 assert db.execute("PRAGMA user_version").fetchone()[0]==8
                 assert [tuple(row) for row in db.execute(
                     "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]==original_rows
-                for table in ("geometry_intent_evidence","cv2d_revision_drafts"):
-                    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(table,)).fetchone()
+                assert db.execute("SELECT COUNT(*) FROM geometry_intent_evidence").fetchone()[0]==0
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='cv2d_revision_drafts'").fetchone()
                 db.rollback()
             else:
                 result=append_candidate()
@@ -648,3 +648,21 @@ def test_restore_rejects_semantically_stale_cv2d_with_valid_blob_hashes(tmp_path
     with pytest.raises(ValueError,match="Restore CV2D revision evidence mismatch"):
         restore_workspace(backup,dest,before)
     assert not dest.exists() and digest(backup.read_bytes())==before
+
+def test_candidate_migration_rollback_after_ddl(tmp_path):
+    from contextlib import closing
+    from backend.studio.cv2d_revision_draft import _migrate_intent_candidate_copy
+    backup,_=_backup_cv2d_draft(tmp_path)
+    before=digest(backup.read_bytes())
+    with closing(sqlite3.connect(backup)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
+        def checkpoint():
+            if db.execute("PRAGMA user_version").fetchone()[0]==8:
+                raise RuntimeError("injected migration failure")
+        with pytest.raises(RuntimeError,match="injected migration failure"):
+            _migrate_intent_candidate_copy(db,checkpoint=checkpoint)
+        assert db.in_transaction and db.execute("PRAGMA user_version").fetchone()[0]==7
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+        db.rollback()
+    assert digest(backup.read_bytes())==before

@@ -154,6 +154,7 @@ class Canvas(QWidget):
         self._undo = []
         self._redo = []
         self.mask_operation=None
+        self.geometry_intent={}
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -179,6 +180,7 @@ class Canvas(QWidget):
         self._undo.clear()
         self._redo.clear()
         self.mask_operation=None
+        self.geometry_intent={}
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -363,8 +365,9 @@ class Canvas(QWidget):
         checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
         if checked == obj:
             return
-        self._remember()
-        self.objects[self.selected_index] = checked
+        objects=list(self.objects)
+        objects[self.selected_index]=checked
+        self._commit_draft(objects)
         self.edge_hint = None
         self.vertex_index = -1
         self.changed.emit()
@@ -547,17 +550,37 @@ class Canvas(QWidget):
                    "maskRle": mask_from_array(mask,w,h)}
         if selected and updated == obj:
             return
-        self._remember()
+        objects=list(self.objects)
         if selected:
-            self.objects[self.selected_index] = updated
+            objects[self.selected_index]=updated
         else:
-            self.objects.append(updated)
+            objects.append(updated)
+        self._commit_draft(objects)
         self.changed.emit()
         self.update()
 
     def _history_snapshot(self):
         """The existing single geometry/evidence snapshot; no parallel history."""
-        return copy.deepcopy((self.objects,self.mask_operation))
+        return copy.deepcopy((self.objects,self.mask_operation,self.geometry_intent))
+
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False):
+        """One draft mutation; keep intent only for byte-equivalent objects.
+
+        Legacy v7 has no persisted intent route: do not fabricate origin or
+        coverage from the selected tool. Existing intent, when present in a
+        development snapshot, is invalidated on geometry/class/delete changes.
+        """
+        before={o["id"]:o for o in self.objects}
+        claims={o["id"]:self.geometry_intent[o["id"]] for o in objects
+                if o["id"] in self.geometry_intent and before.get(o["id"])==o}
+        mask=mask_operation if replace_mask else self.mask_operation
+        if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
+            return False
+        # Allocate every replacement before mutating history or live state.
+        next_objects,next_mask,next_claims=copy.deepcopy((objects,mask,claims))
+        self._remember()
+        self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
+        return True
 
     def _remember(self):
         self._undo.append(self._history_snapshot())
@@ -591,7 +614,7 @@ class Canvas(QWidget):
         else:
             self._pending_redo.clear()
             self._redo.append(self._history_snapshot())
-            self.objects,self.mask_operation = self._undo.pop()
+            self.objects,self.mask_operation,self.geometry_intent = self._undo.pop()
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -604,7 +627,7 @@ class Canvas(QWidget):
             self.pendingChanged.emit()
         else:
             self._undo.append(self._history_snapshot())
-            self.objects,self.mask_operation = self._redo.pop()
+            self.objects,self.mask_operation,self.geometry_intent = self._redo.pop()
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -614,8 +637,7 @@ class Canvas(QWidget):
             if self.mask_output_awaits_save(index):
                 self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
                 return
-            self._remember()
-            self.objects.pop(index)
+            self._commit_draft(self.objects[:index]+self.objects[index+1:])
             self.changed.emit()
             self.update()
 
@@ -1119,8 +1141,7 @@ class Canvas(QWidget):
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
             raise ValueError("Максимум 200 объектов на изображении")
-        self._remember()
-        self.objects.extend(checked)
+        self._commit_draft(self.objects+checked)
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
@@ -2332,7 +2353,8 @@ class StudioWindow(QMainWindow):
     def draft_changed(self):
         """Compare the current editor state with its durable revision."""
         return self.asset is not None and (self.canvas.objects != self.asset["objects"]
-                                          or self.canvas.mask_operation is not None)
+                                          or self.canvas.mask_operation is not None
+                                          or bool(self.canvas.geometry_intent))
 
     def on_canvas_changed(self):
         # clear_ai itself refreshes action availability. Publish dirty state first.
@@ -2859,8 +2881,9 @@ class StudioWindow(QMainWindow):
         if self.canvas.mask_output_awaits_save(index):
             self.status.setText("Сохраните результат операции с маской или отмените его (Undo).")
             return
-        self.canvas._remember()
-        self.canvas.objects[index]["categoryId"] = category
+        objects=list(self.canvas.objects)
+        objects[index]=dict(objects[index],categoryId=category)
+        self.canvas._commit_draft(objects)
         self.canvas.update()
         self.on_canvas_changed()
 
@@ -2934,9 +2957,9 @@ class StudioWindow(QMainWindow):
             checked=validate_objects([updated],w,h,self.canvas.categories)[0]
             event={"operation":dialog.operation.currentData(),"parameters":{"value":dialog.value.value()},
                    "sourceId":obj["id"],"outputs":[copy.deepcopy(checked)]}
-            self.canvas._remember()
-            self.canvas.objects[index]=checked
-            self.canvas.mask_operation=event
+            objects=list(self.canvas.objects)
+            objects[index]=checked
+            self.canvas._commit_draft(objects,mask_operation=event,replace_mask=True)
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Маска изменена локально; Undo доступен. Сохраните черновик и проверьте QC.")
         except Exception as exc:
@@ -2964,9 +2987,7 @@ class StudioWindow(QMainWindow):
             checked=validate_objects(self.canvas.objects[:index]+children+self.canvas.objects[index+1:],w,h,self.canvas.categories)
             event={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},
                    "sourceId":obj["id"],"outputs":copy.deepcopy(children)}
-            self.canvas._remember()
-            self.canvas.objects=checked
-            self.canvas.mask_operation=event
+            self.canvas._commit_draft(checked,mask_operation=event,replace_mask=True)
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Разделение в черновике: сохраните, проверьте атрибуты и QC. Undo доступен.")
         except Exception as exc:self.show_error(exc)
@@ -3214,6 +3235,8 @@ class StudioWindow(QMainWindow):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
+            if self.canvas.geometry_intent:
+                raise ValueError("Geometry Intent требует версионного маршрута сохранения; v7 не может отбросить Evidence.")
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
         except Exception as exc:
             self.show_error(exc)

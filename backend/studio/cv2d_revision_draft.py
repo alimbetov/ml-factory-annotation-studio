@@ -253,6 +253,37 @@ def _ensure_intent_candidate_table(db):
         BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
 
 
+def _migrate_intent_candidate_copy(db,*,checkpoint=lambda:None):
+    """Prepare a disposable v7 copy in the caller's exclusive transaction.
+
+    This is not an application workspace upgrade. The caller owns the copy,
+    exclusive writer fence and final commit. Never backfill intent for legacy
+    geometry. An older runtime must continue to reject the resulting v8 copy.
+    """
+    require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
+            "GEOMETRY_INTENT_TRANSACTION_REQUIRED")
+    require(db.execute("PRAGMA user_version").fetchone()[0]==7,
+            "GEOMETRY_INTENT_MIGRATION_REQUIRES_V7")
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+            is None,"GEOMETRY_INTENT_MIGRATION_UNEXPECTED_TABLE")
+    require(db.execute("PRAGMA integrity_check").fetchone()[0]=="ok" and
+            db.execute("PRAGMA foreign_key_check").fetchone() is None,
+            "GEOMETRY_INTENT_MIGRATION_INTEGRITY")
+    db.execute("SAVEPOINT geometry_intent_migration")
+    try:
+        checkpoint()
+        db.execute("PRAGMA user_version=8")
+        _ensure_intent_candidate_table(db)
+        checkpoint()
+        require(db.execute("PRAGMA foreign_key_check").fetchone() is None,
+                "GEOMETRY_INTENT_MIGRATION_INTEGRITY")
+        db.execute("RELEASE geometry_intent_migration")
+    except BaseException:
+        db.execute("ROLLBACK TO geometry_intent_migration")
+        db.execute("RELEASE geometry_intent_migration")
+        raise
+
+
 def _intent_candidate_context(studio,db,session,authority,identifier,number,*,current=True):
     """Verify the exact current draft with current or historical authority pins.
 

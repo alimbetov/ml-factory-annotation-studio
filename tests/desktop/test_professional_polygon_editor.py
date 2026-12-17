@@ -355,3 +355,22 @@ def test_pixel_noop_preserves_polygon_and_redo(canvas,erase,point):
     canvas.redo()
     assert canvas.objects[0]["points"][0]==[90,100]
     assert changes==[True]
+
+def test_unified_draft_claim_invalidation_and_history(canvas):
+    original=copy.deepcopy(canvas.objects)
+    claim={"p":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    canvas.geometry_intent=copy.deepcopy(claim)
+    canvas.move_vertex(0,[90,100])
+    assert canvas.geometry_intent=={} and len(canvas._undo)==1
+    canvas.undo()
+    assert canvas.objects==original and canvas.geometry_intent==claim
+    canvas.redo()
+    assert canvas.geometry_intent=={}
+    canvas.undo()
+    canvas.remove_object(0)
+    assert canvas.objects==[] and canvas.geometry_intent=={}
+    canvas.undo()
+    assert canvas.objects==original and canvas.geometry_intent==claim
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    assert canvas._commit_draft(copy.deepcopy(canvas.objects)) is False
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
