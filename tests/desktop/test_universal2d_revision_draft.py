@@ -1649,3 +1649,123 @@ def test_rq_runtime_known_chain_gap_fails_read_and_write(tmp_path):
         with pytest.raises(ValueError,match="Geometry Intent lifecycle gap"):
             save_runtime_geometry_draft(studio,session,authority,identifier,last["revision"],[],task,{})
         assert studio.get_asset(identifier)==last
+
+
+@pytest.mark.parametrize("mode,expected_intent",[
+    ("BOX","AXIS_ALIGNED_BOUND"),("ELLIPSE","APPROXIMATE_REGION"),
+    ("FREEHAND","REGION_CONTOUR"),("OBB","ORIENTED_BOUND"),
+])
+def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mode,expected_intent):
+    """All agreed controls coexist; exercise real rail, gesture, history and Save.
+
+    The five development gates remain explicit. This is not release admission.
+    """
+    import copy
+    import time
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication,QDialog,QMessageBox
+    from desktop.client_shell import ClientWindow
+    from desktop.cv2d_task_dialog import TaskFactsDialog
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+
+    for flag in ("RECTANGLE","ELLIPSE","FREEHAND","OBB","DERIVED_VIEWS"):
+        monkeypatch.setenv("MLF_DEV_"+flag,"1")
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    errors=[]
+    dialogs=[]
+    def confirm(dialog):
+        dialogs.append(True)
+        dialog.fields["objectCoverage"].setCurrentText("COMPLETE")
+        dialog.fields["negativeConfirmed"].setChecked(False)
+        dialog.accept()
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(TaskFactsDialog,"exec",confirm)
+    monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        policy=build_policy(d,t,"OBJECT_DETECTION",domain="integrated-geometry-rail",
+                            guideline_version="1",guideline_text="Verify target object bounds.")
+        sha=publish(authority,"taxonomy-admin-plants",policy)
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                    [],[(policy,sha,{"objectCoverage":"UNKNOWN","negativeConfirmed":False})],{},migrate=True)["asset"]
+        window=ClientWindow(studio,session,authority)
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        window.canvas.editFailed=lambda exc:errors.append(str(exc))
+        window.canvas.editBlocked.connect(errors.append)
+        def idle():
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents()
+                QTest.qWait(10)
+            assert window._job is None and not errors,errors
+        try:
+            window.resize(1440,900)
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            app.processEvents()
+            assert window.canvas.intent_enabled
+            assert set(window.tool_buttons)=={"DRAW","BOX","ELLIPSE","FREEHAND","OBB","MOVE",
+                "INSERT","DELETE","BRUSH","ERASER","AI_POS","AI_NEG","AI_BOX"}
+            assert all(window.overlay.findData(v)>=0 for v in ("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
+            assert window.category.findData("PL-DAMAGE")>=0
+            window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
+            button=window.tool_buttons[mode]
+            assert button.isVisible() and button.isEnabled()
+            QTest.mouseClick(button,Qt.MouseButton.LeftButton)
+            assert window.canvas.tool_mode==mode and button.isChecked()
+            assert sum(b.isChecked() for b in window.tool_buttons.values())==1
+            points=[(5,5),(40,5),(40,30),(5,30),(5,5)] if mode=="FREEHAND" else [(5,5),(40,30)]
+            positions=[window.canvas.map_point(p).toPoint() for p in points]
+            QTest.mousePress(window.canvas,Qt.MouseButton.LeftButton,pos=positions[0])
+            assert window.canvas.pointer_capture_active()
+            for pos in positions[1:]:
+                QTest.mouseMove(window.canvas,pos)
+            assert not window.canvas.objects and studio.get_asset(identifier)==saved
+            QTest.mouseRelease(window.canvas,Qt.MouseButton.LeftButton,pos=positions[-1])
+            idle()
+            assert len(window.canvas.objects)==1 and len(window.canvas._undo)==1
+            expected_objects=copy.deepcopy(window.canvas.objects)
+            intent={expected_objects[0]["id"]:{"intent":expected_intent,"sourceTool":mode}}
+            assert window.canvas.geometry_intent==intent and window.dirty
+            assert studio.get_asset(identifier)==saved
+            assert window.undo_btn.isEnabled()
+            QTest.mouseClick(window.undo_btn,Qt.MouseButton.LeftButton)
+            assert not window.canvas.objects and not window.canvas.geometry_intent
+            assert not window.dirty and window.redo_btn.isEnabled()
+            QTest.mouseClick(window.redo_btn,Qt.MouseButton.LeftButton)
+            assert window.canvas.objects==expected_objects and window.canvas.geometry_intent==intent
+            assert window.dirty and window.save_btn.isEnabled()
+            QTest.mouseClick(window.save_btn,Qt.MouseButton.LeftButton)
+            idle()
+            assert len(dialogs)==1
+            revised=studio.get_asset(identifier)
+            assert revised["revision"]==saved["revision"]+1 and revised["status"]=="DRAFT"
+            assert revised["objects"]==expected_objects
+            assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                        include_presence=True)==(8,intent,True)
+            assert not window.dirty and not window.save_btn.isEnabled()
+            window.load_asset(identifier)
+            assert window.canvas.objects==expected_objects
+            assert window.canvas.geometry_intent==window.canvas.saved_geometry_intent==intent
+            assert not window.draft_changed()
+        finally:
+            if window._job is not None:
+                window._job.control.cancel()
+                window._job.wait(10000)
+                app.processEvents()
+            window.dirty=False
+            window.canvas.cancel_pending()
+            window.close()
+            window.deleteLater()
+            app.processEvents()
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==revised
+        assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                    include_presence=True)==(8,intent,True)
