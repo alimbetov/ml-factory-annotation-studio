@@ -4302,7 +4302,7 @@ class StudioWindow(QMainWindow):
         for name in ("save_btn","approve_btn","finish","undo_btn","redo_btn","remove_btn",
                      "reclassify_btn","ai_run","ai_accept","prepare_btn","tiles_btn",
                      "postprocess_btn","separate_btn","coco_import_btn","augment_btn",
-                     "negative_btn","discard_derivative_btn","editor_task_btn","video_preview_btn",
+                     "negative_btn","discard_derivative_btn","editor_task_btn","video_preview_btn","iste_btn","iste_protect_btn",
                      "midpoints_btn","contour_ai_btn","contour_contrast_btn","mask_history_btn",
                      "project_category_picker","tool","sc_detect","sc_select"):
             widget=getattr(self,name,None)
