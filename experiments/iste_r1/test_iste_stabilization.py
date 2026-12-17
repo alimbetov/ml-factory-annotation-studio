@@ -80,3 +80,23 @@ def test_actual_grabcut_proposal():
         assert np.array_equal(dense(out[-1].mask,q()),expected)
         assert np.array_equal(dense(out[0].mask,q()),foreign if mode=='protect' else foreign&~raw)
     assert p.model=='grabcut' and p.model_sha256==engine.algorithm_sha
+
+@pytest.mark.parametrize("op",["expand","shrink"])
+def test_adaptive_halo_exact_across_allocation_envelopes(op):
+    # 60MP coordinate domain; only the local ROI is rasterized.
+    H,W=6000,10000;x,y=8100,4100
+    local=np.zeros((48,64),np.uint8)
+    local[5:43,7:56]=1;local[17:24,22:29]=0
+    from iste_runtime import lift
+    full=encode(H,W,[],q())
+    target=lift(encoded(local,q()),full,(x,y,64,48),q())
+    old=(Region("a","A",target),)
+    box=(x,y,64,48);r=2
+    expected=tiled_morphology(old,"a",box,r,op,"protect",q(),tile=64)
+    for allocation in (128*20*20,128*36*36,256*1024*1024):
+        out=tiled_morphology(old,"a",box,r,op,"protect",
+                             Budget(50_000_000,50_000_000,allocation_bytes=allocation))
+        assert out==expected
+    with pytest.raises(ValueError,match="ISTE_ALLOCATION"):
+        tiled_morphology(old,"a",box,r,op,"protect",Budget(50_000_000,50_000_000,allocation_bytes=1))
+    assert old==(Region("a","A",target),)

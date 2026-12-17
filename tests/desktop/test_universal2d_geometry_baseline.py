@@ -596,3 +596,34 @@ def test_iste_manual_stroke_evidence_rejects_reversed_direction():
         assert objects==[obj(base)]
     with pytest.raises(ValueError,match="ISTE_MANUAL_POLYGON_REQUIRED"):
         iste_manual_candidate([],w,h,categories,{},set(),"DRAW",obj(base))
+
+def test_iste_sparse_large_region_and_snap_without_full_decode(monkeypatch):
+    from backend.studio.cv2d_geometry import iste_region_candidate,iste_validate_draft,iste_magnetic_context,iste_magnetic_snap
+    from backend.studio.iste_geometry import Mask,Budget,encode
+    w,h=10000,6000;cats={"a":"A","b":"B"}
+    # Exact foreign rectangle, represented without a full-frame array.
+    x,y=8000,4000
+    raw=encode(h,w,((col*h+y,col*h+y+20) for col in range(x,x+20)),Budget(100000,100000))
+    foreign={"id":"foreign","categoryId":"a","geometryType":"MASK",
+             "maskRle":{"size":[h,w],"counts":raw.counts}}
+    candidate={"id":"new","categoryId":"b","points":[[x+10,y],[x+30,y],[x+30,y+20],[x+10,y+20]]}
+    claims={"foreign":{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}}
+    def deny_decode(*args,**kwargs):
+        pytest.fail("Sparse large-image kernel requested dense decode")
+    monkeypatch.setattr(coco_mask,"decode",deny_decode)
+    iste_validate_draft([foreign],w,h,cats)
+    result=iste_region_candidate([foreign],candidate,w,h,cats,claims,set(),"protect",preview=False)
+    assert result["objects"][0]==foreign and result["before"] is None
+    clipped=result["objects"][1]
+    assert clipped["geometryType"]=="MASK"
+    assert coco_stats(clipped,w,h,decode_mask=False)["area"]==200
+    assert coco_stats(foreign,w,h,decode_mask=False)["area"]==400
+    # Independent canonical COCO intersection, not the planner's interval algebra.
+    assert int(coco_mask.area(coco_mask.merge([
+        coco_stats(foreign,w,h,decode_mask=False)["rle"],
+        coco_stats(clipped,w,h,decode_mask=False)["rle"]],intersect=True)))==0
+    prepared=iste_magnetic_context(result["objects"],w,h,"new",set())
+    snapped,edge=iste_magnetic_snap(prepared,[x+21.,y+10.5],1.)
+    assert edge is not None and snapped==[x+20.,y+10.5]
+    with pytest.raises(ValueError,match="ISTE_EDITOR_PREVIEW_LIMIT"):
+        iste_region_candidate([foreign],candidate,w,h,cats,claims,set(),"protect",preview=True)

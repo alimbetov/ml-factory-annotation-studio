@@ -643,14 +643,17 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     from .iste_geometry import Mask, Region, Budget, plan, area
     from .iste_proposal import constrain_proposal
     _dimensions(width,height)
-    if width*height>2_000_000:
+    large=width*height>2_000_000
+    # Sparse non-preview region planning does not need a full semantic raster.
+    # Keep the existing full-frame preview and AI proposal fences intact.
+    if large and (preview or proposal is not None):
         raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
     if mode not in ("protect","transfer"):
         raise GeometryError("ISTE_OPERATION")
-    normalized=validate_objects(objects,width,height,categories)
+    normalized=validate_objects(objects,width,height,categories,decode_mask=not large)
     if normalized!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
-    checked=validate_objects([candidate],width,height,categories)[0]
+    checked=validate_objects([candidate],width,height,categories,decode_mask=not large)[0]
     existing=next((o for o in objects if o["id"]==checked["id"]),None)
     if existing is not None and (not replace_existing or mode!="protect" or proposal is not None
                                  or existing["categoryId"]!=checked["categoryId"]):
@@ -663,7 +666,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     budget=Budget(50_000_000,50_000_000,checkpoint)
     def region(o):
         checkpoint()
-        raw=coco_stats(o,width,height)["rle"]["counts"]
+        raw=coco_stats(o,width,height,decode_mask=not large)["rle"]["counts"]
         counts=raw.decode("ascii") if isinstance(raw,bytes) else raw
         return Region(o["id"],o["categoryId"],Mask(height,width,counts),o["id"] in protected)
     old=tuple(region(o) for o in objects)
@@ -699,7 +702,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
                  "maskRle":{"size":[height,width],"counts":r.mask.counts}}
             # Preserve editability for polygon-origin candidates and donors.
             original=checked if r.id==new.id else source[r.id]
-            if (original.get("points") and "maskRle" not in original
+            if (not large and original.get("points") and "maskRle" not in original
                     and recovery_attempts>0 and recovery_pixels>=width*height):
                 recovery_attempts-=1
                 recovery_pixels-=width*height
@@ -708,7 +711,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
         changes.append({"id":r.id,"categoryId":r.category,
                         "before":area(prior.mask,budget) if prior else 0,
                         "after":area(r.mask,budget)})
-    if validate_objects(output,width,height,categories)!=output:
+    if validate_objects(output,width,height,categories,decode_mask=not large)!=output:
         raise GeometryError("ISTE_CANONICAL_OUTPUT")
     # Independent existing raster consumer, not the interval planner itself.
     indices={k:i+1 for i,k in enumerate(sorted(categories))}
@@ -801,14 +804,13 @@ def iste_validate_draft(objects,width,height,categories,*,checkpoint=lambda:None
     """Exact cross-class guard, independent of GUI and history. No policy admission."""
     from .iste_geometry import Mask, Region, Budget, _check
     _dimensions(width,height)
-    if width*height>2_000_000:
-        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
-    if validate_objects(objects,width,height,categories)!=objects:
+    decode_mask=width*height<=2_000_000
+    if validate_objects(objects,width,height,categories,decode_mask=decode_mask)!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     regions=[]
     for o in objects:
         checkpoint()
-        counts=coco_stats(o,width,height)["rle"]["counts"]
+        counts=coco_stats(o,width,height,decode_mask=decode_mask)["rle"]["counts"]
         regions.append(Region(o["id"],o["categoryId"],
                               Mask(height,width,counts.decode("ascii") if isinstance(counts,bytes) else counts)))
     _check(tuple(regions),Budget(50_000_000,50_000_000,checkpoint))
@@ -1055,17 +1057,18 @@ def iste_magnetic_context(objects,width,height,selected_id,hidden,*,checkpoint=l
     """Prepare immutable foreign-mask candidates once for a pointer gesture."""
     from .iste_geometry import Mask,Budget
     _dimensions(width,height)
-    if width*height>2_000_000:raise GeometryError("ISTE_SNAP_LIMIT")
+    decode_mask=width*height<=2_000_000
     selected=next((o for o in objects if o["id"]==selected_id),None)
     if selected is None:raise GeometryError("ISTE_TARGET")
     budget=Budget(50_000_000,50_000_000,checkpoint)
     prepared=[];stored=0
     for obj in objects:
         if obj["id"] in hidden or obj["categoryId"]==selected["categoryId"]:continue
-        budget.charge(work=width*height)
-        stats=coco_stats(obj,width,height)
+        checkpoint()
+        stats=coco_stats(obj,width,height,decode_mask=decode_mask)
         raw=stats["rle"]["counts"]
         counts=raw.decode("ascii") if isinstance(raw,bytes) else raw
+        budget.charge(work=len(counts),chars=len(counts))
         stored+=len(counts)
         if stored>16*1024*1024:raise GeometryError("ISTE_SNAP_LIMIT")
         prepared.append((obj["categoryId"],tuple(stats["bbox"]),Mask(height,width,counts)))

@@ -57,7 +57,7 @@ def patch(full,box,local,budget):
 from .iste_proposal import constrain_proposal
 
 
-def tiled_morphology(regions,target_id,box,radius,operation,mode,budget,tile=256):
+def tiled_morphology(regions,target_id,box,radius,operation,mode,budget,tile=None):
     """Exact rectangular write ROI, immutable source and clipped read-only halo.
 
     Experimental array estimate only; repeated interval scans are work-budgeted.
@@ -68,13 +68,25 @@ def tiled_morphology(regions,target_id,box,radius,operation,mode,budget,tile=256
     from .iste_advanced import _targets, _replace
     from .iste_spatial import dense, encoded
     old,(target,)=_targets(regions,[target_id],budget)
-    if (type(radius) is not int or not 1<=radius<=16 or type(tile) is not int or not 1<=tile<=512
+    if (type(radius) is not int or not 1<=radius<=16
+            or (tile is not None and (type(tile) is not int or not 1<=tile<=512))
             or operation not in ('expand','shrink') or mode not in ('protect','transfer')
             or (operation=='shrink' and mode!='protect')):
         raise ValueError('ISTE_MORPHOLOGY')
     x,y,w,h=box; H,W=target.mask.height,target.mask.width
     if (any(type(v) is not int for v in box) or min(x,y)<0 or min(w,h)<=0
-            or x+w>W or y+h>H or ((w+tile-1)//tile)*((h+tile-1)//tile)>4096):
+            or x+w>W or y+h>H):
+        raise ValueError('ISTE_ROI')
+    # Choose the largest existing default-sized tile fitting the supplied
+    # allocation envelope, including clipped halo. No host-specific geometry,
+    # approximation, or change of the deterministic work/character quotas.
+    # Explicit tile sizes remain available to parity tests and legacy callers.
+    if tile is None:
+        tile=next((t for t in (256,128,64,32,16,8,4,2,1)
+                   if 128*min(W,min(w,t)+2*radius)*min(H,min(h,t)+2*radius)
+                   <=budget.allocation_bytes),None)
+        if tile is None:raise ValueError('ISTE_ALLOCATION')
+    if ((w+tile-1)//tile)*((h+tile-1)//tile)>4096:
         raise ValueError('ISTE_ROI')
     yy,xx=np.ogrid[-radius:radius+1,-radius:radius+1]
     kernel=(xx*xx+yy*yy<=radius*radius).astype(np.uint8)

@@ -72,7 +72,7 @@ def mask_from_array(mask, width, height):
     return checked_rle({"size": [height, width], "counts": rle["counts"].decode("ascii")}, width, height)
 
 
-def validate_objects(objects: list[dict[str, Any]], width: int, height: int, categories=None) -> list[dict[str, Any]]:
+def validate_objects(objects: list[dict[str, Any]], width: int, height: int, categories=None, *, decode_mask=True) -> list[dict[str, Any]]:
     categories = CATEGORIES if categories is None else categories
     if len(objects) > 200:
         raise GeometryError("Максимум 200 объектов на изображении")
@@ -91,7 +91,7 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int, cat
                 raise GeometryError("У растровой маски нет авторитетного полигона")
             item = {"id": identifier, "categoryId": category, "geometryType": "MASK",
                     "maskRle": checked_rle(obj.get("maskRle"), width, height)}
-            if coco_stats(item, width, height)["area"] <= 0:
+            if coco_stats(item, width, height, decode_mask=decode_mask)["area"] <= 0:
                 raise GeometryError("Пустая маска")
             normalized.append(item)
             seen.add(identifier)
@@ -118,23 +118,27 @@ def validate_objects(objects: list[dict[str, Any]], width: int, height: int, cat
         item = {"id": identifier, "categoryId": category, "points": normalized_points}
         if "maskRle" in obj:
             item["maskRle"] = checked_rle(obj["maskRle"], width, height)
-        if int(coco_stats(item, width, height)["area"]) == 0:
+        if int(coco_stats(item, width, height, decode_mask=decode_mask)["area"]) == 0:
             raise GeometryError("Полигон не покрывает ни одного пикселя")
         normalized.append(item)
         seen.add(identifier)
     return normalized
 
 
-def coco_stats(obj: dict[str, Any], width: int, height: int) -> dict[str, Any]:
+def coco_stats(obj: dict[str, Any], width: int, height: int, *, decode_mask=True) -> dict[str, Any]:
     flat = [number for point in obj.get("points", []) for number in point]
     try:
         if "maskRle" in obj:
             stored = checked_rle(obj["maskRle"], width, height)
             rle = {"size": [height, width], "counts": stored["counts"].encode("ascii")}
-            # Decode before trusting area/bbox; storage is created by our own transformer.
-            decoded = coco_mask.decode(rle)
-            if decoded.shape != (height, width):
-                raise GeometryError("Размер маски не совпадает с изображением")
+            # The existing strict compressed-run validator above verifies
+            # alphabet, run lengths and exact full-image coverage. A sparse
+            # ISTE consumer may explicitly avoid the extra dense allocation;
+            # all other callers retain the original independent decode check.
+            if decode_mask:
+                decoded = coco_mask.decode(rle)
+                if decoded.shape != (height, width):
+                    raise GeometryError("Размер маски не совпадает с изображением")
             segmentation = {"size": [height, width], "counts": stored["counts"]}
         else:
             rle = coco_mask.merge(coco_mask.frPyObjects([flat], height, width))
