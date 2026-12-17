@@ -19,13 +19,36 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+WORKSPACE_SCHEMA_VERSIONS = tuple(range(8))
+AUTHORITY_SCHEMA_VERSIONS = (0,)
+
+
+def _require_schema_version(db, supported, message):
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version not in supported:
+        raise ValueError(message)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    db.execute("PRAGMA busy_timeout=10000")
-    db.execute("PRAGMA synchronous=FULL")
-    return db
+    try:
+        # Current canonical runtime paths have distinct compatibility ranges.
+        # Check the actual SQLite view (including WAL), before application
+        # configuration, transactions or DDL. Keep SQLite's recovery behavior.
+        # This is NOT a pre-open fence or protection against old executables.
+        name = Path(path).name
+        if name == "studio.sqlite3":
+            _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        elif name == "mock-authority.sqlite3":
+            _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+    except Exception:
+        db.close()
+        raise
 
 
 @contextmanager
@@ -76,9 +99,7 @@ def initialize(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = connect(path)
     try:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7):
-            raise ValueError("Версия workspace новее поддерживаемой")
+        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
             BEGIN IMMEDIATE;
