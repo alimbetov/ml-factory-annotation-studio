@@ -97,6 +97,9 @@ class Canvas(QWidget):
     # TZ.05: serialized history only; process heap/RSS is a separate gate.
     HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
     OVERLAY_BYTE_LIMIT = 512 * 1024 * 1024
+    # Optional display-only acceleration, not an additional resource allowance.
+    # At higher DPR/viewport sizes use the original uncached painting path.
+    PAINT_CACHE_BYTES = 32 * 1024 * 1024
     changed = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
@@ -110,6 +113,7 @@ class Canvas(QWidget):
         self.setMinimumSize(440, 320)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image = QImage()
+        self._paint_cache = {}
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self._pending_redo: list[list[float]] = []
@@ -171,6 +175,7 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
+        self._paint_cache.clear()
         self.image = image
         self.sara_new_area=QImage()
         self.sara_area_visible=False
@@ -248,6 +253,9 @@ class Canvas(QWidget):
         This does not measure native COCO/Qt allocator scratch or total RSS.
         Existing pixel/work limits remain authoritative.
         """
+        # Display caches are disposable; release them before full-size
+        # allocation so the existing overlay preflight is not understated.
+        self._paint_cache.clear()
         if w<=0 or h<=0 or w*h>60_000_000:
             raise ValueError("Overlay: недопустимый размер изображения")
         pixels=w*h
@@ -760,6 +768,59 @@ class Canvas(QWidget):
         return [min(float(self.image.width()), max(0.0, (point.x() - rect.left()) * self.image.width() / rect.width())),
                 min(float(self.image.height()), max(0.0, (point.y() - rect.top()) * self.image.height() / rect.height()))]
 
+    def _draw_cached_layer(self,painter,slot,content_key,draw):
+        """Reuse a bounded viewport raster, never an authoritative image/mask.
+
+        Same logical viewport, DPR, source content and paint properties only.
+        On misses render with the original Qt drawing operation. Cache failure
+        falls back to direct painting rather than changing geometry or tools.
+        """
+        dpr=self.devicePixelRatioF()
+        w,h=math.ceil(self.width()*dpr),math.ceil(self.height()*dpr)
+        key=(w,h,dpr,content_key,painter.opacity(),painter.renderHints(),painter.font())
+        cached=self._paint_cache.get(slot)
+        if cached is None or cached[0]!=key:
+            self._paint_cache.pop(slot,None)
+            # Drop the stale local reference before allocating its replacement.
+            cached=None
+            used=sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+            retained=sum(getattr(self,name).sizeInBytes() for name in
+                         ("mask_preview","ai_preview","sara_new_area"))
+            required=4*w*h
+            if (required<=0 or required+used>self.PAINT_CACHE_BYTES or
+                    required+used+retained>self.OVERLAY_BYTE_LIMIT):
+                draw(painter)
+                return
+            layer=QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
+            if layer.isNull():
+                draw(painter)
+                return
+            layer.setDevicePixelRatio(dpr)
+            layer.fill(Qt.GlobalColor.transparent)
+            worker=QPainter(layer)
+            try:
+                worker.setRenderHints(painter.renderHints())
+                worker.setFont(painter.font())
+                worker.setOpacity(painter.opacity())
+                draw(worker)
+            finally:
+                worker.end()
+            self._paint_cache[slot]=(key,layer)
+            cached=self._paint_cache[slot]
+        painter.save()
+        painter.setOpacity(1.)
+        painter.drawImage(QPointF(0,0),cached[1])
+        painter.restore()
+
+    def _draw_view_image(self,painter,slot,rect,source):
+        # Small sources are inexpensive and need no extra raster allocation.
+        if source.width()*source.height()<=self.width()*self.height()*self.devicePixelRatioF()**2:
+            self._paint_cache.pop(slot,None)
+            painter.drawImage(rect,source)
+            return
+        key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
+        self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#172732"))
@@ -769,15 +830,26 @@ class Canvas(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Импортируйте изображение")
             return
         rect = self.image_rect()
-        painter.drawImage(rect, self.image)
+        # Calculate the existing affine transform once per paint instead of
+        # invoking image_rect for every one of thousands of polygon vertices.
+        left,top=rect.left(),rect.top()
+        scale_x,scale_y=rect.width()/self.image.width(),rect.height()/self.image.height()
+        def map_point(point):
+            return QPointF(left+point[0]*scale_x,top+point[1]*scale_y)
+        self._draw_view_image(painter,"source",rect,self.image)
         if self.sara_area_visible and not self.sara_new_area.isNull():
-            painter.drawImage(rect,self.sara_new_area)
+            self._draw_view_image(painter,"sara",rect,self.sara_new_area)
+        else:
+            self._paint_cache.pop("sara",None)
         if self.overlays_visible and not self.mask_preview.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
-            painter.drawImage(rect, self.mask_preview)
+            self._draw_view_image(painter,"mask",rect,self.mask_preview)
             painter.restore()
+        else:
+            self._paint_cache.pop("mask",None)
+        vertices_drawn=False
         for index, obj in enumerate(self.objects):
             if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
                 continue
@@ -794,29 +866,47 @@ class Canvas(QWidget):
                 points = self.translation_preview
             if index == self.selected_index and self.preview_error:
                 painter.setPen(QPen(QColor("#ff5555"), 3))
-            painter.drawPolygon(QPolygonF([self.map_point(point) for point in points]))
+            painter.drawPolygon(QPolygonF([map_point(point) for point in points]))
             if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
                     and self.list_polygon_edit is not False and not self.edit_block_reason and not self.object_protected(index) and "maskRle" not in obj):
-                for i, point in enumerate(points):
-                    painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
-                    painter.drawEllipse(self.map_point(point), 4.5, 4.5)
-                    if self.show_coordinates:
-                        painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+                vertices_drawn=True
+                pen=painter.pen()
+                def draw_vertices(target):
+                    target.setPen(pen)
+                    for i,point in enumerate(points):
+                        target.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
+                        center=map_point(point)
+                        target.drawEllipse(center,4.5,4.5)
+                        if self.show_coordinates:
+                            target.drawText(center+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+                if len(points)>128:
+                    key=(tuple(tuple(p) for p in points),left,top,scale_x,scale_y,
+                         self.vertex_index,self.show_coordinates,pen)
+                    self._draw_cached_layer(painter,"vertices",key,draw_vertices)
+                    # Preserve original painter state for subsequent overlays.
+                    painter.setBrush(QColor("#ff5555") if self.vertex_index==len(points)-1 else QColor("#ffffff"))
+                else:
+                    self._paint_cache.pop("vertices",None)
+                    draw_vertices(painter)
+        if not vertices_drawn:
+            self._paint_cache.pop("vertices",None)
         if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible and not self.edit_block_reason and not self.object_protected(self.selected_index):
             painter.setPen(QPen(QColor("#ffcf55"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(self.map_point(self.edge_hint[1]), 6, 6)
+            painter.drawEllipse(map_point(self.edge_hint[1]), 6, 6)
         if self.contour_preview is not None:
             painter.setPen(QPen(QColor("#ff9d22"), 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPolygon(QPolygonF([self.map_point(p) for p in self.contour_preview]))
+            painter.drawPolygon(QPolygonF([map_point(p) for p in self.contour_preview]))
         if self.overlays_visible and not self.ai_preview.isNull():
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
-            painter.drawImage(rect,self.ai_preview)
+            self._draw_view_image(painter,"ai",rect,self.ai_preview)
             painter.restore()
+        else:
+            self._paint_cache.pop("ai",None)
         for x,y,label in self.ai_points:
-            p=self.map_point((x,y))
+            p=map_point((x,y))
             painter.setPen(QPen(QColor("white"),1))
             painter.setBrush(QColor("#22cc77" if label else "#ee4455"))
             painter.drawEllipse(p,5,5)
@@ -824,24 +914,24 @@ class Canvas(QWidget):
             x0,y0,x1,y1=self.ai_box
             painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(QRectF(self.map_point((x0,y0)),self.map_point((x1,y1))))
+            painter.drawRect(QRectF(map_point((x0,y0)),map_point((x1,y1))))
         if self.ai_corner:
             painter.setBrush(QColor("#70b7ff"))
-            painter.drawEllipse(self.map_point(self.ai_corner),4,4)
+            painter.drawEllipse(map_point(self.ai_corner),4,4)
         if self.stroke:
             color = QColor("#ff6961" if self.tool_mode == "ERASER" else self.colors[self.category])
             color.setAlpha(150)
             width = max(1, 2*self.brush_radius*rect.width()/self.image.width())
             painter.setPen(QPen(color,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
             if len(self.stroke) == 1:
-                painter.drawPoint(self.map_point(self.stroke[0]))
+                painter.drawPoint(map_point(self.stroke[0]))
             else:
-                painter.drawPolyline(QPolygonF([self.map_point(p) for p in self.stroke]))
+                painter.drawPolyline(QPolygonF([map_point(p) for p in self.stroke]))
         if self.pending:
             color = self.colors[self.category]
             painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            points = [self.map_point(point) for point in self.pending]
+            points = [map_point(point) for point in self.pending]
             painter.drawPolyline(QPolygonF(points))
             painter.setBrush(color)
             for point in points:

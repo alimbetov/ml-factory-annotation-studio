@@ -1090,7 +1090,7 @@ def test_v8_outgoing_stage_denied_in_ui_and_backend(tmp_path):
             with pytest.raises(ValueError,match="GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED"):
                 outbox.stage_cv2d(identifier,rev)
         assert len(outbox.jobs())==1 and outbox.jobs()[0]["id"]==first["id"]
-        assert outbox.preview(first["id"])["archiveSha256"]==first["archiveSha256"]
+        assert outbox.preview(first["id"])["archiveSha256"]==first["archive_sha"]
         w=ClientWindow(studio,session,authority)
         try:
             w.show()

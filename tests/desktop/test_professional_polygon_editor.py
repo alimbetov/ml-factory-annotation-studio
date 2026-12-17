@@ -459,3 +459,65 @@ def test_overlay_budget_includes_retained_ai_buffer(canvas,monkeypatch):
     with pytest.raises(ValueError,match="512 MiB"):
         canvas.set_overlay("MASK",0)
     assert canvas.mask_preview.isNull() and not canvas.ai_preview.isNull()
+
+
+def test_display_cache_preserves_source_pixels_and_invalidates_view(canvas,monkeypatch):
+    from PySide6.QtGui import QColor
+    canvas.image=QImage(2400,1600,QImage.Format.Format_RGB32)
+    canvas.image.fill(QColor("#305070"))
+    canvas.overlays_visible=False
+    canvas.show()
+    app=QApplication.instance()
+    app.processEvents()
+    first=canvas.grab().toImage()
+    cached=canvas._paint_cache["source"][1]
+    assert canvas.grab().toImage()==first
+    assert canvas._paint_cache["source"][1] is cached
+    # Same Qt drawing operation on the uncached path, opaque source.
+    with monkeypatch.context() as uncached:
+        uncached.setattr(canvas,"PAINT_CACHE_BYTES",0)
+        canvas._paint_cache.clear()
+        assert canvas.grab().toImage()==first
+    canvas.grab()
+    cached=canvas._paint_cache["source"][1]
+    before=canvas.map_point([100.,100.])
+    canvas.pan=QPointF(13.,-9.)
+    canvas.grab()
+    assert canvas._paint_cache["source"][1] is not cached
+    assert canvas.map_point([100.,100.])==before+QPointF(13.,-9.)
+    cached=canvas._paint_cache["source"][1]
+    canvas.image.fill(QColor("#703050"))
+    changed=canvas.grab().toImage()
+    assert canvas._paint_cache["source"][1] is not cached
+    assert changed!=first
+    canvas._install_asset_image(canvas.image,[])
+    assert not canvas._paint_cache
+
+
+def test_display_cache_vertex_mutation_and_overlay_budget(canvas,monkeypatch):
+    import math
+    points=[[300+90*math.cos(i*2*math.pi/256),200+90*math.sin(i*2*math.pi/256)]
+            for i in range(256)]
+    canvas.objects=[{"id":"complex","categoryId":"class-1","points":points}]
+    canvas.set_overlay("POLYGON",0)
+    canvas.set_tool("MOVE")
+    canvas.show()
+    QApplication.instance().processEvents()
+    canvas.grab()
+    first=canvas._paint_cache["vertices"][1]
+    canvas.grab()
+    assert canvas._paint_cache["vertices"][1] is first
+    before=copy.deepcopy(canvas.objects)
+    canvas.move_vertex(0,[391.,200.])
+    canvas.grab()
+    assert canvas._paint_cache["vertices"][1] is not first
+    assert canvas.objects!=before
+    canvas.undo()
+    assert canvas.objects==before
+    canvas.grab()
+    assert sum(x[1].sizeInBytes() for x in canvas._paint_cache.values())<=canvas.PAINT_CACHE_BYTES
+    monkeypatch.setattr(canvas,"OVERLAY_BYTE_LIMIT",1)
+    with pytest.raises(ValueError,match="512 MiB"):
+        canvas.set_overlay("MASK",0)
+    assert not canvas._paint_cache
+    assert canvas.objects==before
