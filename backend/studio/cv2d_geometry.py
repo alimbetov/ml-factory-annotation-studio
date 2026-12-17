@@ -564,7 +564,7 @@ def manual_obb_edit(frame,handle,origin,target,width,height,*,snap=False):
 
 def iste_region_candidate(objects, candidate, width, height, categories, claims, protected,
                           mode, *, checkpoint=lambda:None, proposal=None, prompts=None,
-                          expected_image=None):
+                          expected_image=None, replace_existing=False, preview=True):
     """Explicit bounded editor proposal; not a policy, writer or admission authority.
 
     Keep canonical bytes of unchanged objects. A changed donor loses its prior
@@ -581,7 +581,9 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     if normalized!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     checked=validate_objects([candidate],width,height,categories)[0]
-    if any(o["id"]==checked["id"] for o in objects):
+    existing=next((o for o in objects if o["id"]==checked["id"]),None)
+    if existing is not None and (not replace_existing or mode!="protect" or proposal is not None
+                                 or existing["categoryId"]!=checked["categoryId"]):
         raise GeometryError("ISTE_NEW_REGION_REQUIRED")
     if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
         raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
@@ -610,7 +612,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
         if prior is not None and r is prior:
             output.append(source[r.id])
             continue
-        if prior is None and r.mask==new.mask:
+        if r.id==new.id and r.mask==new.mask:
             obj=checked
         else:
             obj={"id":r.id,"categoryId":r.category,"geometryType":"MASK",
@@ -623,8 +625,27 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
         raise GeometryError("ISTE_CANONICAL_OUTPUT")
     # Independent existing raster consumer, not the interval planner itself.
     indices={k:i+1 for i,k in enumerate(sorted(categories))}
-    before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
-    after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
+    before=after=None
+    if preview:
+        before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
+        after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
     return {"objects":output,"changes":changes,"before":before,"after":after,
             "candidatePixels":area(new.mask,budget),
             "targetId":new.id,"policyMode":mode}
+
+
+def iste_validate_draft(objects,width,height,categories,*,checkpoint=lambda:None):
+    """Exact cross-class guard, independent of GUI and history. No policy admission."""
+    from .iste_geometry import Mask, Region, Budget, _check
+    _dimensions(width,height)
+    if width*height>2_000_000:
+        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    if validate_objects(objects,width,height,categories)!=objects:
+        raise GeometryError("ISTE_CANONICAL_INPUT")
+    regions=[]
+    for o in objects:
+        checkpoint()
+        counts=coco_stats(o,width,height)["rle"]["counts"]
+        regions.append(Region(o["id"],o["categoryId"],
+                              Mask(height,width,counts.decode("ascii") if isinstance(counts,bytes) else counts)))
+    _check(tuple(regions),Budget(50_000_000,50_000_000,checkpoint))
