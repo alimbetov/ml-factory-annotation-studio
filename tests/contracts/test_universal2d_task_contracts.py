@@ -468,3 +468,83 @@ def test_evidence_set_one_revision_validation_and_one_evaluation_per_policy(monk
     with pytest.raises(ValueError,match="DIGEST"):
         task.verify_evidence_set(bad,digest(bad),d,t,rev,pins)
     assert calls=={"revision":0,"facts":0}
+
+def test_geometry_intent_exact_revision_binding():
+    from backend.studio.cv2d_task_policy import build_geometry_intent,verify_geometry_intent
+    d,t=tax()
+    p=policy(d,t,"OBJECT_DETECTION")
+    q=policy(d,t,"SEMANTIC_SEGMENTATION")
+    pins={digest(p):p,digest(q):q}
+    rev=revision(d,objects=[rect("o","d"),rect("p","n",10)])
+    before=copy.deepcopy(rev)
+    claims={"o":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"},
+            "p":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}}
+    raw=build_geometry_intent(d,t,rev,pins,claims)
+    value=verify_geometry_intent(raw,digest(raw),d,t,rev,pins)
+    assert value["objects"]["o"]["intent"]=="AXIS_ALIGNED_BOUND"
+    assert value["objects"]["p"]["intent"]=="UNKNOWN"
+    assert not value["reviewVerified"] and not value["trainingEligible"]
+    normalized=rect("o","d")
+    normalized["points"]=[[float(x),float(y)] for x,y in normalized["points"]]
+    assert value["objects"]["o"]["canonicalObjectSha256"]==digest(canonical(normalized))
+    assert raw==build_geometry_intent(d,t,rev,dict(reversed(list(pins.items()))),
+                                      dict(reversed(list(claims.items()))))
+    assert rev==before
+    for change in ({"annotationRevision":2},{"imageSha256":"b"*64},
+                   {"objects":[rect("o","d",2),rect("p","n",10)]},
+                   {"objects":[rect("o","n"),rect("p","n",10)]},
+                   {"userId":"annotator-b"},{"groupId":"other"},
+                   {"materialCategoryIds":["b"]}):
+        with pytest.raises(ValueError):
+            verify_geometry_intent(raw,digest(raw),d,t,dict(rev,**change),pins)
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT_CONTEXT_MISMATCH"):
+        verify_geometry_intent(raw,digest(raw),d,t,rev,{digest(p):p})
+
+
+@pytest.mark.parametrize("case",["missing","extra","kind","tool","origin","hidden"])
+def test_geometry_intent_explicit_claims_fail_closed(case):
+    from backend.studio.cv2d_task_policy import build_geometry_intent
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION")
+    rev=revision(d,objects=[rect("o","d")])
+    claims={"o":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    if case=="missing":claims={}
+    elif case=="extra":claims["extra"]=dict(claims["o"])
+    elif case=="kind":claims["o"]["intent"]="VERIFIED_REGION"
+    elif case=="tool":claims["o"]["sourceTool"]="UNSUPPORTED"
+    elif case=="origin":claims["o"]["sourceTool"]="UNKNOWN"
+    else:claims["o"]["reviewVerified"]=True
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT"):
+        build_geometry_intent(d,t,rev,{digest(p):p},claims)
+
+
+@pytest.mark.parametrize("field",["schemaVersion","reviewVerified","trainingEligible",
+                                  "revisionContentSha256","policySha256s","objectHash"])
+def test_geometry_intent_rejects_structural_tampering_even_with_recomputed_digest(field):
+    from backend.studio.cv2d_task_policy import build_geometry_intent,verify_geometry_intent
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION");pins={digest(p):p}
+    rev=revision(d,objects=[rect("o","d")])
+    raw=build_geometry_intent(d,t,rev,pins,{"o":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}})
+    value=json.loads(raw)
+    if field=="objectHash":value["objects"]["o"]["canonicalObjectSha256"]="0"*64
+    elif field=="schemaVersion":value[field]="UNSUPPORTED"
+    elif field=="policySha256s":value[field]=[]
+    elif field=="revisionContentSha256":value[field]="0"*64
+    else:value[field]=True
+    forged=canonical(value)
+    with pytest.raises(ValueError):
+        verify_geometry_intent(forged,digest(forged),d,t,rev,pins)
+    with pytest.raises(ValueError,match="CV2D_DIGEST_MISMATCH"):
+        verify_geometry_intent(forged,digest(raw),d,t,rev,pins)
+
+
+def test_geometry_intent_does_not_change_existing_cv2d_evidence():
+    from backend.studio.cv2d_task_policy import build_geometry_intent,verify_geometry_intent
+    d,t=tax();p=policy(d,t,"OBJECT_DETECTION")
+    rev=revision(d,objects=[rect("o","d")])
+    facts={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+    old=build_evidence(d,t,p,digest(p),rev,facts)
+    raw=build_geometry_intent(d,t,rev,{digest(p):p},
+                              {"o":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}})
+    verify_geometry_intent(raw,digest(raw),d,t,rev,{digest(p):p})
+    assert build_evidence(d,t,p,digest(p),rev,facts)==old
+    assert "geometryIntent" not in rev["objects"][0]

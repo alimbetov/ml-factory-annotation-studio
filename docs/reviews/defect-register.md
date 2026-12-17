@@ -73,3 +73,6 @@ Reviewed `b85e901a6f916aa9fa354f8751520a204dbd6f54`: 16/16 workflows success, De
 
 ## 10. Existing revision coverage / preview correction
 Parent `54a86b6ad2d4987718eca0b0d2b1f59832b3905a`. AS-DEF-008: Candidate QC previously validated initial read snapshot and final policy/taxonomy but not current local revision after rendering; now recheck current DRAFT in existing transaction helper before returning. UI context check remains. AS-DEF-004/008: new actual revision matrix and prepublication rollback test authored, not executed in this environment. No claim of full per-object intent, coverage, or P0 closure.
+
+## 11. Geometry Intent decision and isolated contract
+AS-DEF-007: owner approved one versioned revision-bound evidence record and preservation of Polygon/RLE/COCO (17.12.2026). Existing CV2D module now has isolated canonical candidate build/verify routines and strict contract tests; no physical storage, migration, new tool, native-parameter reconstruction, or admission activation. State remains OPEN pending A1 inventory, actual tests, Version Fence, atomic integration and independent review. AS-DEF-014: numeric host/history/overlay/RSS/p95 targets approved; actual end-to-end measurements and overflow policy still open. See existing ENG.R1–R2 §21.

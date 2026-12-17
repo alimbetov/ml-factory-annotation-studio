@@ -369,3 +369,82 @@ def verify_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies
     expected,results=build_evidence_set(descriptor,taxonomy_raw,revision,claims)
     require(raw==expected,"CV2D_EVIDENCE_SET_MISMATCH")
     return results
+
+# Isolated local contract candidate, not persisted or part of the existing
+# CV2D submission/evidence versions. A claim is never independent human truth.
+GEOMETRY_INTENT_VERSION = "LOCAL_GEOMETRY_INTENT_CANDIDATE_1"
+GEOMETRY_INTENT_KINDS = (
+    "REGION_CONTOUR","AXIS_ALIGNED_BOUND","ORIENTED_BOUND",
+    "APPROXIMATE_REGION","UNKNOWN",
+)
+GEOMETRY_ORIGIN_TOOLS = (
+    "DRAW","BOX","BRUSH","ERASER","AI_POS","AI_NEG","AI_BOX",
+    "AI_CONTOUR","CONTRAST_CONTOUR","ELLIPSE","FREEHAND","OBB",
+    "IMPORT","UNKNOWN",
+)
+
+
+def build_geometry_intent(descriptor,taxonomy_raw,revision,pinned_policies,claims):
+    """Build one canonical candidate record for an exact saved revision.
+
+    The caller supplies all explicit claims, including UNKNOWN. Neither point
+    count nor geometry type proves source tool or intent. Policy bytes must
+    come from the caller's pinned authority; verification here checks their
+    content, not their publication/currentness or human approval. This is an
+    isolated contract, with no storage, wire or admission side effect.
+    """
+    require(isinstance(pinned_policies,dict) and 1<=len(pinned_policies)<=MAX_POLICIES,
+            "GEOMETRY_INTENT_POLICY_SET")
+    for sha,raw in pinned_policies.items():
+        verify_policy(raw,sha,descriptor,taxonomy_raw)
+    _,_,objects,revision_sha,_=_revision(descriptor,taxonomy_raw,revision)
+    require(isinstance(claims,dict) and set(claims)=={o["id"] for o in objects},
+            "GEOMETRY_INTENT_OBJECT_MEMBERSHIP")
+    entries={}
+    for obj in objects:
+        claim=claims[obj["id"]]
+        require(isinstance(claim,dict) and set(claim)=={"intent","sourceTool"},
+                "GEOMETRY_INTENT_CLAIM_FIELDS")
+        intent,tool=claim["intent"],claim["sourceTool"]
+        require(isinstance(intent,str) and intent in GEOMETRY_INTENT_KINDS,
+                "GEOMETRY_INTENT_KIND")
+        require(isinstance(tool,str) and tool in GEOMETRY_ORIGIN_TOOLS,
+                "GEOMETRY_INTENT_TOOL")
+        # A known intent needs an explicit origin claim. UNKNOWN is allowed
+        # for legacy/imported geometry without inventing provenance.
+        require(intent=="UNKNOWN" or tool!="UNKNOWN","GEOMETRY_INTENT_ORIGIN_MISSING")
+        entries[obj["id"]]={"intent":intent,"sourceTool":tool,
+                            "canonicalObjectSha256":digest(canonical(obj))}
+    value={"schemaVersion":GEOMETRY_INTENT_VERSION,
+           "revisionSerialization":REVISION_SERIALIZATION,
+           "projectId":revision["projectId"],"userId":revision["userId"],
+           "imageId":revision["imageId"],"imageSha256":revision["imageSha256"],
+           "annotationRevision":revision["annotationRevision"],
+           "taxonomySha256":descriptor.sha256,"revisionContentSha256":revision_sha,
+           "policySha256s":sorted(pinned_policies),"objects":entries,
+           "reviewVerified":False,"trainingEligible":False}
+    raw=canonical(value)
+    require(len(raw)<=MAX_BYTES,"GEOMETRY_INTENT_SIZE")
+    return raw
+
+
+def verify_geometry_intent(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies):
+    """Validate bytes against the supplied exact revision and policy set.
+
+    Returns claims only; a valid hash is not proof that the claim is true.
+    The expected digest must be obtained from an independently trusted
+    reference by the eventual persistence/consumer boundary.
+    """
+    value=_object(raw,sha)
+    require(value.get("schemaVersion")==GEOMETRY_INTENT_VERSION,
+            "GEOMETRY_INTENT_VERSION")
+    entries=value.get("objects")
+    require(isinstance(entries,dict),"GEOMETRY_INTENT_OBJECTS")
+    claims={}
+    for key,entry in entries.items():
+        require(isinstance(entry,dict) and set(entry)=={
+                "intent","sourceTool","canonicalObjectSha256"},"GEOMETRY_INTENT_ENTRY")
+        claims[key]={"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
+    expected=build_geometry_intent(descriptor,taxonomy_raw,revision,pinned_policies,claims)
+    require(raw==expected,"GEOMETRY_INTENT_CONTEXT_MISMATCH")
+    return value
