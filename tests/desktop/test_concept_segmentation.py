@@ -91,3 +91,39 @@ def test_native_concept_developer_only(tmp_path,monkeypatch):
             if window._job:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.close()
+
+def test_concept_pending_options_change_and_revert_discards_result(tmp_path,monkeypatch):
+    """A reset of the pending request must survive reverting the text."""
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import StudioWindow
+    from desktop import concept_ui
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setenv("MLF_SAM3_DEV","1")
+    monkeypatch.setattr(concept_ui,"config",lambda:{"expected_sha":SHA})
+    png,masks=fixture();path=tmp_path/"source.png";path.write_bytes(png)
+    with Studio(tmp_path/"concept-context") as studio:
+        window=StudioWindow(studio)
+        jobs=[];errors=[]
+        monkeypatch.setattr(window,"show_error",lambda e:errors.append(str(e)))
+        monkeypatch.setattr(window,"start_job",lambda label,operation,success,**kw:jobs.append(success))
+        try:
+            asset=studio.import_file(path);window.load_asset(asset["id"])
+            window.show();app.processEvents()
+            window.concept_text.setText("rectangle")
+            concept_ui.run(window)
+            assert len(jobs)==1 and window.concept_epoch==window._ai_epoch
+            identity,_=studio.segmentation_input(asset["id"])
+            prompt=ConceptPrompt(text="rectangle",threshold=window.concept_threshold.value())
+            result=batch_from_masks(identity,window.category.currentData(),SAM3_MODEL,SHA,prompt,masks,np.array([.8,.9]))
+            window.concept_text.setText("other")
+            window.concept_text.setText("rectangle")
+            assert window.concept_epoch is None
+            jobs[0](result)
+            assert window.concept_batch is None and not window.concept_accept.isEnabled()
+            assert studio.get_asset(asset["id"])["revision"]==0 and not errors
+            concept_ui.run(window)
+            assert len(jobs)==2
+            jobs[1](result)
+            assert window.concept_batch==result and window.concept_select.count()==2
+        finally:
+            window.dirty=False;window.close();app.processEvents()

@@ -83,3 +83,23 @@ def test_reject_empty_and_invalid_geometry():
                    [[0,0],[4,4],[0,4],[4,0]]):
         with pytest.raises(GeometryError):
             validate_objects([{"id":"bad","categoryId":"class-1","points":points}],5,5)
+
+@pytest.mark.parametrize("width,height",[(31,19),(513,257),(2048,1024)])
+@pytest.mark.parametrize("kind",["thin","multipart"])
+def test_exact_rle_nonsquare_coordinate_oracle(width,height,kind):
+    # Independently authored occupied cells; no polygon approximation or
+    # reuse of the production transform to construct the expected raster.
+    mask=np.zeros((height,width),np.uint8)
+    if kind=="thin":
+        mask[1:height-1,width-1]=1
+    else:
+        mask[1:8,2:9]=1;mask[3:6,4:7]=0;mask[-1,-1]=1
+    obj={"id":"edge","categoryId":"class-1","geometryType":"MASK",
+         "maskRle":mask_from_array(mask,width,height)}
+    obj=check(obj,mask)
+    for op,reference in (("HFLIP",np.fliplr),("VFLIP",np.flipud),
+                         ("ROTATE_90_CW",lambda a:np.rot90(a,-1))):
+        rows,w,h=transform_objects([obj],width,height,op)
+        expected=reference(mask)
+        assert (h,w)==expected.shape
+        check(rows[0],expected)

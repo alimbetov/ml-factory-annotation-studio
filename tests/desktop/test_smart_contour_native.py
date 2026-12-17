@@ -227,3 +227,34 @@ def test_project_bound_smart_contour_edit_export(tmp_path,monkeypatch):
             if window._job:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.close()
+
+@pytest.mark.parametrize("boundary",["callback","selection"])
+def test_smart_contour_context_change_discards_candidates(tmp_path,monkeypatch,boundary):
+    """Controlled worker result, existing Qt selection, no model-quality claim."""
+    from desktop import smart_contour_ui
+    from backend.studio.segmentation import Prompts
+    app=QApplication.instance() or QApplication([])
+    with Studio(tmp_path/"smart-context") as studio:
+        window=StudioWindow(studio);jobs=[];errors=[]
+        monkeypatch.setattr(window,"show_error",lambda e:errors.append(str(e)))
+        monkeypatch.setattr(window,"start_job",lambda label,operation,success,**kw:jobs.append(success))
+        try:
+            window.show();app.processEvents()
+            window.load_asset("demo-image")
+            smart_contour_ui.detect(window)
+            assert len(jobs)==1
+            identity,_=studio.segmentation_input("demo-image")
+            rows=(("SILHOUETTE",.8,Prompts(((20.,20.,1),),(10.,10.,40.,40.))),)
+            if boundary=="callback":
+                window._ai_epoch+=1
+                jobs[0]((identity,rows))
+            else:
+                jobs[0]((identity,rows))
+                assert window.sc_candidates==rows
+                window._ai_epoch+=1
+                smart_contour_ui.select(window,0)
+            assert not window.sc_candidates and not window.canvas.ai_points
+            assert window.canvas.ai_box is None and window.ai_proposal is None
+            assert studio.get_asset("demo-image")["revision"]==0 and not errors
+        finally:
+            window.dirty=False;window.close();app.processEvents()

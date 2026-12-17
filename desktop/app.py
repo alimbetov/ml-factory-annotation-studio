@@ -1118,6 +1118,7 @@ class StudioWindow(QMainWindow):
         self.ai_proposal=None
         self.ai_refine=None
         self._ai_epoch=0
+        self._ai_proposal_context=None
         self._ai_timer=QTimer(self)
         self._ai_timer.setSingleShot(True)
         self._ai_timer.setInterval(180)
@@ -1901,6 +1902,7 @@ class StudioWindow(QMainWindow):
         smart_contour_ui.reset(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
+        self._ai_proposal_context=None
         self.ai_proposal=self.ai_refine=None
         asset = self.studio.get_asset(identifier)
         same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
@@ -2299,6 +2301,7 @@ class StudioWindow(QMainWindow):
         smart_contour_ui.reset(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
+        self._ai_proposal_context=None
         self.ai_proposal=self.ai_refine=None
         self.canvas.clear_ai()
         if hasattr(self,"ai_accept"):
@@ -2315,6 +2318,7 @@ class StudioWindow(QMainWindow):
         smart_contour_ui.manual_prompt_changed(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
+        self._ai_proposal_context=None
         self.ai_proposal=None
         self.update_state()
         if (self.ai_smart_click.isChecked() and self._job is None and self.ai_run.isEnabled()
@@ -2417,6 +2421,20 @@ class StudioWindow(QMainWindow):
     def ai_prompt_ready(self):
         return not self.ai_prompt_block_reason()
 
+    def ai_request_context(self):
+        return (smart_contour_ui.editor_context(self),self.ai_model.currentData(),
+                self.category.currentData(),Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box),
+                self.ai_roi.isChecked(),self.sc_source)
+
+    def can_accept_ai(self):
+        proposal=self.ai_proposal
+        return bool(self.asset is not None and self._job is None and not self.dirty
+                    and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
+                    and self.canvas.ai_corner is None and proposal is not None
+                    and self._ai_proposal_context==self.ai_request_context()
+                    and (proposal.image.asset_id,proposal.image.revision)==(self.asset["id"],self.asset["revision"])
+                    and proposal.category==self.category.currentData() and proposal.model==self.ai_model.currentData())
+
     def run_ai(self):
         self._ai_timer.stop()
         if self._job is not None or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
@@ -2435,9 +2453,11 @@ class StudioWindow(QMainWindow):
         refine=self.ai_refine if engine_spec(model).capability.refinement and not use_roi else None
         self.ai_roi_evidence=None
         self.ai_proposal=None
+        self._ai_proposal_context=None
         self.canvas.ai_preview=QImage()
+        context=self.ai_request_context();studio,sam=self.studio,self.sam
         def operation(control):
-            identity,png=self.studio.segmentation_input(identifier)
+            identity,png=studio.segmentation_input(identifier)
             if identity.revision!=revision:
                 raise ValueError("Stale AI input revision")
             prompts.arrays(identity)
@@ -2445,23 +2465,26 @@ class StudioWindow(QMainWindow):
             if use_roi:
                 from backend.studio.roi_inference import crop_input,restore_proposal
                 local,raw,local_prompts,evidence=crop_input(identity,png,prompts)
-                prediction=self.sam.predict(model,checkpoint,local,raw,category,local_prompts,None,control)
+                prediction=sam.predict(model,checkpoint,local,raw,category,local_prompts,None,control)
                 control.checkpoint()
                 return restore_proposal(prediction,local,identity,prompts,evidence),evidence
-            return self.sam.predict(model,checkpoint,identity,png,category,prompts,refine,control),None
+            return sam.predict(model,checkpoint,identity,png,category,prompts,refine,control),None
         def success(result):
             proposal,evidence=result
-            if (self.asset is None or epoch!=self._ai_epoch or self.asset["id"]!=proposal.image.asset_id
+            if (self.asset is None or self.ai_request_context()!=context or epoch!=self._ai_epoch
+                    or self.canvas.edit_block_reason or self.asset["id"]!=proposal.image.asset_id
                     or self.asset["revision"]!=proposal.image.revision or self.dirty
                     or self.ai_roi.isChecked()!=use_roi or self.ai_model.currentData()!=model or self.category.currentData()!=category
                     or proposal.category!=category or proposal.model!=model
                     or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
-                    or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner is not None):
+                    or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner is not None
+                    or studio.get_asset(identifier)["revision"]!=revision):
                 self.ai_refine=None
                 self.status.setText("Устаревшее AI-предложение отброшено")
                 return
             self.canvas.show_proposal(proposal)
             self.ai_proposal=proposal
+            self._ai_proposal_context=context
             self.ai_refine=None if use_roi else proposal.proposal_id
             self.ai_roi_evidence=evidence
             score_text="без оценки уверенности" if model=="grabcut" else f"proposal score {proposal.score:.3f}"
@@ -2469,8 +2492,7 @@ class StudioWindow(QMainWindow):
         self.start_job("SAM CPU…",operation,success)
 
     def accept_ai(self):
-        if (self._job is not None or not self.ai_accept.isEnabled() or self.ai_proposal is None
-                or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry()):
+        if not self.can_accept_ai() or not self.ai_accept.isEnabled():
             return
         proposal=self.ai_proposal
         try:
@@ -2565,18 +2587,18 @@ class StudioWindow(QMainWindow):
         direction,label=dialog.selection()
         dialog.deleteLater()
         self.clear_ai()
-        epoch=self._ai_epoch
+        context=smart_contour_ui.editor_context(self);studio=self.studio
         identifier,revision=self.asset["id"],self.asset["revision"]
         index=self.canvas.selected_index
         snapshot=copy.deepcopy(self.canvas.objects)
         def current():
             return (self.asset is not None and self.asset["id"]==identifier
-                    and self.asset["revision"]==revision and self._ai_epoch==epoch
+                    and self.asset["revision"]==revision and smart_contour_ui.editor_context(self)==context
                     and self.canvas.selected_index==index and self.canvas.objects==snapshot
                     and self.can_refine_polygon()
                     and self.studio.get_asset(identifier)["revision"]==revision)
         def operation(control):
-            identity,png=self.studio.segmentation_input(identifier)
+            identity,png=studio.segmentation_input(identifier)
             if identity.revision!=revision:
                 raise ValueError("Stale contrast input")
             return refine_radial(snapshot[index],png,identity.width,identity.height,control.checkpoint,
@@ -2616,23 +2638,23 @@ class StudioWindow(QMainWindow):
             self.status.setText("AI-контур: установите проверенные веса выбранной модели")
             return
         self.clear_ai()
-        epoch = self._ai_epoch
+        context=smart_contour_ui.editor_context(self);studio,sam=self.studio,self.sam
         identifier, revision = self.asset["id"], self.asset["revision"]
         index = self.canvas.selected_index
         original = copy.deepcopy(self.canvas.objects[index])
         snapshot = copy.deepcopy(self.canvas.objects)
         def current():
             return (self.asset is not None and self.asset["id"] == identifier
-                    and self.asset["revision"] == revision and self._ai_epoch == epoch
+                    and self.asset["revision"] == revision and smart_contour_ui.editor_context(self)==context
                     and self.ai_model.currentData() == model and self.canvas.selected_index == index
                     and self.canvas.objects == snapshot and self.can_refine_polygon_ai()
                     and self.studio.get_asset(identifier)["revision"] == revision)
         def operation(control):
-            identity, png = self.studio.segmentation_input(identifier)
+            identity, png = studio.segmentation_input(identifier)
             if identity.revision != revision:
                 raise ValueError("Stale AI contour input")
             prompts = polygon_prompts(original, identity)
-            proposal = self.sam.predict(model, checkpoint, identity, png, original["categoryId"], prompts, None, control)
+            proposal = sam.predict(model, checkpoint, identity, png, original["categoryId"], prompts, None, control)
             control.checkpoint()
             if proposal.image != identity or proposal.model != model or proposal.category != original["categoryId"]:
                 raise ValueError("Stale or foreign AI contour proposal")
@@ -2889,7 +2911,7 @@ class StudioWindow(QMainWindow):
             self.ai_install.setEnabled(target is not None and not is_model_pack(spec))
             self.ai_import.setEnabled(target is not None)
             self.ai_remove.setEnabled(weights_present(spec,target))
-        self.ai_accept.setEnabled(active and self._job is None and not self.dirty and not pending and self.ai_proposal is not None)
+        self.ai_accept.setEnabled(self.can_accept_ai())
         smart_contour_ui.update(self)
         concept_ui.update(self)
         self.update_object_actions()

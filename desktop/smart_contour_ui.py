@@ -6,6 +6,7 @@ from desktop.studio_icons import icon_button
 def install(window,layout):
     window.sc_source=None
     window.sc_candidates=()
+    window.sc_context=None
     label=QLabel("Smart Contour · Experimental")
     label.setWordWrap(True); layout.addWidget(label)
     window.sc_profile=QComboBox()
@@ -55,7 +56,7 @@ def open_panel(window):
 
 def reset(window):
     if not hasattr(window,"sc_select"): return
-    window.sc_source=None; window.sc_candidates=()
+    window.sc_source=None; window.sc_candidates=(); window.sc_context=None
     window.sc_select.blockSignals(True)
     try: window.sc_select.clear()
     finally: window.sc_select.blockSignals(False)
@@ -74,6 +75,14 @@ def manual_prompt_changed(window):
         reset(window)
         if source: window.sc_source="SMART_CONTOUR_V2_1_EDITED"
 
+def editor_context(window):
+    """Transient identity shared by existing AI routes; not a new authority."""
+    asset=window.asset
+    return (window.studio,getattr(window,"sam",None),getattr(window,"session",None),
+            getattr(window,"authority",None),getattr(window,"taxonomy_descriptor",None),window._ai_epoch,
+            None if asset is None else (asset["id"],asset["revision"],asset.get("width"),asset.get("height")))
+
+
 def allowed(window):
     return (window.asset is not None and window._job is None and not window.dirty
             and not window.canvas.edit_block_reason and not window.canvas.has_unfinished_geometry()
@@ -82,6 +91,8 @@ def allowed(window):
 
 def update(window):
     if not hasattr(window,"sc_select"): return
+    if window.sc_candidates and window.sc_context!=editor_context(window):
+        reset(window)
     ready=allowed(window)
     window.sc_toolbar.setEnabled(window.asset is not None and window._job is None)
     window.sc_detect.setEnabled(bool(ready and (not window.sc_search_roi.isChecked() or window.canvas.ai_box)))
@@ -95,21 +106,22 @@ def detect(window):
     search=window.canvas.ai_box if window.sc_search_roi.isChecked() else None
     profile=window.sc_profile.currentData();sensitivity=window.sc_sensitivity.value()
     contrast=window.sc_contrast.isChecked()
-    window.clear_ai();epoch=window._ai_epoch
+    window.clear_ai();context=editor_context(window);studio=window.studio
     def operation(control):
         from backend.studio.smart_contour import detect_prompts
-        identity,png=window.studio.segmentation_input(identifier)
+        identity,png=studio.segmentation_input(identifier)
         if identity.revision!=revision:raise ValueError("Stale Smart Contour input")
         return identity,detect_prompts(identity,png,profile,sensitivity,adaptive_contrast=contrast,search_box=search,checkpoint=control.checkpoint)
     def success(result):
         identity,rows=result
-        if (not allowed(window) or window._ai_epoch!=epoch or window.asset["id"]!=identifier
+        if (not allowed(window) or editor_context(window)!=context or window.asset["id"]!=identifier
                 or window.asset["revision"]!=revision or window.ai_model.currentData()!=model or window.category.currentData()!=category
                 or window.sc_profile.currentData()!=profile or window.sc_sensitivity.value()!=sensitivity
                 or window.sc_contrast.isChecked()!=contrast or window.sc_search_roi.isChecked()!=(search is not None)
-                or window.studio.get_asset(identifier)["revision"]!=revision):
+                or studio.get_asset(identifier)["revision"]!=revision):
             window.status.setText("Устаревшие Smart Contour кандидаты отброшены");return
         window.sc_candidates=rows
+        window.sc_context=context
         window.sc_select.blockSignals(True)
         try:
             for i,(kind,score,prompts) in enumerate(rows): window.sc_select.addItem(f"{i+1}. {kind} · CV {score:.2f}")
@@ -121,8 +133,11 @@ def detect(window):
 
 def select(window,index):
     if not allowed(window) or not 0<=index<len(window.sc_candidates):return
+    if getattr(window,"sc_context",None)!=editor_context(window):
+        reset(window);window.update_state();return
     _,_,prompts=window.sc_candidates[index]
     window._ai_timer.stop();window._ai_epoch+=1
+    window.sc_context=editor_context(window)
     window.ai_proposal=window.ai_refine=None;window.ai_roi_evidence=None
     window.canvas.ai_preview=QImage();window.canvas.ai_corner=None
     window.canvas.ai_points=list(prompts.points);window.canvas.ai_box=prompts.box

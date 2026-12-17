@@ -15,7 +15,7 @@ def config():
     return result
 
 def install(window,layout):
-    window.concept_batch=None;window.concept_epoch=None
+    window.concept_batch=None;window.concept_epoch=None;window.concept_context=None
     label=QLabel("SAM 3 · developer evaluation only · CUDA")
     label.setWordWrap(True);layout.addWidget(label)
     window.concept_mode=QComboBox();window.concept_mode.addItem("Text concept","TEXT")
@@ -42,7 +42,7 @@ def reset(window):
     if not hasattr(window,"concept_select"):return
     if window.concept_batch is not None:
         window.canvas.ai_preview=QImage();window.canvas.update()
-    window.concept_batch=None;window.concept_epoch=None
+    window.concept_batch=None;window.concept_epoch=None;window.concept_context=None
     window.concept_select.blockSignals(True)
     try:window.concept_select.clear()
     finally:window.concept_select.blockSignals(False)
@@ -56,7 +56,10 @@ def allowed(window):
 
 def update(window):
     if not hasattr(window,"concept_select"):return
-    if window.concept_batch is not None and window.concept_epoch!=window._ai_epoch:reset(window)
+    from desktop.smart_contour_ui import editor_context
+    if window.concept_batch is not None and (window.concept_epoch!=window._ai_epoch
+            or window.concept_context!=editor_context(window)):
+        reset(window)
     ready=allowed(window)
     text_mode=window.concept_mode.currentData()=="TEXT"
     window.concept_text.setEnabled(text_mode and window._job is None)
@@ -76,20 +79,26 @@ def run(window):
     prompt=ConceptPrompt(text=text if mode=="TEXT" else None,
         example_box=tuple(window.canvas.ai_box) if mode=="BOX" else None,threshold=threshold)
     identifier,revision=window.asset["id"],window.asset["revision"];category=window.category.currentData()
+    from desktop.smart_contour_ui import editor_context
     window.clear_ai();epoch=window._ai_epoch
+    context=editor_context(window);studio,sam=window.studio,window.sam
+    window.concept_epoch=epoch
     def operation(control):
-        identity,png=window.studio.segmentation_input(identifier)
+        identity,png=studio.segmentation_input(identifier)
         if identity.revision!=revision:raise ValueError("Stale concept request")
         prompt.validate(identity)
         control.progress("SAM 3 CUDA · concept inference")
-        return window.sam.predict_concepts(runtime,identity,png,category,prompt,control)
+        return sam.predict_concepts(runtime,identity,png,category,prompt,control)
     def success(batch):
-        if (not allowed(window) or epoch!=window._ai_epoch or window.asset["id"]!=identifier
+        if (not allowed(window) or editor_context(window)!=context or window.concept_epoch!=epoch
+                or window.asset["id"]!=identifier
                 or window.asset["revision"]!=revision or window.category.currentData()!=category
                 or window.concept_mode.currentData()!=mode or window.concept_text.text().strip()!=text
                 or window.concept_threshold.value()!=threshold or window.studio.get_asset(identifier)["revision"]!=revision):
             window.status.setText("Устаревшие SAM 3 предложения отброшены");return
-        window.concept_batch=batch;window.concept_epoch=epoch
+        if (batch.image.asset_id,batch.image.revision,batch.category,batch.prompt)!=(identifier,revision,category,prompt):
+            window.status.setText("Устаревшие SAM 3 предложения отброшены");return
+        window.concept_batch=batch;window.concept_epoch=epoch;window.concept_context=context
         window.concept_select.blockSignals(True)
         try:
             for i,p in enumerate(batch.proposals):window.concept_select.addItem(f"{i+1}. score {p.score:.3f}")
@@ -100,8 +109,11 @@ def run(window):
     window.start_job("SAM 3 concept…",operation,success)
 
 def select(window,index):
+    from desktop.smart_contour_ui import editor_context
     batch=window.concept_batch
     if not allowed(window) or batch is None or window.concept_epoch!=window._ai_epoch:return
+    if getattr(window,"concept_context",None)!=editor_context(window):
+        reset(window);window.update_state();return
     if 0<=index<len(batch.proposals):window.canvas.show_proposal(batch.proposals[index])
     else:window.canvas.ai_preview=QImage();window.canvas.update()
     window.update_state()
@@ -109,7 +121,9 @@ def select(window,index):
 def accept(window):
     window.update_state();batch=window.concept_batch
     if not window.concept_accept.isEnabled() or batch is None or not allowed(window):return
-    if (window.concept_epoch!=window._ai_epoch or batch.image.asset_id!=window.asset["id"]
+    from desktop.smart_contour_ui import editor_context
+    if (getattr(window,"concept_context",None)!=editor_context(window)
+            or window.concept_epoch!=window._ai_epoch or batch.image.asset_id!=window.asset["id"]
             or batch.image.revision!=window.asset["revision"] or batch.category!=window.category.currentData()):
         window.clear_ai();return
     try:

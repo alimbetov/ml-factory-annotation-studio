@@ -86,13 +86,12 @@ def run(window):
         category=window.category.currentData()
         prompt=Prompts(tuple(window.canvas.ai_points),window.canvas.ai_box)
         studio,session,authority,sam=window.studio,window.session,window.authority,window.sam
-        taxonomy=window.taxonomy_descriptor
-        epoch=window._ai_epoch
+        from desktop.smart_contour_ui import editor_context
+        context=editor_context(window)
 
         def current_context():
-            return (enabled() and idle(window) and window.studio is studio
-                    and window.session==session and window.authority is authority
-                    and window.taxonomy_descriptor==taxonomy and window._ai_epoch==epoch
+            return (enabled() and idle(window) and editor_context(window)==context
+                    and window.sam is sam
                     and (window.asset["id"],window.asset["revision"])==(identifier,revision)
                     and window.category.currentData()==category and not window.ai_roi.isChecked()
                     and Prompts(tuple(window.canvas.ai_points),window.canvas.ai_box)==prompt)
