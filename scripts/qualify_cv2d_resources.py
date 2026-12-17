@@ -163,6 +163,7 @@ def measure_editor(output):
         canvas.editFailed=lambda exc:event_errors.append(str(exc))
         origin=canvas.map_point(canvas.objects[0]["points"][0]).toPoint()
         target=origin+QPoint(4,0)
+        press_ms=[]
         preview_ms=[]
         release_ms=[]
         start_paint=len(canvas.paint_ms)
@@ -170,7 +171,12 @@ def measure_editor(output):
             previous=canvas.objects
             start=canvas.map_point(previous[0]["points"][0]).toPoint()
             end=target if i%2==0 else origin
+            n=len(canvas.paint_ms)
+            begin=time.perf_counter()
             QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start,delay=0)
+            app.processEvents()
+            if len(canvas.paint_ms)==n:canvas.repaint()
+            press_ms.append((time.perf_counter()-begin)*1000)
             if canvas._vertex_drag is None or canvas.vertex_index!=0:
                 raise RuntimeError("QT_VERTEX_CAPTURE_MISSING")
             n=len(canvas.paint_ms)
@@ -194,6 +200,9 @@ def measure_editor(output):
                     or canvas.map_point(canvas.objects[0]["points"][0]).toPoint()!=end):
                 raise RuntimeError("QT_VERTEX_COMMIT_INVALID")
         if event_errors:errors.append("QT_EDIT_ERRORS: "+str(event_errors))
+        report["qtPressSamples"]=len(press_ms)
+        report["qtPressToPaintP95Ms"]=p95(press_ms)
+        if p95(press_ms)>100:errors.append("QT_PRESS_P95")
         report["qtPreviewSamples"]=len(preview_ms)
         report["qtReleaseSamples"]=len(release_ms)
         report["qtPreviewToPaintP95Ms"]=p95(preview_ms)
@@ -214,7 +223,7 @@ def measure_editor(output):
             canvas.set_overlay("POLYGON",index)
             app.processEvents()
             start_paint=len(canvas.paint_ms)
-            preview=[];release=[]
+            press=[];preview=[];release=[]
             for i in range(20):
                 previous=canvas.objects
                 original_points=copy.deepcopy(previous[index]["points"])
@@ -222,7 +231,12 @@ def measure_editor(output):
                 cy=sum(p[1] for p in original_points)/4
                 origin=canvas.map_point((cx,cy)).toPoint()
                 target=origin+QPoint(4 if i%2==0 else -4,0)
+                n=len(canvas.paint_ms)
+                begin=time.perf_counter()
                 QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=origin,delay=0)
+                app.processEvents()
+                if len(canvas.paint_ms)==n:canvas.repaint()
+                press.append((time.perf_counter()-begin)*1000)
                 if canvas._box_gesture is None or canvas._box_gesture["handle"]!="MOVE":
                     raise RuntimeError(mode+"_CAPTURE_MISSING")
                 n=len(canvas.paint_ms)
@@ -244,9 +258,9 @@ def measure_editor(output):
                         or canvas.geometry_intent.get(previous[index]["id"])!=shape_claims[previous[index]["id"]]):
                     raise RuntimeError(mode+"_COMMIT_INVALID")
             report.setdefault("shapeGesturePhases",{})[mode]={
-                "previewSamples":len(preview),"releaseSamples":len(release),
-                "previewP95Ms":p95(preview),"releaseP95Ms":p95(release)}
-            if p95(preview)>100 or p95(release)>100:errors.append(mode+"_INPUT_P95")
+                "pressSamples":len(press),"previewSamples":len(preview),"releaseSamples":len(release),
+                "pressP95Ms":p95(press),"previewP95Ms":p95(preview),"releaseP95Ms":p95(release)}
+            if max(p95(press),p95(preview),p95(release))>100:errors.append(mode+"_INPUT_P95")
             paint_phase("qt_"+mode.lower()+"_move",start_paint)
         if event_errors:errors.append("QT_SHAPE_EDIT_ERRORS: "+str(event_errors))
         report["historyEntriesAfterShapes"]=len(canvas._undo)
