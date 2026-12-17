@@ -661,3 +661,19 @@ Baseline `cb65d784865a188ef6d69589f14de8ede0678066`: Desktop, storage inventory 
 - Kernel workflow now runs on every feature/main push, including documentation-only candidate SHA. Additional CI load intentionally accepted; exact-SHA results still required.
 
 Full physical reopen/re-edit matrix, conflict navigation, independent full numeric oracle, resources/performance, C01–C44 indirect consumer completeness, independent trusted Recovery anchor and release flags remain OPEN/HOLD. No new schema, architecture, normative threshold or acceptance status. No local execution. Main unchanged.
+
+
+### 57.2 Final engineering evidence closure — source/test increment
+
+Baseline `cc9fd4de6d650d0dcece3a6199950796e15d2fe5`: all four expected workflow families registered (Desktop, kernels, mlH915, storage), all queued at inspection. Changes through `d9e674232ce7cfcd4cd2fba9f42e8f07eeae53c8`:
+
+| Existing package | Source/test change | Remaining gate |
+|---|---|---|
+| Recovery | Actual backup fixture retains expected original SHA separately; deletes full material Intent chain in copied SQLite, reinstates trigger, expects digest rejection/no published workspace; valid original restore positive control | Trusted digest must originate independently; live per-asset chain completeness still requires approved external authority; no new storage schema |
+| Consumers | Add 32 runtime/editor/history/derived functions, 8 state attributes and 4 evidence keys to existing exact-tree AST scanner; regression for aliases/callbacks/nested mutations | C01–C44 semantic dispositions and indirect receiver/call graph review remain OPEN; syntactic inventory is not semantic closure |
+| Editing | Integrated four-tool test recreates Studio and ClientWindow; exact draft/Intent and empty history checked; BOX/OBB E-handle re-edit, second Save and third open | Actual Qt execution, remaining canonical Polygon/RLE edit paths and full matrix |
+| Semantic Map | Two-class overlapping polygons, expected 25 occupied conflict pixels, actual modal selection of second object, no canonical mutation; closed diagnostic dialogs scheduled for deletion | Actual runtime result, authority race and large-map observations |
+| Resources/Performance | Existing combined ceiling probe now records press-to-paint in addition to preview/release; all existing p95 and RSS limits retained | Full remaining toolkit workload and actual physical reference measurements |
+| Release/Qualification | Five development flags retained; no promotion or gate bypass | Exact-SHA GREEN, A2/B/C admission, D1 HOLD |
+
+No local execution, no physical UAT. New tests not PASS. Existing §2 consumer map remains the sole grouped register. Existing restore expected SHA boundary reused, not a new live trust service. No new normative thresholds, formats, features or main modification. Freeze candidate for actual qualification after this increment; only evidence-driven corrections thereafter.
