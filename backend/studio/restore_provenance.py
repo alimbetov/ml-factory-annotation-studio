@@ -111,6 +111,8 @@ def verify(db,tables,checkpoint):
                             or event["proposalId"]!=row[4] or event["humanAccepted"] is not True):
                         raise ValueError("Restore AI provenance identity mismatch")
                     if version=="LOCAL_AI_ACCEPTANCE_ISTE_1":
+                        from .ai_provenance import encoded
+                        if raw.encode("utf-8")!=encoded(event):raise ValueError("Restore ISTE AI canonical evidence")
                         old_factory=db.row_factory
                         db.row_factory=sqlite3.Row
                         try:
