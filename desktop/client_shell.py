@@ -199,7 +199,7 @@ class ClientWindow(StudioWindow):
         self.iste_protect_btn=QPushButton("ISTE · Protect")
         self.iste_protect_btn.setObjectName("iste_protect_mode")
         self.iste_protect_btn.setCheckable(True)
-        self.iste_protect_btn.setToolTip("Текущая ревизия: автоматически ограничивать Polygon / Lasso / Brush чужими территориями; точный RLE при обрезании. Остальные несовместимые мутации отклоняются.")
+        self.iste_protect_btn.setToolTip("Текущая ревизия: автоматически ограничивать Polygon / Lasso / Brush и редактирование вершин чужими территориями; точный Polygon или RLE при обрезании. Остальные несовместимые мутации отклоняются.")
         self.iste_protect_btn.clicked.connect(self.toggle_iste_protect)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_protect_btn)
         from desktop import video_preview_ui
@@ -513,10 +513,14 @@ class ClientWindow(StudioWindow):
                     and not self.canvas._undo and not self.canvas._redo
                     and self.asset["width"]*self.asset["height"]<=2_000_000))))
         if hasattr(self,"iste_btn"):
+            from desktop.iste_ui import can_recover
+            recover=can_recover(self)
+            self.iste_btn.setText("ISTE · Polygon" if recover and not self.can_accept_ai() else "ISTE · контур / AI Preview")
+            self.iste_btn.setToolTip("Восстановить точный редактируемый Polygon без изменения пикселей" if recover and not self.can_accept_ai() else "Явная операция Protect/Transfer для текущей Semantic Policy; AI только Preview")
             self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
                 and not self.canvas.edit_block_reason and self.asset["width"]*self.asset["height"]<=2_000_000
                 and ((self.canvas.tool_mode=="DRAW" and len(self.canvas.pending)>=3
-                      and not self.canvas.pointer_capture_active()) or self.can_accept_ai())))
+                      and not self.canvas.pointer_capture_active()) or self.can_accept_ai() or recover)))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
