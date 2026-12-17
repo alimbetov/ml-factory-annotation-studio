@@ -16,6 +16,7 @@ class Budget:
     work: int
     chars: int
     checkpoint: object = lambda: None
+    allocation_bytes: int = 256 * 1024 * 1024
 
     def charge(self, work=0, chars=0):
         if work > self.work or chars > self.chars:
@@ -131,6 +132,11 @@ def _single_runs(m, budget):
     return v
 
 
+def _allocation_estimate(*masks):
+    """Conservative lab array estimate, not a measured process RSS bound."""
+    return 128 * _size(masks[0]) + 8 * sum(len(m.counts) for m in masks)
+
+
 def _eligible_dense(m):
     return _size(m)<=DENSE_PIXELS and isinstance(m.counts,str) and len(m.counts)>=DENSE_CHARS
 
@@ -164,7 +170,7 @@ def _encode_flat(h,w,a,budget):
 
 
 def area(m, budget):
-    if _eligible_dense(m):
+    if _eligible_dense(m) and _allocation_estimate(m)<=budget.allocation_bytes:
         runs=_single_runs(m,budget)
         if runs is not None: return int(runs[1::2].sum())
     return sum(hi-lo for lo, hi in intervals(m, budget))
@@ -179,7 +185,9 @@ def combine(a, b, operation, budget):
     if predicate is None:
         raise ValueError("ISTE_OPERATION")
 
-    if _size(a)<=DENSE_PIXELS and (_eligible_dense(a) or _eligible_dense(b)):
+    if (_size(a)<=DENSE_PIXELS and (_eligible_dense(a) or _eligible_dense(b))
+            and isinstance(a.counts,str) and isinstance(b.counts,str)
+            and _allocation_estimate(a,b)<=budget.allocation_bytes):
         x,y=_dense_flat(a,budget),_dense_flat(b,budget)
         budget.charge(work=x.size)
         if operation=="union": x|=y
@@ -223,29 +231,32 @@ class Region:
 def _check(regions, budget):
     if len(regions)>200 or len({r.id for r in regions})!=len(regions):
         raise ValueError("ISTE_OBJECTS")
-    # Fully validate every mask once, then conservative linear-support broad phase.
-    bounds=[]
+    # Global event sweep: one streaming decoder per region; no repeated pair decode.
+    import heapq
     shape=None
+    heap=[]; streams=[]; categories=[]; counts={}
     for r in regions:
         if not r.id or not r.category: raise ValueError("ISTE_EMPTY_REGION")
         current=(r.mask.height,r.mask.width)
         if shape is not None and current!=shape: raise ValueError("ISTE_DIMENSION_MISMATCH")
         shape=current
-        first=last=None
-        for lo,hi in intervals(r.mask,budget):
-            if first is None: first=lo
-            last=hi
+        stream=(e for span in intervals(r.mask,budget) for e in span)
+        first=next(stream,None)
         if first is None: raise ValueError("ISTE_EMPTY_REGION")
-        bounds.append((first,last,r))
-    active=[]
-    for lo,hi,r in sorted(bounds,key=lambda v:v[0]):
-        budget.charge(work=1)
-        active=[(end,q) for end,q in active if end>lo]
-        for end,q in active:
+        index=len(streams);streams.append(stream);categories.append(r.category)
+        heapq.heappush(heap,(first,index,1))
+    while heap:
+        pos=heap[0][0]
+        # Equal positions are applied together: touching half-open supports do not overlap.
+        while heap and heap[0][0]==pos:
             budget.charge(work=1)
-            if r.category!=q.category and area(combine(r.mask,q.mask,"intersection",budget),budget):
-                raise ValueError("ISTE_CROSS_CLASS_OVERLAP")
-        active.append((hi,r))
+            _,i,delta=heapq.heappop(heap)
+            category=categories[i]; count=counts.get(category,0)+delta
+            if count: counts[category]=count
+            else: counts.pop(category,None)
+            nxt=next(streams[i],None)
+            if nxt is not None: heapq.heappush(heap,(nxt,i,-delta))
+        if len(counts)>1: raise ValueError("ISTE_CROSS_CLASS_OVERLAP")
 
 
 def plan(regions, candidate, mode, budget):
