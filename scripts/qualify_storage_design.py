@@ -33,7 +33,8 @@ TOKENS = re.compile(
     r"canonical_sha|source_sha|frame_sha|annotation_revisions|objects_json|"
     r"revision_taxonomy|semantic_revision_bindings|mask_operation_events|"
     r"geometryType|maskRle|pixelCoverage|objectCoverage|negativeConfirmed|"
-    r"revisionContentSha256|geometryIntent)\b", re.IGNORECASE
+    r"revisionContentSha256|geometryIntent|geometry_intent_evidence|"
+    r"geometryIntentSha256|intentProfileChecks|canonicalObjectSha256|sourceTool)\b", re.IGNORECASE
 )
 # Known structured exceptions are NOT automatically admitted by this report.
 HEAVY = {
@@ -81,6 +82,29 @@ ROLE_KEYS = {column for _,column in HEAVY} | {
 # Names are intentionally conservative hints, not a resolved call graph.
 GEOMETRY_CALLS = {
     "_insert_revision":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "_save_draft_in_transaction":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "_save_geometry_intent_candidate":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "_insert_task_evidence":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_write_intent_candidate":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_read_intent_candidate":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_ensure_intent_candidate_table":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_intent_candidate_context":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_intent_candidate_boundary":"GEOMETRY_CONTEXT_CANDIDATE",
+    "build_geometry_intent":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "verify_geometry_intent":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "check_geometry_intent_profiles":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_intent_profile_checks":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "edit_vertices":"GEOMETRY_EDITOR_CANDIDATE",
+    "insert_all_midpoints":"GEOMETRY_EDITOR_CANDIDATE",
+    "insert_vertex":"GEOMETRY_EDITOR_CANDIDATE",
+    "postprocess_mask":"GEOMETRY_EDITOR_CANDIDATE",
+    "separate_instances":"GEOMETRY_EDITOR_CANDIDATE",
+    "reclassify_object":"GEOMETRY_EDITOR_CANDIDATE",
+    "cancel_geometry_gesture":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_install_asset_image":"GEOMETRY_CONTEXT_CANDIDATE",
+    "reset_material_context":"GEOMETRY_CONTEXT_CANDIDATE",
+    "on_canvas_changed":"GEOMETRY_CONTEXT_CANDIDATE",
+    "history_action":"GEOMETRY_HISTORY_CANDIDATE",
     "save_task_draft":"GEOMETRY_REVISION_WRITE_CANDIDATE",
     "set_semantic_attributes":"GEOMETRY_REVISION_WRITE_CANDIDATE",
     "bind_project_taxonomy":"GEOMETRY_REVISION_WRITE_CANDIDATE",
@@ -135,10 +159,14 @@ GEOMETRY_KEYS = {
     "objects_json","objects","points","geometryType","maskRle","categoryId",
     "annotationRevision","revisionContentSha256","pixelCoverage","objectCoverage",
     "negativeConfirmed","imageDisposition","geometryIntent","taxonomySha256",
+    "geometryIntentSha256","intentProfileChecks","canonicalObjectSha256",
+    "intent","sourceTool","policySha256s",
 }
 GEOMETRY_STATE = {
-    "objects","pending","undo_stack","redo_stack","mask_operation",
-    "dirty","_ai_epoch","tool_mode","asset",
+    "objects","pending","undo_stack","redo_stack","_undo","_redo","_pending_redo",
+    "mask_operation","dirty","_ai_epoch","tool_mode","asset",
+    "stroke","_vertex_drag","_drag_preview","translation","translation_preview",
+    "locked_objects","hidden_objects","selected_object_id",
 }
 
 
@@ -156,6 +184,7 @@ def access_candidates(node):
     # Keep imported aliases as candidates even if a local symbol shadows them.
     aliases = {}
     direct_callees = set()
+    dict_keys = set()
     for item in ast.walk(node):
         if isinstance(item,ast.ImportFrom):
             for alias in item.names:
@@ -163,6 +192,18 @@ def access_candidates(node):
                     aliases.setdefault(alias.asname or alias.name,set()).add(alias.name)
         elif isinstance(item,ast.Call):
             direct_callees.add(id(item.func))
+        elif isinstance(item,ast.Dict):
+            dict_keys.update(id(key) for key in item.keys
+                             if isinstance(key,ast.Constant) and isinstance(key.value,str))
+
+    def state_receiver(item):
+        # Only a syntactic state-name hint. Follow nested indexing/attributes
+        # such as canvas.objects[i]["points"], never infer the receiver type.
+        while isinstance(item,(ast.Subscript,ast.Attribute)):
+            if isinstance(item,ast.Attribute) and item.attr in GEOMETRY_STATE:
+                return item.attr
+            item=item.value
+        return None
 
     def geometry_name(name):
         if name in GEOMETRY_CALLS:
@@ -181,10 +222,11 @@ def access_candidates(node):
             if kind is None and target is not None:
                 kind=GEOMETRY_CALLS[target]
             if kind is None and isinstance(f,ast.Attribute) and name in (
-                    "append","extend","insert","remove","pop","clear","sort","reverse","update"):
-                receiver=f.value
-                if isinstance(receiver,ast.Attribute) and receiver.attr in GEOMETRY_STATE:
-                    kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",receiver.attr
+                    "append","extend","insert","remove","pop","clear","sort","reverse","update",
+                    "add","discard","difference_update","symmetric_difference_update","setdefault"):
+                state=state_receiver(f.value)
+                if state is not None:
+                    kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",state
             if isinstance(f,ast.Attribute) and name in ("put","read","verify"):
                 receiver=f.value
                 # Naming is a hint, not receiver type resolution.
@@ -195,12 +237,14 @@ def access_candidates(node):
             if kind=="SQL":
                 arg = item.args[0] if item.args else None
                 sql_form = "LITERAL" if isinstance(arg,ast.Constant) and isinstance(arg.value,str) else "DYNAMIC_OR_UNRESOLVED"
-            if name in ("get","pop") and item.args and isinstance(item.args[0],ast.Constant) and isinstance(item.args[0].value,str):
+            if kind!="GEOMETRY_STATE_MUTATION_CANDIDATE" and name in ("get","pop") and item.args and isinstance(item.args[0],ast.Constant) and isinstance(item.args[0].value,str):
                 key=item.args[0].value
                 if key in ROLE_KEYS:
                     kind,name="ROLE_KEY",key
                 elif key in GEOMETRY_KEYS:
                     kind,name="GEOMETRY_KEY_CANDIDATE",key
+        elif isinstance(item,ast.Subscript) and isinstance(item.ctx,(ast.Store,ast.Del)) and state_receiver(item) is not None:
+            kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",state_receiver(item)
         elif isinstance(item,ast.Subscript) and isinstance(item.slice,ast.Constant):
             key=item.slice.value
             if isinstance(key,str):
@@ -208,6 +252,8 @@ def access_candidates(node):
                     kind,name="ROLE_KEY",key
                 elif key in GEOMETRY_KEYS:
                     kind,name="GEOMETRY_KEY_CANDIDATE",key
+        elif isinstance(item,ast.Constant) and id(item) in dict_keys and item.value in GEOMETRY_KEYS:
+            kind,name="GEOMETRY_KEY_CANDIDATE",item.value
         elif isinstance(item,ast.Attribute) and isinstance(item.ctx,(ast.Store,ast.Del)) and item.attr in GEOMETRY_STATE:
             kind,name="GEOMETRY_STATE_MUTATION_CANDIDATE",item.attr
         elif isinstance(item,(ast.Name,ast.Attribute)) and isinstance(item.ctx,ast.Load) and id(item) not in direct_callees:

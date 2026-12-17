@@ -22,39 +22,39 @@ C01–C43 preserve previous inventory identities; C44 added for changed Dataset 
 
 | ID | Path / anchor | Symbol | Role | Disposition / invariant |
 |---|---|---|---|---|
-| C01 | desktop/app.py:104–202 | Canvas state, set_asset, gesture query/cancel | PREVIEW/MUTATE | Common state query; preserve separate pending polygon semantics |
+| C01 | desktop/app.py:160–211 | Canvas set_asset, _install_asset_image, pointer_capture_active, has_unfinished_geometry, cancel_geometry_gesture | PREVIEW/MUTATE | Existing common guard; clears history/mask operation on material install; no intent yet |
 | C02 | desktop/app.py:215–290 | set_overlay | READ/PREVIEW | Existing 5 modes; new read-only worker views after A2 |
 | C03 | desktop/app.py:306–349 | set_tool, editable_object, edit_vertices | MUTATE | Explicit dispatch, protected geometry |
-| C04 | desktop/app.py:470–509 | paint_stroke | MUTATE | Retain raster semantics; one history entry |
-| C05 | desktop/app.py:510–559 | _remember, undo, redo | MUTATE | One history owner; pending undo separate; evidence conditional |
+| C04 | desktop/app.py:494–543 | paint_stroke | MUTATE | Existing canonical raster mutation; no intent or byte budget |
+| C05 | desktop/app.py:544–592 | _remember, undo, redo | MUTATE | One history owner; _undo/_redo store geometry and mask operation only; Intent and 256 MiB limit OPEN |
 | C06 | desktop/app.py:560–586 | remove_object, image_rect, map_point, canonical_point | MUTATE/READ | Legacy clamp retained; new shape raw mapping |
 | C07 | desktop/app.py:773–923 | key/focus/move/release, vertex selection | PREVIEW/MUTATE | Capture and cancellation, no stale release |
-| C08 | desktop/app.py:923–1073 | mousePressEvent, finish_polygon, cancel_pending | MUTATE | DRAW explicit; unknown mode reject; preserve BOX two-click |
+| C08 | desktop/app.py:967–1122 | mousePressEvent, finish_polygon, cancel_pending | MUTATE | DRAW explicit; BOX existing two-click; no new tools |
 | C09 | desktop/app.py:1358–1438,1650–1678 | tool rail, shortcuts, selector | READ/MUTATE | One selector; no new controls before gate |
 | C10 | desktop/app.py:1736–1746,1822,1872–1902 | cancel, confirm, discard, load_asset | MUTATE | Invalidate previews before context replacement |
 | C11 | desktop/app.py:1908,1941,1959,1988 | discard derivative, prepare, tile, import | MUTATE/PERSIST | Common guard; preserve existing business contract |
-| C12 | desktop/app.py:2149–2184 | category, finish, history, dirty | MUTATE | Objects-only dirty today; evidence-only change must not vanish |
-| C13 | desktop/app.py:2186–2263 | object visibility, menu, selection | READ/MUTATE | Visibility not semantic exclusion; stable object identity |
+| C12 | desktop/app.py:2307–2319 | history_action, on_canvas_changed | MUTATE | Dirty includes objects and mask_operation; intent-only dirty not implemented |
+| C13 | desktop/app.py:2327–2402 | object_menu, refresh_object_list | READ/MUTATE | Modal context guard implemented at befff78c; visibility/lock not semantic exclusion |
 | C14 | desktop/app.py:2275–2445 | AI prompts, run, accept | PREVIEW/MUTATE | Manual acceptance; epoch and saved-revision check |
 | C15 | desktop/app.py:2464–2518 | change_tool, overlay, action capability | READ/MUTATE | Button and direct handler parity |
 | C16 | desktop/app.py:2529–2646 | contrast/AI refine, insert_all_midpoints | PREVIEW/MUTATE | Stale preview, atomic topology |
 | C17 | desktop/app.py:2652–2750 | reclassify, postprocess, separation, remove | MUTATE | Invalidate/revalidate affected evidence |
-| C18 | desktop/app.py:2752–2927 | disabled_action_hint, update_state, save | READ/PERSIST | One guard query; save failure preserves durable revision |
+| C18 | desktop/app.py:3044–3199 | update_state, reload_published_asset, save | READ/PERSIST | Current Studio.save v7; no candidate v8 caller |
 | C19 | desktop/app.py:2928–3094 | negative, approval, augmentation, export, submit, close | REVIEW/EXPORT/PERSIST | No alternate handler bypass |
-| C20 | desktop/client_shell.py:342–358 | resolve_workspace_edits | MUTATE | Clean draft with active translation currently not detected |
+| C20 | desktop/client_shell.py:342 | resolve_workspace_edits | MUTATE | Existing common unfinished-edit guard; historical translation defect remediated, current exact regression required |
 | C21 | desktop/client_shell.py:470–483,890–891 | update_state, open_source_family | READ/MUTATE | Unfinished edit/translation guard |
 | C22 | desktop/client_shell.py:1292–1373 | workspace_attributes | PERSIST | No competing mutation; revision-bound attributes |
-| C23 | desktop/client_shell.py:1588–1648 | open_task_evidence | PERSIST | No active gesture; stale revision denial |
-| C24 | desktop/client_shell.py:1772–1779,1856 | _ready_to_submit, stage_submission | EXPORT | Reject unfinished edits; retain wire guard |
+| C23 | desktop/client_shell.py:1645 | open_task_evidence | PERSIST | Existing task evidence route; no Intent editor/persistence activation |
+| C24 | desktop/client_shell.py:1837,1921 | _ready_to_submit, stage_submission | EXPORT | Existing CV2D/legacy explicit routes; no Intent wire admission |
 | C25 | desktop/smart_contour_ui.py:77–112 | allowed, detect | PREVIEW | Translation guard and stale job result |
 | C26 | desktop/concept_ui.py:53,109 | allowed, accept | PREVIEW/MUTATE | Keep existing dev-only activation; no expansion |
 | C27 | desktop/video_preview_ui.py:23–26,80–108 | idle, run | PREVIEW | Translation guard, reject stale context |
 | C28 | backend/studio/geometry.py:75–126 | validate_objects | PERSIST | Canonical Polygon/RLE strict fields, no new geometryType |
-| C29 | backend/studio/service.py:403–458 | _insert_revision, attributes, save | PERSIST | Single existing transaction; atomic geometry/evidence only approved extension |
+| C29 | backend/studio/service.py:403–465 | _insert_revision, set_semantic_attributes, save, _save_draft_in_transaction | PERSIST | Shared existing DRAFT mutation; v7 active, candidate uses outer v8 transaction |
 | C30 | backend/studio/service.py:618–935,1120 | AI, negative, approve, augment, overrides | PERSIST/REVIEW | All revision writers require evidence invalidation analysis |
 | C31 | backend/studio/coco_import_transaction.py | commit | PERSIST | No inferred shape origin from COCO |
-| C32 | backend/studio/cv2d_revision_draft.py:125–193 | save_task_draft, read_current_task_draft | PERSIST | Separate DRAFT revision, immutable evidence, not generic intent |
-| C33 | backend/studio/cv2d_task_policy.py:127–160,206–248 | _revision, _facts | REVIEW | Strict revision keys; coverage is not object intent |
+| C32 | backend/studio/cv2d_revision_draft.py:138–338 | _insert_task_evidence, save_task_draft, read_current_task_draft, _intent_candidate_context, _write/_read/_save_geometry_intent_candidate | PERSIST | Current task evidence remains v7. Candidate v8 writer/read/savepoint no active runtime caller. Exact revision/policy checks |
+| C33 | backend/studio/cv2d_task_policy.py:127–270,387–469; backend/studio/cv2d_preview.py:18,47 | _revision, _facts, build_geometry_intent, verify_geometry_intent, check_geometry_intent_profiles, preview_tasks, preview_task | REVIEW | Task facts do not prove intent; separate candidate segmentation diagnostics; unknown/bounds denied; region still review required |
 | C34 | backend/studio/cv2d_submission.py | build, validate, assert_current | EXPORT/REVIEW | Existing v3/v3.1 strict payload and replay |
 | C35 | backend/studio/mock_submission.py | geometry_wire, geometry_local, validate | EXPORT/REVIEW | Retain legacy mapping |
 | C36 | backend/studio/mock_outbox.py | stage, send, reconciliation | EXPORT | Exact receipt/operation, no mutable package |
@@ -426,3 +426,6 @@ Parent `06635d73100923a7797d9f66adc0972a5b0b6c8f`. Refactored existing Studio.sa
 
 ## 26. RV.01–14 remediation: actual v7 context and candidate intent constraints
 Reviewed parent `07299b09e843449087c0142983dd1585c5030f9a`; all 17 workflow runs queued at inspection. RV.06: verified candidate profile diagnostics distinguish region from bounding-only, approximate and UNKNOWN for instance/semantic segmentation; non-region claims block the respective diagnostic, region claims still require review. Existing task results/wire and legacy admission unchanged; no six-profile admission. Candidate shared save returns separate intentProfileChecks. RV.07: test_positive_geometry_evidence_cannot_be_silently_approved_by_legacy explicitly permits a fresh legacy revision after an evidence-bearing draft. This is existing compatibility, not proof of bypass of a qualified intent mode; future intent route must have explicit mode/authority and deny fallback. RV.03/04 related existing editor guard: context menu rejects changed epoch/selection/object/lock/visibility after nested event loop. RV.01/06 related existing task-draft writer rechecks scope/taxonomy after publication callback; rollback test. Eight RTM source notes reconciled without promoting final states. New tests authored, not executed here. RV.08–10 numeric limits remain targets; overflow semantics and independent oracle/A2 entry open. RV.14 repeated validation needs measurements before optimization. RV.01–05 v8 runtime migration/history/restore remain blocked by applicable A0-G/A1 and version fence; no schema activation. RV.11 semantic inventory and RV.12 exact SHA OPEN. No new TZ, feature, entity or dependency.
+
+## 27. R1.1 consumer reconciliation — actual history and intent candidates
+Reviewed parent `befff78c4bd2b51882871a429f6e9210479ece06` (all 17 workflow runs queued at inspection). Updated 13 existing grouped consumer anchors in §2, preserving C01–C44 identities and role labels. Current source blob identities for reviewed files: desktop/app.py 025a4cf949d7fd288bdb8b663c564f31a00e6a11; desktop/client_shell.py a473c6838508b2714c65cd140da3ba77d897a2ac; service.py cb64b9d08e744a22a91d3c013653411c3bdca2e7; cv2d_revision_draft.py 27953a9473322178c2664dfc2adc397c6ccf5bbf; cv2d_task_policy.py bf5b1dd8ec211b50bee4114f88d97f46c1d2e908; cv2d_preview.py d13daff1350468438b71efba19140e7e819d9f90; cv2d_geometry.py 06d4c4ed49648c33cdec1a0ad8c86e3fa55dd0a5. These are inspected parent blobs, not current runtime qualification. Existing scanner now recognizes actual _undo/_redo/_pending_redo, nested indexed state mutation, set mutation, dictionary geometry keys, new shared DRAFT and Intent candidate read/write/save/verify/diagnostic boundaries. Added regression for these real syntactic patterns and alias reference. Scanner retains REVIEW_REQUIRED, no transitive or receiver-type closure claim. Existing historical C12/C20 wording corrected for current mask-operation dirty and guard behavior; no new history implementation. No migration, schema, UI or wire activation. Actual AST artifact inspection, remaining grouped consumer reconciliation, complete indirect call/SQL/role dispositions and A0-G/A1 exit remain OPEN. New inventory test not executed in this environment.

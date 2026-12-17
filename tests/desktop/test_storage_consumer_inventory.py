@@ -135,6 +135,41 @@ class Editor:
         self.assertNotIn("private-fixture",json.dumps(hits))
         self.assertEqual(access_candidates(ast.parse('def unrelated():\n    return 42\n')),[])
 
+    def test_current_history_and_intent_consumer_candidates(self):
+        hits=access_candidates(ast.parse("""
+from backend.studio.cv2d_revision_draft import _save_geometry_intent_candidate as persist
+class Canvas:
+    def mutate(self, i, value):
+        self._undo.append(value)
+        self._redo.clear()
+        self._pending_redo.pop()
+        self.canvas.objects[i]["points"]=value
+        self.canvas.objects[i]["points"].append(value)
+        del self.canvas.objects[i]
+        self.locked_objects.add(i)
+        return {"geometryIntentSha256": "fixture-private", "sourceTool": "BOX"}
+    def save(self, db):
+        callback=persist
+        return persist(db), self._save_draft_in_transaction(db), self._read_intent_candidate(db)
+"""))
+        pairs={(r["kind"],r["name"]) for r in hits}
+        self.assertTrue({
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","_undo"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","_redo"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","_pending_redo"),
+            ("GEOMETRY_STATE_MUTATION_CANDIDATE","locked_objects"),
+            ("GEOMETRY_KEY_CANDIDATE","geometryIntentSha256"),
+            ("GEOMETRY_KEY_CANDIDATE","sourceTool"),
+            ("GEOMETRY_REFERENCE_CANDIDATE","persist"),
+            ("GEOMETRY_REVISION_WRITE_CANDIDATE","persist"),
+            ("GEOMETRY_REVISION_WRITE_CANDIDATE","_save_draft_in_transaction"),
+            ("GEOMETRY_EVIDENCE_CANDIDATE","_read_intent_candidate"),
+        } <= pairs)
+        self.assertEqual(sum(r["kind"]=="GEOMETRY_STATE_MUTATION_CANDIDATE"
+                             and r["name"]=="objects" for r in hits),3)
+        self.assertNotIn("fixture-private",json.dumps(hits))
+        self.assertTrue(all(r["disposition"]=="REVIEW_REQUIRED" for r in hits))
+
     def test_nested_call_ranges_are_distinct(self):
         hits=access_candidates(ast.parse('store.read().read()'))
         self.assertEqual(len(hits),2)
