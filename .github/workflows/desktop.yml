@@ -2,7 +2,7 @@ name: Desktop Mock tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/geometry-portfolio-r1-r7]
   pull_request:
     branches: [main]
 
@@ -55,6 +55,18 @@ jobs:
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
       - run: python -m pip check
       - run: python -c "import cv2; print(cv2.__version__)"
+      - name: ENG.R2 versioned lifecycle and independent fidelity exact-SHA
+        if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7'
+        run: >-
+          python -m pytest -vv -rs --junitxml=eng-r2-junit.xml
+          tests/desktop/test_universal2d_revision_draft.py
+          tests/desktop/test_universal2d_geometry_baseline.py
+          tests/desktop/test_professional_polygon_editor.py
+          tests/desktop/test_workspace_r13.py
+          tests/desktop/test_restore_provenance.py
+      - name: ENG.R2 evidence identity and no skipped targeted cases
+        if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' && !cancelled()
+        run: python -c "import json,os,subprocess,xml.etree.ElementTree as E; from pathlib import Path; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); Path('eng-r2-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=sha,run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert sha==os.environ['GITHUB_SHA']; root=E.parse('eng-r2-junit.xml'); cases=root.findall('.//testcase'); assert cases and not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)"
       - name: Mandatory actual project editor controls
         run: python -m pytest -vv -rs tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
       - name: Mandatory professional polygon editor exact-SHA qualification
@@ -160,6 +172,23 @@ jobs:
         env:
           QT_SCALE_FACTOR: '2'
         run: python -m scripts.qualify_ui_final ui-final-hidpi
+      - name: ENG.R2 isolated editor resource measurement dependency
+        if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' && !cancelled()
+        run: python -m pip install psutil==7.0.0
+      - name: ENG.R2 actual 60 MP geometry resource observations
+        if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' && !cancelled()
+        timeout-minutes: 20
+        run: python -m scripts.qualify_cv2d_resources --editor eng-r2-resources.json
+      - name: Upload ENG.R2 exact-SHA qualification evidence
+        if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eng-r2-${{ matrix.os }}
+          path: |
+            eng-r2-junit.xml
+            eng-r2-provenance.json
+            eng-r2-resources.json
+          if-no-files-found: error
       - name: Upload actual Qt captures and engineering measurements
         if: always()
         uses: actions/upload-artifact@v4
