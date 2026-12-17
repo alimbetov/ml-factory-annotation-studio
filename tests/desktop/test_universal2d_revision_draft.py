@@ -329,3 +329,155 @@ def test_task_evidence_publication_failure_rolls_back_revision_and_evidence(tmp_
         with transaction(studio.db_path) as db:
             assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=?",(identifier,)).fetchone()[0]==revisions
             assert [tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]==rows
+
+@pytest.mark.parametrize("failpoint",["after_revision","after_task_evidence","after_intent","commit"])
+def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
+    """Test-only v8 design on a disposable SQLite backup, never a live workspace.
+
+    Reuse actual revision, taxonomy, source, task evidence and intent kernels.
+    No application migration, writer registration or admission is introduced.
+    """
+    from contextlib import closing
+    from backend.studio.cv2d_revision_draft import _context,_ensure_table,_policy_bundle
+    from backend.studio.cv2d_task_policy import (build_geometry_intent,verify_geometry_intent,
+                                               build_evidence_set,verify_evidence_set)
+    from backend.studio.cv2d_policy_authority import publish,verify_pins
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    from backend.studio.db import utc_now
+    from backend.studio.geometry import validate_objects
+    from backend.studio.workspace_restore import verify_database
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    copy_path=tmp_path/"candidate"/"studio.sqlite3"
+    copy_path.parent.mkdir()
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        obj={"id":"object1","categoryId":"PL-DAMAGE","points":[[1,1],[12,1],[12,12],[1,12]]}
+        original=studio.save(identifier,draft["revision"],[obj])
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="intent-fixture",
+                       guideline_version="1",guideline_text="Review object bounds.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        bundle,claims=_policy_bundle([(p,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})])
+        with transaction(authority.db) as remote:
+            pins=verify_pins(remote,session.project_id,d.sha256,bundle,current=True)
+        expected=original["revision"]+1
+        with transaction(studio.db_path) as source, closing(sqlite3.connect(copy_path)) as target:
+            source.backup(target)
+            target.execute("PRAGMA journal_mode=DELETE")
+            original_rows=[tuple(row) for row in source.execute(
+                "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]
+        def fault(stage):
+            if failpoint==stage:raise RuntimeError(stage)
+
+        def append_candidate(db):
+            # Transactional DDL on the COPY only. executescript would
+            # implicitly commit, so use individual statements.
+            db.execute("BEGIN IMMEDIATE")
+            assert db.execute("PRAGMA user_version").fetchone()[0]==7
+            db.execute("""CREATE TABLE geometry_intent_evidence (
+                asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
+                payload_sha TEXT NOT NULL,
+                PRIMARY KEY(asset_id,revision),
+                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
+            for action in ("UPDATE","DELETE"):
+                db.execute(f"""CREATE TRIGGER geometry_intent_no_{action.lower()}
+                    BEFORE {action} ON geometry_intent_evidence
+                    BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+            db.execute("""CREATE TRIGGER geometry_intent_no_replace
+                BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
+                    SELECT 1 FROM geometry_intent_evidence
+                    WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+                BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+            db.execute("PRAGMA user_version=8")
+            changed=validate_objects([dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])],
+                                     64,48,{"PL-DAMAGE":True})
+            studio._insert_revision(db,identifier,expected,"DRAFT",changed,"local-annotator")
+            fault("after_revision")
+            _,rev,provenance=_context(studio,db,session,authority,identifier,expected,d,t)
+            evidence,results=build_evidence_set(d,t,rev,claims)
+            assert results[sha]["status"]=="CANDIDATE_READY"
+            _ensure_table(db)
+            db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
+                       (identifier,expected,evidence,digest(evidence),bundle,digest(bundle),
+                        provenance,digest(provenance),utc_now()))
+            fault("after_task_evidence")
+            intent=build_geometry_intent(d,t,rev,pins,
+                {"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}})
+            db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
+                       (identifier,expected,intent,digest(intent)))
+            fault("after_intent")
+            db.commit()
+
+        with closing(sqlite3.connect(copy_path)) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            if failpoint!="commit":
+                with pytest.raises(RuntimeError,match=failpoint):
+                    try:append_candidate(db)
+                    finally:db.rollback()
+            else:
+                append_candidate(db)
+        # Source v7 and its revisions were never changed by the candidate.
+        assert studio.get_asset(identifier)==original
+        with transaction(studio.db_path) as source:
+            assert source.execute("PRAGMA user_version").fetchone()[0]==7
+            assert [tuple(row) for row in source.execute(
+                "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]==original_rows
+            assert not source.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+
+        with closing(sqlite3.connect(copy_path)) as db:
+            db.row_factory=sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            if failpoint!="commit":
+                assert db.execute("PRAGMA user_version").fetchone()[0]==7
+                assert [tuple(row) for row in db.execute(
+                    "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]==original_rows
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='cv2d_revision_drafts'").fetchone()
+                return
+            assert db.execute("PRAGMA user_version").fetchone()[0]==8
+            _,rev,_=_context(studio,db,session,authority,identifier,expected,d,t)
+            row=db.execute("SELECT * FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                           (identifier,expected)).fetchone()
+            value=verify_geometry_intent(row["payload"],row["payload_sha"],d,t,rev,pins)
+            assert value["objects"]["object1"]["intent"]=="AXIS_ALIGNED_BOUND"
+            assert not value["reviewVerified"] and not value["trainingEligible"]
+            task=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                            (identifier,expected)).fetchone()
+            assert verify_evidence_set(task["evidence"],task["evidence_sha"],d,t,rev,pins)[sha]["status"]=="CANDIDATE_READY"
+            for sql in ("UPDATE geometry_intent_evidence SET payload_sha='wrong'",
+                        "DELETE FROM geometry_intent_evidence",
+                        "INSERT OR REPLACE INTO geometry_intent_evidence SELECT * FROM geometry_intent_evidence"):
+                with pytest.raises(sqlite3.IntegrityError,match="Immutable intent"):
+                    db.execute(sql)
+                db.rollback()
+            # A subsequent revision is not automatically granted prior intent.
+            db.execute("BEGIN IMMEDIATE")
+            studio._insert_revision(db,identifier,expected+1,"DRAFT",rev["objects"],"local-annotator")
+            _,newer,_=_context(studio,db,session,authority,identifier,expected+1,d,t)
+            with pytest.raises(ValueError,match="GEOMETRY_INTENT_CONTEXT_MISMATCH"):
+                verify_geometry_intent(row["payload"],row["payload_sha"],d,t,newer,pins)
+            assert not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                                  (identifier,expected+1)).fetchone()
+            db.rollback()
+            # Raw SQLite backup/reopen of the candidate only, not application restore.
+            restored_path=tmp_path/"candidate-backup.sqlite3"
+            with closing(sqlite3.connect(restored_path)) as restored:
+                db.backup(restored)
+                assert restored.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+                assert restored.execute("PRAGMA user_version").fetchone()[0]==8
+                assert restored.execute("SELECT * FROM geometry_intent_evidence").fetchone()==tuple(row)
+                assert restored.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                        (identifier,expected)).fetchone()==tuple(task)
+                with pytest.raises(ValueError,match="Restore requires schema v7"):
+                    verify_database(restored)
+        # Current supported runtime must reject the future format.
+        before=copy_path.read_bytes()
+        with pytest.raises(ValueError,match="новее"):
+            with transaction(copy_path,write=True):
+                pytest.fail("v8 reached v7 transaction")
+        assert copy_path.read_bytes()==before
