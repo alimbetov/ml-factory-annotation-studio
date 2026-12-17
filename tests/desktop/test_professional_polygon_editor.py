@@ -21,6 +21,54 @@ def canvas():
     widget.close()
 
 
+@pytest.mark.parametrize("operation", ["move", "insert", "delete"])
+def test_vertex_edit_normalization_isolates_source_and_history(canvas, operation):
+    from backend.studio.geometry import validate_objects
+
+    original = canvas.objects
+    before = copy.deepcopy(original)
+    source = original[0]["points"]
+    candidate = [90., 90.] if operation == "move" else [200., 100.]
+    if operation == "move":
+        canvas.move_vertex(0, candidate)
+    elif operation == "insert":
+        canvas.insert_vertex(0, candidate)
+    else:
+        canvas.delete_vertex(0)
+
+    assert original == before
+    assert len(canvas._undo) == 1
+    assert canvas._undo[-1][0] == before
+    expected = copy.deepcopy(before)
+    if operation == "move":
+        expected[0]["points"][0] = candidate.copy()
+    elif operation == "insert":
+        expected[0]["points"].insert(1, candidate.copy())
+    else:
+        expected[0]["points"].pop(0)
+    assert canvas.objects == validate_objects(expected, 600, 400, canvas.categories)
+    after = copy.deepcopy(canvas.objects)
+    assert all(point is not old for point in canvas.objects[0]["points"] for old in source)
+    candidate[0] = -999
+    assert canvas.objects == after
+    canvas.undo()
+    assert canvas.objects == before
+    canvas.redo()
+    assert canvas.objects == after
+
+
+def test_validate_objects_normalizes_without_mutating_input(canvas):
+    from backend.studio.geometry import validate_objects
+
+    original = canvas.objects
+    before = copy.deepcopy(original)
+    normalized = validate_objects(original, 600, 400, canvas.categories)
+    assert original == before
+    assert normalized == before
+    normalized[0]["points"][0][0] = 42
+    assert original == before
+
+
 def test_projection_translation_and_undo(canvas):
     original = copy.deepcopy(canvas.objects)
     edge = canvas.edge_projection(canvas.map_point([200,100]))

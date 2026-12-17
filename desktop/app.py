@@ -480,16 +480,20 @@ class Canvas(QWidget):
         self.update()
 
     def move_vertex(self, index, point):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= index < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= index < len(source):
             raise ValueError("Некорректная вершина")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points[index] = point
         self.edit_vertices(points)
 
     def insert_vertex(self, after, point):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= after < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= after < len(source):
             raise ValueError("Некорректное ребро")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points.insert(after + 1, point)
         self.edit_vertices(points)
 
@@ -525,9 +529,11 @@ class Canvas(QWidget):
         self.edit_vertices(points)
 
     def delete_vertex(self, index):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= index < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= index < len(source):
             raise ValueError("Некорректная вершина")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points.pop(index)
         self.edit_vertices(points)
 
