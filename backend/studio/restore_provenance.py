@@ -11,7 +11,7 @@ def object_digest(obj):
     return sha(json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8"))
 
 
-def _verify_cv2d_drafts(db,checkpoint):
+def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
     """Verify historical local revision/evidence semantics, not remote approval.
 
     The backup BLOB streaming pass has already checked the stored digests.
@@ -20,7 +20,7 @@ def _verify_cv2d_drafts(db,checkpoint):
     interpret the saved policy as current/published.
     """
     from .cv2d_revision_draft import _saved_fields
-    from .cv2d_task_policy import verify_evidence_set
+    from .cv2d_task_policy import verify_evidence_set,verify_geometry_intent
     from .project_taxonomy import Descriptor
     from .training_class_mapping import canonical,json_object,require
     # Optional empty evidence table does not imply a project-bound workspace.
@@ -69,6 +69,14 @@ def _verify_cv2d_drafts(db,checkpoint):
             require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
             pins={key:canonical(value) for key,value in policies.items()}
             verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,snapshot["payload"],revision,pins)
+            if has_intent:
+                # Restore is historical integrity, never current authority or
+                # training admission. The streaming pass bounded every payload.
+                intent=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+                    WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+                if intent is not None:
+                    verify_geometry_intent(intent["payload"],intent["payload_sha"],
+                                           descriptor,snapshot["payload"],revision,pins)
         except (ValueError,KeyError,TypeError,IndexError,AttributeError) as exc:
             raise ValueError("Restore CV2D revision evidence mismatch: "+str(exc)) from exc
         checkpoint()
@@ -124,7 +132,7 @@ def verify(db,tables,checkpoint):
     try:
         from .sara_review import local_report,validate_evidence,read
         if "cv2d_revision_drafts" in tables:
-            _verify_cv2d_drafts(db,checkpoint)
+            _verify_cv2d_drafts(db,checkpoint,has_intent="geometry_intent_evidence" in tables)
         seen=set()
         if "augmentation_recipes" in tables:
             for row in db.execute("""SELECT r.asset_id,r.revision,r.actor,r.objects_json,a.operation,

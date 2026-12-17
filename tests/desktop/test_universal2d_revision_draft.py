@@ -346,7 +346,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
     from backend.studio.cv2d_task_policy import verify_geometry_intent,verify_evidence_set
     from backend.studio.cv2d_policy_authority import publish,verify_pins
     from backend.studio.project_taxonomy import TAXONOMY_ADMINS
-    from backend.studio.workspace_restore import verify_database
+    from backend.studio.workspace_restore import verify_database,restore_workspace
+    from backend.studio.cv2d_submission import build_from_db
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
     copy_path=tmp_path/"candidate"/"studio.sqlite3"
@@ -500,6 +501,45 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                                         (identifier,expected)).fetchone()==tuple(task)
                 with pytest.raises(ValueError,match="Restore requires schema v7"):
                     verify_database(restored)
+                verify_database(restored,allow_candidate_v8=True)
+                restored.row_factory=sqlite3.Row
+                with pytest.raises(ValueError,match="GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED"):
+                    build_from_db(studio,restored,session,authority,identifier,expected,d,t)
+                # Independently rehash a wrong exact revision binding; local
+                # historical semantic verification must reject it.
+                from backend.studio.training_class_mapping import canonical,json_object
+                wrong=json_object(row["payload"])
+                wrong["annotationRevision"]+=1
+                wrong=canonical(wrong)
+                restored.execute("BEGIN")
+                restored.execute("DROP TRIGGER geometry_intent_no_update")
+                restored.execute("UPDATE geometry_intent_evidence SET payload=?,payload_sha=?",
+                                 (wrong,digest(wrong)))
+                restored.execute("""CREATE TRIGGER geometry_intent_no_update
+                    BEFORE UPDATE ON geometry_intent_evidence
+                    BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+                with pytest.raises(ValueError,match="GEOMETRY_INTENT_CONTEXT_MISMATCH"):
+                    verify_database(restored,allow_candidate_v8=True)
+                restored.rollback()
+                # Exercise the real restore publication path on a closed copy,
+                # not only SQLite backup. Default v7 refusal stays intact.
+                closed_path=tmp_path/"closed-candidate.sqlite3"
+                with closing(sqlite3.connect(closed_path)) as closed:
+                    restored.backup(closed)
+                    closed.execute("PRAGMA journal_mode=DELETE")
+                dest=tmp_path/"restored-candidate"
+                backup_sha=digest(closed_path.read_bytes())
+                with pytest.raises(ValueError,match="Restore requires schema v7"):
+                    restore_workspace(closed_path,dest,backup_sha)
+                assert not dest.exists()
+                report=restore_workspace(closed_path,dest,backup_sha,allow_candidate_v8=True)
+                assert report["status"]=="CANDIDATE_V8_RESTORED_RUNTIME_NOT_ADMITTED"
+                with closing(sqlite3.connect(dest/"studio.sqlite3")) as recovered:
+                    assert recovered.execute("PRAGMA user_version").fetchone()[0]==8
+                    assert recovered.execute("SELECT * FROM geometry_intent_evidence").fetchone()==tuple(row)
+                    assert recovered.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                             (identifier,expected)).fetchone()==tuple(task)
+                    verify_database(recovered,allow_candidate_v8=True)
                 restored.row_factory=sqlite3.Row
                 assert _read_intent_candidate(studio,restored,session,authority,identifier,expected)==value
                 assert not restored.in_transaction

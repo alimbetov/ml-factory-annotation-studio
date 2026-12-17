@@ -13,14 +13,37 @@ SHA=re.compile(r"[0-9a-f]{64}")
 BLOBS=(("assets","canonical_blob","canonical_sha"),("assets","source_blob","source_sha"),
        ("video_sources","source_blob","source_sha"),("video_frames","frame_blob","frame_sha"))
 
-def verify_database(db,*,checkpoint=lambda:None):
-    if db.execute("PRAGMA user_version").fetchone()[0]!=7:raise ValueError("Restore requires schema v7")
+def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False):
+    # Explicit engineering-copy verification only. The normal workspace
+    # restore/runtime remains v7 until compatibility/admission is qualified.
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version!=7 and not (allow_candidate_v8 is True and version==8):
+        raise ValueError("Restore requires schema v7")
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("Backup database integrity failure")
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"projects","assets","annotation_revisions","video_sources","video_frames","desktop_jobs","content_publications"}<=tables:
         raise ValueError("Not a Studio workspace backup")
     if not db.execute("SELECT 1 FROM assets LIMIT 1").fetchone():raise ValueError("Empty workspace backup")
+    has_intent="geometry_intent_evidence" in tables
+    if has_intent!=(version==8):
+        raise ValueError("Geometry Intent schema/version mismatch")
+    if has_intent:
+        from .cv2d_task_policy import MAX_BYTES
+        if db.execute("""SELECT 1 FROM geometry_intent_evidence
+            WHERE typeof(payload)!='blob' OR length(payload)<=0 OR length(payload)>?
+            LIMIT 1""",(MAX_BYTES,)).fetchone():
+            raise ValueError("Invalid Geometry Intent BLOB descriptor")
+        triggers={r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='geometry_intent_evidence'")}
+        if not {"geometry_intent_no_update","geometry_intent_no_delete","geometry_intent_no_replace"}<=triggers:
+            raise ValueError("Geometry Intent immutability triggers missing")
+        if db.execute("SELECT 1 FROM geometry_intent_evidence LIMIT 1").fetchone():
+            if "cv2d_revision_drafts" not in tables or db.execute("""SELECT 1
+                FROM geometry_intent_evidence i LEFT JOIN cv2d_revision_drafts d
+                ON d.asset_id=i.asset_id AND d.revision=i.revision
+                WHERE d.asset_id IS NULL LIMIT 1""").fetchone():
+                raise ValueError("Geometry Intent missing exact Task Evidence")
     count=total=0
     # Project-scoped snapshots and frozen submission packages are also
     # authoritative local bytes, not disposable cache. Validate their stored
@@ -43,6 +66,8 @@ def verify_database(db,*,checkpoint=lambda:None):
         additional+=(("cv2d_revision_drafts","evidence","evidence_sha"),
                      ("cv2d_revision_drafts","policies","policies_sha"),
                      ("cv2d_revision_drafts","provenance","provenance_sha"))
+    if has_intent:
+        additional+=(("geometry_intent_evidence","payload","payload_sha"),)
     descriptors=BLOBS+tuple(item for item in additional if item[0] in tables)
     for table,column,hash_column in descriptors:
         for rowid,expected,size,storage_type in db.execute(
@@ -75,7 +100,9 @@ def _require_closed_backup(path):
         raise ValueError("Restore requires a closed standalone SQLite backup without sidecars")
 
 
-def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
+def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,allow_candidate_v8=False):
+    """Publish a verified standalone copy; v8 requires explicit engineering opt-in."""
+
     if not isinstance(expected_sha,str) or not SHA.fullmatch(expected_sha):raise ValueError("Expected SHA-256 required")
     backup=Path(backup).expanduser().absolute()
     source=file_stat(backup)
@@ -106,7 +133,9 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
         db=sqlite3.connect(partial)
         try:
             db.execute("PRAGMA foreign_keys=ON")
-            tables,count,total=verify_database(db,checkpoint=checkpoint)
+            tables,count,total=verify_database(db,checkpoint=checkpoint,
+                                               allow_candidate_v8=allow_candidate_v8)
+            version=db.execute("PRAGMA user_version").fetchone()[0]
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("BEGIN IMMEDIATE")
             now=time.time()
@@ -143,7 +172,8 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
         _publish_no_replace(partial,target)
         published=True
         ContentStore._sync_directory(dest);ContentStore._sync_directory(parent)
-        return {"status":"SQLITE_RESTORED_FILES_NOT_RESTORED","workspace":str(dest),
+        return {"status":("CANDIDATE_V8_RESTORED_RUNTIME_NOT_ADMITTED" if version==8
+                          else "SQLITE_RESTORED_FILES_NOT_RESTORED"),"workspace":str(dest),
                 "backupSha256":expected_sha,"verifiedBlobCount":count,"verifiedBlobBytes":total,
                 "unverifiedRetentionRecords":missing,"unrestoredManagedRecords":managed,
                 "mirrorRecordsRequireRebuild":publications,"automaticCleanup":False,

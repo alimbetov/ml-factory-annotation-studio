@@ -80,6 +80,10 @@ def is_v3(raw):
 
 
 def build_from_db(studio,db,session,authority,identifier,number,d,t):
+    # v3/v3.1 cannot carry Geometry Intent. A development v8 workspace
+    # must not silently publish an evidence-losing package.
+    require(db.execute("PRAGMA user_version").fetchone()[0]==7,
+            "GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED")
     asset,rev,provenance=_context(studio,db,session,authority,identifier,number,d,t)
     row=_task_evidence_row(db,identifier,number,provenance)
     with transaction(authority.db) as remote:

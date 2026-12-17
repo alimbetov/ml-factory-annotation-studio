@@ -439,6 +439,8 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         from .cv2d_policy_authority import verify_pins
         with transaction(authority.db) as remote:
             authority.check_member(session,remote)
+            require(TaxonomyAuthority.current_row(remote,session.project_id)["sha"]==descriptor.sha256,
+                    "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
             pins=verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=True)
         # A trusted publication callback is not a second mutation owner.
         # Reject a superseded revision or a changed version fence before
