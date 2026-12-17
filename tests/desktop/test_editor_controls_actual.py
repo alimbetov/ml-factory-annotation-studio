@@ -17,7 +17,7 @@ from desktop.client_shell import ClientWindow
 
 
 @pytest.fixture(params=[False, True], ids=["normal", "focus"])
-def editor(tmp_path, request, monkeypatch):
+def editor(tmp_path, request, monkeypatch, close_test_editor):
     app = QApplication.instance() or QApplication([])
     authority = MockCatalog(tmp_path)
     session = MockSession("annotator-a", "plants")
@@ -51,11 +51,7 @@ def editor(tmp_path, request, monkeypatch):
                 window._job.control.cancel()
                 window._job.wait(10000)
                 app.processEvents()
-            window.dirty = False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            close_test_editor(window)
 
 
 def press(button):
