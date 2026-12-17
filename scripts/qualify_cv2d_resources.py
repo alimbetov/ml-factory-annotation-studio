@@ -47,12 +47,13 @@ def measure_editor(output):
     import math
     import os
     import platform
-    import statistics
     import threading
     import copy
     import psutil
     import numpy as np
     from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
     from PySide6.QtGui import QImage
     from backend.studio.geometry import mask_from_array,validate_objects
     from desktop.app import Canvas
@@ -94,6 +95,15 @@ def measure_editor(output):
             "width":w,"height":h,"objects":200,"maxPolygonVertices":5000,
             "historyTarget":50,"baselineRssBytes":baseline,"sampleIntervalMs":5}
     errors=[]
+    def p95(values):
+        if not values:
+            raise RuntimeError('Missing timing samples')
+        return sorted(values)[math.ceil(.95*len(values))-1]
+    def paint_phase(name, start):
+        values=canvas.paint_ms[start:]
+        report.setdefault('paintPhases',{})[name]={'samples':len(values),'p95Ms':p95(values)}
+        if report['paintPhases'][name]['p95Ms']>33:
+            errors.append('PAINT_P95_'+name.upper())
     try:
         objects=[dict(id=f"r{i}",categoryId="class-1",points=[
             [100+(i%20)*400,100+(i//20)*400],[200+(i%20)*400,100+(i//20)*400],
@@ -124,6 +134,7 @@ def measure_editor(output):
             canvas.repaint()
             app.processEvents()
             input_ms.append((time.perf_counter()-begin)*1000)
+        paint_phase('direct_mutation',0)
         report["historyEntries"]=len(canvas._undo)
         report["historySerializedBytes"]=sum(x[3] for x in canvas._undo+canvas._redo)
         if report["historyEntries"]!=50 or report["historySerializedBytes"]>canvas.HISTORY_BYTE_LIMIT:
@@ -133,14 +144,72 @@ def measure_editor(output):
             canvas.undo()
             canvas.redo()
         if canvas.objects!=before:errors.append("HISTORY_ROUNDTRIP")
+        # Exercise the real Qt press/move/release path, not just move_vertex.
+        # Offscreen event-to-repaint is not physical input-to-display.
+        canvas.set_overlay("POLYGON",0)
+        canvas.list_polygon_edit=True
+        app.processEvents()
+        event_errors=[]
+        canvas.editBlocked.connect(event_errors.append)
+        canvas.editFailed=lambda exc:event_errors.append(str(exc))
+        origin=canvas.map_point(canvas.objects[0]["points"][0]).toPoint()
+        target=origin+QPoint(4,0)
+        preview_ms=[]
+        release_ms=[]
+        start_paint=len(canvas.paint_ms)
+        for i in range(50):
+            previous=canvas.objects
+            start=canvas.map_point(previous[0]["points"][0]).toPoint()
+            end=target if i%2==0 else origin
+            QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start,delay=0)
+            if canvas._vertex_drag is None or canvas.vertex_index!=0:
+                raise RuntimeError("QT_VERTEX_CAPTURE_MISSING")
+            n=len(canvas.paint_ms)
+            begin=time.perf_counter()
+            QTest.mouseMove(canvas,end,delay=0)
+            app.processEvents()
+            if len(canvas.paint_ms)==n:
+                canvas.repaint()
+            preview_ms.append((time.perf_counter()-begin)*1000)
+            if len(canvas.paint_ms)==n or canvas._drag_preview is None or canvas.objects!=previous:
+                raise RuntimeError("QT_VERTEX_PREVIEW_INVALID")
+            n=len(canvas.paint_ms)
+            begin=time.perf_counter()
+            QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end,delay=0)
+            app.processEvents()
+            if len(canvas.paint_ms)==n:
+                canvas.repaint()
+            release_ms.append((time.perf_counter()-begin)*1000)
+            if (len(canvas.paint_ms)==n or canvas.pointer_capture_active()
+                    or canvas.objects==previous or canvas.objects[1:]!=previous[1:]
+                    or canvas.map_point(canvas.objects[0]["points"][0]).toPoint()!=end):
+                raise RuntimeError("QT_VERTEX_COMMIT_INVALID")
+        if event_errors:errors.append("QT_EDIT_ERRORS: "+str(event_errors))
+        report["qtPreviewSamples"]=len(preview_ms)
+        report["qtReleaseSamples"]=len(release_ms)
+        report["qtPreviewToPaintP95Ms"]=p95(preview_ms)
+        report["qtReleaseToPaintP95Ms"]=p95(release_ms)
+        report["qtTimingScope"]="QTest event dispatch through offscreen Canvas to completed paint; not physical display"
+        if report["qtPreviewToPaintP95Ms"]>100:errors.append("QT_PREVIEW_P95")
+        if report["qtReleaseToPaintP95Ms"]>100:errors.append("QT_RELEASE_P95")
+        paint_phase('qt_vertex_drag',start_paint)
+        report["historyEntriesAfterQt"]=len(canvas._undo)
+        report["historySerializedBytesAfterQt"]=sum(x[3] for x in canvas._undo+canvas._redo)
+        if (report["historyEntriesAfterQt"]!=50
+                or report["historySerializedBytesAfterQt"]>canvas.HISTORY_BYTE_LIMIT):
+            errors.append("QT_HISTORY_BUDGET")
         canvas.set_overlay("POLYGON",198)
+        canvas.list_polygon_edit=True
+        start_paint=len(canvas.paint_ms)
         for _ in range(20):canvas.repaint();app.processEvents()
+        paint_phase('complex_polygon',start_paint)
         canvas.set_overlay("MASK",199)
+        start_paint=len(canvas.paint_ms)
         for _ in range(20):canvas.repaint();app.processEvents()
+        paint_phase('dense_mask',start_paint)
         try:canvas.set_overlay("ALL_MASKS",199)
         except ValueError:report["oversizedAllMasksRejected"]=True
         else:errors.append("OVERLAY_WORK_LIMIT")
-        def p95(values):return sorted(values)[max(0,math.ceil(.95*len(values))-1)]
         report["paintSamples"]=len(canvas.paint_ms)
         report["paintP95Ms"]=p95(canvas.paint_ms)
         report["inputMutationSamples"]=len(input_ms)
