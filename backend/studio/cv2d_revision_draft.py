@@ -232,11 +232,22 @@ def _ensure_intent_candidate_table(db):
         BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
 
 
-def _intent_candidate_context(studio,db,session,authority,identifier,number):
-    """Rebuild exact current revision and verify existing Task Evidence/policy pins."""
+def _intent_candidate_context(studio,db,session,authority,identifier,number,*,current=True):
+    """Verify the exact current draft with current or historical authority pins.
+
+    Historical verification does not grant current policy approval or permit
+    a superseded annotation revision to be read as the current draft.
+    """
     from .cv2d_policy_authority import verify_pins
+    require(db.in_transaction,"GEOMETRY_INTENT_READ_SNAPSHOT_REQUIRED")
     _scope(studio,session,authority)
-    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+    if current:
+        descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+    else:
+        _current_draft(studio,db,session,identifier,number)
+        pinned=revision_binding(db,identifier,number)
+        require(pinned is not None,"CV2D_CURRENT_TAXONOMY_REQUIRED")
+        descriptor,taxonomy=TaxonomyAuthority(authority).historical(session,pinned["sha"])
     _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
     require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
             is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
@@ -251,7 +262,7 @@ def _intent_candidate_context(studio,db,session,authority,identifier,number):
             and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
     with transaction(authority.db) as remote:
         authority.check_member(session,remote)
-        pins=verify_pins(remote,session.project_id,descriptor.sha256,row["policies"],current=True)
+        pins=verify_pins(remote,session.project_id,descriptor.sha256,row["policies"],current=current)
     verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,taxonomy,revision,pins)
     return descriptor,taxonomy,revision,pins
 
@@ -272,20 +283,47 @@ def _write_intent_candidate(studio,db,session,authority,identifier,number,claims
     return digest(raw)
 
 
-def _read_intent_candidate(studio,db,session,authority,identifier,number):
-    """Revalidate stored bytes against current revision, task evidence and authority."""
+def _read_intent_candidate(studio,db,session,authority,identifier,number,*,current=True):
+    """Read one coherent SQLite snapshot without committing the caller's work.
+
+    current=False is integrity-only verification of the still-current DRAFT
+    against historical authority bytes. It is NOT admission, a history query
+    for superseded revisions, or offline recovery without an authority.
+    """
+    require(type(current) is bool,"GEOMETRY_INTENT_CURRENT_FLAG")
     _intent_candidate_boundary(db)
-    descriptor,taxonomy,revision,pins=_intent_candidate_context(
-        studio,db,session,authority,identifier,number)
-    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
-            is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
-    row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
-        WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
-    require(row is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
-    require(isinstance(row["payload"],bytes) and 0<len(row["payload"])<=MAX_BYTES,
-            "GEOMETRY_INTENT_SIZE")
-    return verify_geometry_intent(row["payload"],row["payload_sha"],
-                                  descriptor,taxonomy,revision,pins)
+    own_snapshot=not db.in_transaction
+    if own_snapshot:
+        db.execute("BEGIN")
+    try:
+        # Recheck inside the snapshot, including for existing transactions.
+        _intent_candidate_boundary(db)
+        descriptor,taxonomy,revision,pins=_intent_candidate_context(
+            studio,db,session,authority,identifier,number,current=current)
+        require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
+                is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+        row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+            WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+        require(row is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+        require(isinstance(row["payload"],bytes) and 0<len(row["payload"])<=MAX_BYTES,
+                "GEOMETRY_INTENT_SIZE")
+        value=verify_geometry_intent(row["payload"],row["payload_sha"],
+                                     descriptor,taxonomy,revision,pins)
+        # Currentness is a separate check, not part of immutable record bytes.
+        # There is no distributed transaction across workspace and authority.
+        from .cv2d_policy_authority import verify_pins
+        _scope(studio,session,authority)
+        bundle=canonical({sha:json_object(raw) for sha,raw in pins.items()})
+        with transaction(authority.db) as remote:
+            authority.check_member(session,remote)
+            require(TaxonomyAuthority._verified(remote,session.project_id,descriptor.sha256)==
+                    (descriptor,taxonomy),"CV2D_TAXONOMY_BYTES_MISMATCH")
+            verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=current)
+        return value
+    finally:
+        if own_snapshot:
+            db.rollback()
+
 
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
                                     objects,task_claims,intent_claims,*,

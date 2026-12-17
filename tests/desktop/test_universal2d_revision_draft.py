@@ -438,8 +438,14 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             _,rev,_=_context(studio,db,session,authority,identifier,expected,d,t)
             row=db.execute("SELECT * FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                            (identifier,expected)).fetchone()
+            assert not db.in_transaction
             value=_read_intent_candidate(studio,db,session,authority,identifier,expected)
+            assert not db.in_transaction
             assert value==verify_geometry_intent(row["payload"],row["payload_sha"],d,t,rev,pins)
+            db.execute("BEGIN")
+            assert _read_intent_candidate(studio,db,session,authority,identifier,expected)==value
+            assert db.in_transaction
+            db.rollback()
             assert value["objects"]["object1"]["intent"]=="AXIS_ALIGNED_BOUND"
             assert not value["reviewVerified"] and not value["trainingEligible"]
             task=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
@@ -473,11 +479,24 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                     verify_database(restored)
                 restored.row_factory=sqlite3.Row
                 assert _read_intent_candidate(studio,restored,session,authority,identifier,expected)==value
+                assert not restored.in_transaction
+                # Policy supersession does not invalidate the historical bytes.
+                replacement=build_policy(d,t,"OBJECT_DETECTION",domain="intent-fixture",
+                    guideline_version="2",guideline_text="Review bounds under the new guideline.")
+                assert publish(authority,admin,replacement,expected_sha=sha)!=sha
+                with pytest.raises(ValueError,match="CV2D_POLICY_NOT_CURRENT"):
+                    _read_intent_candidate(studio,restored,session,authority,identifier,expected)
+                assert not restored.in_transaction
+                historical=_read_intent_candidate(studio,restored,session,authority,identifier,expected,current=False)
+                assert historical==value and not historical["trainingEligible"] and not historical["reviewVerified"]
+                assert not restored.in_transaction
                 # Deliberate tamper on disposable restored copy, not supported runtime.
                 restored.execute("DROP TRIGGER geometry_intent_no_update")
                 restored.execute("UPDATE geometry_intent_evidence SET payload_sha=?",("0"*64,))
                 with pytest.raises(ValueError,match="CV2D_DIGEST_MISMATCH"):
-                    _read_intent_candidate(studio,restored,session,authority,identifier,expected)
+                    _read_intent_candidate(studio,restored,session,authority,identifier,expected,current=False)
+                assert restored.in_transaction
+                restored.rollback()
         # Current supported runtime must reject the future format.
         before=copy_path.read_bytes()
         with pytest.raises(ValueError,match="новее"):
