@@ -504,7 +504,10 @@ class ClientWindow(StudioWindow):
         if hasattr(self,"iste_protect_btn"):
             active=self.canvas.iste_guard is not None
             self.iste_protect_btn.setChecked(active)
-            self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled
+            label="ISTE · AI Preview (без сохранения)" if active else "Принять AI-маску в черновик"
+            self.ai_accept.setToolTip(label)
+            self.ai_accept.setAccessibleName(label)
+            self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self.canvas.saved_intent_present
                 and self._job is None and not self.canvas.edit_block_reason
                 and (active or (not self.dirty and not self.canvas.has_unfinished_geometry()
                     and not self.canvas._undo and not self.canvas._redo
