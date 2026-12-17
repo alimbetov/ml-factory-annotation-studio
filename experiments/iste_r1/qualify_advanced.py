@@ -17,6 +17,20 @@ def run(case):
         q=budget();out=plan(old,old[0],'protect',q)
         assert out==old and all(a is b for a,b in zip(out,old))
         checks={'pixels':h*w,'objects':len(out),'unchanged':True}
+    elif case=='combined':
+        from iste_runtime import lift, crop, patch
+        h,w=6000,10000; box=(9000,5000,256,256)
+        blank=encode(h,w,[],budget())
+        local=encode(256,256,((i,i+1) for i in range(0,65536,2)),budget())
+        large=lift(local,blank,box,budget())
+        old=tuple(Region(str(i),str(i%4),encode(h,w,[(i*250000,i*250000+50)],budget())) for i in range(199))+(Region('dense','D',large),)
+        q=budget();out=plan(old,old[0],'protect',q)
+        assert out==old and all(a is b for a,b in zip(out,old))
+        assert crop(large,box,q)==local
+        inverse=encode(256,256,((i,i+1) for i in range(1,65536,2)),budget())
+        updated=patch(large,box,inverse,q)
+        assert crop(updated,box,q)==inverse and area(updated,q)==32768
+        checks={'pixels':h*w,'objects':len(out),'dense_roi':[256,256],'foreground_runs':32768,'unchanged':True}
     else:
         h=w=1000;n=h*w
         a=encode(h,w,((i,i+1) for i in range(0,n,2)),budget())
@@ -29,4 +43,4 @@ def run(case):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('case',choices=('objects','dense'));print(json.dumps(run(p.parse_args().case)))
+    p=argparse.ArgumentParser();p.add_argument('case',choices=('objects','dense','combined'));print(json.dumps(run(p.parse_args().case)))
