@@ -7,6 +7,11 @@ on:
       - 'scripts/qualify_video_onnx_preflight.py'
       - 'tests/desktop/test_video_onnx_portfolio.py'
       - '.github/workflows/video-onnx-preflight.yml'
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

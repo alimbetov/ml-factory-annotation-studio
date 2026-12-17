@@ -1113,7 +1113,12 @@ def test_object_menu_context_fence(editor,monkeypatch,change):
         elif change=="selection":window.object_list.setCurrentRow(-1)
         elif change=="locking":window.canvas.locked_objects.add(key)
         return menu.actions()[0]
-    monkeypatch.setattr(QMenu,"exec",select)
+    # Shiboken may resolve the native instance method despite a class patch.
+    # Override on a Python subclass at the consumer binding instead.
+    class SelectedMenu(QMenu):
+        def exec(self, *args):
+            return select(self, *args)
+    monkeypatch.setattr("desktop.app.QMenu", SelectedMenu)
     window.object_menu(position)
     assert (key in window.canvas.hidden_objects)==(change=="none")
     assert (key in window.canvas.locked_objects)==(change=="locking")

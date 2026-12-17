@@ -18,6 +18,11 @@ on:
       - 'scripts/qualify_cv2d_resources.py'
       - '.github/workflows/universal2d-kernels.yml'
   workflow_dispatch:
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

@@ -26,6 +26,11 @@ on:
       - 'docs/contracts/examples/mlh915-code-v1.psv'
       - '.github/workflows/mlh915-core.yml'
   workflow_dispatch:
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
