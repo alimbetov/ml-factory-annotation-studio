@@ -180,6 +180,7 @@ class Canvas(QWidget):
         self.saved_geometry_intent={}
         self.saved_intent_present=False
         self.intent_enabled=False
+        self.iste_guard=None
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -213,6 +214,7 @@ class Canvas(QWidget):
         self.saved_geometry_intent={}
         self.saved_intent_present=False
         self.intent_enabled=False
+        self.iste_guard=None
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -655,7 +657,7 @@ class Canvas(QWidget):
         # Only the actual creation gesture supplies a new origin claim.
         # Editing existing geometry invalidates previous claims.
         intent={updated["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}} if self.intent_enabled and not selected else None
-        self._commit_draft(objects,intent_updates=intent)
+        self._commit_draft(objects,intent_updates=intent,iste_tool="ERASER" if erase else "BRUSH")
         self.changed.emit()
         self.update()
 
@@ -686,6 +688,8 @@ class Canvas(QWidget):
     def _history_transfer(self,source,destination):
         # Allocate before touching either stack; failure preserves both.
         try:
+            if self.iste_guard is not None:
+                self.iste_guard(source[-1][0],None,"HISTORY")
             size=self._history_size(self._history_state())
             sizes=[entry[3] for entry in self._undo+self._redo]
             if sum(sizes)-source[-1][3]+size>self.HISTORY_BYTE_LIMIT:
@@ -698,13 +702,17 @@ class Canvas(QWidget):
         self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
         return True
 
-    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None):
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,iste_tool=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
+        if self.iste_guard is not None:
+            if replace_mask or self.mask_operation is not None:
+                raise ValueError("ISTE: сохраните или отмените операцию маски")
+            objects,intent_updates=self.iste_guard(objects,intent_updates,iste_tool)
         before={o["id"]:o for o in self.objects}
         claims={o["id"]:self.geometry_intent[o["id"]] for o in objects
                 if o["id"] in self.geometry_intent and before.get(o["id"])==o}
@@ -1761,7 +1769,7 @@ class Canvas(QWidget):
         if self.intent_enabled:
             intent={checked[0]["id"]:{"intent":"REGION_CONTOUR" if self.tool_mode=="DRAW"
                                       else "AXIS_ALIGNED_BOUND","sourceTool":self.tool_mode}}
-        self._commit_draft(self.objects+checked,intent_updates=intent)
+        self._commit_draft(self.objects+checked,intent_updates=intent,iste_tool=self.tool_mode)
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
@@ -3492,7 +3500,7 @@ class StudioWindow(QMainWindow):
             obj=result["object"]
             if canvas._commit_draft(canvas.objects+[obj],intent_updates={
                     identifier:{"intent":"APPROXIMATE_REGION" if tool=="ELLIPSE" else "REGION_CONTOUR",
-                                "sourceTool":tool}}):
+                                "sourceTool":tool}},iste_tool=tool):
                 canvas.changed.emit()
                 canvas.update()
                 self.status.setText(label+" · "+result["representation"]+" · черновик; требуется проверка.")
