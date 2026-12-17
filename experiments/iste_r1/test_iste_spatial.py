@@ -90,3 +90,40 @@ def test_native_coco_interop():
             for op,expected in [('union',a|b),('intersection',a&b),('difference',a&~b)]:
                 m=combine(*masks,op,budget())
                 assert np.array_equal(cm.decode({'size':[h,w],'counts':m.counts.encode('ascii')}),expected)
+
+
+def test_editor_shared_open_trace():
+    from backend.studio.iste_spatial import shared_trace
+    a,b,_,_=fixture();old=(region('a','A',a),region('b','B',b))
+    trace=[(4,1),(4,2),(5,2),(5,4),(4,4),(4,5)]
+    expected=a.copy();expected[2:4,4]=1
+    out=shared_trace(old,'a','b',trace,budget())
+    assert np.array_equal(dense(out[0].mask,budget()),expected)
+    assert np.array_equal(dense(out[1].mask,budget()),1-expected)
+    with pytest.raises(ValueError,match="ORTHOGONAL"):
+        shared_trace(old,'a','b',[(4,1),(5,2),(4,5)],budget())
+    with pytest.raises(ValueError,match="TARGET"):
+        shared_trace((old[0],region('b','B',b,True)),'a','b',trace,budget())
+
+
+def test_editor_magnetic_edges_local():
+    from backend.studio.iste_spatial import magnetic_edges
+    a=np.zeros((30,40),np.uint8);a[5:25,3:20]=1
+    edges=magnetic_edges(encoded(a,budget()),(23.2,15.5),budget())
+    assert edges and all(p[0]==q[0]==20 for p,q in edges)
+    assert snap((23.2,15.5),edges,enter=4,exit=6,cap=8)[0]==(20,15.5)
+    assert snap((23.2,15.5),edges,enter=3,exit=5,cap=8)[1] is None
+
+
+@pytest.mark.parametrize("radius",[1,8,25,100])
+def test_editor_capsule_exact(radius):
+    from backend.studio.iste_spatial import capsule_stroke
+    h,w=55,70;points=[(1,2),(64,41),(9,52),(9,52)]
+    y,x=np.indices((h,w));expected=np.zeros((h,w),bool)
+    for (x0,y0),(x1,y1) in zip(points,points[1:]):
+        dx,dy=x1-x0,y1-y0
+        t=np.clip(((x-x0)*dx+(y-y0)*dy)/max(1,dx*dx+dy*dy),0,1)
+        expected|=(x-x0-t*dx)**2+(y-y0-t*dy)**2<=radius*radius+1e-10
+    assert np.array_equal(capsule_stroke(h,w,points,radius,budget()),expected)
+    with pytest.raises(ValueError,match="BUDGET"):
+        capsule_stroke(h,w,points,radius,Budget(1,1))
