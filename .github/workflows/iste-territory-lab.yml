@@ -23,7 +23,7 @@ jobs:
       - run: python -c "import pycocotools.mask, cv2, numpy"
       - run: python -m pytest -q -rs experiments/iste_r1/test_iste_geometry.py experiments/iste_r1/test_iste_spatial.py experiments/iste_r1/test_iste_advanced.py experiments/iste_r1/test_iste_runtime.py experiments/iste_r1/test_iste_stabilization.py --junitxml=iste-lab.xml
       - name: Require all tests executed
-        run: python -c "import xml.etree.ElementTree as E; r=E.parse('iste-lab.xml').getroot(); s=r.findall('testsuite'); assert sum(int(x.get('tests','0')) for x in s)==62 and all(int(x.get(k,'0'))==0 for x in s for k in ('skipped','failures','errors'))"
+        run: python -c "import xml.etree.ElementTree as E; r=E.parse('iste-lab.xml').getroot(); s=r.findall('testsuite'); assert sum(int(x.get('tests','0')) for x in s)==68 and all(int(x.get(k,'0'))==0 for x in s for k in ('skipped','failures','errors'))"
       - if: runner.os == 'Linux' || runner.os == 'macOS'
         shell: bash
         run: |
