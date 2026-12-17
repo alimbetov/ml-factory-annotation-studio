@@ -338,8 +338,9 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
     No application migration, writer registration or admission is introduced.
     """
     from contextlib import closing
-    from backend.studio.cv2d_revision_draft import _context,_ensure_table,_policy_bundle
-    from backend.studio.cv2d_task_policy import (build_geometry_intent,verify_geometry_intent,
+    from backend.studio.cv2d_revision_draft import (_context,_ensure_table,_policy_bundle,
+        _write_intent_candidate,_read_intent_candidate)
+    from backend.studio.cv2d_task_policy import (verify_geometry_intent,
                                                build_evidence_set,verify_evidence_set)
     from backend.studio.cv2d_policy_authority import publish,verify_pins
     from backend.studio.project_taxonomy import TAXONOMY_ADMINS
@@ -376,21 +377,6 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
             # implicitly commit, so use individual statements.
             db.execute("BEGIN IMMEDIATE")
             assert db.execute("PRAGMA user_version").fetchone()[0]==7
-            db.execute("""CREATE TABLE geometry_intent_evidence (
-                asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
-                payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
-                payload_sha TEXT NOT NULL,
-                PRIMARY KEY(asset_id,revision),
-                FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
-            for action in ("UPDATE","DELETE"):
-                db.execute(f"""CREATE TRIGGER geometry_intent_no_{action.lower()}
-                    BEFORE {action} ON geometry_intent_evidence
-                    BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
-            db.execute("""CREATE TRIGGER geometry_intent_no_replace
-                BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
-                    SELECT 1 FROM geometry_intent_evidence
-                    WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
-                BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
             db.execute("PRAGMA user_version=8")
             changed=validate_objects([dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])],
                                      64,48,{"PL-DAMAGE":True})
@@ -404,10 +390,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
                        (identifier,expected,evidence,digest(evidence),bundle,digest(bundle),
                         provenance,digest(provenance),utc_now()))
             fault("after_task_evidence")
-            intent=build_geometry_intent(d,t,rev,pins,
+            _write_intent_candidate(studio,db,session,authority,identifier,expected,
                 {"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}})
-            db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
-                       (identifier,expected,intent,digest(intent)))
             fault("after_intent")
             db.commit()
 
@@ -427,6 +411,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
             assert [tuple(row) for row in source.execute(
                 "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]==original_rows
             assert not source.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+            with pytest.raises(ValueError,match="REQUIRES_V8"):
+                _read_intent_candidate(studio,source,session,authority,identifier,original["revision"])
 
         with closing(sqlite3.connect(copy_path)) as db:
             db.row_factory=sqlite3.Row
@@ -443,7 +429,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
             _,rev,_=_context(studio,db,session,authority,identifier,expected,d,t)
             row=db.execute("SELECT * FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                            (identifier,expected)).fetchone()
-            value=verify_geometry_intent(row["payload"],row["payload_sha"],d,t,rev,pins)
+            value=_read_intent_candidate(studio,db,session,authority,identifier,expected)
+            assert value==verify_geometry_intent(row["payload"],row["payload_sha"],d,t,rev,pins)
             assert value["objects"]["object1"]["intent"]=="AXIS_ALIGNED_BOUND"
             assert not value["reviewVerified"] and not value["trainingEligible"]
             task=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
@@ -475,6 +462,13 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
                                         (identifier,expected)).fetchone()==tuple(task)
                 with pytest.raises(ValueError,match="Restore requires schema v7"):
                     verify_database(restored)
+                restored.row_factory=sqlite3.Row
+                assert _read_intent_candidate(studio,restored,session,authority,identifier,expected)==value
+                # Deliberate tamper on disposable restored copy, not supported runtime.
+                restored.execute("DROP TRIGGER geometry_intent_no_update")
+                restored.execute("UPDATE geometry_intent_evidence SET payload_sha=?",("0"*64,))
+                with pytest.raises(ValueError,match="CV2D_DIGEST_MISMATCH"):
+                    _read_intent_candidate(studio,restored,session,authority,identifier,expected)
         # Current supported runtime must reject the future format.
         before=copy_path.read_bytes()
         with pytest.raises(ValueError,match="новее"):

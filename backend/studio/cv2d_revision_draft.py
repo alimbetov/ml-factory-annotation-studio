@@ -13,7 +13,8 @@ from .source_local import resolve, raw_bytes
 from .source_groups import group_for
 from .training_class_mapping import canonical, json_object, require
 from .cv2d_task_policy import (build_evidence_set, verify_evidence_set,
-                               MAX_POLICIES, MAX_SET_BYTES)
+                               build_geometry_intent, verify_geometry_intent,
+                               MAX_POLICIES, MAX_SET_BYTES, MAX_BYTES)
 
 TABLE="cv2d_revision_drafts"
 
@@ -191,3 +192,88 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
         return {"asset":studio._current(db,asset),"evidenceSha256":row["evidence_sha"],
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
                 "reviewVerified":False,"trainingEligible":False}
+
+# Future-version integration candidate. Current Studio.connect/initialize and
+# restore intentionally reject schema 8. No caller in the active v7 runtime.
+def _intent_candidate_boundary(db, *, write=False):
+    require(db.execute("PRAGMA user_version").fetchone()[0]==8,
+            "GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
+    if write:
+        require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
+                "GEOMETRY_INTENT_TRANSACTION_REQUIRED")
+
+
+def _ensure_intent_candidate_table(db):
+    """Only an already fenced candidate v8 transaction may create this table."""
+    _intent_candidate_boundary(db,write=True)
+    db.execute("""CREATE TABLE IF NOT EXISTS geometry_intent_evidence (
+        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
+        payload_sha TEXT NOT NULL,
+        PRIMARY KEY(asset_id,revision),
+        FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
+    for action in ("UPDATE","DELETE"):
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_{action.lower()}
+            BEFORE {action} ON geometry_intent_evidence
+            BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_replace
+        BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
+            SELECT 1 FROM geometry_intent_evidence
+            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+        BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+
+
+def _intent_candidate_context(studio,db,session,authority,identifier,number):
+    """Rebuild exact current revision and verify existing Task Evidence/policy pins."""
+    from .cv2d_policy_authority import verify_pins
+    _scope(studio,session,authority)
+    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+    _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
+            is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                   (identifier,number)).fetchone()
+    require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    require(isinstance(row["policies"],bytes) and 0<len(row["policies"])<=MAX_SET_BYTES
+            and isinstance(row["evidence"],bytes) and 0<len(row["evidence"])<=MAX_SET_BYTES
+            and isinstance(row["provenance"],bytes)
+            and digest(row["policies"])==row["policies_sha"]
+            and digest(row["provenance"])==row["provenance_sha"]
+            and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
+    with transaction(authority.db) as remote:
+        authority.check_member(session,remote)
+        pins=verify_pins(remote,session.project_id,descriptor.sha256,row["policies"],current=True)
+    verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,taxonomy,revision,pins)
+    return descriptor,taxonomy,revision,pins
+
+
+def _write_intent_candidate(studio,db,session,authority,identifier,number,claims):
+    """Stage immutable intent in the caller's revision/evidence transaction.
+
+    This does not begin, commit or migrate a workspace. The caller must roll
+    back the whole transaction on failure; v7 cannot enter this boundary.
+    """
+    _intent_candidate_boundary(db,write=True)
+    descriptor,taxonomy,revision,pins=_intent_candidate_context(
+        studio,db,session,authority,identifier,number)
+    raw=build_geometry_intent(descriptor,taxonomy,revision,pins,claims)
+    _ensure_intent_candidate_table(db)
+    db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
+               (identifier,number,raw,digest(raw)))
+    return digest(raw)
+
+
+def _read_intent_candidate(studio,db,session,authority,identifier,number):
+    """Revalidate stored bytes against current revision, task evidence and authority."""
+    _intent_candidate_boundary(db)
+    descriptor,taxonomy,revision,pins=_intent_candidate_context(
+        studio,db,session,authority,identifier,number)
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
+            is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+    row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+        WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+    require(row is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+    require(isinstance(row["payload"],bytes) and 0<len(row["payload"])<=MAX_BYTES,
+            "GEOMETRY_INTENT_SIZE")
+    return verify_geometry_intent(row["payload"],row["payload_sha"],
+                                  descriptor,taxonomy,revision,pins)
