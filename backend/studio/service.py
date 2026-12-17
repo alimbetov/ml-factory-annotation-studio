@@ -427,16 +427,21 @@ class Studio:
 
     def set_semantic_attributes(self, identifier, expected, values):
         with transaction(self.db_path,write=True) as db:
-            asset = self._asset(db,identifier)
-            self.require_project_binding(db,identifier)
-            rev = self._expect(db,asset,expected)
-            bound = binding(db,identifier)
-            if bound is None: raise ValueError("Project taxonomy required")
-            objects = json.loads(rev["objects_json"]) if rev else []
-            state = image_disposition(db,identifier,expected,objects) if rev else "UNLABELED"
-            typed_attributes.check_payload(snapshot_for(db,bound),json.loads(bound["material_json"]),objects,values)
-            self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values)
-            return self._current(db,asset)
+            return self._set_semantic_attributes_in_transaction(db,identifier,expected,values)
+
+    def _set_semantic_attributes_in_transaction(self,db,identifier,expected,values,*,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        asset = self._asset(db,identifier)
+        self.require_project_binding(db,identifier)
+        rev = self._expect(db,asset,expected)
+        bound = binding(db,identifier)
+        if bound is None: raise ValueError("Project taxonomy required")
+        objects = json.loads(rev["objects_json"]) if rev else []
+        state = image_disposition(db,identifier,expected,objects) if rev else "UNLABELED"
+        typed_attributes.check_payload(snapshot_for(db,bound),json.loads(bound["material_json"]),objects,values)
+        self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values,**({"intent_write":True} if intent_write else {}))
+        return self._current(db,asset)
 
     def save(self, identifier, expected, objects, *, mask_operation=None):
         with transaction(self.db_path, write=True) as db:
@@ -635,6 +640,12 @@ class Studio:
 
     def accept_proposal(self, proposal, *, prompts=None, roi=None, prompt_source=None, concept_prompt=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
+        with transaction(self.db_path,write=True) as db:
+            return self._accept_proposal_in_transaction(db,proposal,prompts=prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
+
+    def _accept_proposal_in_transaction(self,db,proposal,*,prompts=None,roi=None,prompt_source=None,concept_prompt=None,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
         if prompt_source not in (None,"SMART_CONTOUR_V2","SMART_CONTOUR_V2_EDITED","SMART_CONTOUR_V2_1","SMART_CONTOUR_V2_1_EDITED") or (prompt_source and prompts is None):
             raise ValueError("Invalid AI prompt source")
         image = proposal.image
@@ -645,41 +656,40 @@ class Studio:
             ConceptBatch(image,proposal.category,proposal.model,proposal.model_sha256,concept_prompt,(proposal,)).validate()
         elif proposal.model==SAM3_MODEL:
             raise ValueError("Concept prompt required for SAM3 acceptance")
-        with transaction(self.db_path, write=True) as db:
-            asset = self._asset(db, image.asset_id)
-            self.require_project_binding(db, image.asset_id)
-            if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
-                    or (asset["width"],asset["height"]) != (image.width,image.height)):
-                raise ConflictError("Canonical image changed")
-            prior = self._expect(db, asset, image.revision)
-            if prompts is not None:
-                from .segmentation import require_consistent_proposal
-                require_consistent_proposal(proposal,prompts)
-            if roi is not None:
-                from .roi_inference import crop_input
-                from .geometry import coco_stats
-                from pycocotools import mask as cm
-                if prompts is None:raise ValueError("ROI prompts required")
-                _,_,_,expected_roi=crop_input(image,asset["canonical_blob"],prompts)
-                if roi!=expected_roi:raise ValueError("ROI provenance mismatch")
-                l,t,r,b=roi["xyxy"]
-                mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
-                if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
-                    raise ValueError("ROI mask outside bounds or inconsistent with prompts")
-            objects = json.loads(prior["objects_json"]) if prior else []
-            obj=proposal.object()
-            if prompt_source or concept_prompt is not None:
-                from .smart_contour_geometry import polygon_or_rle
-                from .geometry import coco_stats
-                from pycocotools import mask as cm
-                mask=cm.decode(coco_stats(obj,image.width,image.height)["rle"])
-                obj=polygon_or_rle(mask,identifier=proposal.proposal_id,category=proposal.category)
-            objects.append(obj)
-            checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
-            self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
-            accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
-            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
-            return self._current(db,asset)
+        asset = self._asset(db, image.asset_id)
+        self.require_project_binding(db, image.asset_id)
+        if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
+                or (asset["width"],asset["height"]) != (image.width,image.height)):
+            raise ConflictError("Canonical image changed")
+        prior = self._expect(db, asset, image.revision)
+        if prompts is not None:
+            from .segmentation import require_consistent_proposal
+            require_consistent_proposal(proposal,prompts)
+        if roi is not None:
+            from .roi_inference import crop_input
+            from .geometry import coco_stats
+            from pycocotools import mask as cm
+            if prompts is None:raise ValueError("ROI prompts required")
+            _,_,_,expected_roi=crop_input(image,asset["canonical_blob"],prompts)
+            if roi!=expected_roi:raise ValueError("ROI provenance mismatch")
+            l,t,r,b=roi["xyxy"]
+            mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
+            if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
+                raise ValueError("ROI mask outside bounds or inconsistent with prompts")
+        objects = json.loads(prior["objects_json"]) if prior else []
+        obj=proposal.object()
+        if prompt_source or concept_prompt is not None:
+            from .smart_contour_geometry import polygon_or_rle
+            from .geometry import coco_stats
+            from pycocotools import mask as cm
+            mask=cm.decode(coco_stats(obj,image.width,image.height)["rle"])
+            obj=polygon_or_rle(mask,identifier=proposal.proposal_id,category=proposal.category)
+        objects.append(obj)
+        checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
+        self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator",**({"intent_write":True} if intent_write else {}))
+        accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
+        ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
+        return self._current(db,asset)
 
     def ai_provenance(self, identifier, revision):
         """Local inspection of actual accepted proposals; no inferred legacy provenance."""
@@ -692,16 +702,21 @@ class Studio:
     def mark_negative(self, identifier, expected):
         """Explicit human decision only; never deletes existing annotation geometry."""
         with transaction(self.db_path,write=True) as db:
-            asset = self._asset(db,identifier)
-            rev = self._expect(db,asset,expected)
-            objects = json.loads(rev["objects_json"]) if rev else []
-            bound = binding(db,identifier)
-            if bound is None or objects:
-                raise ValueError("Negative requires bound material with no annotation objects")
-            self.require_project_binding(db,identifier)
-            validate_disposition(snapshot_for(db,bound),"NEGATIVE",objects)
-            self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE")
-            return self._current(db,asset)
+            return self._mark_negative_in_transaction(db,identifier,expected)
+
+    def _mark_negative_in_transaction(self,db,identifier,expected,*,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        asset = self._asset(db,identifier)
+        rev = self._expect(db,asset,expected)
+        objects = json.loads(rev["objects_json"]) if rev else []
+        bound = binding(db,identifier)
+        if bound is None or objects:
+            raise ValueError("Negative requires bound material with no annotation objects")
+        self.require_project_binding(db,identifier)
+        validate_disposition(snapshot_for(db,bound),"NEGATIVE",objects)
+        self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE",**({"intent_write":True} if intent_write else {}))
+        return self._current(db,asset)
 
     def approve_mock(self, identifier, expected, *, coverage_confirmed=False, edit_reason=None):
         with transaction(self.db_path, write=True) as db:

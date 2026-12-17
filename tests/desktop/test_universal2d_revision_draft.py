@@ -921,3 +921,71 @@ def test_empty_runtime_intent_is_not_legacy(tmp_path):
         with pytest.raises(ValueError,match="GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED"):
             studio.save(identifier,rev,[])
         assert studio.get_asset(identifier)==result["asset"]
+
+
+@pytest.mark.parametrize("fail",[False,True])
+def test_versioned_ai_acceptance_atomic_evidence(tmp_path,fail):
+    import numpy as np
+    from backend.studio.segmentation import Proposal,Prompts
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,save_runtime_semantic_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        claims=[(p,sha,facts)]
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                           [],claims,{},migrate=True)
+        rev=result["asset"]["revision"]
+        identity,_=studio.segmentation_input(identifier)
+        mask=np.zeros((identity.height,identity.width),np.uint8)
+        mask[2:14,2:14]=1
+        proposal=Proposal.from_mask(identity,"PL-DAMAGE",mask,"fixture","fixture-sha",0.8)
+        prompts=Prompts(((4.,4.,1),))
+        def gate():
+            if fail:raise RuntimeError("injected")
+        def accept():
+            return save_runtime_semantic_draft(studio,session,authority,identifier,rev,claims,
+                mutation=("AI",(proposal,prompts,None,None)),before_commit=gate)
+        if fail:
+            with pytest.raises(RuntimeError,match="injected"):accept()
+            assert studio.get_asset(identifier)==result["asset"]
+            with transaction(studio.db_path) as db:
+                assert not db.execute("SELECT 1 FROM ai_acceptance_events WHERE asset_id=?",(identifier,)).fetchone()
+                assert db.execute("SELECT count(*) FROM geometry_intent_evidence WHERE asset_id=?",(identifier,)).fetchone()[0]==1
+        else:
+            saved=accept()["asset"]
+            assert saved["revision"]==rev+1
+            assert runtime_geometry_state(studio,session,authority,identifier,rev+1)==(
+                8,{proposal.proposal_id:{"intent":"REGION_CONTOUR","sourceTool":"AI_POS"}})
+            with transaction(studio.db_path) as db:
+                assert db.execute("SELECT count(*) FROM ai_acceptance_events WHERE asset_id=? AND revision=?",
+                                  (identifier,rev+1)).fetchone()[0]==1
+                assert db.execute("SELECT count(*) FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                  (identifier,rev+1)).fetchone()[0]==1
+            with pytest.raises(ConflictError):accept()
+
+
+def test_versioned_attributes_preserves_verified_intent(tmp_path):
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,save_runtime_semantic_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        claims=[(p,sha,facts)]
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                           [],claims,{},migrate=True)
+        rev=result["asset"]["revision"]
+        saved=save_runtime_semantic_draft(studio,session,authority,identifier,rev,claims,
+            mutation=("ATTRIBUTES",{"material":{},"instances":{}}))["asset"]
+        assert saved["revision"]==rev+1
+        assert runtime_geometry_state(studio,session,authority,identifier,rev+1,include_presence=True)==(8,{},True)

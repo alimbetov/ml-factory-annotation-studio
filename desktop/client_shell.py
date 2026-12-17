@@ -1324,8 +1324,6 @@ class ClientWindow(StudioWindow):
             from backend.studio.cv2d_revision_draft import runtime_geometry_state
             _,_,present=runtime_geometry_state(studio,self.session,self.authority,
                                                identifier,target["revision"],include_presence=True)
-            if present:
-                raise ValueError("Атрибуты: требуется версионный маршрут Geometry Intent; пока не допущен.")
             data = studio.semantic_attributes(identifier)
             if data["revision"]!=target["revision"]:
                 raise ValueError("Ревизия материала изменилась")
@@ -1412,6 +1410,9 @@ class ClientWindow(StudioWindow):
                 payload["material"] = result
             else:
                 payload["instances"][key] = result
+            if present:
+                self._versioned_saved_mutation(target,current,("ATTRIBUTES",payload),"Атрибуты")
+                return
             saved=studio.set_semantic_attributes(identifier,data["revision"],payload)
             if self.asset and self.asset["id"]==identifier:
                 if not self.reload_published_asset(saved):return
@@ -1663,6 +1664,68 @@ class ClientWindow(StudioWindow):
         # Unknown is explicit absence of a known origin, not shape inference.
         return {o["id"]:copy.deepcopy(claims.get(o["id"],
                 {"intent":"UNKNOWN","sourceTool":"UNKNOWN"})) for o in objects}
+
+    def _versioned_semantic_available(self):
+        return self.canvas.intent_enabled
+
+    def _versioned_saved_mutation(self,target,current,mutation,label):
+        from backend.studio.cv2d_policy_authority import list_current
+        from backend.studio.cv2d_revision_draft import save_runtime_semantic_draft
+        from desktop.cv2d_task_dialog import TaskFactsDialog
+        studio,session,authority=self.studio,self.session,self.authority
+        if not current():return
+        policies=list_current(authority,session)
+        if not policies:raise ValueError("Нет опубликованных Task Policies")
+        dialog=TaskFactsDialog(policies,self)
+        dialog.geometry_intent_option.hide()
+        dialog.ok.setText("Сохранить новую ревизию")
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        claims=dialog.claims()
+        if not current():return
+        frozen=copy.deepcopy(mutation)
+        def persist(control):
+            return save_runtime_semantic_draft(studio,session,authority,target["id"],target["revision"],
+                claims,mutation=frozen,checkpoint=control.checkpoint,before_commit=control.publish)
+        def saved(result):
+            asset=result["asset"]
+            if self.asset and self.asset["id"]==asset["id"]:
+                if not self.reload_published_asset(asset):return
+            try:self.refresh_workspace()
+            except Exception as exc:
+                self.show_error(f"Запись завершена (ревизия {asset['revision']}), но обновление workspace не удалось: {exc}")
+                return
+            self.status.setText(f"{label}: новая ревизия {asset['revision']} сохранена. Не допущено к отправке.")
+        self.start_job("Universal2D · "+label+"…",persist,saved)
+
+    def accept_ai(self):
+        if not self.canvas.saved_intent_present:return super().accept_ai()
+        if not self.can_accept_ai() or not self.ai_accept.isEnabled():return
+        from backend.studio.segmentation import Prompts
+        try:
+            target=copy.deepcopy(self.asset)
+            context=self.saved_modal_context()
+            proposal=self.ai_proposal
+            request=self.ai_request_context()
+            roi=copy.deepcopy(self.ai_roi_evidence)
+            prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
+            source=self.sc_source
+            def current():
+                return (self.saved_modal_current(context) and self.can_accept_ai()
+                        and self.ai_proposal==proposal and self.ai_request_context()==request
+                        and self.ai_roi_evidence==roi)
+            self._versioned_saved_mutation(target,current,("AI",(proposal,prompts,roi,source)),"AI Acceptance")
+        except Exception as exc:self.show_error(exc)
+
+    def mark_negative(self):
+        if not self.canvas.saved_intent_present:return super().mark_negative()
+        if (not self.negative_btn.isEnabled() or self.asset is None or self._job is not None
+                or self.canvas.objects or self.draft_changed() or self.canvas.has_unfinished_geometry()):return
+        context=self.saved_modal_context()
+        try:
+            if QMessageBox.question(self,"Отрицательный пример","Подтверждаете отсутствие всех целевых объектов проекта?")!=QMessageBox.StandardButton.Yes:return
+            self._versioned_saved_mutation(context[1],lambda:self.saved_modal_current(context) and not self.canvas.objects,
+                                           ("NEGATIVE",None),"Negative")
+        except Exception as exc:self.show_error(exc)
 
     def save(self):
         if not self.canvas.intent_enabled:

@@ -393,7 +393,8 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
 
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
                                     objects,task_claims,intent_claims,*,
-                                    mask_operation=None,checkpoint=None,before_commit=lambda:None):
+                                    mask_operation=None,checkpoint=None,before_commit=lambda:None,
+                                    mutation=None):
     """Candidate integration on an already fenced v8 transaction.
 
     One canonical DRAFT plus existing mask/task evidence and intent. The
@@ -414,9 +415,51 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     try:
         _current_draft(studio,db,session,identifier,expected)
         if checkpoint is not None:checkpoint()
-        asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
-                                               mask_operation=frozen_mask,intent_write=True)
+        if mutation is None:
+            asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
+                                                   mask_operation=frozen_mask,intent_write=True)
+        else:
+            # Existing operation-specific validators remain the sole geometry
+            # and semantic mutation authority. Derive unchanged-object claims
+            # from the verified prior record, never from caller guesses.
+            require(frozen_objects is None and not frozen_intent and frozen_mask is None,
+                    "GEOMETRY_INTENT_MUTATION_INPUT")
+            prior=_read_intent_candidate(studio,db,session,authority,identifier,expected,current=False)
+            frozen_intent={key:{"intent":value["intent"],"sourceTool":value["sourceTool"]}
+                           for key,value in prior["objects"].items()}
+            kind,payload=mutation
+            if kind=="ATTRIBUTES":
+                asset=studio._set_semantic_attributes_in_transaction(db,identifier,expected,
+                                                                    copy.deepcopy(payload),intent_write=True)
+            elif kind=="NEGATIVE":
+                require(payload is None,"GEOMETRY_INTENT_MUTATION_INPUT")
+                asset=studio._mark_negative_in_transaction(db,identifier,expected,intent_write=True)
+            elif kind=="AI":
+                proposal,prompts,roi,source=payload
+                require((proposal.image.asset_id,proposal.image.revision)==(identifier,expected),
+                        "GEOMETRY_INTENT_AI_CONTEXT")
+                require(prompts is not None,"GEOMETRY_INTENT_AI_PROMPTS_REQUIRED")
+                asset=studio._accept_proposal_in_transaction(db,proposal,prompts=prompts,
+                        roi=roi,prompt_source=source,intent_write=True)
+                # Source is observed in the actual accepted prompt context.
+                # Multiple prompt types have no single source unless contour
+                # provenance exists; retain UNKNOWN instead of inventing it.
+                if source is not None:tool="AI_CONTOUR"
+                elif prompts.box is not None and not prompts.points:tool="AI_BOX"
+                elif prompts.box is None and prompts.points and all(p[2]==1 for p in prompts.points):tool="AI_POS"
+                elif prompts.box is None and prompts.points and all(p[2]==0 for p in prompts.points):tool="AI_NEG"
+                else:tool="UNKNOWN"
+                frozen_intent[proposal.proposal_id]={"intent":"REGION_CONTOUR" if tool!="UNKNOWN" else "UNKNOWN",
+                                                      "sourceTool":tool}
+            else:
+                raise ValueError("GEOMETRY_INTENT_MUTATION_KIND")
         number=asset["revision"]
+        ai_rows=lambda:tuple(tuple(row) for row in db.execute(
+            "SELECT proposal_id,evidence_json,evidence_sha FROM ai_acceptance_events WHERE asset_id=? AND revision=? ORDER BY proposal_id",
+            (identifier,number)))
+        ai_record=ai_rows()
+        require(len(ai_record)==(1 if mutation is not None and mutation[0]=="AI" else 0),
+                "GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
         _,revision,provenance=_context(studio,db,session,authority,identifier,number,
                                        descriptor,taxonomy)
         raw,results=build_evidence_set(descriptor,taxonomy,revision,frozen_claims,
@@ -460,6 +503,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                               (identifier,number)).fetchone()
         require((tuple(final_mask) if final_mask is not None else None)==mask_record,
                 "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
+        require(ai_rows()==ai_record,"GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
@@ -516,3 +560,15 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
         return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
             objects,task_claims,intent_claims,mask_operation=mask_operation,
             checkpoint=checkpoint,before_commit=before_commit)
+
+
+def save_runtime_semantic_draft(studio,session,authority,identifier,expected,task_claims,
+                                *,mutation,checkpoint=None,before_commit=lambda:None):
+    """Versioned existing AI/attributes/negative mutation, one outer commit."""
+    _scope(studio,session,authority)
+    require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
+    frozen=copy.deepcopy(mutation)
+    with transaction(studio.db_path,write=True) as db:
+        _intent_candidate_boundary(db,write=True)
+        return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
+            None,task_claims,{},mutation=frozen,checkpoint=checkpoint,before_commit=before_commit)

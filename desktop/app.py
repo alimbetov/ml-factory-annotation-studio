@@ -2710,10 +2710,13 @@ class StudioWindow(QMainWindow):
                 self.category.currentData(),Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box),
                 self.ai_roi.isChecked(),self.sc_source)
 
+    def _versioned_semantic_available(self):
+        return False
+
     def can_accept_ai(self):
         proposal=self.ai_proposal
         return bool(self.asset is not None and self._job is None and not self.dirty
-                    and not self.canvas.saved_intent_present
+                    and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                     and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
                     and self.canvas.ai_corner is None and proposal is not None
                     and self._ai_proposal_context==self.ai_request_context()
@@ -3128,7 +3131,8 @@ class StudioWindow(QMainWindow):
 
     def disabled_action_hint(self, button):
         """UI guidance only: existing enabled state and command guards stay authoritative."""
-        if self.canvas.saved_intent_present and button in (self.ai_run,self.ai_accept,self.approve_btn,self.negative_btn):
+        if self.canvas.saved_intent_present and (button is self.approve_btn or
+                (not self._versioned_semantic_available() and button in (self.ai_run,self.ai_accept,self.negative_btn))):
             return "Geometry Intent v8: эта операция требует версионного маршрута; пока не допущена."
         model_buttons = (self.ai_install, self.ai_import, self.ai_remove)
         if button in model_buttons:
@@ -3216,7 +3220,7 @@ class StudioWindow(QMainWindow):
         active = self.asset is not None
         pending = bool(self.canvas.has_unfinished_geometry())
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
-                               and not self.canvas.saved_intent_present
+                               and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
         model=self.ai_model.currentData()
@@ -3273,7 +3277,7 @@ class StudioWindow(QMainWindow):
         negative = active and self.asset.get("imageDisposition") == "NEGATIVE"
         bound = self.studio.material_binding(self.asset["id"]) if active else None
         self.negative_btn.setVisible(bound is not None)
-        self.negative_btn.setEnabled(bool(bound) and not self.canvas.saved_intent_present
+        self.negative_btn.setEnabled(bool(bound) and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                                      and not self.dirty and not pending and not self.canvas.objects and not negative)
         self.approve_btn.setEnabled(self.can_approve_current())
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
