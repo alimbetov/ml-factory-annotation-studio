@@ -100,7 +100,73 @@ def encode(height, width, spans, budget):
     return Mask(height, width, out.getvalue())
 
 
+# Experimental adaptive dispatch: bounded full-mask dense path, not a 60MP allocation.
+DENSE_PIXELS = 2_000_000
+DENSE_CHARS = 4096
+
+
+def _single_runs(m, budget):
+    """Fast validated one-character COCO runs; return None for multi-byte codec."""
+    import numpy as np
+    n = _size(m)
+    s = m.counts
+    if not isinstance(s, str) or not s or len(s)>2*n+16:
+        raise ValueError("ISTE_RLE_LENGTH")
+    budget.charge(work=len(s), chars=len(s))
+    try:
+        raw=np.frombuffer(s.encode('ascii'),dtype=np.uint8)
+    except UnicodeEncodeError as exc:
+        raise ValueError("ISTE_RLE_ALPHABET") from exc
+    if np.any((raw<48)|(raw>111)):
+        raise ValueError("ISTE_RLE_ALPHABET")
+    if np.any(raw>=80): return None
+    v=raw.astype(np.int64)-48
+    v[v>=16]-=32
+    # COCO delta coding starts at run 3; even chain starts at run 2.
+    v[1::2]=np.cumsum(v[1::2],dtype=np.int64)
+    v[2::2]=np.cumsum(v[2::2],dtype=np.int64)
+    if v[0]<0 or np.any(v[1:]<=0) or int(v.sum())!=n:
+        raise ValueError("ISTE_RLE_RUN")
+    budget.checkpoint()
+    return v
+
+
+def _eligible_dense(m):
+    return _size(m)<=DENSE_PIXELS and isinstance(m.counts,str) and len(m.counts)>=DENSE_CHARS
+
+
+def _dense_flat(m,budget):
+    import numpy as np
+    n=_size(m)
+    budget.charge(work=n)
+    runs=_single_runs(m,budget)
+    if runs is not None:
+        return np.repeat(np.arange(len(runs),dtype=np.uint8)&1,runs)
+    out=np.zeros(n,dtype=np.uint8)
+    for lo,hi in intervals(m,budget): out[lo:hi]=1
+    return out
+
+
+def _encode_flat(h,w,a,budget):
+    import numpy as np
+    budget.charge(work=a.size)
+    edges=np.flatnonzero(a[1:]!=a[:-1])+1
+    bounds=np.concatenate(([0],edges,[a.size]))
+    runs=np.diff(bounds)
+    if a[0]: runs=np.concatenate(([0],runs))
+    delta=runs.copy()
+    delta[3:]=runs[3:]-runs[1:-2]
+    if np.all((delta>=-16)&(delta<=15)):
+        budget.charge(work=len(delta),chars=len(delta))
+        return Mask(h,w,bytes(((delta&31)+48).astype(np.uint8)).decode('ascii'))
+    ends=np.cumsum(runs)
+    return encode(h,w,((int(ends[i-1]),int(ends[i])) for i in range(1,len(runs),2)),budget)
+
+
 def area(m, budget):
+    if _eligible_dense(m):
+        runs=_single_runs(m,budget)
+        if runs is not None: return int(runs[1::2].sum())
     return sum(hi-lo for lo, hi in intervals(m, budget))
 
 
@@ -112,6 +178,14 @@ def combine(a, b, operation, budget):
                  "difference": lambda x,y: x and not y}.get(operation)
     if predicate is None:
         raise ValueError("ISTE_OPERATION")
+
+    if _size(a)<=DENSE_PIXELS and (_eligible_dense(a) or _eligible_dense(b)):
+        x,y=_dense_flat(a,budget),_dense_flat(b,budget)
+        budget.charge(work=x.size)
+        if operation=="union": x|=y
+        elif operation=="intersection": x&=y
+        else: x&=(1-y)
+        return _encode_flat(a.height,a.width,x,budget)
 
     def spans():
         p = (e for span in intervals(a,budget) for e in span)
@@ -149,14 +223,29 @@ class Region:
 def _check(regions, budget):
     if len(regions)>200 or len({r.id for r in regions})!=len(regions):
         raise ValueError("ISTE_OBJECTS")
-    for i,r in enumerate(regions):
-        if not r.id or not r.category or not area(r.mask,budget):
-            raise ValueError("ISTE_EMPTY_REGION")
-        for q in regions[:i]:
-            if (r.mask.height,r.mask.width)!=(q.mask.height,q.mask.width):
-                raise ValueError("ISTE_DIMENSION_MISMATCH")
+    # Fully validate every mask once, then conservative linear-support broad phase.
+    bounds=[]
+    shape=None
+    for r in regions:
+        if not r.id or not r.category: raise ValueError("ISTE_EMPTY_REGION")
+        current=(r.mask.height,r.mask.width)
+        if shape is not None and current!=shape: raise ValueError("ISTE_DIMENSION_MISMATCH")
+        shape=current
+        first=last=None
+        for lo,hi in intervals(r.mask,budget):
+            if first is None: first=lo
+            last=hi
+        if first is None: raise ValueError("ISTE_EMPTY_REGION")
+        bounds.append((first,last,r))
+    active=[]
+    for lo,hi,r in sorted(bounds,key=lambda v:v[0]):
+        budget.charge(work=1)
+        active=[(end,q) for end,q in active if end>lo]
+        for end,q in active:
+            budget.charge(work=1)
             if r.category!=q.category and area(combine(r.mask,q.mask,"intersection",budget),budget):
                 raise ValueError("ISTE_CROSS_CLASS_OVERLAP")
+        active.append((hi,r))
 
 
 def plan(regions, candidate, mode, budget):
