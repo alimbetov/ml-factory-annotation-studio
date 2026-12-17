@@ -500,6 +500,8 @@ class Canvas(QWidget):
         w, h = self.image.width(), self.image.height()
         if not w or not h:
             raise ValueError("Откройте изображение")
+        if w*h>60_000_000:
+            raise ValueError("Размер изображения превышает допустимый предел маски")
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
@@ -518,17 +520,29 @@ class Canvas(QWidget):
             obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
             mask = np.zeros((h, w), dtype=np.uint8)
         r = self.brush_radius
+        changed = False
+        target = 0 if erase else 1
         def disk(point):
+            nonlocal changed
             x,y = max(0,min(w-1,int(point[0]))),max(0,min(h-1,int(point[1])))
             x0,x1,y0,y1 = max(0,x-r),min(w,x+r+1),max(0,y-r),min(h,y+r+1)
             yy,xx = np.ogrid[y0:y1,x0:x1]
-            mask[y0:y1,x0:x1][(xx-x)**2+(yy-y)**2 <= r*r] = 0 if erase else 1
+            region=mask[y0:y1,x0:x1]
+            footprint=(xx-x)**2+(yy-y)**2 <= r*r
+            # One stroke writes only a single binary value. If no footprint
+            # pixel changes, preserve the original geometry representation,
+            # evidence, dirty state and both history stacks.
+            if not changed and np.any(region[footprint]!=target):
+                changed=True
+            region[footprint]=target
         disk(points[0])
         for a,b in zip(points,points[1:]):
             steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
             for i in range(1,steps+1):
                 t=i/steps
                 disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
+        if not changed:
+            return
         updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
                    "maskRle": mask_from_array(mask,w,h)}
         if selected and updated == obj:

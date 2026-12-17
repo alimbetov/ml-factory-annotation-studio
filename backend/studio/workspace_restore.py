@@ -45,9 +45,12 @@ def verify_database(db,*,checkpoint=lambda:None):
                      ("cv2d_revision_drafts","provenance","provenance_sha"))
     descriptors=BLOBS+tuple(item for item in additional if item[0] in tables)
     for table,column,hash_column in descriptors:
-        for rowid,expected,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM {table} WHERE {column} IS NOT NULL"):
+        for rowid,expected,size,storage_type in db.execute(
+                f"SELECT rowid,{hash_column},length({column}),typeof({column}) FROM {table} WHERE {column} IS NOT NULL"):
             checkpoint()
-            if not isinstance(expected,str) or not SHA.fullmatch(expected) or size<=0:raise ValueError("Invalid backup BLOB descriptor")
+            if (storage_type!="blob" or not isinstance(expected,str)
+                    or not SHA.fullmatch(expected) or type(size) is not int or size<=0):
+                raise ValueError("Invalid backup BLOB descriptor: "+table+"."+column)
             sha=hashlib.sha256()
             with db.blobopen(table,column,rowid,readonly=True) as blob:
                 while chunk:=blob.read(1024*1024):
@@ -64,10 +67,19 @@ def verify_database(db,*,checkpoint=lambda:None):
     verify(db,tables,checkpoint)
     return tables,count,total
 
+def _require_closed_backup(path):
+    """Restore accepts a standalone SQLite backup, not a live DB file set."""
+    # A journal/WAL may contain data not covered by the supplied main-file
+    # digest. Reject even dangling sidecar symlinks rather than ignoring them.
+    if any(os.path.lexists(str(path)+suffix) for suffix in ("-wal","-shm","-journal")):
+        raise ValueError("Restore requires a closed standalone SQLite backup without sidecars")
+
+
 def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
     if not isinstance(expected_sha,str) or not SHA.fullmatch(expected_sha):raise ValueError("Expected SHA-256 required")
     backup=Path(backup).expanduser().absolute()
     source=file_stat(backup)
+    _require_closed_backup(backup)
     if source.st_size<=0:raise ValueError("Empty backup")
     dest=Path(destination).expanduser().absolute()
     if dest.is_symlink() or dest.exists():raise ValueError("Restore destination must be a new directory")
@@ -88,6 +100,7 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
                 checkpoint();sha.update(chunk);out.write(chunk)
             out.flush();os.fsync(out.fileno())
         after=file_stat(backup)
+        _require_closed_backup(backup)
         if (source.st_dev,source.st_ino,source.st_size,source.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or sha.hexdigest()!=expected_sha:
             raise ValueError("Backup SHA-256 mismatch or source changed")
         db=sqlite3.connect(partial)

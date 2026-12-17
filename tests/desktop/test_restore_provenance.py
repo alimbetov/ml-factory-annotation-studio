@@ -124,3 +124,38 @@ def test_restore_exclusive_publication_preserves_existing_target(tmp_path,monkey
     assert (dest/"studio.sqlite3").read_bytes()==b"foreign"
     assert not (dest/".restore-partial.sqlite3").exists()
     assert digest_file(backup)==sha
+
+@pytest.mark.parametrize("suffix",["-wal","-shm","-journal"])
+@pytest.mark.parametrize("during_copy",[False,True])
+def test_restore_rejects_backup_sidecar_without_publication(tmp_path,suffix,during_copy):
+    from pathlib import Path
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        studio.backup_workspace(backup)
+    sha=digest_file(backup)
+    sidecar=Path(str(backup)+suffix)
+    if not during_copy:
+        sidecar.write_bytes(b"unverified sidecar")
+    def checkpoint():
+        if during_copy and not sidecar.exists():
+            sidecar.write_bytes(b"unverified sidecar")
+    dest=tmp_path/"restored"
+    with pytest.raises(ValueError,match="closed standalone SQLite backup"):
+        restore_workspace(backup,dest,sha,checkpoint=checkpoint)
+    assert not dest.exists()
+    assert digest_file(backup)==sha
+    assert sidecar.read_bytes()==b"unverified sidecar"
+
+
+def test_restore_rejects_text_in_authoritative_blob(tmp_path):
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        studio.backup_workspace(backup)
+    raw="not a BLOB"
+    with sqlite3.connect(backup) as db:
+        db.execute("UPDATE assets SET canonical_blob=?,canonical_sha=? WHERE id='demo-image'",
+                   (raw,hashlib.sha256(raw.encode()).hexdigest()))
+    dest=tmp_path/"restored"
+    with pytest.raises(ValueError,match=r"Invalid backup BLOB descriptor: assets\.canonical_blob"):
+        restore_workspace(backup,dest,digest_file(backup))
+    assert not dest.exists()

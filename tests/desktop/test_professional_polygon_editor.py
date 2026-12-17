@@ -337,3 +337,21 @@ def test_geometry_capture_commit_one_history_one_signal(canvas,gesture):
     canvas.redo()
     assert canvas.objects==committed and canvas.mask_operation==before_mask
     assert len(canvas._undo)==1 and changed==[True,True,True]
+
+@pytest.mark.parametrize("erase,point",[(False,[200,175]),(True,[20,20])])
+def test_pixel_noop_preserves_polygon_and_redo(canvas,erase,point):
+    canvas.brush_radius=4
+    # Create and undo an unrelated vertex edit; a pixel no-op must not clear
+    # redo or replace the original Polygon with an equivalent RLE.
+    canvas.move_vertex(0,[90,100])
+    canvas.undo()
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    assert canvas._redo
+    changes=[]
+    canvas.changed.connect(lambda:changes.append(True))
+    canvas.paint_stroke([point],erase=erase)
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    assert not changes
+    canvas.redo()
+    assert canvas.objects[0]["points"][0]==[90,100]
+    assert changes==[True]
