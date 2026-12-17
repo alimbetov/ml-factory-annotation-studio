@@ -94,6 +94,8 @@ class AnnotationObjectList(QListWidget):
 
 
 class Canvas(QWidget):
+    # TZ.05: serialized history only; process heap/RSS is a separate gate.
+    HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
     changed = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
@@ -559,9 +561,44 @@ class Canvas(QWidget):
         self.changed.emit()
         self.update()
 
-    def _history_snapshot(self):
-        """The existing single geometry/evidence snapshot; no parallel history."""
-        return copy.deepcopy((self.objects,self.mask_operation,self.geometry_intent))
+    def _history_size(self, state):
+        """Count UTF-8 compact JSON bytes without building a full serialized draft."""
+        encoder=json.JSONEncoder(ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        size=0
+        for part in encoder.iterencode(state):
+            size+=len(part.encode("utf-8"))
+            if size>self.HISTORY_BYTE_LIMIT:
+                raise ValueError("История геометрии: превышен бюджет 256 MiB")
+        return size
+
+    def _history_state(self):
+        return self.objects,self.mask_operation,self.geometry_intent
+
+    def _history_snapshot(self,size):
+        """One snapshot, with its preflight byte count; no second history."""
+        return (*copy.deepcopy(self._history_state()),size)
+
+    def _history_preflight(self,sizes,live_size):
+        # Any reachable Undo/Redo position excludes exactly one live state.
+        # Bound the largest possible retained history, not just today's stack.
+        all_sizes=[*sizes,live_size]
+        if sum(all_sizes)-min(all_sizes)>self.HISTORY_BYTE_LIMIT:
+            raise ValueError("История геометрии: превышен бюджет 256 MiB")
+
+    def _history_transfer(self,source,destination):
+        # Allocate before touching either stack; failure preserves both.
+        try:
+            size=self._history_size(self._history_state())
+            sizes=[entry[3] for entry in self._undo+self._redo]
+            if sum(sizes)-source[-1][3]+size>self.HISTORY_BYTE_LIMIT:
+                raise ValueError("История геометрии: превышен бюджет 256 MiB")
+            snapshot=self._history_snapshot(size)
+        except (ValueError,MemoryError) as exc:
+            self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
+            return False
+        destination.append(snapshot)
+        self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
+        return True
 
     def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False):
         """One draft mutation; keep intent only for byte-equivalent objects.
@@ -576,18 +613,22 @@ class Canvas(QWidget):
         mask=mask_operation if replace_mask else self.mask_operation
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
             return False
-        # Allocate every replacement before mutating history or live state.
+        # Keep existing 50-entry retention. Byte overflow rejects the new
+        # operation instead of silently discarding additional valid history.
+        # Check all reachable Undo/Redo positions before any deep copies.
+        before_size=self._history_size(self._history_state())
+        next_size=self._history_size((objects,mask,claims))
+        retained=self._undo[-49:]
+        self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
         next_objects,next_mask,next_claims=copy.deepcopy((objects,mask,claims))
-        self._remember()
-        self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
-        return True
-
-    def _remember(self):
-        self._undo.append(self._history_snapshot())
-        if len(self._undo) > 50:
+        snapshot=self._history_snapshot(before_size)
+        self._undo.append(snapshot)
+        if len(self._undo)>50:
             self._undo.pop(0)
         self._redo.clear()
         self._pending_redo.clear()
+        self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
+        return True
 
     def history_preserves_locks(self, history):
         if not history:
@@ -612,9 +653,9 @@ class Canvas(QWidget):
             self._pending_redo.append(self.pending.pop())
             self.pendingChanged.emit()
         else:
+            if not self._history_transfer(self._undo,self._redo):
+                return
             self._pending_redo.clear()
-            self._redo.append(self._history_snapshot())
-            self.objects,self.mask_operation,self.geometry_intent = self._undo.pop()
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -626,8 +667,8 @@ class Canvas(QWidget):
             self.pending.append(self._pending_redo.pop())
             self.pendingChanged.emit()
         else:
-            self._undo.append(self._history_snapshot())
-            self.objects,self.mask_operation,self.geometry_intent = self._redo.pop()
+            if not self._history_transfer(self._redo,self._undo):
+                return
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -637,7 +678,11 @@ class Canvas(QWidget):
             if self.mask_output_awaits_save(index):
                 self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
                 return
-            self._commit_draft(self.objects[:index]+self.objects[index+1:])
+            try:
+                self._commit_draft(self.objects[:index]+self.objects[index+1:])
+            except (ValueError,MemoryError) as exc:
+                self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
+                return
             self.changed.emit()
             self.update()
 
@@ -2883,7 +2928,11 @@ class StudioWindow(QMainWindow):
             return
         objects=list(self.canvas.objects)
         objects[index]=dict(objects[index],categoryId=category)
-        self.canvas._commit_draft(objects)
+        try:
+            self.canvas._commit_draft(objects)
+        except (ValueError,MemoryError) as exc:
+            self.show_error(exc)
+            return
         self.canvas.update()
         self.on_canvas_changed()
 

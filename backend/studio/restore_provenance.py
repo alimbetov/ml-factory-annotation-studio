@@ -23,6 +23,9 @@ def _verify_cv2d_drafts(db,checkpoint):
     from .cv2d_task_policy import verify_evidence_set
     from .project_taxonomy import Descriptor
     from .training_class_mapping import canonical,json_object,require
+    # Optional empty evidence table does not imply a project-bound workspace.
+    if db.execute("SELECT 1 FROM cv2d_revision_drafts LIMIT 1").fetchone() is None:
+        return
     scope=db.execute("SELECT project_id,user_id FROM project_workflow_scope WHERE singleton=1").fetchone()
     require(scope is not None,"Restore CV2D workspace scope missing")
     for identifier,number in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts ORDER BY asset_id,revision"):

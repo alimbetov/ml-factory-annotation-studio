@@ -374,3 +374,48 @@ def test_unified_draft_claim_invalidation_and_history(canvas):
     before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
     assert canvas._commit_draft(copy.deepcopy(canvas.objects)) is False
     assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+
+
+def test_history_byte_preflight_rejects_without_mutation(canvas,monkeypatch):
+    canvas.move_vertex(0,[90,100])
+    canvas.undo()
+    original=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas.geometry_intent,
+                            canvas._undo,canvas._redo,canvas._pending_redo))
+    # Exercise the same production preflight with a small deterministic cap.
+    monkeypatch.setattr(canvas,"HISTORY_BYTE_LIMIT",1)
+    events=[]
+    canvas.changed.connect(lambda:events.append("changed"))
+    with pytest.raises(ValueError,match="256 MiB"):
+        canvas.move_vertex(0,[80,100])
+    assert (canvas.objects,canvas.mask_operation,canvas.geometry_intent,
+            canvas._undo,canvas._redo,canvas._pending_redo)==original
+    assert not events
+    blocked=[]
+    canvas.editBlocked.connect(blocked.append)
+    canvas.redo()
+    assert blocked and not events
+    assert (canvas.objects,canvas.mask_operation,canvas.geometry_intent,
+            canvas._undo,canvas._redo,canvas._pending_redo)==original
+
+
+def test_history_bytes_bound_every_reachable_position(canvas,monkeypatch):
+    from backend.studio.training_class_mapping import canonical
+    original=copy.deepcopy(canvas.objects)
+    old_size=canvas._history_size(canvas._history_state())
+    assert old_size==len(canonical(canvas._history_state()))
+    candidate=copy.deepcopy(original)
+    candidate[0]["points"][0]=[90.,100.]
+    next_size=canvas._history_size((candidate,None,{}))
+    monkeypatch.setattr(canvas,"HISTORY_BYTE_LIMIT",max(old_size,next_size))
+    assert canvas._commit_draft(candidate)
+    assert sum(entry[3] for entry in canvas._undo+canvas._redo)<=canvas.HISTORY_BYTE_LIMIT
+    before=copy.deepcopy((canvas.objects,canvas._undo,canvas._redo))
+    another=copy.deepcopy(candidate)
+    another[0]["points"][0]=[80.,100.]
+    with pytest.raises(ValueError,match="256 MiB"):
+        canvas._commit_draft(another)
+    assert (canvas.objects,canvas._undo,canvas._redo)==before
+    canvas.undo()
+    assert canvas.objects==original
+    canvas.redo()
+    assert canvas.objects==candidate

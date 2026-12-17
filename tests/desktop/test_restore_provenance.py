@@ -159,3 +159,18 @@ def test_restore_rejects_text_in_authoritative_blob(tmp_path):
     with pytest.raises(ValueError,match=r"Invalid backup BLOB descriptor: assets\.canonical_blob"):
         restore_workspace(backup,dest,digest_file(backup))
     assert not dest.exists()
+
+
+def test_restore_empty_optional_cv2d_table_keeps_legacy_workspace(tmp_path):
+    from backend.studio.cv2d_revision_draft import _ensure_table
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        expected=studio.get_asset("demo-image")
+        studio.backup_workspace(backup)
+    with sqlite3.connect(backup) as db:
+        _ensure_table(db)
+        assert db.execute("SELECT COUNT(*) FROM cv2d_revision_drafts").fetchone()[0]==0
+    dest=tmp_path/"restored"
+    restore_workspace(backup,dest,digest_file(backup))
+    with Studio(dest) as studio:
+        assert studio.get_asset("demo-image")==expected
