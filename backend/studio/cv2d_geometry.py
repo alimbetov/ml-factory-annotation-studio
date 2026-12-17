@@ -606,10 +606,10 @@ def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
     rectangles=[]
     for i in range(0,len(edges),2):
         if i%128==0:checkpoint()
-        y=int(rows[i]);lo=int(edges[i]);hi=int(edges[i+1])
-        if rows[i+1]!=y or not lo<hi:
+        row=int(rows[i]);lo=int(edges[i]);hi=int(edges[i+1])
+        if rows[i+1]!=row or not lo<hi:
             return checked
-        rectangles.append(box(y,lo,y+1,hi) if transpose else box(lo,y,hi,y+1))
+        rectangles.append(box(row,lo,row+1,hi) if transpose else box(lo,row,hi,row+1))
     checkpoint()
     if not rectangles:return checked
     try:
