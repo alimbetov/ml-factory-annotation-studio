@@ -91,3 +91,43 @@ def constrain_proposal(regions,proposal,prompts,expected_image,target_id,categor
     if target is None: raise ValueError('ISTE_EMPTY_PROPOSAL')
     _point_guard(target.mask,prompts.points,budget)
     return result
+
+
+def tiled_morphology(regions,target_id,box,radius,operation,mode,budget,tile=256):
+    """Exact rectangular write ROI, immutable source and clipped read-only halo.
+
+    Experimental array estimate only; repeated interval scans are work-budgeted.
+    No local candidate is published until every tile and global guard succeeds.
+    """
+    import cv2
+    import numpy as np
+    from iste_advanced import _targets, _replace
+    from iste_spatial import dense, encoded
+    old,(target,)=_targets(regions,[target_id],budget)
+    if (type(radius) is not int or not 1<=radius<=16 or type(tile) is not int or not 1<=tile<=512
+            or operation not in ('expand','shrink') or mode not in ('protect','transfer')
+            or (operation=='shrink' and mode!='protect')):
+        raise ValueError('ISTE_MORPHOLOGY')
+    x,y,w,h=box; H,W=target.mask.height,target.mask.width
+    if (any(type(v) is not int for v in box) or min(x,y)<0 or min(w,h)<=0
+            or x+w>W or y+h>H or ((w+tile-1)//tile)*((h+tile-1)//tile)>4096):
+        raise ValueError('ISTE_ROI')
+    yy,xx=np.ogrid[-radius:radius+1,-radius:radius+1]
+    kernel=(xx*xx+yy*yy<=radius*radius).astype(np.uint8)
+    result=target.mask
+    op=cv2.dilate if operation=='expand' else cv2.erode
+    for ty in range(y,y+h,tile):
+        for tx in range(x,x+w,tile):
+            tw,th=min(tile,x+w-tx),min(tile,y+h-ty)
+            lx,ly=max(0,tx-radius),max(0,ty-radius)
+            rx,ry=min(W,tx+tw+radius),min(H,ty+th+radius)
+            n=(rx-lx)*(ry-ly)
+            if 128*n>budget.allocation_bytes: raise ValueError('ISTE_ALLOCATION')
+            budget.charge(work=n*int(kernel.sum()))
+            a=dense(crop(target.mask,(lx,ly,rx-lx,ry-ly),budget),budget)
+            v=op(a,kernel,borderType=cv2.BORDER_CONSTANT,borderValue=0)
+            budget.checkpoint()
+            interior=v[ty-ly:ty-ly+th,tx-lx:tx-lx+tw]
+            result=patch(result,(tx,ty,tw,th),encoded(interior,budget),budget)
+    if operation=='shrink': return _replace(old,target,result,budget)
+    return plan(old,Region(target.id,target.category,result),mode,budget)
