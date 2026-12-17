@@ -344,8 +344,8 @@ class ClientWindow(StudioWindow):
         # Match the existing editor close/material-switch guard. A live drag
         # is not a saved or disposable clean draft; don't open a modal that
         # could implicitly cancel it through focus loss.
-        if self.canvas.geometry_gesture_active():
-            self.status.setText("Завершите или отмените перемещение объекта (Esc).")
+        if self.canvas.pointer_capture_active():
+            self.status.setText("Завершите или отмените текущий жест (Esc).")
             return False
         if not self.dirty and not self.canvas.has_unfinished_geometry():
             return True

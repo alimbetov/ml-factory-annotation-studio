@@ -345,7 +345,7 @@ class Canvas(QWidget):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
         obj = self.objects[self.selected_index]
-        if self.edit_block_reason or self.object_protected(self.selected_index) or self.geometry_gesture_active():
+        if self.edit_block_reason or self.object_protected(self.selected_index) or self.has_unfinished_geometry():
             raise ValueError("Объект недоступен для редактирования")
         if "maskRle" in obj or obj.get("geometryType") == "MASK":
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
@@ -493,7 +493,7 @@ class Canvas(QWidget):
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
-        if self.edit_block_reason or self.geometry_gesture_active() or (selected and self.object_protected(self.selected_index)):
+        if self.edit_block_reason or self.has_unfinished_geometry() or (selected and self.object_protected(self.selected_index)):
             raise ValueError("Объект недоступен для редактирования")
         if selected:
             if self.mask_output_awaits_save(self.selected_index):
@@ -501,6 +501,8 @@ class Canvas(QWidget):
             obj = self.objects[self.selected_index]
             mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
         else:
+            if self.category not in self.categories:
+                raise ValueError("Выберите доступный класс объекта")
             if len(self.objects) >= 200:
                 raise ValueError("Максимум 200 объектов на изображении")
             obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
@@ -786,6 +788,8 @@ class Canvas(QWidget):
         event.accept()
 
     def event(self, event):
+        if event.type() == QEvent.Type.UngrabMouse and hasattr(self,"stroke") and self.pointer_capture_active():
+            self.cancel_geometry_gesture()
         if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
             # macOS trackpad pinch is a native gesture, not a wheel event.
             factor = 1.0 + event.value()
@@ -1439,7 +1443,7 @@ class StudioWindow(QMainWindow):
         self.brush_size.setRange(1, 100)
         self.brush_size.setValue(8)
         self.brush_size.setSuffix(" px")
-        self.brush_size.valueChanged.connect(lambda value: setattr(self.canvas, "brush_radius", value))
+        self.brush_size.valueChanged.connect(self.brush_size_changed)
         right_l.addWidget(self.brush_size)
         self.finish = QPushButton("Завершить полигон")
         self.finish.setObjectName("finish_button")
@@ -1848,7 +1852,7 @@ class StudioWindow(QMainWindow):
         QMessageBox.warning(self, "Не удалось выполнить операцию", str(error))
 
     def confirm_discard(self):
-        if self.canvas.geometry_gesture_active():
+        if self.canvas.pointer_capture_active():
             return False
         if not self.dirty and not self.canvas.has_unfinished_geometry():
             return True
@@ -2175,7 +2179,15 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def brush_size_changed(self,value):
+        if self.canvas.stroke and self.canvas.brush_radius!=value:
+            self.canvas.cancel_geometry_gesture()
+        self.canvas.brush_radius=value
+        self.canvas.update()
+
     def category_changed(self):
+        if self.canvas.pointer_capture_active() and self.canvas.category!=self.category.currentData():
+            self.canvas.cancel_geometry_gesture()
         self.category.setToolTip(self.category_display.get(self.category.currentData(),"Выберите класс"))
         self.clear_ai()
         self.canvas.category = self.category.currentData()

@@ -643,7 +643,7 @@ def test_mask_operation_save_boundary_and_rollback(editor,monkeypatch):
     assert window.studio.mask_operation_evidence(saved["id"],window.asset["revision"])==evidence
 
 @pytest.mark.parametrize("mode",["BRUSH","ERASER"])
-@pytest.mark.parametrize("cancel",["focus","resize","overlay"])
+@pytest.mark.parametrize("cancel",["focus","resize","overlay","ungrab","category","radius"])
 def test_raster_capture_cancel_preserves_saved_draft(editor,mode,cancel):
     """Actual Qt raster press/move, cancellation event, and late release."""
     from PySide6.QtCore import QEvent,QSize
@@ -672,9 +672,18 @@ def test_raster_capture_cancel_preserves_saved_draft(editor,mode,cancel):
             QApplication.sendEvent(canvas,QFocusEvent(QEvent.Type.FocusOut))
         elif cancel=="resize":
             QApplication.sendEvent(canvas,QResizeEvent(canvas.size(),QSize(canvas.width()+1,canvas.height())))
-        else:
+        elif cancel=="overlay":
             mode_before=canvas.overlay_mode
             canvas.set_overlay("MASK" if mode_before!="MASK" else "POLYGON",canvas.selected_index)
+        elif cancel=="ungrab":
+            QApplication.sendEvent(canvas,QEvent(QEvent.Type.UngrabMouse))
+        elif cancel=="category":
+            other=next(i for i in range(window.category.count())
+                       if window.category.itemData(i) in canvas.categories
+                       and window.category.itemData(i)!=canvas.category)
+            window.category.setCurrentIndex(other)
+        else:
+            window.brush_size.setValue(canvas.brush_radius+1)
         assert not canvas.pointer_capture_active() and not canvas.has_unfinished_geometry()
     finally:
         QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
@@ -705,3 +714,41 @@ def test_direct_finish_polygon_denies_wrong_context(editor,invalid):
     finally:
         canvas.cancel_pending()
         canvas.set_tool("DRAW")
+
+@pytest.mark.parametrize("state",["pending","stroke"])
+def test_direct_geometry_mutation_denies_incomplete_edit(editor,state):
+    window,errors=editor
+    rectangle(window)
+    press(window.save_btn)
+    canvas=window.canvas
+    canvas.set_overlay("POLYGON",0)
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    if state=="pending":
+        canvas.pending=[[100.,100.]]
+    else:
+        canvas.stroke=[[240.,240.]]
+    try:
+        with pytest.raises(ValueError,match="Объект недоступен"):
+            canvas.move_vertex(0,[170.,170.])
+        with pytest.raises(ValueError,match="Объект недоступен"):
+            canvas.paint_stroke([[240.,240.]])
+        assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+        assert not window.dirty and not errors
+    finally:
+        canvas.cancel_pending()
+
+
+def test_direct_new_brush_rejects_unassignable_class(editor):
+    window,errors=editor
+    canvas=window.canvas
+    assert not canvas.objects
+    original=canvas.category
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    canvas.category="invalid-category"
+    try:
+        with pytest.raises(ValueError,match="Выберите доступный класс"):
+            canvas.paint_stroke([[240.,240.]])
+        assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+        assert not window.dirty and not errors
+    finally:
+        canvas.category=original

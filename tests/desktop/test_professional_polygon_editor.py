@@ -251,7 +251,7 @@ def test_5000_vertex_kernel_benchmark(canvas,record_property):
     assert p95<500, f"5000-vertex kernel p95 {p95:.1f} ms exceeds provisional CI budget"
 
 @pytest.mark.parametrize("gesture",["vertex","translation"])
-@pytest.mark.parametrize("cancel",["explicit","focus","overlay"])
+@pytest.mark.parametrize("cancel",["explicit","focus","overlay","ungrab"])
 def test_geometry_capture_cancel_preserves_history(canvas,gesture,cancel):
     """Characterize existing cancellation, including a late mouse release."""
     from PySide6.QtCore import QEvent,Qt
@@ -292,6 +292,8 @@ def test_geometry_capture_cancel_preserves_history(canvas,gesture,cancel):
         canvas.cancel_geometry_gesture()
     elif cancel=="focus":
         QApplication.sendEvent(canvas,QFocusEvent(QEvent.Type.FocusOut))
+    elif cancel=="ungrab":
+        QApplication.sendEvent(canvas,QEvent(QEvent.Type.UngrabMouse))
     else:
         canvas.set_overlay("MASK",0)
     assert not canvas.geometry_gesture_active()
