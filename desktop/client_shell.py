@@ -1321,6 +1321,11 @@ class ClientWindow(StudioWindow):
             studio=self.studio
             context=self.saved_modal_context()
             target=studio.get_asset(identifier)
+            from backend.studio.cv2d_revision_draft import runtime_geometry_state
+            _,_,present=runtime_geometry_state(studio,self.session,self.authority,
+                                               identifier,target["revision"],include_presence=True)
+            if present:
+                raise ValueError("Атрибуты: требуется версионный маршрут Geometry Intent; пока не допущен.")
             data = studio.semantic_attributes(identifier)
             if data["revision"]!=target["revision"]:
                 raise ValueError("Ревизия материала изменилась")
@@ -1647,11 +1652,11 @@ class ClientWindow(StudioWindow):
 
     def _read_geometry_state(self,asset):
         from backend.studio.cv2d_revision_draft import runtime_geometry_state
-        version,claims=runtime_geometry_state(self.studio,self.session,self.authority,
-                                              asset["id"],asset["revision"])
+        version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
+                                              asset["id"],asset["revision"],include_presence=True)
         enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
                  and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE"))
-        return enabled,claims
+        return enabled,claims,present
 
     @staticmethod
     def _complete_intent_claims(objects,claims):

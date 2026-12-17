@@ -898,3 +898,26 @@ def test_v8_preview_denies_unknown_intent_and_restore_detects_revision_gap(tmp_p
                 verify_database(db,allow_candidate_v8=True)
             db.execute("ROLLBACK TO injected_gap")
             db.execute("RELEASE injected_gap")
+
+
+def test_empty_runtime_intent_is_not_legacy(tmp_path):
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        assert runtime_geometry_state(studio,session,authority,identifier,draft["revision"],
+                                      include_presence=True)==(7,{},False)
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                            [],[(p,sha,facts)],{},migrate=True)
+        rev=result["asset"]["revision"]
+        assert runtime_geometry_state(studio,session,authority,identifier,rev,
+                                      include_presence=True)==(8,{},True)
+        with pytest.raises(ValueError,match="GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED"):
+            studio.save(identifier,rev,[])
+        assert studio.get_asset(identifier)==result["asset"]

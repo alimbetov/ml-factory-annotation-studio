@@ -471,7 +471,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
             "reviewVerified":False,"trainingEligible":False}
 
 
-def runtime_geometry_state(studio,session,authority,identifier,expected):
+def runtime_geometry_state(studio,session,authority,identifier,expected,*,include_presence=False):
     """Return (version, verified historical claims) for one current revision.
 
     Historical claims are not current policy approval. Legacy rows have no
@@ -482,20 +482,20 @@ def runtime_geometry_state(studio,session,authority,identifier,expected):
         asset=studio._asset(db,identifier)
         studio._expect(db,asset,expected)
         if version==7:
-            return version,{}
+            return (version,{},False) if include_presence else (version,{})
         _scope(studio,session,authority)
         row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()
         if row is None:
             require(not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
                                    (identifier,)).fetchone(),"GEOMETRY_INTENT_EVIDENCE_MISSING")
-            return version,{}
+            return (version,{},False) if include_presence else (version,{})
         value=_read_intent_candidate(studio,db,session,authority,identifier,expected,current=False)
         claims={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
                 for key,entry in value["objects"].items()}
     with transaction(studio.db_path) as db:
         _current_draft(studio,db,session,identifier,expected)
-    return version,claims
+    return (version,claims,True) if include_presence else (version,claims)
 
 
 def save_runtime_geometry_draft(studio,session,authority,identifier,expected,

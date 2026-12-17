@@ -159,6 +159,7 @@ class Canvas(QWidget):
         self.mask_operation=None
         self.geometry_intent={}
         self.saved_geometry_intent={}
+        self.saved_intent_present=False
         self.intent_enabled=False
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
@@ -187,6 +188,7 @@ class Canvas(QWidget):
         self.mask_operation=None
         self.geometry_intent={}
         self.saved_geometry_intent={}
+        self.saved_intent_present=False
         self.intent_enabled=False
         self.list_polygon_edit = None
         self.hidden_objects.clear()
@@ -2080,7 +2082,7 @@ class StudioWindow(QMainWindow):
             if db.execute("PRAGMA user_version").fetchone()[0]==8 and db.execute(
                 "SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset["id"],)).fetchone():
                 raise ValueError("Geometry Intent требует проектного редактора MOCK")
-        return False,{}
+        return False,{},False
 
     def load_asset(self, identifier):
         # Read and validate the new material before changing any editor authority.
@@ -2090,7 +2092,7 @@ class StudioWindow(QMainWindow):
             raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
         category_state=self._read_category_state(identifier)
         objects=copy.deepcopy(asset["objects"])
-        intent_enabled,intent=self._read_geometry_state(asset)
+        intent_enabled,intent,intent_present=self._read_geometry_state(asset)
         if any(o["categoryId"] not in category_state[2] for o in objects):
             raise ValueError("Категория объекта отсутствует в классификаторе материала")
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
@@ -2113,6 +2115,7 @@ class StudioWindow(QMainWindow):
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
                 self.canvas.intent_enabled=intent_enabled
+                self.canvas.saved_intent_present=intent_present
                 self.canvas.saved_geometry_intent=copy.deepcopy(intent)
                 self.canvas.geometry_intent=copy.deepcopy(intent)
                 self.asset=asset
@@ -2710,7 +2713,7 @@ class StudioWindow(QMainWindow):
     def can_accept_ai(self):
         proposal=self.ai_proposal
         return bool(self.asset is not None and self._job is None and not self.dirty
-                    and not self.canvas.saved_geometry_intent
+                    and not self.canvas.saved_intent_present
                     and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
                     and self.canvas.ai_corner is None and proposal is not None
                     and self._ai_proposal_context==self.ai_request_context()
@@ -3125,6 +3128,8 @@ class StudioWindow(QMainWindow):
 
     def disabled_action_hint(self, button):
         """UI guidance only: existing enabled state and command guards stay authoritative."""
+        if self.canvas.saved_intent_present and button in (self.ai_run,self.ai_accept,self.approve_btn,self.negative_btn):
+            return "Geometry Intent v8: эта операция требует версионного маршрута; пока не допущена."
         model_buttons = (self.ai_install, self.ai_import, self.ai_remove)
         if button in model_buttons:
             if self._job is not None:
@@ -3211,6 +3216,7 @@ class StudioWindow(QMainWindow):
         active = self.asset is not None
         pending = bool(self.canvas.has_unfinished_geometry())
         self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
+                               and not self.canvas.saved_intent_present
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
         model=self.ai_model.currentData()
@@ -3267,7 +3273,8 @@ class StudioWindow(QMainWindow):
         negative = active and self.asset.get("imageDisposition") == "NEGATIVE"
         bound = self.studio.material_binding(self.asset["id"]) if active else None
         self.negative_btn.setVisible(bound is not None)
-        self.negative_btn.setEnabled(bool(bound) and not self.dirty and not pending and not self.canvas.objects and not negative)
+        self.negative_btn.setEnabled(bool(bound) and not self.canvas.saved_intent_present
+                                     and not self.dirty and not pending and not self.canvas.objects and not negative)
         self.approve_btn.setEnabled(self.can_approve_current())
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
@@ -3366,6 +3373,9 @@ class StudioWindow(QMainWindow):
     def mark_negative(self):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.dirty or self.canvas.objects or self.canvas.has_unfinished_geometry():
             return
+        if self.canvas.saved_intent_present:
+            self.status.setText("Negative: версионный маршрут Geometry Intent пока не допущен.")
+            return
         context=self.saved_modal_context()
         try:
             if QMessageBox.question(self, "Отрицательный пример", "Подтверждаете, что на изображении отсутствуют все целевые объекты проекта?") != QMessageBox.StandardButton.Yes:
@@ -3403,7 +3413,7 @@ class StudioWindow(QMainWindow):
     def can_approve_current(self):
         """Local confirmation is only valid for a completed, saved draft."""
         return bool(self.asset is not None and self._job is None
-                    and not self.canvas.saved_geometry_intent
+                    and not self.canvas.saved_intent_present
                     and not self.canvas.edit_block_reason and not self.dirty
                     and not self.draft_changed()
                     and not self.canvas.has_unfinished_geometry()
