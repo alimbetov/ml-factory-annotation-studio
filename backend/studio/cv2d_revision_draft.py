@@ -556,14 +556,47 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
 
 def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
                                 objects,task_claims,intent_claims,*,migrate=False,
-                                mask_operation=None,checkpoint=None,before_commit=lambda:None):
+                                mask_operation=None,checkpoint=None,before_commit=lambda:None,
+                                iste_policy_sha=None):
     """Actual workspace writer: migration and first revision commit together."""
     _scope(studio,session,authority)
     require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
     require(type(migrate) is bool,"GEOMETRY_INTENT_MIGRATION_FLAG")
     with transaction(studio.db_path,write=True) as db:
-        _current_draft(studio,db,session,identifier,expected)
+        source,_=_current_draft(studio,db,session,identifier,expected)
         version=db.execute("PRAGMA user_version").fetchone()[0]
+        if iste_policy_sha is not None:
+            from .cv2d_policy_authority import list_current
+            from .cv2d_geometry import iste_validate_draft
+            require(version==8 and not migrate and mask_operation is None,
+                    "ISTE_SAVE_CONTEXT")
+            _,task_claims=_policy_bundle(task_claims)
+            require(len(task_claims)==1 and task_claims[0][1]==iste_policy_sha,
+                    "ISTE_SAVE_POLICY")
+            objects=copy.deepcopy(objects)
+            policy=json_object(task_claims[0][0])
+            def check_policy():
+                require(list_current(authority,session)==[(iste_policy_sha,policy)]
+                        and policy.get("taskProfile")=="SEMANTIC_SEGMENTATION"
+                        and policy.get("semanticPolicy")=="UNION_REJECT_IGNORE_V1",
+                        "ISTE_SAVE_POLICY")
+            check_policy()
+            descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+            pinned=revision_binding(db,identifier,expected)
+            require(pinned is not None and pinned["sha"]==descriptor.sha256==policy["taxonomySha256"],
+                    "ISTE_SAVE_TAXONOMY")
+            snapshot=json_object(taxonomy)
+            require(not definitions(snapshot),"ISTE_SAVE_ATTRIBUTES")
+            codes={row["category_code"] for row in policy["classes"]}
+            categories={row["categoryId"]:row["name"] for row in snapshot["categories"]
+                        if row["code"] in codes}
+            require(bool(categories),"ISTE_SAVE_SCOPE")
+            iste_validate_draft(objects,source["width"],source["height"],categories,
+                                checkpoint=checkpoint or (lambda:None))
+            publish=before_commit
+            def before_commit():
+                check_policy()
+                publish()
         if version==7:
             require(migrate,"GEOMETRY_INTENT_EXPLICIT_MIGRATION_REQUIRED")
             _migrate_intent_candidate_copy(db,checkpoint=checkpoint or (lambda:None))
