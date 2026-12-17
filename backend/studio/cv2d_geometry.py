@@ -906,6 +906,17 @@ def iste_replay_spatial(objects,width,height,categories,claims,protected,binding
 
 
 
+def iste_partition_selector(points,width,height,category,categories):
+    """Closed subregion selector, canonical COCO support (not an inferred cut)."""
+    _dimensions(width,height)
+    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    obj=validate_objects([{"id":"partition-selector","categoryId":category,"points":points}],
+                         width,height,categories)[0]
+    rle=coco_stats(obj,width,height)["rle"]
+    counts=rle["counts"]
+    return {"size":[height,width],"counts":counts.decode("ascii") if isinstance(counts,bytes) else counts}
+
+
 def iste_identity_candidate(objects,width,height,categories,claims,protected,operation,source_ids,
                             survivor_id,*,new_id=None,new_category=None,selector=None,
                             checkpoint=lambda:None):

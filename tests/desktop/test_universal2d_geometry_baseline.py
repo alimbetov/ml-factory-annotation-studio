@@ -561,3 +561,19 @@ def test_iste_manual_transfer_invalidates_changed_donor_and_recover_preserves_cl
     assert updated["a"]=={"intent":"UNKNOWN","sourceTool":"UNKNOWN"}
     assert updated["b"]=={"intent":"REGION_CONTOUR","sourceTool":"DRAW"}
     assert iste_replay_manual(recovered,w,h,categories,intent,set(),event)==(out,updated)
+
+def test_iste_arbitrary_polygon_partition_exact_conservation():
+    from backend.studio.cv2d_geometry import iste_partition_selector,iste_identity_candidate,iste_replay_identity
+    w=h=16;categories={"a":"A"}
+    objects=validate_objects([{"id":"a","categoryId":"a","points":[[2,2],[13,2],[13,13],[2,13]]}],w,h,categories)
+    claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    selector=iste_partition_selector([[1,1],[12,4],[4,12]],w,h,"a",categories)
+    result=iste_identity_candidate(objects,w,h,categories,claims,set(),"split",["a"],"a",
+                    new_id="new",new_category="a",selector=selector)
+    source=coco_mask.decode(coco_stats(objects[0],w,h)["rle"]).astype(bool)
+    part=coco_mask.decode({"size":[h,w],"counts":selector["counts"].encode("ascii")}).astype(bool)
+    out={o["id"]:coco_mask.decode(coco_stats(o,w,h)["rle"]).astype(bool) for o in result["objects"]}
+    np.testing.assert_array_equal(out["a"],source&~part)
+    np.testing.assert_array_equal(out["new"],source&part)
+    assert out["a"].any() and out["new"].any()
+    assert iste_replay_identity(objects,w,h,categories,claims,set(),result["binding"])==result["objects"]

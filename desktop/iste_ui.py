@@ -160,9 +160,13 @@ def run(window):
                     and policy_context(window)==authority)
         modes=["Protect","Transfer"] if ai or manual else []
         if shared_ready:modes.extend(["Shared Boundary","Shared Boundary · General Trace"])
+        if manual and can_identity(window,"split",partition=pending):
+            modes.append("Split · Polygon")
         mode,ok=QInputDialog.getItem(window,"ISTE","Режим территории:",modes,0,False)
         if not ok or not current():return
         mode=mode.lower()
+        if mode=="split · polygon":
+            return identity_selected(window,"split",partition=pending)
         pair=None
         if mode in ("shared boundary","shared boundary · general trace"):
             eligible=[o for o in source[0] if o["id"] not in protected
@@ -418,7 +422,7 @@ def _pick_region(window,objects,categories,title):
     return objects[labels.index(label)] if ok else None
 
 
-def morphology_selected(window,operation_name):
+def morphology_selected(window,operation_name,*,canvas_seed=None):
     """Existing object-menu action: compute, exact preview, one atomic draft edit."""
     c=window.canvas
     if (c.iste_guard is None or not window.asset or window._job is not None
@@ -451,11 +455,12 @@ def morphology_selected(window,operation_name):
                         and o["categoryId"]!=obj["categoryId"]],categories,"Вторая территория зазора")
             if other is None or not current():return
             other_id=other["id"]
-        x,ok=QInputDialog.getInt(window,"ISTE","X пикселя внутри незанятой области:",0,0,target["width"]-1)
-        if not ok or not current():return
-        y,ok=QInputDialog.getInt(window,"ISTE","Y пикселя внутри незанятой области:",0,0,target["height"]-1)
-        if not ok or not current():return
-        seed=[x,y]
+        if canvas_seed is None:
+            def picked(point):
+                if not current():raise ValueError("ISTE: контекст выбора точки изменился")
+                launch(point)
+        else:
+            seed=canvas_seed
     else:
         radius,ok=QInputDialog.getInt(window,"ISTE","Радиус (px), вся территория:",1,1,16)
         if not ok or not current():return
@@ -472,15 +477,26 @@ def morphology_selected(window,operation_name):
                            iste_pending=result["binding"] if chain else None):
             c.changed.emit();c.update()
             window.status.setText("ISTE · "+operation_name+" · локальный черновик; Undo доступен")
-    window.start_job("ISTE · "+operation_name+"…",operation,success)
+    def launch(point):
+        nonlocal seed
+        seed=point
+        window.start_job("ISTE · "+operation_name+"…",operation,success)
+    if operation_name in ("gap","fill") and canvas_seed is None:
+        c.iste_seed_request=picked
+        c.setFocus()
+        window.status.setText("ISTE: щёлкните внутри незанятой области (Esc — отмена)")
+    else:
+        launch(seed)
 
-def can_identity(window,operation_name):
+def can_identity(window,operation_name,*,partition=None):
     """Narrow native candidate scope; no implicit reference/attribute transfer."""
     c=window.canvas
     if (operation_name not in ("merge","split") or c.iste_guard is None
             or not callable(getattr(c.iste_guard,"extend_chain",None))
             or not window.asset or window._job is not None or c.edit_block_reason
-            or c.has_unfinished_geometry() or c.mask_operation is not None
+            or (c.has_unfinished_geometry() and not (operation_name=="split" and partition is not None
+                    and c.tool_mode=="DRAW" and c.pending==partition and len(partition)>=3
+                    and not c.pointer_capture_active())) or c.mask_operation is not None
             or not 0<=c.selected_index<len(c.objects) or c.object_protected(c.selected_index)
             or any(c.geometry_intent.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in c.objects)):
         return False
@@ -493,11 +509,11 @@ def can_identity(window,operation_name):
         and c.geometry_intent[o["id"]]==c.geometry_intent[selected["id"]] for o in c.objects)
 
 
-def identity_selected(window,operation_name):
+def identity_selected(window,operation_name,*,partition=None):
     """Use existing selection, preview, worker and atomic Canvas history."""
     from backend.studio.cv2d_geometry import iste_identity_candidate,iste_identity_claims,semantic_mask
     from backend.studio.geometry import coco_stats,mask_from_array
-    if not can_identity(window,operation_name):
+    if not can_identity(window,operation_name,partition=partition):
         raise ValueError("ISTE: требуется доступная территория и совместимый черновик")
     c=window.canvas;guard=c.iste_guard;scope=policy_context(window)
     sha,categories,has_attributes=scope
@@ -512,7 +528,7 @@ def identity_selected(window,operation_name):
         if db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(target["id"],)).fetchone():
             raise ValueError("ISTE_IDENTITY_DEPENDENT_MATERIAL")
     def current():
-        return (can_identity(window,operation_name) and c.iste_guard is guard and c.selected_index==index
+        return (can_identity(window,operation_name,partition=partition) and c.iste_guard is guard and c.selected_index==index
                 and window.asset==target and editor_context(window)==context
                 and c.image.cacheKey()==image_key and c._history_payload()==source
                 and frozenset(c.hidden_objects|c.locked_objects)==protected
@@ -524,6 +540,11 @@ def identity_selected(window,operation_name):
         other=_pick_region(window,choices,categories,"Объединить с объектом (выбранный ID сохраняется)")
         if other is None or not current():return
         ids.append(other["id"])
+    elif partition is not None:
+        new_id=str(uuid.uuid4());new_category=obj["categoryId"]
+        # Exact canonical polygon support selects the part receiving new ID.
+        from backend.studio.cv2d_geometry import iste_partition_selector
+        selector=iste_partition_selector(partition,w,h,obj["categoryId"],categories)
     else:
         axis,ok=QInputDialog.getItem(window,"ISTE · Split","Линия разделения:",["X","Y"],0,False)
         if not ok or not current():return
@@ -562,6 +583,8 @@ def identity_selected(window,operation_name):
         updates=iste_identity_claims(source[0],result["objects"],source[2])
         if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_IDENTITY",
                            iste_pending=result["binding"]):
+            if partition is not None:
+                c.pending=[];c.pendingChanged.emit()
             c.changed.emit();c.update()
             window.status.setText("ISTE · "+operation_name+" · Lineage в черновике; Save или Undo")
     window.start_job("ISTE · "+operation_name+"…",operation,success)

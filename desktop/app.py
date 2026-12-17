@@ -185,6 +185,7 @@ class Canvas(QWidget):
         self.iste_guard=None
         self.iste_pending_ai=None
         self.iste_chain_required=False
+        self.iste_seed_request=None
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -221,6 +222,7 @@ class Canvas(QWidget):
         self.iste_guard=None
         self.iste_pending_ai=None
         self.iste_chain_required=False
+        self.iste_seed_request=None
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -320,6 +322,7 @@ class Canvas(QWidget):
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
         if previous_mode != mode or self.selected_object_id != identifier:
+            self.iste_seed_request=None
             self._derived_view=None
         if self.pointer_capture_active() and (previous_mode != mode or self.selected_object_id != identifier):
             self.cancel_geometry_gesture()
@@ -419,6 +422,7 @@ class Canvas(QWidget):
         self.update()
 
     def set_tool(self, mode):
+        self.iste_seed_request=None
         if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
                         | ({"ELLIPSE"} if self.ellipse_enabled else set())
                         | ({"FREEHAND"} if self.freehand_enabled else set())
@@ -1506,6 +1510,12 @@ class Canvas(QWidget):
         return super().event(event)
 
     def keyPressEvent(self,event):
+        if event.key()==Qt.Key.Key_Escape and self.iste_seed_request is not None:
+            self.iste_seed_request=None
+            self.pendingChanged.emit()
+            self.update()
+            event.accept()
+            return
         if event.key()==Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space_down=True
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -1744,6 +1754,18 @@ class Canvas(QWidget):
         if self.overlay_mode in DERIVED_OVERLAYS:
             self.editBlocked.emit("Производное представление: только просмотр. Выберите инструмент или режим контуров.")
             return
+        if self.iste_seed_request is not None:
+            callback=self.iste_seed_request
+            self.iste_seed_request=None
+            if not rect.contains(point):return
+            try:
+                canonical=self.canonical_point(point)
+                callback([min(self.image.width()-1,int(canonical[0])),
+                          min(self.image.height()-1,int(canonical[1]))])
+            except Exception as exc:
+                self.editBlocked.emit(str(exc))
+            event.accept()
+            return
         if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "OBB", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
@@ -1880,6 +1902,7 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self.iste_seed_request=None
         self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
         self.translation = self.translation_preview = self.edge_hint = None
