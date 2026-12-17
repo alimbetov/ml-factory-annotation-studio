@@ -2187,6 +2187,22 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
             c.undo();assert c._history_state()==before
             c.redo();assert c._history_state()==changed
             if mode=="AutoProtect":
+                # The clipped rectangle is still an editable polygon. Insert a
+                # midpoint on the closing edge without changing pixel support.
+                assert c.objects[1].get("points") and "maskRle" not in c.objects[1]
+                c.set_overlay("POLYGON",1)
+                original=copy.deepcopy(c.objects[1])
+                c.insert_edge_midpoint(len(original["points"])-1)
+                assert len(c.objects[1]["points"])==len(original["points"])+1
+                assert coco_stats(c.objects[1],64,48)["area"]==expected_b
+                assert c.geometry_intent[c.objects[1]["id"]]==changed[2][original["id"]]
+                c.undo();assert c._history_state()==changed
+                # Translate the clipped polygon into A, but not fully into A.
+                c.set_overlay("POLYGON",1)
+                c.edit_vertices([[x-2,y] for x,y in original["points"]])
+                assert c.objects[0]==changed[0]
+                assert coco_stats(c.objects[1],64,48)["area"]==30
+                c.undo();assert c._history_state()==changed
                 # Ordinary reclassification/geometry replacement cannot bypass
                 # the mode. Protected bytes and history remain unchanged.
                 stacks=copy.deepcopy((c._undo,c._redo))
@@ -2276,3 +2292,61 @@ def test_iste_existing_region_protect_brush_and_eraser():
     with pytest.raises(ValueError,match="ISTE_TARGET"):
         iste_region_candidate(old,obj("b","B",b|stroke),w,h,categories,claims,{"b"},
                               "protect",replace_existing=True,preview=False)
+
+
+@pytest.mark.parametrize("kind",["rectangle","concave","hole","disconnected","diagonal"])
+def test_iste_exact_polygon_recovery_or_rle(kind):
+    import numpy as np
+    from pycocotools import mask as cm
+    from backend.studio.geometry import mask_from_array,coco_stats
+    from backend.studio.cv2d_geometry import iste_recover_polygon
+    h,w=12,20
+    a=np.zeros((h,w),np.uint8);a[2:10,2:16]=1
+    if kind=="concave":a[2:6,9:16]=0
+    if kind=="hole":a[4:8,6:10]=0
+    if kind=="disconnected":a[:,8:10]=0
+    if kind=="diagonal":
+        a[:]=0;a[2:4,2:4]=1;a[4:6,4:6]=1
+    obj={"id":"a","categoryId":"A","geometryType":"MASK","maskRle":mask_from_array(a,w,h)}
+    out=iste_recover_polygon(obj,w,h,{"A":"A"})
+    assert out["id"]=="a" and out["categoryId"]=="A"
+    assert np.array_equal(cm.decode(coco_stats(out,w,h)["rle"]),a)
+    if kind in ("rectangle","concave"):
+        assert "points" in out and "maskRle" not in out
+    else:
+        assert out==obj
+
+
+def test_iste_polygon_intersections_containment_same_class():
+    import numpy as np
+    from pycocotools import mask as cm
+    from backend.studio.geometry import coco_stats
+    from backend.studio.cv2d_geometry import iste_region_candidate
+    h,w=16,20;cats={"A":"A","B":"B"}
+    def rect(i,c,x,y,u,v):
+        return {"id":i,"categoryId":c,"points":[[x,y],[u,y],[u,v],[x,v]]}
+    a=rect("a","A",2,2,12,12)
+    claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    def plan(obj,mode):
+        return iste_region_candidate([a],obj,w,h,cats,claims,set(),mode)["objects"]
+    def raster(obj):return cm.decode(coco_stats(obj,w,h)["rle"]).astype(bool)
+    inner=rect("b","B",4,4,8,8)
+    assert plan(inner,"protect")==[a]
+    nested=plan(inner,"transfer")
+    assert nested[0]["geometryType"]=="MASK" and nested[1]==inner
+    assert np.array_equal(raster(nested[0]),raster(a)&~raster(inner))
+    cut=rect("b","B",6,1,8,13)
+    out=plan(cut,"transfer")
+    assert out[0]["geometryType"]=="MASK" and np.array_equal(raster(out[0]),raster(a)&~raster(cut))
+    crossing=rect("b","B",7,2,17,12)
+    for mode in ("protect","transfer"):
+        out=plan(crossing,mode)
+        assert all("points" in o and "maskRle" not in o for o in out)
+        assert not (raster(out[0])&raster(out[1])).any()
+        assert np.array_equal(raster(out[0])|raster(out[1]),raster(a)|raster(crossing))
+    touching=rect("b","B",12,2,17,12)
+    assert plan(touching,"protect")==[a,touching]
+    same=dict(crossing,categoryId="A")
+    assert plan(same,"protect")==[a,same]
+    invalid=dict(crossing,points=[[7,2],[17,12],[17,2],[7,12]])
+    with pytest.raises(ValueError):plan(invalid,"protect")
