@@ -16,7 +16,7 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_history_and_zoom_roundtrip(app, tmp_path):
+def test_history_and_zoom_roundtrip(app, tmp_path, close_test_editor):
     window = StudioWindow(Studio(tmp_path / "work"))
     try:
         canvas = window.canvas
@@ -37,9 +37,7 @@ def test_history_and_zoom_roundtrip(app, tmp_path):
         canvas.reset_view()
         assert canvas.zoom == 1 and canvas.pan == QPointF()
     finally:
-        # Avoid a modal discard prompt during the offscreen regression.
-        window.dirty = False
-        window.close()
+        close_test_editor(window)
 
 
 def test_selected_exact_rle_preview(app):
