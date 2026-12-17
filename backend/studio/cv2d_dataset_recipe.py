@@ -6,7 +6,7 @@ TRAIN split. Freeze is the only place where existing group/image locks are writt
 import json
 from collections import Counter,defaultdict
 from .db import transaction,utc_now
-from .images import digest
+from .images import digest, perceptual_hash
 from .training_class_mapping import canonical,require,SHA
 from .mock_catalog import MockSession
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
@@ -19,6 +19,10 @@ SPLITS=("TRAIN","VAL","TEST")
 VERSION="CV2D_SPLIT_RECIPE_1"
 SNAPSHOT="MOCK_CV2D_RECIPE_SNAPSHOT_1"
 LIMIT=100
+# Existing independent leakage audit threshold; provisional screening only.
+# No automatic confirmation, split merge or training authorization.
+NEAR_DUPLICATE_THRESHOLD=5
+
 
 def recipe(train=100,val=0,test=0,seed=42):
     ratios=dict(zip(SPLITS,(train,val,test)))
@@ -103,12 +107,20 @@ def _pool(registry,reviewer,policy_sha,checkpoint):
                   "sourceId":source["sourceId"],"sourceVersion":source["sourceVersion"],"sourceSha256":source["sourceSha256"],
                   "sourceOrigin":source["sourceOrigin"],"groupId":source["groupId"],"split":"TRAIN",
                   "reviewer":decision["reviewer"],"reviewedAt":decision["decided_at"]}
-            rows.append({"item":item,"strata":_vector(policy,rev,facts,result,parse_snapshot(d,t)),
-                         "trainAllowed":policy["taskProfile"]!="ANOMALY_DETECTION" or facts["conditionStatus"]=="NORMAL"})
-            checked.append((user,operation,receipt,info,source))
+            vector=_vector(policy,rev,facts,result,parse_snapshot(d,t))
+            train_allowed=policy["taskProfile"]!="ANOMALY_DETECTION" or facts["conditionStatus"]=="NORMAL"
         except (ValueError,PermissionError) as exc:
             # No silent conversion to a negative; invalid/superseded material stays excluded.
             excluded.append({"userId":user,"operationId":operation,"reason":str(exc)})
+            continue
+        # Do not silently exclude a verified candidate if screening fails.
+        # Only the hash is kept in memory, not another copy of the image.
+        checkpoint()
+        png=payload["images/canonical.png"]
+        require(digest(png)==item["imageSha256"],"RECIPE_SCREENING_IMAGE_DIGEST")
+        fingerprint=perceptual_hash(png)
+        rows.append({"item":item,"strata":vector,"trainAllowed":train_allowed,"dhash":fingerprint})
+        checked.append((user,operation,receipt,info,source))
     require(len({r["item"]["imageId"] for r in rows})==len(rows),"RECIPE_DUPLICATE_IMAGE_ID")
     return policy,rows,excluded,universe,checked
 
@@ -170,6 +182,26 @@ def allocate(rows,value,group_locks=None,image_locks=None):
         add(rs,min(allowed,key=cost),weight)
     return assign
 
+def _near_duplicate_warnings(rows,items,checkpoint):
+    """Unresolved cross-split candidates block the whole proposed snapshot.
+
+    Same-split matches are not leakage. No automatic grouping, dropping of
+    items, threshold tuning or claim of independent review.
+    """
+    pairs=sorted(zip(rows,items),key=lambda pair:pair[1]["imageId"])
+    warnings=[]
+    for index,(a,first) in enumerate(pairs):
+        checkpoint()
+        for b,second in pairs[index+1:]:
+            if first["split"]==second["split"]:
+                continue
+            distance=(a["dhash"]^b["dhash"]).bit_count()
+            if distance<=NEAR_DUPLICATE_THRESHOLD:
+                warnings.append(f'NEAR_DUPLICATE_REVIEW_REQUIRED:{first["imageId"]}:{first["split"]}:'
+                                f'{second["imageId"]}:{second["split"]}:distance={distance}')
+    return warnings
+
+
 def _previous_state(registry,db,project,dataset_id,policy_sha):
     """Pin the latest verified snapshot and both existing split-lock maps."""
     previous=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
@@ -203,6 +235,8 @@ def _prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint):
     counts={s:sum(i["split"]==s for i in items) for s in SPLITS}
     strata={s:dict(sum((Counter(r["strata"]) for r,i in zip(rows,items) if i["split"]==s),Counter())) for s in SPLITS}
     warnings=["EMPTY_REQUESTED_SPLIT:"+s for s in SPLITS if value["ratios"][s]>0 and counts[s]==0]
+    if not collection:
+        warnings.extend(_near_duplicate_warnings(rows,items,checkpoint))
     report={"schemaVersion":"CV2D_RECIPE_PLAN_1","projectId":project,"datasetId":dataset_id,"expectedVersion":previous,
             "policySha256":policy_sha,"taxonomySha256":policy["taxonomySha256"],"taskProfile":policy["taskProfile"],
             "recipe":value,"collectionOnly":collection,"poolCount":len(rows),"items":items,"excluded":excluded,
@@ -216,6 +250,8 @@ def preview(registry,reviewer,dataset_id,value,policy_sha,*,checkpoint=lambda:No
 def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,checkpoint=lambda:None,before_commit=lambda:None):
     plan,universe,checked,state=_prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint)
     require(plan["planSha256"]==expected_plan_sha,"RECIPE_STALE_PREVIEW")
+    require(not any(w.startswith("NEAR_DUPLICATE_REVIEW_REQUIRED:") for w in plan["warnings"]),
+            "RECIPE_NEAR_DUPLICATE_REVIEW_REQUIRED")
     require(not plan["collectionOnly"] and plan["items"] and not plan["warnings"],"RECIPE_COLLECTION_OR_EMPTY_SPLIT")
     project=plan["projectId"];previous=plan["expectedVersion"]
     groups={i["groupId"]:i["split"] for i in plan["items"]}

@@ -83,7 +83,8 @@ def test_actual_reviewed_pool_freeze_and_legacy_export_block(tmp_path):
         with pytest.raises(ValueError,match="EMPTY_SPLIT"):reg.freeze_recipe(reviewer,"recipe",value,digest(p),plan["planSha256"])
 
 
-def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
+@pytest.mark.parametrize("near_duplicates",[False,True])
+def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path,near_duplicates):
     from PIL import Image
     from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
     from backend.studio.service import Studio
@@ -111,7 +112,14 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
         assert sha==digest(p)
         out=MockOutbox(studio,session,authority);review=MockReview(authority)
         for i in range(3):
-            path=tmp_path/f"source-{i}.png";Image.new("RGB",(64,48),(10+i*30,20,30)).save(path)
+            path=tmp_path/f"source-{i}.png"
+            # Flat, different pixels deliberately collide in dHash. The
+            # positive fixture uses three distinct horizontal gradients.
+            image=Image.new("RGB",(64,48),(10+i*30,20,30))
+            if not near_duplicates:
+                image.putdata([(v,v,v) for y in range(48) for x in range(64)
+                               for v in [4*x if i==0 or (i==2 and y>=24) else 252-4*x]])
+            image.save(path)
             asset=studio.import_file(path);identifier=asset["id"]
             studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
             source=register(studio,session,authority,identifier,confirmed=True)
@@ -129,6 +137,20 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
         assert pool["counts"]=={"TRAIN":3,"VAL":0,"TEST":0}
         plan=reg.preview_recipe(reviewer,"candidate",value,sha)
         assert plan["counts"]=={"TRAIN":1,"VAL":1,"TEST":1}
+        assert pool["collectionOnly"] and not pool["warnings"] and not pool["trainingEligible"]
+        if near_duplicates:
+            warnings=plan["warnings"]
+            assert len(warnings)==3 and all(w.startswith("NEAR_DUPLICATE_REVIEW_REQUIRED:") and
+                                            w.endswith(":distance=0") for w in warnings)
+            assert not plan["trainingEligible"]
+            assert reg.preview_recipe(reviewer,"candidate",value,sha)==plan
+            before=_registry_state(authority,session.project_id,"candidate")
+            assert before==((),(),())
+            with pytest.raises(ValueError,match="RECIPE_NEAR_DUPLICATE_REVIEW_REQUIRED"):
+                reg.freeze_recipe(reviewer,"candidate",value,sha,plan["planSha256"])
+            assert _registry_state(authority,session.project_id,"candidate")==before
+            return
+        assert not plan["warnings"]
         # The actual freeze writes both lock sets before this existing failure
         # injection hook. A failed publication must roll back all three tables.
         before = _registry_state(authority, session.project_id, "candidate")
@@ -196,3 +218,15 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
                 db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
                            (session.project_id,"candidate",item[key],item["split"]))
         assert reg.preview_recipe(reviewer,"candidate",value,sha)==plan3
+
+
+def test_near_duplicate_screening_threshold_and_same_split():
+    from backend.studio.cv2d_dataset_recipe import _near_duplicate_warnings
+    records=[{"dhash":0},{"dhash":31},{"dhash":63},{"dhash":0}]
+    items=[{"imageId":"a","split":"TRAIN"},{"imageId":"b","split":"VAL"},
+           {"imageId":"c","split":"TEST"},{"imageId":"d","split":"TRAIN"}]
+    expected=["NEAR_DUPLICATE_REVIEW_REQUIRED:a:TRAIN:b:VAL:distance=5",
+              "NEAR_DUPLICATE_REVIEW_REQUIRED:b:VAL:c:TEST:distance=1",
+              "NEAR_DUPLICATE_REVIEW_REQUIRED:b:VAL:d:TRAIN:distance=5"]
+    assert _near_duplicate_warnings(records,items,lambda:None)==expected
+    assert _near_duplicate_warnings(records[::-1],items[::-1],lambda:None)==expected

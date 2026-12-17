@@ -209,7 +209,7 @@ class DatasetManagerDialog(QDialog):
             val=QSpinBox();val.setRange(0,99);test=QSpinBox();test.setRange(0,99)
             seed=QSpinBox();seed.setRange(0,2147483647);seed.setValue(42)
             for label,field in (("TRAIN %",train),("VAL %",val),("TEST %",test),("Seed",seed)):form.addRow(label,field)
-            note=QLabel("100/0/0 — только исходный пул, без фиксации split. Для Freeze задайте рецепт с VAL или TEST. Группы источников и точные дубликаты неделимы.")
+            note=QLabel("100/0/0 — только исходный пул, без фиксации split. Для Freeze задайте рецепт с VAL или TEST. Группы источников и точные дубликаты неделимы. Межвыборочные dHash-кандидаты блокируют Freeze до разрешения риска.")
             note.setWordWrap(True);form.addRow(note)
             buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
@@ -229,6 +229,8 @@ class DatasetManagerDialog(QDialog):
         if self.recipe_plan is None:
             QMessageBox.warning(self,"CV2D Recipe","Сначала выполните Preview рецепта.");return
         dataset,value,policy_sha,plan=self.recipe_plan
+        if any(w.startswith("NEAR_DUPLICATE_REVIEW_REQUIRED:") for w in plan["warnings"]):
+            QMessageBox.warning(self,"CV2D Recipe","Freeze заблокирован: найдены возможные дубликаты между выборками. Проверьте кандидатов в Preview; автоматического допуска нет.");return
         if dataset!=self.dataset_id.text().strip() or plan["expectedVersion"]!=self.version.value() or plan["collectionOnly"] or not plan["items"] or plan["warnings"]:
             QMessageBox.warning(self,"CV2D Recipe","Проверьте ID, версию и непустые выборки. Collection Only не фиксируется.");return
         if QMessageBox.question(self,"CV2D Recipe","Зафиксировать точный план? Split групп неизменяем в следующих версиях.")!=QMessageBox.StandardButton.Yes:return

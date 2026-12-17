@@ -63,3 +63,32 @@ def test_strict_preserves_finite_numbers():
 def test_strict_still_rejects_duplicate_keys():
     with pytest.raises(ValueError,match="Duplicate JSON key"):
         strict(b'{"value":1,"value":2}')
+
+
+@pytest.mark.parametrize("mode",["RGB","RGBA","L"])
+@pytest.mark.parametrize("pattern",["flat","ascending","descending","mixed"])
+def test_runtime_dhash_matches_independent_reader(mode,pattern):
+    import io
+    from PIL import Image
+    from backend.studio.images import perceptual_hash
+    from scripts.audit_dataset_leakage import dhash
+    im=Image.new("L",(64,48))
+    im.putdata([100 if pattern=="flat" else
+                4*x if pattern=="ascending" or (pattern=="mixed" and y>=24) else 252-4*x
+                for y in range(48) for x in range(64)])
+    out=io.BytesIO()
+    im.convert(mode).save(out,format="PNG")
+    raw=out.getvalue()
+    expected={"flat":0,"ascending":0,"descending":2**64-1,"mixed":0xffffffff00000000}[pattern]
+    assert perceptual_hash(raw)==dhash(raw)==expected
+
+
+def test_runtime_dhash_rejects_noncanonical_input():
+    import io
+    from PIL import Image
+    from backend.studio.images import perceptual_hash,ImageImportError
+    out=io.BytesIO()
+    Image.new("RGB",(8,8)).save(out,format="JPEG")
+    for raw in (b"not an image",out.getvalue()):
+        with pytest.raises(ImageImportError):
+            perceptual_hash(raw)
