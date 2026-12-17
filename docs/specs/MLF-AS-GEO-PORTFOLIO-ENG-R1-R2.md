@@ -1,0 +1,280 @@
+# ENG.R1–R2 — Consolidated Geometry Foundation
+Version 0.3, 17.12.2026. **A1 ACTIVE DESIGN / A0-G OPEN / A2 NOT ADMITTED.**
+Repository `alimbetov/ml-factory-annotation-studio`, main only. Normative TZ v1.5 §13.8 at `658c0b09c41c3531ee0e5f08cfe4d5d0f8728bd0`. Exact reviewed source tree `d4b16413a06413f7427889037a2e269a6870cdc7`. This document supersedes the local historical ENG.R1-FINAL preparation v0.2 (87 requirement IDs, source a1334b0f3f344cdf5fb96d9ae3f43c53248810d6); it is not a new requirement set. All approvals, runtime evidence and admission gates remain explicit.
+
+## 1. Baseline reconciliation and A0-G
+Both complete Git trees compared. 41 Desktop Python paths, 40 unchanged blobs, 1 changed (dataset_manager.py). No new/deleted Desktop paths. Core app.py, client_shell.py, smart_contour_ui.py, video_preview_ui.py, concept_ui.py, geometry.py, service.py, cv2d_revision_draft.py and cv2d_task_policy.py verified on current SHA. Prior all-Desktop lexical review carries source identity for unchanged files only; it is not current runtime PASS or complete AST/call graph. Changed backend boundaries db.py, workspace_restore.py, cv2d_dataset_recipe.py, mock_dataset.py and changed tests/docs require reconciliation. Consumer source lock comparison: 53/53 matching Git blobs (not a complete consumer verifier run). Exact-SHA Desktop and applicable CI not yet complete at inspection; prior SHA results historical. A0-G exit OPEN. Do not start dependent runtime changes until admitted.
+
+| Existing P0 | Geometry dependency and disposition |
+|---|---|
+| ML.01 six-profile export | Preserve guard; required at affected export/D2, not independent geometry design |
+| ML.02 human quality | Approve protocol at A2; real evidence D1/D3 |
+| ML.03 storage consumers | Geometry-specific consumers at A1; full storage closure A0-F; no CAS switch |
+| ML.04 version fence | Existing v7 kept; any schema/authority change requires corresponding fence |
+| ML.05 capacity | Existing bounds unchanged; A2 geometry resource budget separate |
+| ML.06 recovery | Retain existing storage/revision contract; affected evidence change requires atomic save/restore and fence |
+| ML.07 leakage | Preserve current quarantine; no new export/training admission |
+| ML.08 exact SHA | A0-G affected regressions, each dependent gate and final required CI |
+| ML.09 governance | Non-force lease; effective required checks verification remains OPEN |
+
+## 2. Consumer reconciliation (44 grouped touchpoints)
+C01–C43 preserve previous inventory identities; C44 added for changed Dataset Manager. Role labels are draft semantic dispositions, not independent review of every access site. Source anchors identify functions, not all call paths. No change to approved geometry or wire bytes. Existing kernel/authority retained unless an approved contract proves a minimal change necessary.
+
+| ID | Path / anchor | Symbol | Role | Disposition / invariant |
+|---|---|---|---|---|
+| C01 | desktop/app.py:104–202 | Canvas state, set_asset, gesture query/cancel | PREVIEW/MUTATE | Common state query; preserve separate pending polygon semantics |
+| C02 | desktop/app.py:215–290 | set_overlay | READ/PREVIEW | Existing 5 modes; new read-only worker views after A2 |
+| C03 | desktop/app.py:306–349 | set_tool, editable_object, edit_vertices | MUTATE | Explicit dispatch, protected geometry |
+| C04 | desktop/app.py:470–509 | paint_stroke | MUTATE | Retain raster semantics; one history entry |
+| C05 | desktop/app.py:510–559 | _remember, undo, redo | MUTATE | One history owner; pending undo separate; evidence conditional |
+| C06 | desktop/app.py:560–586 | remove_object, image_rect, map_point, canonical_point | MUTATE/READ | Legacy clamp retained; new shape raw mapping |
+| C07 | desktop/app.py:773–923 | key/focus/move/release, vertex selection | PREVIEW/MUTATE | Capture and cancellation, no stale release |
+| C08 | desktop/app.py:923–1073 | mousePressEvent, finish_polygon, cancel_pending | MUTATE | DRAW explicit; unknown mode reject; preserve BOX two-click |
+| C09 | desktop/app.py:1358–1438,1650–1678 | tool rail, shortcuts, selector | READ/MUTATE | One selector; no new controls before gate |
+| C10 | desktop/app.py:1736–1746,1822,1872–1902 | cancel, confirm, discard, load_asset | MUTATE | Invalidate previews before context replacement |
+| C11 | desktop/app.py:1908,1941,1959,1988 | discard derivative, prepare, tile, import | MUTATE/PERSIST | Common guard; preserve existing business contract |
+| C12 | desktop/app.py:2149–2184 | category, finish, history, dirty | MUTATE | Objects-only dirty today; evidence-only change must not vanish |
+| C13 | desktop/app.py:2186–2263 | object visibility, menu, selection | READ/MUTATE | Visibility not semantic exclusion; stable object identity |
+| C14 | desktop/app.py:2275–2445 | AI prompts, run, accept | PREVIEW/MUTATE | Manual acceptance; epoch and saved-revision check |
+| C15 | desktop/app.py:2464–2518 | change_tool, overlay, action capability | READ/MUTATE | Button and direct handler parity |
+| C16 | desktop/app.py:2529–2646 | contrast/AI refine, insert_all_midpoints | PREVIEW/MUTATE | Stale preview, atomic topology |
+| C17 | desktop/app.py:2652–2750 | reclassify, postprocess, separation, remove | MUTATE | Invalidate/revalidate affected evidence |
+| C18 | desktop/app.py:2752–2927 | disabled_action_hint, update_state, save | READ/PERSIST | One guard query; save failure preserves durable revision |
+| C19 | desktop/app.py:2928–3094 | negative, approval, augmentation, export, submit, close | REVIEW/EXPORT/PERSIST | No alternate handler bypass |
+| C20 | desktop/client_shell.py:342–358 | resolve_workspace_edits | MUTATE | Clean draft with active translation currently not detected |
+| C21 | desktop/client_shell.py:470–483,890–891 | update_state, open_source_family | READ/MUTATE | Unfinished edit/translation guard |
+| C22 | desktop/client_shell.py:1292–1373 | workspace_attributes | PERSIST | No competing mutation; revision-bound attributes |
+| C23 | desktop/client_shell.py:1588–1648 | open_task_evidence | PERSIST | No active gesture; stale revision denial |
+| C24 | desktop/client_shell.py:1772–1779,1856 | _ready_to_submit, stage_submission | EXPORT | Reject unfinished edits; retain wire guard |
+| C25 | desktop/smart_contour_ui.py:77–112 | allowed, detect | PREVIEW | Translation guard and stale job result |
+| C26 | desktop/concept_ui.py:53,109 | allowed, accept | PREVIEW/MUTATE | Keep existing dev-only activation; no expansion |
+| C27 | desktop/video_preview_ui.py:23–26,80–108 | idle, run | PREVIEW | Translation guard, reject stale context |
+| C28 | backend/studio/geometry.py:75–126 | validate_objects | PERSIST | Canonical Polygon/RLE strict fields, no new geometryType |
+| C29 | backend/studio/service.py:403–458 | _insert_revision, attributes, save | PERSIST | Single existing transaction; atomic geometry/evidence only approved extension |
+| C30 | backend/studio/service.py:618–935,1120 | AI, negative, approve, augment, overrides | PERSIST/REVIEW | All revision writers require evidence invalidation analysis |
+| C31 | backend/studio/coco_import_transaction.py | commit | PERSIST | No inferred shape origin from COCO |
+| C32 | backend/studio/cv2d_revision_draft.py:125–193 | save_task_draft, read_current_task_draft | PERSIST | Separate DRAFT revision, immutable evidence, not generic intent |
+| C33 | backend/studio/cv2d_task_policy.py:127–160,206–248 | _revision, _facts | REVIEW | Strict revision keys; coverage is not object intent |
+| C34 | backend/studio/cv2d_submission.py | build, validate, assert_current | EXPORT/REVIEW | Existing v3/v3.1 strict payload and replay |
+| C35 | backend/studio/mock_submission.py | geometry_wire, geometry_local, validate | EXPORT/REVIEW | Retain legacy mapping |
+| C36 | backend/studio/mock_outbox.py | stage, send, reconciliation | EXPORT | Exact receipt/operation, no mutable package |
+| C37 | backend/studio/mock_review.py; backend/studio/semantic_export.py | decide, export_semantic_revision | REVIEW/EXPORT | Independent exact-revision decision |
+| C38 | backend/studio/mask_operation_evidence.py:15–68; backend/studio/ai_provenance.py | record, read | PERSIST | Existing operation-specific provenance, not general shape intent |
+| C39 | backend/studio/sara_review.py | local_report, record | REVIEW | Keep strict SARA, no inferred child approval |
+| C40 | backend/studio/workspace_restore.py; backend/studio/restore_provenance.py; backend/studio/db.py | verify, version guard | PERSIST | Structured draft BLOB integrity; full pre-open fence/recovery OPEN |
+| C41 | backend/studio/cv2d_dataset_recipe.py; backend/studio/mock_dataset.py; backend/studio/mock_dataset_export.py | preview, freeze, historical locks, export | EXPORT/REVIEW | Preparation only; near-duplicate quarantine; legacy guard retained |
+| C42 | desktop/exchange_semantics.py:28–49 | validate_semantics | EXPORT/REVIEW | Wire/local canonical validation retained |
+| C43 | desktop/instance_separation_dialog.py:43–74 | seed canvas, preview | PREVIEW/MUTATE | Explicit confirm; invalidate on seed changes |
+| C44 | desktop/dataset_manager.py:198–240 | configure_recipe, freeze_recipe | READ/EXPORT | Changed since prior baseline: near-duplicate warning and deny; no geometry writer |
+
+All Desktop paths and blobs (exact baseline):
+| Path | Git blob | Reconciliation |
+|---|---|---|
+| desktop/__init__.py | 9926d19b813b9ee7ea40006ea8a05c41207fc9e2 | UNCHANGED; earlier lexical candidate review |
+| desktop/api_contract.py | 4fd24018483bbccc04c8a76a675ec987ad365d6c | UNCHANGED; earlier lexical candidate review |
+| desktop/app.py | 5171e60bf577fac280a7df11b125bbd4d13c5d20 | UNCHANGED; earlier lexical candidate review |
+| desktop/client_shell.py | 18949bb6f4a8b75b1f8a61190ac28975458fd9db | UNCHANGED; earlier lexical candidate review |
+| desktop/concept_ui.py | ee5a69043eedf1756fff6b5ff15e9476dac9e3d8 | UNCHANGED; earlier lexical candidate review |
+| desktop/connection_dialog.py | 41543d2f08743f73a07b3153f3b9bce5edb5ee19 | UNCHANGED; earlier lexical candidate review |
+| desktop/connection_profile.py | 66a5d016954d4e7ca6ef066e0e440cb31787554e | UNCHANGED; earlier lexical candidate review |
+| desktop/connection_recovery.py | ee1fac2b2c55109a1e1cd8ac207ccb1de14411f9 | UNCHANGED; earlier lexical candidate review |
+| desktop/cv2d_task_dialog.py | 63f0dcfd47e6bee8f934cbfda538f5e511e18053 | UNCHANGED; earlier lexical candidate review |
+| desktop/dataset_manager.py | 573414eab8a0d46f1a700bdac3773b8a014de36c | CHANGED; C44 |
+| desktop/exchange_context.py | bb327b8122173915b172f0b0c019c0145f6e414f | UNCHANGED; earlier lexical candidate review |
+| desktop/exchange_download.py | b624ec91c93c348637303220631c2f75a9626c9b | UNCHANGED; earlier lexical candidate review |
+| desktop/exchange_outbox.py | 61c6523ec090ec7c7a0fe272d3b15a4e0c62160d | UNCHANGED; earlier lexical candidate review |
+| desktop/exchange_repositories.py | ec7399637c4c9673f33e92f01251fa8fa20a899c | UNCHANGED; earlier lexical candidate review |
+| desktop/exchange_semantics.py | a1b7f850ff79c152a92f972fc72f19146f690030 | UNCHANGED; earlier lexical candidate review |
+| desktop/history_paging.py | f2a9a2a5843e333a7f80fba6aba3ec41676f1a8a | UNCHANGED; earlier lexical candidate review |
+| desktop/instance_separation_dialog.py | f2d379189cc2a432289de832f08467378dfd81a8 | UNCHANGED; earlier lexical candidate review |
+| desktop/jobs.py | a0f02512cdb73a3780e6e97ed33331fe004c5360 | UNCHANGED; earlier lexical candidate review |
+| desktop/live_api.py | b3c9c700e303995e35be6f50d473ba691db39c8c | UNCHANGED; earlier lexical candidate review |
+| desktop/live_intake.py | 15ac0e2d5a069f753fdc11b5f445499338871a3f | UNCHANGED; earlier lexical candidate review |
+| desktop/live_workspace.py | ce2cb284a31e50c05b5180807433600191542a63 | UNCHANGED; earlier lexical candidate review |
+| desktop/mask_postprocess_dialog.py | b0f448f3ece00804514a97db8211149545a11f8a | UNCHANGED; earlier lexical candidate review |
+| desktop/native_refresh_store.py | 76ea63b438279ced8f29f8f49ba5183310bd17e3 | UNCHANGED; earlier lexical candidate review |
+| desktop/oidc_foundation.py | 8c94e4757fac8a4f8a2dc0baaf03f0b543bbabdc | UNCHANGED; earlier lexical candidate review |
+| desktop/oidc_login.py | 759f061019bd41493dae76d5a5498ec5fbe192fc | UNCHANGED; earlier lexical candidate review |
+| desktop/pkce.py | dbd331429249fcd833dc09f56e2de317b66875bc | UNCHANGED; earlier lexical candidate review |
+| desktop/preparation_dialog.py | b0eabf2076c94d8d0a8fa4e339a8b663e2f446f8 | UNCHANGED; earlier lexical candidate review |
+| desktop/rest_transport.py | 5064e7a30829d61ded16d0078ac56b349f5584af | UNCHANGED; earlier lexical candidate review |
+| desktop/rotation_preview_dialog.py | 02d927c1e3c2eac42c4954edd65d56325f67e742 | UNCHANGED; earlier lexical candidate review |
+| desktop/sam_process.py | 7286663b97e4862f6e324840ce51d44e4c0d2ffc | UNCHANGED; earlier lexical candidate review |
+| desktop/session_coordinator.py | 671fb519556c6015b77b053d473b9219909b6948 | UNCHANGED; earlier lexical candidate review |
+| desktop/signed_storage.py | f3242f69553be54a05faf427f106a6fb6bc76d22 | UNCHANGED; earlier lexical candidate review |
+| desktop/smart_contour_ui.py | e940ca51cd273cbb0b4db86c726c7c9cd750bcc4 | UNCHANGED; earlier lexical candidate review |
+| desktop/source_family_dialog.py | a3363e968fb50a97e0e730f7ebb2c7cc983d9016 | UNCHANGED; earlier lexical candidate review |
+| desktop/studio_icons.py | ab674d434d18fc4e401386a8b13446c8d9943ed2 | UNCHANGED; earlier lexical candidate review |
+| desktop/studio_theme.py | 99d2a7446430c822c1c4da30568e20a2217ad94c | UNCHANGED; earlier lexical candidate review |
+| desktop/task_repository.py | 816c7662aa1af2d63ae16900de4c9b9dbc16f7a2 | UNCHANGED; earlier lexical candidate review |
+| desktop/taxonomy_picker.py | 0953b2d9e37f6042796556f38ea6b665d2b2f8a7 | UNCHANGED; earlier lexical candidate review |
+| desktop/team_lead_dialog.py | 471e865ca6009547154b282d5c664ac1adad43d9 | UNCHANGED; earlier lexical candidate review |
+| desktop/video_preview_ui.py | 29cf27a5b0ae1061380c1f819db0ce3d0ad86057 | UNCHANGED; earlier lexical candidate review |
+| desktop/workspace_history.py | 5f45ae25216cb5c431ec8c436017cd4d7777ef6b | UNCHANGED; earlier lexical candidate review |
+The unchanged blob is not proof of semantic non-consumer status. Remaining AST/indirect callbacks, test/scripts/schema/consumer coverage and independent review OPEN. No N/A without agreed proof.
+
+## 3. Logical decisions for A1 (candidates for acceptance)
+### TZ.01 — Geometry authority
+RETAIN canonical Polygon/RLE, immutable annotation_revisions and existing project taxonomy. validate_objects reconstructs known fields; CV2D _revision requires exact keys and canonical object equality. Existing task draft saves a separate DRAFT and evidence in one transaction, but does not bind generalized per-object shape origin/intent in ordinary save. LOCAL_MASK_OPERATION_1 is specifically an operation replay record. Neither is a generic intent authority. Do not encode intent in typed business attributes, geometryType, vertex count, hidden flags or unversioned wire fields.
+
+Logical binding needed: exact project + pinned taxonomy/policy/guideline digest + material/image digest + saved revision/content digest + object ID + canonical geometry digest + source tool/intent claim. Separate claims from independent review; no self-hashing envelope. Use existing evidence/revision authority if an approved compatible extension can express it, otherwise smallest versioned extension must be explicitly approved, with reader/writer, migration/version fence, recovery and review/export impact. This document does NOT approve table, column, DTO, wire or physical evidence format.
+
+| Geometry intent candidate | Detection | Instance/semantic segmentation | OBB |
+|---|---|---|---|
+| Verified region contour | Derived extent subject to review | Candidate exact region only with evidence | Derived qualified extent |
+| Axis-aligned bound | Candidate extent | DENY precise region | Candidate zero angle only with verified intent |
+| Oriented bound | Derived AABB candidate | DENY precise region | Candidate verified orientation |
+| Approximate region | Extent only if verified | DENY precision claim | Conditional qualified extent |
+| Unknown/stale | Affected new profile blocked | No fabricated region | No inferred orientation |
+Classification/anomaly retain current task-specific facts. Legacy annotations unchanged, not retrospectively relabelled. Every candidate remains subject to profile/independent review and current export guard.
+
+### TZ.02 — Mutation authority
+Canvas owns one object list and history. Proposed query separation: pending multi-click draft; active pointer capture (vertex/translation/stroke/future shape); AI prompt/proposal; global worker; dirty saved-state comparison. Preserve legal pending vertex undo, legacy Pan/Zoom and existing lock semantics. No second history, persistent gesture journal, new editing framework or new geometry type. Use existing geometry_gesture_active and thin common guard helpers after A1. Distinguish blocked from explicitly cancelled. Capture asset/revision/draft generation/object/class/taxonomy/mode/dimensions; validate context again at commit. No preview writes.
+| Event | Proposed result |
+|---|---|
+| Valid create/edit | Canonical candidate, validate full affected list, one coherent mutation/history/signal |
+| No-op/invalid/cancel | Zero changes to geometry/evidence/history/dirty/durable revision |
+| Pointer focus/capture lost; context switch | Cancel/invalidate before replacement; late release cannot commit |
+| Tool/overlay/class/selection switch | Reject or explicitly cancel active gesture; existing legacy pending behavior retained |
+| Save/submit/approve/import/augment/postprocess/AI acceptance | Same guard in UI and direct handler; no active competing mutation |
+| Undo/redo | Existing history owner; restore draft content only, never resurrect reviewer approval |
+| Failed save | Previous durable revision unchanged, local valid draft retryable |
+| Worker result | Accept only exact captured context; stale callback dropped |
+Confirmed source risks: shell resolve_workspace_edits ignores translation; several shell/Smart Contour/video guards check pending/stroke/vertex drag but not translation; mousePressEvent final else implicitly draws; on_canvas_changed compares only objects; _remember snapshots objects/mask_operation. These are static findings, not a reproduced runtime failure count. A2 regression tests must preserve legacy behavior and verify direct handler parity.
+
+### TZ.06 — Semantic coverage
+| Exact revision claim | Inside eligible region | Outside | Affected new admission |
+|---|---|---|---|
+| WHOLE_DOMAIN with verified completeness/intent | Confirmed class | Background 0 | Candidate only |
+| FOREGROUND_ONLY with verified eligible contour | Confirmed class | IGNORE | Qualified partial supervision only |
+| UNKNOWN, absent or stale | Diagnostics only | IGNORE | Block |
+| Bound-only/approximate/ambiguous | No invented region truth | IGNORE, or block if ambiguous overlap | Block affected precise-region profile |
+| Cross-class conflict | Report conflict | No overwrite | Block |
+| Same-class eligible overlap | Union | Per coverage claim | Candidate only |
+All-IGNORE is not a training target. Hidden objects do not disappear from truth. Geometry/class/image/revision changes invalidate or revalidate exact claim atomically; no implicit carry-forward from augmentation/undo. No change to existing CV2D strict facts or historical evidence.
+
+### Compatibility decision matrix
+Legacy object/COCO, CV2D v3/v3.1, current task evidence v3/set v1, SARA and dataset snapshot: RETAIN strict existing contracts. New intent-dependent profile remains BLOCKED until approved versioned binding, save/reopen and actual consumer tests. CAS-primary excluded. AABB/OBB/Semantic previews must not persist derived data or mutate geometry/history. Unknown intent cannot create qualified semantic supervision.
+
+## 4. Existing 13 operations regression inventory
+These exact source test functions are candidates, not executed results. Paths are under tests/desktop. Reused modes and shortcuts, five existing overlays POLYGON/MASK/COMBINED/DIFF/ALL_MASKS. No new mode exposure.
+| Operation | Mode / shortcut | Handler | Test candidate | Actual current result |
+|---|---|---|---|---|
+| Polygon | DRAW / P | mousePressEvent → finish_polygon | test_polygon_controls_regression.py::test_polygon_button_history_and_project_admission | OPEN |
+| Rectangle | BOX / R | mousePressEvent → finish_polygon | test_editor_controls_actual.py::test_rectangle_undo_redo_and_invalid_corner | OPEN |
+| Move | MOVE / M | select_vertex_for_drag / move_vertex / translation | test_professional_polygon_editor.py::test_actual_mouse_edge_delete_and_translation | OPEN |
+| Insert vertex | INSERT / I | insert_edge_midpoint | test_editor_controls_actual.py::test_move_insert_delete_via_visible_tools | OPEN |
+| Delete vertex | DELETE / D | delete_vertex | test_editor_controls_actual.py::test_move_insert_delete_via_visible_tools | OPEN |
+| Brush | BRUSH / B | paint_stroke | test_editor_controls_actual.py::test_brush_eraser_connected_stroke_and_history | OPEN |
+| Eraser | ERASER / E | paint_stroke | test_continuous_masks.py::test_stroke_continuity_and_one_undo | OPEN |
+| AI Positive | AI_POS / A | prompt → run_ai → accept_ai | test_editor_controls_actual.py::test_sam_positive_negative_box_actual_prompt_routing | OPEN |
+| AI Negative | AI_NEG / S | prompt → run_ai → accept_ai | test_editor_controls_actual.py::test_sam_positive_negative_box_actual_prompt_routing | OPEN |
+| AI Box | AI_BOX / G | two corners → run_ai → accept_ai | test_editor_controls_actual.py::test_sam_positive_negative_box_actual_prompt_routing | OPEN |
+| Midpoints | action | insert_all_midpoints | test_editor_controls_actual.py::test_all_edge_midpoints_button_and_history | OPEN |
+| AI contour | action | refine_polygon_ai | test_editor_controls_actual.py::test_ai_polygon_preview_confirm_reject | OPEN |
+| Contrast contour | action | refine_polygon_contrast | test_editor_controls_actual.py::test_contrast_button_no_model_preview_and_undo | OPEN |
+Additional anchors: test_professional_polygon_editor.py::test_noop_and_gesture_mutation_guards, test_actual_invalid_drag_and_other_object_isolation, test_selection_identity_and_hidden_history, test_canonical_coordinate_matrix; test_geometry_tools_r14.py::test_edit_vertices_is_atomic_and_undoable; test_universal2d_geometry_kernels.py::test_obb_rotated_rectangle_literal_oracle_and_vertex_order, test_semantic_overlap_and_unknown_class_fail_closed. Include actual Qt mouse/shortcut/focus, save/reopen, CV2D independent review and historical fixtures. No test skip as PASS.
+
+## 5. Unified RTM (TZ.07) — 87 preserved IDs
+Scope: existing TZ v1.5, not new requirements. Candidate accountable implementation area/touchpoint and verification below; all rows use source baseline `658c0b09c41c3531ee0e5f08cfe4d5d0f8728bd0`. Actual implementation SHA, fixture hash, test command, raw evidence path/hash, reviewer and actual result are OPEN (not supplied) for every non-FUTURE row. Per-row evidence must be filled at each gate; no invented owner or result. 85 mandatory rows + 2 FUTURE, not additive coverage score.
+| ID | Acceptance predicate | Touchpoint / candidate verification | Gate | Status |
+|---|---|---|---|---|
+| R1.01 | 13 operations UI/handler/test | C01–19; table 4 | A1/D1 | OPEN |
+| R1.02 | Existing gestures, lock, history and zoom parity | C01–19; professional_polygon_editor, geometry_tools_r14 | A2/D1 | OPEN |
+| R2.01 | Rectangle two-click, drag, 8 handles | C07–08; actual resize cases | C0/D1 | OPEN |
+| R2.02 | Read-only AABB | C02; geometry_kernels::test_aabb_rectangular_border_and_normalization | B/D1 | OPEN |
+| R2.03 | XYWH/XYXY/CXCYWH parity | cv2d_geometry; geometry_baseline | B/D2 | OPEN |
+| R3.01 | OBB overlay and combination | C02; geometry_kernels | B/D1 | OPEN |
+| R3.02 | Degenerate and deterministic ties | geometry_kernels::test_obb_square_and_rle_overrides_disagreeing_outline | B/D1 | OPEN |
+| R4.01 | Semantic legend, index, dtype, IGNORE | C02/C33; geometry_kernels::test_semantic_dtype_and_mapping_guards | B/D1 | OPEN |
+| R4.02 | Same-class union, cross-class denial | C33; geometry_kernels::test_semantic_overlap_and_unknown_class_fail_closed | B/D1 | OPEN |
+| R4.03 | Stale map discarded, read only | C02/C10; new Qt generation cases | B/D1 | OPEN |
+| R5.01 | Bounded valid freehand | C07/C08; new trace fixtures | C2/D1 | OPEN |
+| R5.02 | Deterministic bounded simplification | ML.F03; independent raster oracle | C2/D1 | OPEN |
+| R5.03 | Polygon/RLE, one undo, overflow fail | C05/C29; new lasso cases | C2/D1 | OPEN |
+| R6.01 | Ellipse drag and Shift constraint | C07/C08; analytic and Qt fixtures | C1/D1 | OPEN |
+| R6.02 | Transient parameters, canonical geometry | C08/C28; save/reopen | C1/D1 | OPEN |
+| R6.03 | Approved fidelity or RLE/reject | ML.F03; independent ellipse oracle | C1/D1 | OPEN |
+| R7.01 | OBB local axes, rotate/resize/translate | C07/C08; new actual Qt | C3/D1 | OPEN |
+| R7.02 | Four valid corners, proven origin | C28/C32; shape intent | C3/D1 | OPEN |
+| R7.03 | OBB transform and profile parity | cv2d_geometry; independent oracle | C3/D2 | OPEN |
+| TAX.01 | Active assignable scope | C28/C33; taxonomy_picker | A1/D1 | OPEN |
+| TAX.02 | Code/title exact and leading zeros | taxonomy_picker; mlh915 golden | A1/D1 | OPEN |
+| TAX.03 | Pinned taxonomy/project | C29/C32; universal2d_revision_draft | A1/D1 | OPEN |
+| TAX.04 | Historical ID and wire unchanged | C34/C35; cv2d_native_exchange | A1/D2 | OPEN |
+| TAX.05 | COCO deterministic ID | category_wire; mlh915 golden | D2 | OPEN |
+| TAX.06 | Frozen model ranks | training_class_mapping; independent loader | D2 | OPEN |
+| TAX.07 | Attributes and guidelines | C22/C29; policy tests | A1/D1 | OPEN |
+| TAX.08 | Project isolation | C23/C34; client_shell; two-role review | A1/D1 | OPEN |
+| COCO.01 | Polygon decode/area/bbox | C28/C34; independent raster | A2/D2 | OPEN |
+| COCO.02 | Lossless RLE, truthful iscrowd | C04/C28; mask_contract_r15; consumer | A2/D2 | OPEN |
+| COCO.03 | AABB oracle, bbox-only contract | C02/C33; geometry_kernels | B/D2 | OPEN |
+| COCO.04 | Ellipse fidelity | R6.03; analytic oracle | C1/D2 | OPEN |
+| COCO.05 | Lasso fidelity | R5.02; trace oracle | C2/D2 | OPEN |
+| COCO.06 | OBB corners; COCO AABB | R7.02/R7.03; external adapter | B/C3/D2 | OPEN |
+| COCO.07 | Pinned mlH915 mapping | TAX.03/.05; golden metadata | D2 | OPEN |
+| COCO.08 | Intent-specific admission | C32–34; negative profile cases | A1/A2/D2 | OPEN |
+| COCO.09 | Actual independent consumer per profile | C34/C41; external loaders | D2 | OPEN |
+| COCO.10 | Supported round trip only | C31/C34; coco_import_transaction | D2 | OPEN |
+| COCO.11 | Historical compatibility | C34/C35/C40; legacy golden | D2 | OPEN |
+| COCO.12 | Keypoints separate contract | Future R9 | FUTURE | FUTURE |
+| COCO.13 | Polyline separate contract | Future R8 | FUTURE | FUTURE |
+| ML.G01 | Exact intent and evidence identity | C29/C32–34; contract review | A1/A2 | OPEN |
+| ML.G02 | Atomic mutation/invalidation | C05/C12/C17/C29; failure injection | A2/D1 | OPEN |
+| ML.G03 | Guideline tiny/partial/occluded | Task Policy; real reference protocol | A2/D1 | OPEN |
+| ML.F01 | Coordinate/raster convention | C06/C28; coordinate oracle | A2/D1 | OPEN |
+| ML.F02 | Exact RLE and existing limits | C04/C28; continuous_masks | A2/D1 | OPEN |
+| ML.F03 | Approved approximation threshold | R5.02/R6.03; independent fixtures | A2/C | OPEN |
+| ML.F04 | Independent geometry oracle | cv2d_geometry; geometry_kernels | A2/B/C | OPEN |
+| ML.F05 | Explicit conversion loss/rejection | C31/C34/C41; consumer | D2 | OPEN |
+| ML.P01 | Six profiles verified intent | C33; cv2d_multi_policy_gui; negatives | A1/D2 | OPEN |
+| ML.P02 | Pinned mapping and IGNORE | training_class_mapping; semantic_mask | B/D2 | OPEN |
+| ML.P03 | Legacy exporter guard | C41; cv2d_dataset_recipe | A0-G/D2 | OPEN |
+| ML.Q01 | Authorized preregistered sample | Human pilot manifest | A2/D1 | OPEN |
+| ML.Q02 | Independent reference | Adjudication evidence | D1 | OPEN |
+| ML.Q03 | Counterbalanced paired workflow | Raw human time/quality | D1 | OPEN |
+| ML.Q04 | Per-task and stratum metrics | Human benchmark report | D1 | OPEN |
+| ML.Q05 | Approved noninferiority/time | Human pilot CI and floors | A2/D1 | OPEN |
+| ML.D01 | Group and near-duplicate closure | C41/C44; recipe/leakage tests | A0-F/D2 | OPEN |
+| ML.D02 | TRAIN-only derivatives, frozen replay | C39/C41; sara_review_integrity | D2 | OPEN |
+| ENG.01 | Unified unfinished edit query | C01/C18/C20–27; direct/Qt | A2 | OPEN |
+| ENG.02 | Pending vs pointer gesture | C01/C05; history regression | A2 | OPEN |
+| ENG.03 | Explicit DRAW and unknown reject | C03/C08; dispatch matrix | A2 | OPEN |
+| ENG.04 | Atomic history, memory | C05; failure/stress | A2/D1 | OPEN |
+| ENG.05 | Dirty/evidence save | C12/C18/C29; reopen | A2/D1 | OPEN |
+| ENG.06 | Raw new-tool mapping; legacy clamp | C06; independent coordinate oracle | A2/C | OPEN |
+| ENG.07 | Bounded read-only overlay | C02; RSS/latency/cancel | B | OPEN |
+| ENG.08 | Immutable context; stale drop | C10/C14/C25–27; delayed results | A2/B/C | OPEN |
+| ENG.09 | No unversioned intent fields | C28/C32/C34; strict negatives | A1/A2 | OPEN |
+| ENG.10 | Proven shape origin | C08/C32; re-edit/reopen | A1/C | OPEN |
+| ENG.11 | UI/direct guard parity | C15/C18–27; actual handler tests | A2 | OPEN |
+| ENG.12 | Existing input behavior | C07–09; professional_polygon_editor | A2/D1 | OPEN |
+| ENG.G01 | Capture and revalidate context | C01/C07; stale context Qt | A2 | OPEN |
+| ENG.G02 | Transient preview and atomic commit | C05/C08/C29; no-op/fail | A2 | OPEN |
+| ENG.G03 | Lifecycle event matrix | C07/C10/C20–27; focus/cancel/switch | A2/D1 | OPEN |
+| ENG.U01 | Icon selector and shortcut parity | C09; editor_controls_actual | A2/C | OPEN |
+| ENG.U02 | Bounded worker and stale publication | C02/C14; GUI/cancel | B | OPEN |
+| ENG.U03 | Approved budgets and p95 | C02/C05/C07; pressure | A2/D1 | OPEN |
+| ENG.S01 | Intent persistence/recovery decision | C29/C32/C34/C40; design review | A1/A2 | OPEN |
+| ENG.S02 | Test ladder, 3 OS | desktop.yml; exact SHA jobs | A0-G/A2/D1 | OPEN |
+| ENG.S03 | Gesture regression matrix | C01–27; case evidence | A2/D1 | OPEN |
+| ENG.S04 | Non-force main; safe rollback | AGENTS.md; Git/CI; recovery | A0-G/D3 | OPEN |
+| TZ.01 | Approved minimal authority | C28–34/C40; A1 decision and A2 proof | A1/A2 | OPEN |
+| TZ.02 | Atomic geometry/evidence | C05/C12/C29; failure matrix | A1/A2 | OPEN |
+| TZ.03 | Approved approximation tolerance | ML.F03; independent fixture | A2 | OPEN |
+| TZ.04 | Reconciled benchmark protocol | ML.Q01–05; owner/domain | A2 | OPEN |
+| TZ.05 | Approved hard resource bounds | ENG.U03; measured p95/RSS | A2 | OPEN |
+| TZ.06 | Coverage truth table | C33; unknown/stale/conflict | A1/A2 | OPEN |
+| TZ.07 | Versioned RTM | This register; exact evidence | A1/continuous | OPEN |
+
+## 6. Consolidated ENG.R1–R2 exit
+| Increment | Actual state |
+|---|---|
+| ENG.R1.1 inventory | 41/41 paths reconciled, 44 grouped touchpoints; full semantic/AST closure OPEN |
+| ENG.R1.2 intent | Logical candidate and explicit physical-contract blocker |
+| ENG.R1.3 mutation | Logical boundary, existing guard gap evidence and test candidates |
+| ENG.R1.4 coverage | Logical truth table; approval and proof OPEN |
+| A0-G | Source pins matched, current runtime evidence OPEN |
+| ENG.R2.1–.4 | Dependent implementation BLOCKED pending A1 exit |
+| ENG.R2.RQ | OPEN |
+Independent A1 review/owner decision still required for intent persistence, atomic boundary, coverage and RTM. A2 requires agreed fidelity, benchmark protocol, hard resource budgets and proof per TZ.02–.05. No runtime, schema, wire, CI or application change in this document commit. Existing Foundation Track retains all open gates. Next runnable scope after A1: common guard and explicit DRAW dispatch, then history/gesture proof, no new tool controls. Verify new exact SHA on relevant workflow evidence before dependent implementation.
