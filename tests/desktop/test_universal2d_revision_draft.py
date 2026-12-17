@@ -244,3 +244,88 @@ def test_restore_cv2d_draft_blobs_reject_oversize_even_with_matching_digest(tmp_
         restore_workspace(backup,destination,before)
     assert not destination.exists()
     assert digest(backup.read_bytes())==before
+
+@pytest.mark.parametrize("mutation",["create","edit","reclassify","delete"])
+def test_semantic_coverage_requires_fresh_evidence_after_geometry_mutation(tmp_path,mutation):
+    import copy
+    from backend.studio import cv2d_submission as wire
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        obj={"id":"object1","categoryId":"PL-DAMAGE","points":[[1,1],[12,1],[12,12],[1,12]]}
+        draft=studio.save(identifier,draft["revision"],[obj])
+        descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+        policy=build_policy(descriptor,taxonomy,"SEMANTIC_SEGMENTATION",domain="coverage",
+                            guideline_version="1",guideline_text="Review all pixels.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,policy)
+        claims=[(policy,sha,{"pixelCoverage":"WHOLE_DOMAIN"})]
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],claims)
+        revision=saved["asset"]["revision"]
+        assert saved["results"][sha]["status"]=="CANDIDATE_READY"
+        assert saved["results"][sha]["details"]["ignorePixels"]==0
+        assert saved["results"][sha]["details"]["backgroundPixels"]>0
+        assert read_current_task_draft(studio,session,authority,identifier,revision)==saved
+        with transaction(studio.db_path) as db:
+            historical=tuple(db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                        (identifier,revision)).fetchone())
+        changed=copy.deepcopy(saved["asset"]["objects"])
+        if mutation=="create":
+            changed.append({"id":"object2","categoryId":"PL-DAMAGE","points":[[20,20],[24,20],[24,24],[20,24]]})
+        elif mutation=="edit":
+            changed[0]["points"]=[[2,2],[12,2],[12,12],[2,12]]
+        elif mutation=="reclassify":
+            changed[0]["categoryId"]="PL-HEALTHY"
+        else:
+            changed=[]
+        newer=studio.save(identifier,revision,changed)
+        assert newer["revision"]==revision+1
+        with pytest.raises(ConflictError):
+            read_current_task_draft(studio,session,authority,identifier,revision)
+        with pytest.raises(ValueError,match="MISSING"):
+            read_current_task_draft(studio,session,authority,identifier,newer["revision"])
+        with pytest.raises(ConflictError):
+            wire.build(studio,session,authority,identifier,revision)
+        with pytest.raises(ValueError,match="MISSING"):
+            wire.build(studio,session,authority,identifier,newer["revision"])
+        fresh=save_task_draft(studio,session,authority,identifier,newer["revision"],
+                              [(policy,sha,{"pixelCoverage":"FOREGROUND_ONLY"})])
+        details=fresh["results"][sha]["details"]
+        assert details["backgroundPixels"]==0
+        assert details["ignorePixels"]>0
+        if mutation=="delete":
+            assert fresh["results"][sha]["status"]=="BLOCKED"
+            with pytest.raises(ValueError,match="CV2D_BLOCKED_TASK"):
+                wire.build(studio,session,authority,identifier,fresh["asset"]["revision"])
+        else:
+            assert fresh["results"][sha]["status"]=="CANDIDATE_READY"
+        assert not fresh["trainingEligible"] and not fresh["reviewVerified"]
+        with transaction(studio.db_path) as db:
+            assert tuple(db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                    (identifier,revision)).fetchone())==historical
+    with Studio(workspace) as studio:
+        assert read_current_task_draft(studio,session,authority,identifier,fresh["asset"]["revision"])==fresh
+
+
+def test_task_evidence_publication_failure_rolls_back_revision_and_evidence(tmp_path):
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        revision=saved["asset"]["revision"]
+        with transaction(studio.db_path) as db:
+            revisions=db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=?",(identifier,)).fetchone()[0]
+            rows=[tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]
+        def fail():raise RuntimeError("injected prepublication failure")
+        with pytest.raises(RuntimeError,match="injected prepublication failure"):
+            save_task_draft(studio,session,authority,identifier,revision,[claim],before_commit=fail)
+        assert studio.get_asset(identifier)==saved["asset"]
+        assert read_current_task_draft(studio,session,authority,identifier,revision)==saved
+        with transaction(studio.db_path) as db:
+            assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=?",(identifier,)).fetchone()[0]==revisions
+            assert [tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]==rows

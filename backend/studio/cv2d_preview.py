@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image,ImageDraw
 from .db import transaction
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
-from .cv2d_revision_draft import _scope,_context,_policy_bundle
+from .cv2d_revision_draft import _scope,_context,_policy_bundle,_current_draft
 from .cv2d_policy_authority import verify_pins
 from .cv2d_task_policy import build_evidence_set
 from .cv2d_geometry import aabb_views,oriented_box,semantic_mask
@@ -36,6 +36,11 @@ def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint
     with transaction(authority.db) as db:
         verify_pins(db,session.project_id,d.sha256,bundle,current=True)
     require(TaxonomyAuthority(authority).current(session)==(d,t),"CV2D_TAXONOMY_CHANGED_DURING_PREVIEW")
+    # Rendering can outlive its original read transaction. Never publish a
+    # candidate report for a revision superseded during that interval.
+    _scope(studio,session,authority)
+    with transaction(studio.db_path) as db:
+        _current_draft(studio,db,session,identifier,number)
     return reports
 
 

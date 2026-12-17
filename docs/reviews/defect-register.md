@@ -70,3 +70,6 @@ Reviewed parent `effeb5010b9b03241c7ff7c254e6e66132a9366d`. AS-DEF-020: list ref
 
 ## 9. Candidate qualification and remaining sibling corrections
 Reviewed `b85e901a6f916aa9fa354f8751520a204dbd6f54`: 16/16 workflows success, Desktop/Connection/Geometry 9/9 jobs, three §8 test methods 18/18 actual cases. Existing register states retained pending applicable full predicates. AS-DEF-008/020/021: classification dialog now rejects changed target/editor/taxonomy/binding; durable write followed by reload failure uses existing recovery. Local image/video import rechecks modal context and captures Studio for worker. Existing clean-editor requirement for classification matches attributes and Task Evidence; do not silently discard. New regression methods pending actual CI; broad full matrix and intent authority unresolved.
+
+## 10. Existing revision coverage / preview correction
+Parent `54a86b6ad2d4987718eca0b0d2b1f59832b3905a`. AS-DEF-008: Candidate QC previously validated initial read snapshot and final policy/taxonomy but not current local revision after rendering; now recheck current DRAFT in existing transaction helper before returning. UI context check remains. AS-DEF-004/008: new actual revision matrix and prepublication rollback test authored, not executed in this environment. No claim of full per-object intent, coverage, or P0 closure.

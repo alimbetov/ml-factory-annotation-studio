@@ -82,3 +82,22 @@ def test_visual_qc_from_saved_geometry(tmp_path,profile,facts):
             assert report["result"]["details"]["ignorePixels"]==64*48-100
             assert any(row["label"]=="IGNORE" for row in report["result"]["previewLegend"])
         assert studio.get_asset(identifier)["revision"]==draft["revision"]
+
+def test_preview_rejects_revision_superseded_during_render(tmp_path,monkeypatch):
+    from backend.studio import cv2d_preview as module
+    from backend.studio.service import ConflictError
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,rev,policy,admin=make(tmp_path,studio,session,authority)
+        sha=publish(authority,admin,policy)
+        claims=[(policy,sha,{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})]
+        original=module._render
+        def supersede(*args,**kwargs):
+            report=original(*args,**kwargs)
+            studio.save(identifier,rev,[])
+            return report
+        monkeypatch.setattr(module,"_render",supersede)
+        with pytest.raises(ConflictError):
+            preview_task(studio,session,authority,identifier,rev,claims)
+        assert studio.get_asset(identifier)["revision"]==rev+1
