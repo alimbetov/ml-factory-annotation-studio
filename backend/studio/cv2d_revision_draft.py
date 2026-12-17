@@ -384,7 +384,7 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
                                     objects,task_claims,intent_claims,*,
                                     mask_operation=None,checkpoint=None,before_commit=lambda:None,
-                                    mutation=None,taxonomy_cache=None):
+                                    mutation=None,taxonomy_cache=None,iste_pending=None,iste_policy_sha=None):
     """Candidate integration on an already fenced v8 transaction.
 
     One canonical DRAFT plus existing mask/task evidence and intent. The
@@ -401,14 +401,45 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     frozen_intent=json_object(canonical(intent_claims))
     frozen_objects=copy.deepcopy(objects)
     frozen_mask=copy.deepcopy(mask_operation)
+    frozen_iste=copy.deepcopy(iste_pending)
+    if frozen_iste is not None:
+        require(mutation is None and frozen_mask is None and iste_policy_sha is not None,
+                "ISTE_AI_SAVE_CONTEXT")
     db.execute("SAVEPOINT geometry_intent_candidate_save")
     try:
         _current_draft(studio,db,session,identifier,expected)
         verify_geometry_intent_lifecycle(db,identifier)
         if checkpoint is not None:checkpoint()
         if mutation is None:
+            accepted_ai=None
+            if frozen_iste is not None:
+                from .ai_provenance import replay_iste,iste_intent_claims
+                from .segmentation import ImageIdentity
+                source,previous=_current_draft(studio,db,session,identifier,expected)
+                require(digest(source["canonical_blob"])==source["canonical_sha"],"ISTE_AI_IMAGE")
+                before=json_object(b'{"objects":'+previous["objects_json"].encode("utf-8")+b'}')["objects"]
+                prior=_read_intent_candidate(studio,db,session,authority,identifier,expected,current=False)
+                prior_claims={key:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
+                              for key,v in prior["objects"].items()}
+                policy=json_object(frozen_claims[0][0])
+                codes={row["category_code"] for row in policy["classes"]}
+                categories={row["categoryId"]:row["name"] for row in json_object(taxonomy)["categories"]
+                            if row["code"] in codes}
+                identity=ImageIdentity(identifier,source["canonical_sha"],expected,source["width"],source["height"])
+                proposal,prompts=replay_iste(frozen_iste,before,frozen_objects,identity,categories,
+                        prior_claims,iste_policy_sha,checkpoint=checkpoint or (lambda:None))
+                require(frozen_intent==iste_intent_claims(before,frozen_objects,prior_claims,proposal,prompts),
+                        "ISTE_AI_INTENT_MISMATCH")
+                accepted_ai=(proposal,prompts)
             asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
                                                    mask_operation=frozen_mask,intent_write=True)
+            if accepted_ai is not None:
+                from .ai_provenance import record
+                proposal,prompts=accepted_ai
+                accepted=next(o for o in asset["objects"] if o["id"]==proposal.proposal_id)
+                require(canonical({"objects":asset["objects"]})==canonical({"objects":frozen_objects}),
+                        "ISTE_AI_PUBLISHED_GEOMETRY")
+                record(db,proposal,asset["revision"],accepted,prompts,iste=frozen_iste)
         else:
             # Existing operation-specific validators remain the sole geometry
             # and semantic mutation authority. Derive unchanged-object claims
@@ -466,7 +497,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
             "SELECT proposal_id,evidence_json,evidence_sha FROM ai_acceptance_events WHERE asset_id=? AND revision=? ORDER BY proposal_id",
             (identifier,number)))
         ai_record=ai_rows()
-        require(len(ai_record)==(1 if mutation is not None and mutation[0]=="AI" else 0),
+        require(len(ai_record)==(1 if frozen_iste is not None or (mutation is not None and mutation[0]=="AI") else 0),
                 "GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
         _,revision,provenance=_context(studio,db,session,authority,identifier,number,
                                        descriptor,taxonomy)
@@ -512,6 +543,11 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         require((tuple(final_mask) if final_mask is not None else None)==mask_record,
                 "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         require(ai_rows()==ai_record,"GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
+        if frozen_iste is not None:
+            from .ai_provenance import read as read_ai
+            records=read_ai(db,identifier,number)
+            require(any(e.get("acceptedRevision")==number and e.get("matchesAcceptedObject") is True
+                        and e.get("iste")==frozen_iste for e in records),"ISTE_AI_PUBLICATION_EVIDENCE")
         verify_geometry_intent_schema(db)
         verify_geometry_intent_lifecycle(db,identifier)
         intent_checks=_intent_profile_checks(pins,frozen_intent)
@@ -557,11 +593,12 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
 def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
                                 objects,task_claims,intent_claims,*,migrate=False,
                                 mask_operation=None,checkpoint=None,before_commit=lambda:None,
-                                iste_policy_sha=None):
+                                iste_policy_sha=None,iste_pending=None):
     """Actual workspace writer: migration and first revision commit together."""
     _scope(studio,session,authority)
     require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
     require(type(migrate) is bool,"GEOMETRY_INTENT_MIGRATION_FLAG")
+    require(iste_pending is None or iste_policy_sha is not None,"ISTE_AI_SAVE_POLICY")
     with transaction(studio.db_path,write=True) as db:
         source,_=_current_draft(studio,db,session,identifier,expected)
         version=db.execute("PRAGMA user_version").fetchone()[0]
@@ -604,7 +641,8 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
             raise ValueError("GEOMETRY_INTENT_SCHEMA_CHANGED")
         return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
             objects,task_claims,intent_claims,mask_operation=mask_operation,
-            checkpoint=checkpoint,before_commit=before_commit)
+            checkpoint=checkpoint,before_commit=before_commit,iste_pending=iste_pending,
+            iste_policy_sha=iste_policy_sha)
 
 
 def save_runtime_semantic_draft(studio,session,authority,identifier,expected,task_claims,
