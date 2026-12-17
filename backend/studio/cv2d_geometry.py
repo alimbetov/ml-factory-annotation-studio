@@ -736,3 +736,79 @@ def iste_validate_draft(objects,width,height,categories,*,checkpoint=lambda:None
         regions.append(Region(o["id"],o["categoryId"],
                               Mask(height,width,counts.decode("ascii") if isinstance(counts,bytes) else counts)))
     _check(tuple(regions),Budget(50_000_000,50_000_000,checkpoint))
+
+
+def iste_spatial_candidate(objects,width,height,categories,claims,protected,operation,target_id,
+                           *,other_id=None,trace=None,radius=None,checkpoint=lambda:None):
+    """Pure Shared/Expand/Shrink proposal in the existing canonical editor."""
+    from .iste_geometry import Mask,Region,Budget,_check
+    from .iste_spatial import shared_trace,topology
+    from .iste_runtime import tiled_morphology
+    _dimensions(width,height)
+    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    if validate_objects(objects,width,height,categories)!=objects:
+        raise GeometryError("ISTE_CANONICAL_INPUT")
+    if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
+        raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    old=[]
+    for obj in objects:
+        checkpoint()
+        raw=coco_stats(obj,width,height)["rle"]["counts"]
+        old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
+            raw.decode("ascii") if isinstance(raw,bytes) else raw),obj["id"] in protected))
+    old=tuple(old);_check(old,budget)
+    if operation=="shared":
+        result=shared_trace(old,target_id,other_id,trace,budget)
+    elif operation in ("expand","shrink"):
+        result=tiled_morphology(old,target_id,(0,0,width,height),radius,operation,"protect",budget)
+    else:raise GeometryError("ISTE_OPERATION")
+    if len(result)!=len(old) or any((a.id,a.category)!=(b.id,b.category) for a,b in zip(old,result)):
+        raise GeometryError("ISTE_SPATIAL_IDENTITY")
+    output=[];changes=[];recovery_pixels=8_000_000;attempts=8
+    for original,a,b in zip(objects,old,result):
+        checkpoint()
+        if a is b or a.mask==b.mask:
+            output.append(original);continue
+        if a.locked:raise GeometryError("ISTE_TARGET")
+        obj={"id":b.id,"categoryId":b.category,"geometryType":"MASK",
+             "maskRle":{"size":[height,width],"counts":b.mask.counts}}
+        if original.get("points") and "maskRle" not in original and attempts and recovery_pixels>=width*height:
+            attempts-=1;recovery_pixels-=width*height
+            obj=iste_recover_polygon(obj,width,height,categories,checkpoint=checkpoint)
+        ba,bc,bh=topology(a.mask,budget);aa,ac,ah=topology(b.mask,budget)
+        changes.append({"id":b.id,"categoryId":b.category,"before":ba,"after":aa,
+                        "beforeTopology":[bc,bh],"afterTopology":[ac,ah]})
+        output.append(obj)
+    if validate_objects(output,width,height,categories)!=output:
+        raise GeometryError("ISTE_CANONICAL_OUTPUT")
+    indices={k:i+1 for i,k in enumerate(sorted(categories))}
+    before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
+    after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
+    return {"objects":output,"changes":changes,"before":before,"after":after,
+            "candidatePixels":sum(c["after"] for c in changes),"targetId":target_id,"policyMode":operation}
+
+
+def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,checkpoint=lambda:None):
+    """Release-time snap in logical Qt pixels, with canonical displacement cap."""
+    from .iste_geometry import Mask,Budget
+    from .iste_spatial import magnetic_edges,snap
+    _dimensions(width,height)
+    if width*height>2_000_000 or not math.isfinite(scale) or scale<=0:
+        raise GeometryError("ISTE_SNAP_LIMIT")
+    selected=next((o for o in objects if o["id"]==selected_id),None)
+    if selected is None:raise GeometryError("ISTE_TARGET")
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    edges=set()
+    for obj in objects:
+        if obj["id"] in hidden or obj["categoryId"]==selected["categoryId"]:continue
+        budget.charge(work=width*height)
+        stats=coco_stats(obj,width,height)
+        x,y,w,h=stats["bbox"]
+        if not x-8<=point[0]<=x+w+8 or not y-8<=point[1]<=y+h+8:continue
+        raw=stats["rle"]["counts"]
+        edges.update(magnetic_edges(Mask(height,width,raw.decode("ascii") if isinstance(raw,bytes) else raw),
+                                    point,budget))
+        if len(edges)>10000:raise GeometryError("ISTE_SNAP_LIMIT")
+    q,_=snap(tuple(point),sorted(edges),enter=6/scale,exit=9/scale,cap=8)
+    return list(q)
