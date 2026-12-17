@@ -109,6 +109,10 @@ def measure_editor(output):
             [100+(i%20)*400,100+(i//20)*400],[200+(i%20)*400,100+(i//20)*400],
             [200+(i%20)*400,200+(i//20)*400],[100+(i%20)*400,200+(i//20)*400]])
             for i in range(198)]
+        # Two existing slots are large enough for unambiguous screen-space
+        # shape handles at the 60 MP fit scale; total object count stays 200.
+        objects[196]["points"]=[[1000,4500],[1800,4500],[1800,5000],[1000,5000]]
+        objects[197]["points"]=[[2400,4500],[3200,4500],[3200,5000],[2400,5000]]
         angle=np.arange(5000)*2*np.pi/5000
         objects.append(dict(id="complex",categoryId="class-1",
             points=np.column_stack((5000+1000*np.cos(angle),3000+1000*np.sin(angle))).tolist()))
@@ -119,7 +123,12 @@ def measure_editor(output):
         objects.append(dict(id="dense",categoryId="class-1",geometryType="MASK",maskRle=rle))
         report["denseRleEncodedBytes"]=len(rle["counts"])
         objects=validate_objects(objects,w,h)
-        canvas._commit_draft(objects)
+        canvas.professional_box=True
+        canvas.obb_enabled=True
+        canvas.intent_enabled=True
+        shape_claims={"r196":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"},
+                      "r197":{"intent":"ORIENTED_BOUND","sourceTool":"OBB"}}
+        canvas._commit_draft(objects,intent_updates=shape_claims)
         canvas.set_tool("MOVE")
         canvas.set_overlay("POLYGON",0)
         # Fifty actual mutation/undo entries. 50-entry limit includes the
@@ -198,6 +207,54 @@ def measure_editor(output):
         if (report["historyEntriesAfterQt"]!=50
                 or report["historySerializedBytesAfterQt"]>canvas.HISTORY_BYTE_LIMIT):
             errors.append("QT_HISTORY_BUDGET")
+        # Real shape moves at the same combined workload, preserving their
+        # provenance. This is still Canvas/offscreen, not full-window UAT.
+        for mode,index in (("BOX",196),("OBB",197)):
+            canvas.set_tool(mode)
+            canvas.set_overlay("POLYGON",index)
+            app.processEvents()
+            start_paint=len(canvas.paint_ms)
+            preview=[];release=[]
+            for i in range(20):
+                previous=canvas.objects
+                original_points=copy.deepcopy(previous[index]["points"])
+                cx=sum(p[0] for p in original_points)/4
+                cy=sum(p[1] for p in original_points)/4
+                origin=canvas.map_point((cx,cy)).toPoint()
+                target=origin+QPoint(4 if i%2==0 else -4,0)
+                QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=origin,delay=0)
+                if canvas._box_gesture is None or canvas._box_gesture["handle"]!="MOVE":
+                    raise RuntimeError(mode+"_CAPTURE_MISSING")
+                n=len(canvas.paint_ms)
+                begin=time.perf_counter()
+                QTest.mouseMove(canvas,target,delay=0)
+                app.processEvents()
+                if len(canvas.paint_ms)==n:canvas.repaint()
+                preview.append((time.perf_counter()-begin)*1000)
+                if canvas._box_preview is None or canvas.objects[index]["points"]!=original_points:
+                    raise RuntimeError(mode+"_PREVIEW_INVALID")
+                n=len(canvas.paint_ms)
+                begin=time.perf_counter()
+                QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=target,delay=0)
+                app.processEvents()
+                if len(canvas.paint_ms)==n:canvas.repaint()
+                release.append((time.perf_counter()-begin)*1000)
+                if (canvas.pointer_capture_active() or canvas.objects[index]["points"]==original_points
+                        or canvas.objects[:index]!=previous[:index] or canvas.objects[index+1:]!=previous[index+1:]
+                        or canvas.geometry_intent.get(previous[index]["id"])!=shape_claims[previous[index]["id"]]):
+                    raise RuntimeError(mode+"_COMMIT_INVALID")
+            report.setdefault("shapeGesturePhases",{})[mode]={
+                "previewSamples":len(preview),"releaseSamples":len(release),
+                "previewP95Ms":p95(preview),"releaseP95Ms":p95(release)}
+            if p95(preview)>100 or p95(release)>100:errors.append(mode+"_INPUT_P95")
+            paint_phase("qt_"+mode.lower()+"_move",start_paint)
+        if event_errors:errors.append("QT_SHAPE_EDIT_ERRORS: "+str(event_errors))
+        report["historyEntriesAfterShapes"]=len(canvas._undo)
+        report["historyBytesAfterShapes"]=sum(x[3] for x in canvas._undo+canvas._redo)
+        if (report["historyEntriesAfterShapes"]!=50
+                or report["historyBytesAfterShapes"]>canvas.HISTORY_BYTE_LIMIT):
+            errors.append("SHAPE_HISTORY_BUDGET")
+        canvas.set_tool("MOVE")
         canvas.set_overlay("POLYGON",198)
         canvas.list_polygon_edit=True
         start_paint=len(canvas.paint_ms)
