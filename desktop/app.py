@@ -166,6 +166,8 @@ class Canvas(QWidget):
         self.show_coordinates=False
         self.vertex_index = -1
         self._vertex_drag = None
+        self._magnetic_drag_context=None
+        self._magnetic_drag_edge=None
         self._drag_preview = None
         self.contour_preview = None
         self.editFailed = None
@@ -227,6 +229,7 @@ class Canvas(QWidget):
         self.selected_object_id = None
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
@@ -252,6 +255,7 @@ class Canvas(QWidget):
         self._box_gesture=self._box_preview=None
         self.stroke = []
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
         if active:
@@ -322,6 +326,7 @@ class Canvas(QWidget):
                 self.list_polygon_edit = False
             self.vertex_index = -1
             self._vertex_drag = self._drag_preview = None
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
             self.edge_hint = self.translation = self.translation_preview = None
             self.preview_error = ""
         self.selected_index = selected_index
@@ -331,6 +336,7 @@ class Canvas(QWidget):
             self.vertex_index = -1
             self.edge_hint = self.translation = self.translation_preview = None
             self._vertex_drag = self._drag_preview = None
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
             self.preview_error = ""
         self.mask_preview = QImage()
         if mode in DERIVED_OVERLAYS:
@@ -428,6 +434,7 @@ class Canvas(QWidget):
         self.preview_error = ""
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.pendingChanged.emit()
         self.update()
 
@@ -1520,6 +1527,24 @@ class Canvas(QWidget):
         self.unsetCursor()
         super().focusOutEvent(event)
 
+    def _magnetic_drag_point(self,point,identifier,enabled):
+        if not enabled or self.iste_guard is None:
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
+            return point
+        from backend.studio.cv2d_geometry import iste_magnetic_context,iste_magnetic_snap
+        scale=self.image_rect().width()/self.image.width()
+        key=(id(self.objects),identifier,frozenset(self.hidden_objects),id(self.iste_guard),
+             self.image.cacheKey(),scale)
+        cached=self._magnetic_drag_context
+        if cached is None or cached[0]!=key:
+            prepared=iste_magnetic_context(self.objects,self.image.width(),self.image.height(),
+                                           identifier,self.hidden_objects)
+            self._magnetic_drag_context=(key,prepared)
+            self._magnetic_drag_edge=None
+        point,self._magnetic_drag_edge=iste_magnetic_snap(
+            self._magnetic_drag_context[1],point,scale,self._magnetic_drag_edge)
+        return point
+
     def mouseMoveEvent(self, event):
         self.cursor_point = event.position()
         if self._box_gesture is not None and event.buttons() & Qt.MouseButton.LeftButton:
@@ -1533,7 +1558,14 @@ class Canvas(QWidget):
             event.accept()
             return
         if self._vertex_drag is not None and event.buttons() & self._vertex_drag[3]:
-            self._drag_preview = self.canonical_point(event.position())
+            try:
+                self._drag_preview = self._magnetic_drag_point(self.canonical_point(event.position()),
+                    self._vertex_drag[1],bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            except (ValueError,MemoryError) as exc:
+                self.cancel_geometry_gesture()
+                self.editBlocked.emit(str(exc) or "ISTE: magnetic resource limit")
+                event.accept()
+                return
             if self.list_polygon_edit is True and 0 <= self.selected_index < len(self.objects):
                 points = copy.deepcopy(self.objects[self.selected_index]["points"])
                 points[self.vertex_index] = self._drag_preview
@@ -1585,12 +1617,8 @@ class Canvas(QWidget):
             self.preview_error = ""
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
-                    point=self.canonical_point(event.position())
-                    if self.iste_guard is not None and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                        from backend.studio.cv2d_geometry import iste_magnetic_vertex
-                        scale=self.image_rect().width()/self.image.width()
-                        point=iste_magnetic_vertex(self.objects,self.image.width(),self.image.height(),
-                                                   original_id,point,scale,self.hidden_objects)
+                    point=self._magnetic_drag_point(self.canonical_point(event.position()),original_id,
+                              bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
                     self.move_vertex(vertex,point)
                     if self.iste_guard is None:
                         self.vertex_index = vertex
@@ -1604,6 +1632,7 @@ class Canvas(QWidget):
                 if self.editFailed is not None:
                     self.editFailed(exc)
             finally:
+                self._magnetic_drag_context=self._magnetic_drag_edge=None
                 self.pendingChanged.emit()
                 self.update()
                 event.accept()
@@ -1666,6 +1695,7 @@ class Canvas(QWidget):
         if self.selected_index != index:
             self.set_overlay(self.overlay_mode, index)
         self.vertex_index = vertex
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self._vertex_drag = (QPointF(point), self.objects[index]["id"], vertex, button)
         self.pendingChanged.emit()
         self.update()
@@ -1843,6 +1873,7 @@ class Canvas(QWidget):
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.vertex_index = -1
         self.pending = []
         self._pending_redo.clear()

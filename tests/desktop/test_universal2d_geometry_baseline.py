@@ -504,3 +504,20 @@ def test_iste_gap_spatial_replay_leaves_equal_distance_pixels_unowned():
     assert iste_replay_spatial(objects,w,h,categories,claims,set(),result["binding"])==result["objects"]
     with pytest.raises(ValueError,match="ISTE_TARGET"):
         iste_spatial_candidate(objects,w,h,categories,claims,{"b"},"gap","a",other_id="b",seed=[5,5])
+
+def test_iste_prepared_magnetic_hysteresis_and_release():
+    from backend.studio.cv2d_geometry import iste_magnetic_context,iste_magnetic_snap,iste_magnetic_vertex
+    w,h=40,30
+    a=np.zeros((h,w),np.uint8);a[5:25,3:20]=1
+    b=np.zeros_like(a);b[8:20,30:35]=1
+    def obj(i,c,m):
+        return {"id":i,"categoryId":c,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
+    objects=[obj("foreign","a",a),obj("selected","b",b)]
+    prepared=iste_magnetic_context(objects,w,h,"selected",set())
+    point,edge=iste_magnetic_snap(prepared,[25.,15.5],1.)
+    assert point==[20.,15.5] and edge is not None
+    assert iste_magnetic_snap(prepared,[27.,15.5],1.,edge)==([20.,15.5],edge)
+    assert iste_magnetic_snap(prepared,[27.,15.5],1.)==([27.,15.5],None)
+    assert iste_magnetic_snap(prepared,[29.,15.5],1.,edge)==([29.,15.5],None)
+    assert iste_magnetic_vertex(objects,w,h,"selected",[25.,15.5],1.,set())==point
+    assert iste_magnetic_snap(iste_magnetic_context(objects,w,h,"selected",{"foreign"}),[25.,15.5],1.)==([25.,15.5],None)

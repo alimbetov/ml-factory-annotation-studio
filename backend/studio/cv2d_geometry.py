@@ -964,29 +964,46 @@ def iste_replay_identity(objects,width,height,categories,claims,protected,bindin
     return result["objects"]
 
 
-def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,checkpoint=lambda:None):
-    """Release-time snap in logical Qt pixels, with canonical displacement cap."""
-    from .iste_geometry import Mask,Budget,combine
-    from .iste_spatial import magnetic_edges,snap
+def iste_magnetic_context(objects,width,height,selected_id,hidden,*,checkpoint=lambda:None):
+    """Prepare immutable foreign-mask candidates once for a pointer gesture."""
+    from .iste_geometry import Mask,Budget
     _dimensions(width,height)
-    if width*height>2_000_000 or not math.isfinite(scale) or scale<=0:
-        raise GeometryError("ISTE_SNAP_LIMIT")
+    if width*height>2_000_000:raise GeometryError("ISTE_SNAP_LIMIT")
     selected=next((o for o in objects if o["id"]==selected_id),None)
     if selected is None:raise GeometryError("ISTE_TARGET")
     budget=Budget(50_000_000,50_000_000,checkpoint)
-    edges=set();unions={}
+    prepared=[];stored=0
     for obj in objects:
         if obj["id"] in hidden or obj["categoryId"]==selected["categoryId"]:continue
         budget.charge(work=width*height)
         stats=coco_stats(obj,width,height)
-        x,y,w,h=stats["bbox"]
-        if not x-8<=point[0]<=x+w+8 or not y-8<=point[1]<=y+h+8:continue
         raw=stats["rle"]["counts"]
-        mask=Mask(height,width,raw.decode("ascii") if isinstance(raw,bytes) else raw)
-        category=obj["categoryId"]
+        counts=raw.decode("ascii") if isinstance(raw,bytes) else raw
+        stored+=len(counts)
+        if stored>16*1024*1024:raise GeometryError("ISTE_SNAP_LIMIT")
+        prepared.append((obj["categoryId"],tuple(stats["bbox"]),Mask(height,width,counts)))
+    return tuple(prepared)
+
+
+def iste_magnetic_snap(prepared,point,scale,previous=None,*,checkpoint=lambda:None):
+    """Local snap with a retained edge until the screen-space exit threshold."""
+    from .iste_geometry import Budget,combine
+    from .iste_spatial import magnetic_edges,snap
+    if not math.isfinite(scale) or scale<=0 or len(point)!=2 or not all(math.isfinite(v) for v in point):
+        raise GeometryError("ISTE_SNAP_LIMIT")
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    edges=set();unions={}
+    for category,(x,y,w,h),mask in prepared:
+        if not x-8<=point[0]<=x+w+8 or not y-8<=point[1]<=y+h+8:continue
         unions[category]=combine(unions[category],mask,"union",budget) if category in unions else mask
     for mask in unions.values():
         edges.update(magnetic_edges(mask,point,budget))
         if len(edges)>10000:raise GeometryError("ISTE_SNAP_LIMIT")
-    q,_=snap(tuple(point),sorted(edges),enter=6/scale,exit=9/scale,cap=8)
-    return list(q)
+    q,edge=snap(tuple(point),sorted(edges),enter=6/scale,exit=9/scale,cap=8,previous=previous)
+    return list(q),edge
+
+
+def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,checkpoint=lambda:None):
+    """Compatibility wrapper for the previous stateless release-only API."""
+    prepared=iste_magnetic_context(objects,width,height,selected_id,hidden,checkpoint=checkpoint)
+    return iste_magnetic_snap(prepared,point,scale,checkpoint=checkpoint)[0]
