@@ -437,3 +437,31 @@ def test_iste_identity_candidate_denials_leave_source_unchanged():
                                 new_id="c",new_category="class-1",selector=mask_from_array(np.ones((h,w),np.uint8),w,h))
     assert objects==original
 
+def test_iste_closed_fill_spatial_chain_replay():
+    import copy
+    from backend.studio.cv2d_geometry import iste_spatial_candidate,iste_replay_spatial
+    from backend.studio.cv2d_revision_draft import build_iste_operation_chain,verify_iste_operation_chain
+    from backend.studio.segmentation import ImageIdentity
+    w=h=12
+    categories={"a":"A"}
+    mask=np.zeros((h,w),np.uint8);mask[2:10,2:10]=1;mask[4:7,4:7]=0
+    obj={"id":"ring","categoryId":"a","geometryType":"MASK","maskRle":mask_from_array(mask,w,h)}
+    objects=[obj];claims={"ring":{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}}
+    result=iste_spatial_candidate(objects,w,h,categories,claims,set(),"fill","ring",seed=[5,5])
+    expected=mask.copy();expected[4:7,4:7]=1
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(result["objects"][0],w,h)["rle"]),expected)
+    binding=result["binding"]
+    assert iste_replay_spatial(objects,w,h,categories,claims,set(),binding)==result["objects"]
+    tampered=copy.deepcopy(binding);tampered["afterSha256"]="0"*64
+    with pytest.raises(ValueError,match="EVIDENCE_MISMATCH"):
+        iste_replay_spatial(objects,w,h,categories,claims,set(),tampered)
+    with pytest.raises(ValueError,match="ISTE_FILL_OPEN"):
+        iste_spatial_candidate(objects,w,h,categories,claims,set(),"fill","ring",seed=[0,0])
+    with pytest.raises(ValueError,match="ISTE_TARGET"):
+        iste_spatial_candidate(objects,w,h,categories,claims,{"ring"},"fill","ring",seed=[5,5])
+    identity=ImageIdentity("fill-fixture","a"*64,2,w,h)
+    args=(identity,"b"*64,"c"*64,categories,objects,claims,set())
+    raw,sha,final,intent=build_iste_operation_chain(*args,[{"kind":"FILL","evidence":binding}])
+    assert intent==claims and final==result["objects"]
+    assert verify_iste_operation_chain(raw,sha,*args,final,intent)==(final,intent)
+    assert objects==[obj]

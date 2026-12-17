@@ -92,7 +92,7 @@ def _preview(window,result,categories,ai,*,ai_commit=False):
     if ai_commit:lines.append("AI: подтверждение добавит геометрию и исходное AI Evidence в один черновик. До Save доступны Undo/Redo и совместимые AI Acceptance; прочие мутации заблокированы.")
     elif ai:lines.append("AI: только Preview для этого контекста.")
     elif result["policyMode"]=="transfer":lines.append("Изменённые доноры теряют прежний Intent; требуется повторная квалификация.")
-    if "binding" in result:
+    if "binding" in result and "lineage" in result["binding"]:
         binding=result["binding"]
         lines.append("Survivor ID: "+binding["survivorId"])
         for item in binding["lineage"]:
@@ -113,15 +113,15 @@ def run(window):
     c=window.canvas
     if window._job is not None or not window.asset or c.edit_block_reason or not c.intent_enabled:return
     try:
-        if c.iste_pending_ai is not None and not window._ai_draft_eligible():
+        if c.iste_pending_ai is not None and not (window._ai_draft_eligible() or can_shared(window)):
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if c.pointer_capture_active() or c.mask_operation is not None:
             raise ValueError("ISTE: завершите жест или сохраните операцию маски")
         manual=c.tool_mode=="DRAW" and len(c.pending)>=3
         shared_ready=can_shared(window)
         ai=not (manual or shared_ready) and window.can_accept_ai()
-        if c.iste_pending_ai is not None and not ai:
-            raise ValueError("ISTE: pending chain permits AI Acceptance only")
+        if c.iste_pending_ai is not None and not (ai or shared_ready):
+            raise ValueError("ISTE: pending chain permits only replayable operations")
         if not (manual or shared_ready or ai):
             return recover_selected(window)
         authority=policy_context(window)
@@ -160,7 +160,7 @@ def run(window):
                                    and window.ai_proposal==proposal))
                     and window.studio.get_asset(target["id"])==target
                     and policy_context(window)==authority)
-        modes=["Protect","Transfer"] if manual or ai else []
+        modes=["Protect","Transfer"] if ai or (manual and pending_evidence is None) else []
         if shared_ready:modes.append("Shared Boundary")
         mode,ok=QInputDialog.getItem(window,"ISTE","Режим территории:",modes,0,False)
         if not ok or not current():return
@@ -208,7 +208,11 @@ def run(window):
             # origin of the newly drawn region, not a new persisted ISTE operation code.
             updates=({change["id"]:source[2][change["id"]] for change in result["changes"]}
                      if pair else {result["targetId"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}})
-            if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_EXPLICIT"):
+            chain=bool(pair and (pending_evidence is not None or
+                       (source[0]==target["objects"] and source[2]==c.saved_geometry_intent)))
+            if c._commit_draft(result["objects"],intent_updates=updates,
+                               iste_tool="ISTE_SPATIAL" if chain else "ISTE_EXPLICIT",
+                               iste_pending=result["binding"] if chain else None):
                 c.pending=[];c.changed.emit();c.pendingChanged.emit();c.update()
                 c.polygonFinished.emit()
                 window.status.setText("ISTE · "+mode+" · локальный черновик; Save через существующий Task Evidence")
@@ -269,7 +273,7 @@ def enable_protect(window):
             claim=(copy.deepcopy(c.geometry_intent[identifier]) if tool=="POLYGON_EDIT"
                    else {"intent":"REGION_CONTOUR","sourceTool":tool})
             return out,{identifier:claim}
-        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","ISTE_IDENTITY","SAVE"):
+        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","SAVE"):
             # Other tools may remove a region but must not silently create or
             # reclassify a territory without the region-specific route.
             if any(old.get(o["id"])!=o for o in objects):
@@ -364,7 +368,7 @@ def recover_selected(window):
 
 def can_shared(window):
     c=window.canvas
-    if (c.iste_guard is None or c.iste_pending_ai is not None or not window.asset or window._job is not None
+    if (c.iste_guard is None or not window.asset or window._job is not None
             or c.edit_block_reason or c.pointer_capture_active()
             or c.tool_mode!="DRAW" or len(c.pending)<2 or c.mask_operation is not None):
         return False
@@ -383,7 +387,7 @@ def _pick_region(window,objects,categories,title):
 def morphology_selected(window,operation_name):
     """Existing object-menu action: compute, exact preview, one atomic draft edit."""
     c=window.canvas
-    if (c.iste_guard is None or c.iste_pending_ai is not None or not window.asset or window._job is not None
+    if (c.iste_guard is None or not window.asset or window._job is not None
             or c.edit_block_reason or c.has_unfinished_geometry() or c.mask_operation is not None
             or not 0<=c.selected_index<len(c.objects) or c.object_protected(c.selected_index)):
         raise ValueError("ISTE: выберите доступную территорию")
@@ -391,6 +395,10 @@ def morphology_selected(window,operation_name):
     sha,categories,has_attributes=scope
     if has_attributes:raise ValueError("ISTE: типизированные атрибуты не поддержаны")
     target=copy.deepcopy(window.asset);source=copy.deepcopy(c._history_state())
+    pending_evidence=copy.deepcopy(c.iste_pending_ai)
+    chain=bool(pending_evidence is not None or (source[0]==target["objects"] and source[2]==c.saved_geometry_intent))
+    if operation_name in ("gap","fill") and not chain:
+        raise ValueError("ISTE: сохраните ручной черновик перед Fill / Gap")
     index=c.selected_index;identifier=source[0][index]["id"]
     protected=frozenset(c.hidden_objects|c.locked_objects)
     context=editor_context(window);image_key=c.image.cacheKey()
@@ -398,20 +406,36 @@ def morphology_selected(window,operation_name):
         return (window._job is None and c.iste_guard is guard and c.selected_index==index
                 and window.asset==target and editor_context(window)==context
                 and c.image.cacheKey()==image_key and not c.edit_block_reason
-                and not c.has_unfinished_geometry() and c._history_state()==source
+                and not c.has_unfinished_geometry() and c._history_state()==source and c.iste_pending_ai==pending_evidence
                 and frozenset(c.hidden_objects|c.locked_objects)==protected
                 and policy_context(window)==scope and window.studio.get_asset(target["id"])==target)
-    radius,ok=QInputDialog.getInt(window,"ISTE","Радиус (px), вся территория:",1,1,16)
-    if not ok or not current():return
+    radius=seed=other_id=None
+    if operation_name in ("gap","fill"):
+        if operation_name=="gap":
+            obj=source[0][index]
+            other=_pick_region(window,[o for o in source[0] if o["id"] not in protected
+                        and o["categoryId"]!=obj["categoryId"]],categories,"Вторая территория зазора")
+            if other is None or not current():return
+            other_id=other["id"]
+        x,ok=QInputDialog.getInt(window,"ISTE","X пикселя внутри незанятой области:",0,0,target["width"]-1)
+        if not ok or not current():return
+        y,ok=QInputDialog.getInt(window,"ISTE","Y пикселя внутри незанятой области:",0,0,target["height"]-1)
+        if not ok or not current():return
+        seed=[x,y]
+    else:
+        radius,ok=QInputDialog.getInt(window,"ISTE","Радиус (px), вся территория:",1,1,16)
+        if not ok or not current():return
     def operation(control):
         return iste_spatial_candidate(source[0],target["width"],target["height"],categories,
-                    source[2],protected,operation_name,identifier,radius=radius,checkpoint=control.checkpoint)
+                    source[2],protected,operation_name,identifier,radius=radius,seed=seed,other_id=other_id,
+                    checkpoint=control.checkpoint)
     def success(result):
         if not current():raise ValueError("ISTE: контекст изменился")
         if not _preview(window,result,categories,False) or not result["changes"]:return
         if not current():raise ValueError("ISTE: контекст изменился после Preview")
         updates={change["id"]:source[2][change["id"]] for change in result["changes"]}
-        if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_EXPLICIT"):
+        if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_SPATIAL" if chain else "ISTE_EXPLICIT",
+                           iste_pending=result["binding"] if chain else None):
             c.changed.emit();c.update()
             window.status.setText("ISTE · "+operation_name+" · локальный черновик; Undo доступен")
     window.start_job("ISTE · "+operation_name+"…",operation,success)

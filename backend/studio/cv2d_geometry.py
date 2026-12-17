@@ -739,11 +739,15 @@ def iste_validate_draft(objects,width,height,categories,*,checkpoint=lambda:None
 
 
 def iste_spatial_candidate(objects,width,height,categories,claims,protected,operation,target_id,
-                           *,other_id=None,trace=None,radius=None,checkpoint=lambda:None):
-    """Pure Shared/Expand/Shrink proposal in the existing canonical editor."""
+                           *,other_id=None,trace=None,radius=None,seed=None,checkpoint=lambda:None):
+    """Bounded spatial proposal and exact replay binding, no mutation."""
     from .iste_geometry import Mask,Region,Budget,_check
-    from .iste_spatial import shared_trace,topology
+    from .iste_spatial import shared_trace,topology,dense,encoded
     from .iste_runtime import tiled_morphology
+    from .iste_advanced import closed_fill,gap_proposal
+    from .iste_geometry import combine,area
+    from .training_class_mapping import canonical,digest
+    import copy
     _dimensions(width,height)
     if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
     if validate_objects(objects,width,height,categories)!=objects:
@@ -760,15 +764,41 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
         old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
             raw.decode("ascii") if isinstance(raw,bytes) else raw),obj["id"] in protected))
     old=tuple(old);_check(old,budget)
+    by_id={r.id:r for r in old}
+    if not isinstance(protected,(set,frozenset)) or not protected<=set(by_id) or target_id not in by_id or target_id in protected:
+        raise GeometryError("ISTE_TARGET")
     if operation=="shared":
+        if radius is not None or seed is not None:raise GeometryError("ISTE_SPATIAL_FIELDS")
         result=shared_trace(old,target_id,other_id,trace,budget)
     elif operation in ("expand","shrink"):
-        if target_id not in bounds or type(radius) is not int or not 1<=radius<=16:
+        if other_id is not None or trace is not None or seed is not None or target_id not in bounds or type(radius) is not int or not 1<=radius<=16:
             raise GeometryError("ISTE_MORPHOLOGY")
         x,y,w,h=bounds[target_id]
         left=max(0,math.floor(x)-radius);top=max(0,math.floor(y)-radius)
         right=min(width,math.ceil(x+w)+radius);bottom=min(height,math.ceil(y+h)+radius)
         result=tiled_morphology(old,target_id,(left,top,right-left,bottom-top),radius,operation,"protect",budget)
+    elif operation in ("fill","gap"):
+        if trace is not None or radius is not None or not isinstance(seed,(list,tuple)) or len(seed)!=2 or any(type(v) is not int for v in seed):
+            raise GeometryError("ISTE_SPATIAL_FIELDS")
+        if operation=="fill" and other_id is not None:raise GeometryError("ISTE_SPATIAL_FIELDS")
+        if operation=="gap" and (other_id not in by_id or other_id==target_id or other_id in protected):
+            raise GeometryError("ISTE_TARGET")
+        allowed=np.ones((height,width),np.uint8)
+        for r in old:
+            checkpoint();allowed &= 1-dense(r.mask,budget)
+        component=closed_fill(encoded(allowed,budget),tuple(seed),budget)
+        if operation=="gap":
+            a,b,unresolved=gap_proposal(old,target_id,other_id,component,budget)
+            additions={target_id:a,other_id:b}
+        else:
+            import cv2
+            boundary=cv2.dilate(dense(component,budget),np.array([[0,1,0],[1,1,1],[0,1,0]],np.uint8))
+            contacts={r.id for r in old if np.any(boundary & dense(r.mask,budget))}
+            if contacts!={target_id}:raise GeometryError("ISTE_FILL_AMBIGUOUS")
+            additions={target_id:component}
+        result=tuple(Region(r.id,r.category,combine(r.mask,additions[r.id],"union",budget),r.locked)
+                     if r.id in additions and area(additions[r.id],budget) else r for r in old)
+        _check(result,budget)
     else:raise GeometryError("ISTE_OPERATION")
     if len(result)!=len(old) or any((a.id,a.category)!=(b.id,b.category) for a,b in zip(old,result)):
         raise GeometryError("ISTE_SPATIAL_IDENTITY")
@@ -792,8 +822,24 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     indices={k:i+1 for i,k in enumerate(sorted(categories))}
     before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
     after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
-    return {"objects":output,"changes":changes,"before":before,"after":after,
+    binding={"operation":operation,"targetId":target_id,"otherId":other_id,
+             "trace":copy.deepcopy(trace),"radius":radius,"seed":list(seed) if seed is not None else None,
+             "protectedIds":sorted(protected),"beforeSha256":digest(canonical(objects)),
+             "afterSha256":digest(canonical(output)),"intentSha256":digest(canonical(claims))}
+    return {"objects":output,"changes":changes,"before":before,"after":after,"binding":binding,
             "candidatePixels":sum(c["after"] for c in changes),"targetId":target_id,"policyMode":operation}
+
+
+def iste_replay_spatial(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None):
+    from .training_class_mapping import canonical
+    if not isinstance(binding,dict):raise GeometryError("ISTE_SPATIAL_EVIDENCE")
+    try:
+        result=iste_spatial_candidate(objects,width,height,categories,claims,protected,binding["operation"],
+            binding["targetId"],other_id=binding["otherId"],trace=binding["trace"],radius=binding["radius"],
+            seed=binding["seed"],checkpoint=checkpoint)
+    except (KeyError,TypeError) as exc:raise GeometryError("ISTE_SPATIAL_EVIDENCE") from exc
+    if canonical(result["binding"])!=canonical(binding):raise GeometryError("ISTE_SPATIAL_EVIDENCE_MISMATCH")
+    return result["objects"]
 
 
 

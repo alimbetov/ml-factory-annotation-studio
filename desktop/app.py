@@ -736,21 +736,21 @@ class Canvas(QWidget):
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
-        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY")
+        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL")
                 or not callable(getattr(self.iste_guard,"extend_chain",None))):
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if iste_pending is not None:
             from backend.studio.ai_provenance import encoded
             from backend.studio.images import digest
-            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY") or replace_mask
+            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL") or replace_mask
                     or digest(encoded(self.objects))!=iste_pending["beforeSha256"]
                     or digest(encoded(objects))!=iste_pending["afterSha256"]):
                 raise ValueError("ISTE_AI_HISTORY_CONTEXT")
             if iste_tool=="ISTE_AI" and iste_pending.get("policySha256")!=self.iste_guard.policy_sha:
                 raise ValueError("ISTE_AI_HISTORY_CONTEXT")
-            if iste_tool=="ISTE_IDENTITY" and not callable(getattr(self.iste_guard,"extend_chain",None)):
+            if iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL") and not callable(getattr(self.iste_guard,"extend_chain",None)):
                 raise ValueError("ISTE_IDENTITY_HISTORY_CONTEXT")
-        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY"):
+        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL"):
             raise ValueError("ISTE_AI_EVIDENCE_REQUIRED")
         if self.iste_guard is not None:
             if replace_mask or self.mask_operation is not None:
@@ -764,7 +764,7 @@ class Canvas(QWidget):
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
             claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
-        if iste_pending is not None and (self.iste_pending_ai is not None or iste_tool=="ISTE_IDENTITY"):
+        if iste_pending is not None and (self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL")):
             kind="AI" if iste_tool=="ISTE_AI" else iste_pending["operation"].upper()
             iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
@@ -3191,6 +3191,8 @@ class StudioWindow(QMainWindow):
             territory=menu.addMenu("ISTE · Территория")
             iste_ops[territory.addAction("Расширить (Protect)")] = "expand"
             iste_ops[territory.addAction("Сузить")] = "shrink"
+            iste_ops[territory.addAction("Заполнить замкнутую область…")] = "fill"
+            iste_ops[territory.addAction("Устранить зазор…")] = "gap"
             from desktop.iste_ui import can_identity
             for name,label in (("merge","Объединить с территорией…"),("split","Разделить территорию…")):
                 action=territory.addAction(label)

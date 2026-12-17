@@ -738,7 +738,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
     training admission, historical ID allocation or durable publication.
     """
     from .ai_provenance import rebuild_iste,iste_intent_claims
-    from .cv2d_geometry import iste_validate_draft,iste_replay_identity,iste_identity_claims
+    from .cv2d_geometry import iste_validate_draft,iste_replay_identity,iste_identity_claims,iste_replay_spatial
     from .cv2d_task_policy import GEOMETRY_INTENT_KINDS,GEOMETRY_ORIGIN_TOOLS
     def sha(value):
         return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
@@ -777,6 +777,11 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
             current=iste_replay_identity(before,identity.width,identity.height,categories,
                                        before_claims,protected,evidence,checkpoint=checkpoint)
             claims=iste_identity_claims(before,current,before_claims)
+        elif kind in ("SHARED","EXPAND","SHRINK","GAP","FILL"):
+            require(evidence.get("operation")==kind.lower(),"ISTE_CHAIN_OPERATION")
+            current=iste_replay_spatial(before,identity.width,identity.height,categories,before_claims,
+                                        protected,evidence,checkpoint=checkpoint)
+            claims=copy.deepcopy(before_claims)
         else:raise ValueError("ISTE_CHAIN_OPERATION")
         old_ids={o["id"] for o in before};new_ids={o["id"] for o in current}
         created=new_ids-old_ids
