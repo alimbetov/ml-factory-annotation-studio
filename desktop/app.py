@@ -3749,13 +3749,19 @@ class StudioWindow(QMainWindow):
         close.clicked.connect(dialog.reject)
         layout.addWidget(close)
         dialog.resize(560,420)
-        if dialog.exec()!=QDialog.DialogCode.Accepted or not conflict:return
-        if self._job is not None:return
-        self._check_derived_authority()
-        if self.canvas._current_derived_view() is not result:return
-        item=rows.currentItem()
-        if item is None:return
-        identifier=item.data(Qt.ItemDataRole.UserRole)
+        identifier=None
+        try:
+            if dialog.exec()!=QDialog.DialogCode.Accepted or not conflict:return
+            if self._job is not None:return
+            self._check_derived_authority()
+            if self.canvas._current_derived_view() is not result:return
+            item=rows.currentItem()
+            if item is None:return
+            identifier=item.data(Qt.ItemDataRole.UserRole)
+        finally:
+            # Repeated legends can contain thousands of rows. Do not retain
+            # closed dialogs as children of the long-lived editor.
+            dialog.deleteLater()
         index=next((i for i,o in enumerate(self.canvas.objects) if o["id"]==identifier),-1)
         if index<0:return
         # Select through the existing object list; do not change hide/lock/geometry.
