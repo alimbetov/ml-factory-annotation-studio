@@ -1,15 +1,16 @@
 # MLF-AS-ISTE-TZ-R1 — Intelligent Semantic Territory Editing
-## Техническое задание v1.2 — Consolidated Specification & Architecture Review
+## Техническое задание v1.3 — Algorithmic Design & Deterministic Territory Operations
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
 | Документ | MLF-AS-ISTE-TZ-R1 |
-| Версия / дата | 1.2 / 17.12.2026 |
-| Предыдущая редакция | v1.1, 0af0391ba0fa8e5755383b20e83d50b6515fda78; v1.0 b21f896ce7b42f90242e8c166b94d8936a0a8b8f |
+| Версия / дата | 1.3 / 17.12.2026 |
+| Предыдущая редакция | v1.2 d563b88ef0dd96e55e3795fab13a00c1934a26d3; v1.1 0af0391ba0fa8e5755383b20e83d50b6515fda78; v1.0 b21f896ce7b42f90242e8c166b94d8936a0a8b8f |
 | Изменения v1.1 | §6.1–6.6: действующий AI portfolio, 12 подчинённых integration requirements, модель-neutral proposal/acceptance, fidelity, provenance, capability/resource gates; 16 функциональных IDs и порядок §11 неизменны |
 | Изменения v1.2 | §2.1, уточнённые §3, §6.5/6.7, §7–12 и §15: формальная семантика, закрытие противоречий проекта, acceptance matrix, границы нерешённых контрактов |
-| Статус | REVIEWED DRAFT / FREEZE CANDIDATE — DEC.01–06 OPEN; не implementation admission |
+| Изменения v1.3 | §16: executable-design algorithms for all 16 operations, exact interval algebra, shared boundary partition, AI proposal flow, numeric candidate protocol, reference fixtures and stage constraints; no runtime code |
+| Статус | ALGORITHM DESIGN / FREEZE CANDIDATE — DEC.01–06 OPEN; не implementation admission |
 | Базовый контракт | [MLF-AS-GEO-PORTFOLIO-TZ-R1.md](MLF-AS-GEO-PORTFOLIO-TZ-R1.md), v1.6, main 450a2a14c6652be97528a99d82155ea946bf05a7 |
 | Инженерный baseline | a672c22ec9af02913bf8ff84c23f639688a94c92; [ENG.R1–R2](MLF-AS-GEO-PORTFOLIO-ENG-R1-R2.md) |
 | Область | 2D Semantic Segmentation, явная применимая exclusive policy |
@@ -359,7 +360,7 @@ A freeze candidate is not a frozen specification. Publication does not authorize
 - Every committed exclusive region mutation satisfies exact pixel ownership and applicable conservation; no false BG, hidden overwrite, stale worker or loss of geometry/evidence.
 - Independent oracle, actual Qt, persistence/recovery, consumer/export, resource and human pilot evidence admitted at exact SHA; no applicable P0 or unexplained skip.
 - Review/approved/export/training gates remain independent. User documentation covers operation modes, restrictions, undo, uncertainty, failure reasons and legacy conflicts.
-- Owner sign-off and actual release qualification required. This v1.2 document is design, not a claim of implementation, certification or achieved SLA. All applicable §6 AI subrequirements must pass without increasing the 16 functional IDs.
+- Owner sign-off and actual release qualification required. This v1.3 document is design, not a claim of implementation, certification or achieved SLA. All applicable §6 AI subrequirements must pass without increasing the 16 functional IDs.
 
 ## 14. Traceability to existing baseline
 
@@ -367,7 +368,7 @@ Geometry TZ v1.6: GEO.R4/B (read-only Semantic Map), TZ.01/.02 (intent and mutat
 
 Candidate source review anchors: backend/studio/cv2d_geometry.py (semantic_mask, semantic_draft_view, existing raster operations); backend/studio/cv2d_task_policy.py (pixelCoverage, intent evidence); backend/studio/cv2d_revision_draft.py (runtime versioned saves); desktop/app.py (Canvas/History/derived worker), desktop/client_shell.py (workspace scope), scripts/qualify_cv2d_resources.py (current workload), scripts/qualify_storage_design.py (exact-tree syntactic inventory). Actual SHA qualification is separate.
 
-## 15. Consolidated review register (v1.1 → v1.2)
+## 15. Consolidated review register (v1.1 → v1.2; retained in v1.3)
 
 Static review baseline 0af0391ba0fa8e5755383b20e83d50b6515fda78. Findings below are design gaps and confirmed source-contract limitations, not runtime failure counts. All P0 for applicable design/admission. REMEDIATED IN SPEC means ambiguity resolved in proposed text, not owner approval or implementation.
 
@@ -386,4 +387,147 @@ Static review baseline 0af0391ba0fa8e5755383b20e83d50b6515fda78. Findings below 
 | SR.11 | Merge/Split identity, attributes, reference survival and snap/topology thresholds not fixed | §3.1 deny defaults; concrete identity and threshold protocol OPEN DEC.02/.04 |
 | SR.12 | Acceptance lacked per-function discriminating positive/negative map and freeze criteria | §10.1/12.1 16 functional + 12 AI integration mapping; executable case inventory and protocols OPEN |
 
-**Publication disposition v1.2:** documentation only. No source/schema/CI changes; no runtime PASS, no development authorization. Reviewed parent 0af0391ba0fa8e5755383b20e83d50b6515fda78 has all four expected workflow families queued at review. Existing exact-SHA evidence cannot transfer automatically. DEC.01–06 OPEN; Specification Freeze HOLD; ISTE implementation HOLD; Geometry ENG.RQ/D1 HOLD pending actual results. Main and Geometry TZ v1.6 unchanged.
+**Historical publication disposition v1.2:** documentation only. No source/schema/CI changes; no runtime PASS, no development authorization. Reviewed parent 0af0391ba0fa8e5755383b20e83d50b6515fda78 has all four expected workflow families queued at review. Existing exact-SHA evidence cannot transfer automatically. DEC.01–06 OPEN; Specification Freeze HOLD; ISTE implementation HOLD; Geometry ENG.RQ/D1 HOLD pending actual results. Main and Geometry TZ v1.6 unchanged.
+
+
+## 16. Algorithmic Design — deterministic territory operations (v1.3)
+
+This section refines §2–10; §11 remains the only implementation sequence, §4 the only 16 functional IDs, §6.2 the only 12 AI subrequirements. Algorithms are proposed normative candidates for DEC.01–06, not executable source, implementation authorization or measured evidence. In case of doubt use stricter existing guards; no persisted contract extension authorized. R1 implements only admitted R1 operations; later algorithms are specified now to avoid redesign, not activated early.
+
+### 16.1. Actual reusable primitives and limitations
+
+Source reviewed at d563b88ef0dd96e55e3795fab13a00c1934a26d3:
+- backend/studio/geometry.py checked_rle validates compressed COCO runs, mask_from_array rejects empty masks, validate_objects caps 200 objects/5000 vertices, coco_stats decodes saved RLE before trusting area. Dual Polygon/RLE uses RLE as authority. No existing streaming decode guarantee.
+- backend/studio/cv2d_geometry.py semantic_mask uses class indices and full output with per-object decode and chunked scratch, raises FIRST_CONFLICTING_PAIR; does not implement a mutable territory engine.
+- backend/studio/mask_topology.py topology uses foreground 8/background 4, watershed_proposal returns per-seed parts and unresolved ridge pixels; its result is a proposal. backend/studio/instance_separation.py separate limits 2,000,000 pixels and 8 distinct seeds, assigns unresolved by Euclidean nearest seed, ties earlier seed; this instance-specific automatic assignment must NOT be silently reused as semantic truth.
+- backend/studio/radial_refinement.py MAX_PIXELS=12,000,000, MAX_SEARCH=128; polygon_refinement.py MAX_SHIFT=32. Preserve existing kernel-specific caps and additional guards. Not every current kernel supports arbitrary ROI or exact local boundary partition.
+- Existing segmentation registry and immutable Proposal (§6); model output never owns semantic class. No extra model, topology DB, persistent owner map, general-purpose graph library or service required. Reuse current modules if safe; interval algebra and corridor partition below need implementation and independent parity before exposure.
+
+### 16.2. Discrete canonical geometry and exact set algebra
+
+D = integer pixel coordinates (x,y), 0 ≤ x < W, 0 ≤ y < H. Pixel support is defined by existing COCO rasterization and canonical RLE, not ad hoc center-in-polygon floating arithmetic. RLE linear position j=x*H+y (column major). RLE runs are half-open intervals [start,end), foreground runs only; canonical representation may coalesce adjacent intervals in linear order, but spatial neighbors always use x,y and must never wrap across column borders. Empty intermediate set valid in calculation only; cannot serialize as nonempty object. Reject malformed, out-of-bounds, nonfinite coordinates before normalization; explicit ROI clip is different from silently clipping invalid input.
+
+Proposed exact fast path: read validated compressed RLE sequentially; derive foreground intervals and stream union/intersection/difference using two pointers. No full bitmap required for pure RLE set ops if output is also bounded and validated. Re-encode exact COCO compressed runs with existing checked_rle compatibility; independently compare with dense boolean oracle/pycocotools on small and adversarial fixtures. This is a design choice, not a claim of an existing implementation. If native pycocotools merge is used, count native allocation and actual runtime; difference needs independently proven support. Current coco_stats decode/validation remains mandatory unless an equivalently strict bounded verifier is approved and proven; do not bypass it for speed.
+
+For sorted interval streams A,B: intersection emits [max(starts),min(ends)) when nonempty, advances interval with earlier end (both on equal); difference emits uncovered portions of A while skipping B; union merges sorted intervals including adjacent ones. O(rA+rB) time, O(1) cursor scratch plus output/validation; no claim of constant output memory. For up to 200 objects: per-class union and conflict sweep via bounded heap or repeated merge; avoid retaining all class unions when budget exceeded. Conservative bbox broad phase only skips candidates proven disjoint in canonical raster; bbox overlap alone never implies conflict. Count exact area=sum interval lengths and XOR by symmetric difference. Stable order category_code then object ID for enumeration/diagnostics only, never class precedence. Output run/byte count checked incrementally against approved storage, history, operation limits before appending; overflow rejects entire proposal. Cancellation at bounded batches and native call boundaries; uninterruptible kernel must be bounded or isolated by existing worker.
+
+Use dense local masks only for spatial operations (distance, morphology, watershed, topology, edge path). ROI has explicit origin, dimensions, read-only halo of kernel radius, writable interior; halo not published. Every result restored in canonical image coordinates and checked by full-domain invariants. Do not approximate exact masks through display resolution. Polygon preservation only when candidate has valid simple contour <=5000 vertices and independent roundtrip equality; otherwise exact RLE. No forced mask-to-polygon conversion. Unchanged objects preserve canonical object and attribute bytes.
+
+### 16.3. Common algorithm / transactional plan
+
+Pseudocode is language-neutral and not a new DTO contract:
+
+    capture immutable context C, objects O, intent/evidence/coverage E
+    guard(current scope, applicable exclusive policy, exact revision, role, DRAFT)
+    validate identities, dimensions, region intent, class codes, locks, object count
+    preflight memory/work/serialized bytes (include retained state)
+    N = canonical_candidate(user gesture or verified immutable raw AI proposal)
+    plan = calculate(operation, O, N, ROI, selected IDs, parameters, locks)
+    if canceled or stale: discard plan
+    if invalid or out of budget: deny, no mutation
+    if geometric no-op and no explicit admissible evidence-only action: no history/revision
+    validate all final objects and identity/attribute/reference rules
+    prove protected/unchanged object equality, global cross-class overlap=0,
+          operation-specific union/partition/support invariant,
+          exact candidate raster and post-constraint prompts when AI
+    generate exact preview, affected before/after IDs/counts and deletion warnings
+    confirm exact plan digest (manual release may be confirmation only for simple Protect
+          if preview already exact; multi-object/destructive/AI requires explicit confirm)
+    revalidate context and exact preview digest; if changed, recompute/reconfirm, never rebase silently
+    atomic local mutation with pending intent/evidence/coverage, one history entry
+    on durable Save: recheck approved authority/expected revision in existing transaction
+          validate final state and evidence; publish one coherent revision or rollback
+    refresh derived map; post-commit reload failure follows §7 recovery
+
+C includes canonical image digest/dimensions, saved revision, draft generation/digest, project/user/scope, category/taxonomy/policy mapping, current protected state, operation and target IDs, candidate identity. Selection/zoom changes that alter operation meaning cancel pending gesture; pure display resize cannot alter canonical candidate. Pending result stays ephemeral. Before commit compute geometry difference, then invalidate coverage; an empty clip/no-op must not invalidate evidence or add history just because attempted. All write routes covered by §5.1; direct Save cannot bypass ownership check. Implementation of pending state/authority and evidence remains DEC.02/.03/.06.
+
+### 16.4. R1 — foundational operations
+
+**ALG.01 → ISTE.01 Exclusive Pixel Ownership.** For each class c build support union A_c from eligible REGION_CONTOUR objects; same-class duplicates are unioned only for checks. For a prospective result, stream intersections across different classes; return conflict-free only if every cross-class pair has area zero. Stable first-pair diagnostic is optional early exit on failure and never a global count. Verify all domain, including hidden/locked; refuse ordinary mutation if preexisting conflict. Explicit repair uses same candidate pipeline but must result in a globally conflict-free domain in one authorized operation. No conflict map silently turned to IGNORE. Oracle: compare independent pixel label sets, including touching edges, diagonal, nested and 3-way conflicts.
+
+**ALG.02 → ISTE.02 Protect Existing.** Let F = union of supports of classes other than k. Given exact N, compute V=N minus F. New object gets V; replace selected unlocked object keeps ID and gets V (old support not included implicitly). All other objects byte-identical. An empty V is no-op for both new and replace; never deletes target. For an AI proposal whose positive points were removed, deny rather than no-op success. Preview old/new/blocked support; any freed pixels become unconfirmed, not BG. If target geometry is protected or not an eligible region, deny.
+
+**ALG.03 → ISTE.03 Territory Transfer.** Let T be the requested addition (not replacement), P the union of protected/locked pixel support, and V=T minus P. Reject protected target; for each foreign-class unlocked donor intersect V with donor, subtract V from donor; do this for ALL overlapping donors including same-class duplicates within the donor class. New target=V or existing target M_t union V. No same-class merge. Precompute empty donors, reference/attribute and object-count constraints, show all deletions before confirmation; if any donor deletion is not permitted, reject whole plan. No partial commit. U'=U union V; only if V subset U call operation pure redistribution with fixed union. Class-wise counts use unions, not sum of individual areas. Preview distinguishes newly labeled, transferred, already-owned and protected-clipped pixels; do not count duplicates as newly gained. Proposed intent of changed objects must follow approved evidence rules, not auto-propagate. Verify all old donors outside V unchanged in support, every untouched object byte-identical.
+
+**ALG.04 → ISTE.04 Nested Territories.** Select an outer donor and inner class; require N subset outer support, N nonempty, different class. R1 strict internal nesting: N does not touch outside-support boundary in 4-neighbor edge adjacency (border-touching candidate belongs to ordinary Transfer instead). Transfer exact N minus protected pixels using ALG.03; preview inner clipped geometry, outer residual components/holes, preserve outer ID if nonempty. Other same-class donor supports crossing N must also be considered. No synthetic polygon hole: exact RLE. If protected pixels or context prevent a meaningful nested result, deny or present a new explicitly confirmed ordinary Transfer, not hidden fallback.
+
+### 16.5. R2 — boundary editing
+
+**ALG.05 → ISTE.05 Shared Boundary.** Candidate corridor R lies in S=A union B, exactly two selected nonempty editable objects of different classes, no third/other support in writable corridor (including same-class). Extract actual A/B contact edges on pixel grid (4-neighbor adjacency); corner-only touching is not a shared edge. Choose connected local contact arc and its two endpoints; hold outside R labels, endpoint anchors, protected pixels fixed. User moves arc/control points; rasterize candidate as a simple oriented chain on grid edges (not painting a strip). Use candidate grid edges as barriers in 4-neighbor traversal of S within R, seed/anchor each side from fixed A/B supports adjacent to corridor. Each connected writable component must have exactly one class anchor; components with conflicting/no anchor, invalid self-intersection, disconnected endpoint mapping, triple junction, empty target or outside-corridor movement deny. Assign components by anchor, preserve original A/B outside R. Then A' union B'=S, intersection empty, symmetric difference outside R empty. Never independently move both contours. For initial R2 restrict to one simple arc/two sides; ambiguous closed loops use Nested/Transfer or deny. Candidate algorithm remains subject to proof for diagonal connectivity and endpoints; no general topological editor required.
+
+**ALG.06 → ISTE.06 Magnetic Boundary.** During manual region trace, project pointer onto nearest eligible existing boundary edge within approved threshold and local search window; snap only if unambiguous and within same candidate ROI. Prefer exact existing shared grid edge over a visually close point. Keep enter/exit hysteresis (enter distance smaller than exit) to avoid jitter; if two distinct classes/edges tied under approved tolerance, do not snap automatically. Snap is transient, no geometry mutation. Complete candidate raster goes through Protect or explicitly chosen Transfer and independent validation. Do not promise all gaps are eliminated by vertex snapping. Use screen-space distance for UX, convert using actual zoom/DPR transform and cap image displacement; final support is canonical. Escape/disable restores unsnapped proposal, not a second history entry.
+
+**ALG.07 → ISTE.07 Smart Semantic Brush.** Sweep approved existing brush footprint along captured pointer samples, union raster stamps in bounded ROI so rapid motion doesn't create sampling gaps; preserve existing brush radius/sample limits. Protect stroke uses ALG.02 creation or union with target prior support before replace. Transfer stroke uses ALG.03 addition; preview affected donor diff and explicit confirm. Eraser subtracts swept set from selected target only; same-class overlaps on other objects remain owned, no class-wide erase unless explicit operation already allowed; empty target deny or existing separate deletion route. Released pixels computed as old class union minus new class union and marked unconfirmed as needed. One release/confirm = one history entry, zero on cancel; no per-event history or full-image worker in mouseMove. Magnetic/edge-aware variants require respective qualification, not default automatic refinement.
+
+### 16.6. R3 — topology and morphology
+
+**ALG.08 → ISTE.08 Boundary Gap Repair.** In user-selected bounded corridor R, G=unowned pixels inside R, exclude protected and confirmed BG unless explicitly re-authorized as foreground; no implicit BG overwrite. Find small candidate gap components adjacent to exactly two selected different classes; reject open components touching corridor boundary when closure cannot be proven, third-class adjacency, components above approved max width/area. Compute distances to selected supports (candidate exact integer grid metric under DEC.04). Propose labels for pixels nearer to one side; ties stay unresolved, do not choose class by index. User explicitly confirms assignment; if unresolved pixels remain, preserve IGNORE where representable, or deny if coverage contract incompatible. No automatic filling, no claim of correctness from gap width. Compare before/after support, preserve all existing labels, expected union grows by exactly accepted gap pixels.
+
+**ALG.13 → ISTE.13 Territory Merge.** Select >=2 eligible unlocked objects of same category, validate identical applicable attributes/intent or approved explicit resolution, no unresolved references. Exact union, user chooses survivor ID, confirm removed IDs; preserve attributes by existing policy, lineage and prior revisions. No auto merge of merely touching objects. Nonempty union, equal class union before/after, no new pixels. If existing reference/evidence representation cannot express this, HOLD.
+
+**ALG.14 → ISTE.14 Territory Split.** On one unlocked source S, user provides cut grid-edge barrier or explicit partition candidate. Flood within S across allowed neighbor edges; candidate parts must be nonempty disjoint and union exactly S. For closed selected subregion P, use S∩P and S minus P; for open cut require valid endpoints and exactly two intended parts (otherwise explicit separate multi-part protocol or deny). User assigns class/identity; proposed minimum retains old ID on user-selected survivor and generates new ID for other part via existing generator, only after DEC.02 approves reference/attribute rules. Reclassification explicit and full-domain overlap checked. Cut line removes no pixels; ambiguous ridge stays unresolved until assigned or deny. Never apply split to protected object or infer category from side.
+
+**ALG.15 → ISTE.15 Smart Expand.** Within bounded ROI + halo, candidate binary dilation of selected support using approved structuring element and radius, original support always retained. Dilation clipped to explicit operation ROI (old support outside ROI unchanged) and D, then Protect foreign classes or explicit Transfer only. Exact new pixels, no automatic same-class merges; protected donors excluded. Preview distance/radius and changed counts. Reject if candidate cap exceeded; do not downsample canonical result.
+
+**ALG.16 → ISTE.16 Smart Shrink.** Within writable ROI, compute erosion under approved structuring element and border convention, preserve outside ROI; result subset of original. Zero target deny (separate explicit delete), exact released class-union pixels become unconfirmed; no implicit transfer or BG. Show holes/components changes and thin-region disappearance before confirm; preserve lossless RLE. Morphology changes semantic support by explicit user request, not a fidelity conversion; verify exactness against the requested operation, not equality to old mask.
+
+### 16.7. R4 — AI boundary intelligence
+
+**ALG.09 → ISTE.09 AI Boundary Refinement.** Use existing admitted SAM/Contrast Contour/refinement for a proposal in selected corridor, respecting each kernel capability/cap and model identity. For two-class refinement S fixed, candidate V for class A restricted to writable R inside S. Set A'=(A outside R) union V; B'=(B outside R) union ((S∩R) minus V). Preserve all outside-corridor support, no third/locked support, both targets nonempty, verify continuity/anchor constraints of ALG.05 where shared arc applies. Candidate that breaks topology/anchors or contradicts explicit prompts is denied; never smooth independently on both sides. Human reviews original boundary, proposal, diff and exact constrained result. Model may be wrong; no auto acceptance. Single-target refinement uses Protect/Transfer as applicable, not unauthorized shared redistribution.
+
+**ALG.11 → ISTE.11 Seed-Based Partition.** Select explicit source region S and class seeds (canonical coordinates, class identities, unique positions). For reuse of current separate limit 2 MP and 2–8 seeds; proposed semantic route consumes watershed_proposal parts and unresolved, not automatic nearest-seed class assignment of separate(). Group seed parts by selected class, require every seed remains in its intended class support, disjoint parts subset S. Outside support never labeled. Ridge/unassigned pixels: preview unresolved; user confirms deterministic distance assignment (stable ties remain unresolved) or draws boundary, only then exact fixed-domain partition; unresolved may remain IGNORE only when current coverage and operation permit and union loss explicitly authorized, otherwise deny. For fixed-union reclassification require union S, exact XOR=0, no lost ridges. Multiple disconnected components require valid seeds/coverage for each or deny. Native watershed differences across OS treated as separate proposal outputs; deterministic constraints given same input, compare model/kernel parity under approved protocol, no cross-OS bit-exact claim for inference itself.
+
+**ALG.12 → ISTE.12 Smart Fill.** Choose seed inside explicit bounded region with verified closed barrier. Flood 4-neighbor unowned permitted pixels or selected existing support under explicit operation mode; reject if flood can escape through open boundary to unauthorized ROI border, encounter protected area requiring reassignment, exceeds caps, or source barrier ambiguous. Candidate exact region; normal Protect for unowned pixels, explicit Transfer for existing different class. Preview before confirm; no automatic background fill. Use existing classical kernel only if closed-region behavior proven, otherwise bounded flood on local raster.
+
+### 16.8. R5 — uncertainty
+
+**ALG.10 → ISTE.10 Uncertainty Zone.** User chooses exact uncertain region Z within selected eligible support. Show affected class labels and counts. If existing facts permit only global FOREGROUND_ONLY, a specific removal may be proposed only with explicit acceptance that ALL unoccupied pixels become IGNORE, not localized uncertainty while keeping WHOLE_DOMAIN. Local Z coexisting with confirmed BG is HOLD pending DEC.03 approved versioned representation. No fake class, no unsupported hidden metadata. When admitted, subtract Z from all affected eligible class supports, preserve protected/unchanged geometry, bind uncertainty and coverage to exact new revision, do not allow all-IGNORE training. AI disagreement is diagnostic proposal only; no confidence score treated as ground truth. Class fill of Z requires human action and revalidation of coverage evidence.
+
+### 16.9. AI algorithm (all existing engines)
+
+For raw P from existing adapter: verify model allowlist and artifact, ImageIdentity and dimensions, prompts/capability; restore ROI to canonical coordinates; validate raw nonempty mask and original point prompts. Obtain selected class from pinned taxonomy and operator, not model. Run ALG.02/03 for R1, ALG.09/11/12 for admitted R4 routes; recheck final target mask contains all positive and excludes all negative points (for transfer-to-existing distinguish raw proposal prompt and accepted target; both final accepted target and constrained added support must meet applicable positive prompts; reject ambiguous cases). Box is prompt not hard ROI; explicit ROI is hard. Raw score stays unchanged and uncalibrated, accepted geometry has its own digest. No fallback engine without explicit choice. Need approved pending evidence contract §6.7 for raw and transformed result, all affected donors, prompts, model hash, confirmation and revision; do not use current immediate single-object Save as shortcut.
+
+### 16.10. Numeric protocol candidates — DEC.04/.05 OPEN
+
+The following are conservative proposed starting values for review, not measured optimal thresholds or automatic owner approvals. Use canonical pixels except explicit logical UI distances. No enlargement of existing limits. Different thresholds require pre-registration and rerun, not result-driven relaxation.
+
+| Parameter | Proposed initial value / rule | Reason and boundary |
+|---|---|---|
+| Pixel connectivity | foreground 8/background 4 for topology; edge contact/flood barriers 4-neighbor | matches current topology; explicit diagonal tests |
+| Snap enter / exit | 6 / 9 logical screen px, image displacement cap 8 canonical px | hysteresis; actual zoom/DPR conversion, skip ambiguous ties |
+| Shared corridor | user-defined, suggested half-width 8 canonical px, hard candidate 32 px | local edit, no unrestricted boundary movement |
+| Gap | ≤4 px full width along approved integer distance criterion; area cap proposed 4096 px per component | candidate detection only; actual max-width oracle must be approved (e.g. max local thickness via 4-neighbor distance-to-complement, 2*d-1 convention) |
+| Morphology | disk structuring element dx²+dy²≤r², r=1..16 canonical px; explicit radius | deterministic operation; halo r; outside D zero for erosion only after user sees border effect |
+| Spatial ROI | ≤2 MP initial watershed/partition/fill and bounded local distance/graph candidate | conservative existing separation cap; other model/refinement limits retained; no global shrink cap change |
+| Seeds | 2..8 distinct for current watershed reuse; ties unresolved until confirmation | no silent tie class assignment |
+| Exact set ops | XOR=0; zero lost/added pixels beyond operation contract | no IoU approximation for ownership |
+| Heavy worker | ≤1; checkpoints per bounded interval/row/chunk and before publish | native timeout/checkpoint feasibility must be established |
+
+Snap tie rule proposed: distinct eligible edge targets at same minimum canonical squared distance → no snap, stable order only diagnostic. Gap candidate distance to A/B using integer Manhattan graph distance within G plus adjacent class anchors (not through obstacles); equal distance unresolved. Morphology outside writable ROI computed using halo then published only within ROI; preserve outside. Flood closure criterion and corridor endpoint topology require independent fixtures before freeze. Proposed numeric values are not existing engine defaults; no change to current brush limits. DEC.05 still needs memory accounting, max encoded/temporary/evidence bytes, timings/host and cancellation protocol. Use §9/9.1; at 60MP avoid holding multiple full-frame masks; interval path not assumed to satisfy latency until actual benchmarks.
+
+### 16.11. Independent worked fixtures (design expectations; not tests executed)
+
+Use explicit small-grid support sets and independent boolean reference, no production set-operation helper as oracle. At A0 register exact fixture bytes, coordinates, expected per-pixel labels, identities, counts and errors. Illustrative minimal cases:
+
+| Fixture | Input / action | Expected |
+|---|---|---|
+| F1 | 8×6; A=[1,5)×[1,5) (16 px), new B=[3,7)×[2,5) (12 px); Protect | overlap 6; A=16 unchanged, B=6, U=22, overlap=0 |
+| F2 | same F1; Transfer to new B | A=10, B=12, U=22, overlap=0 |
+| F3 | 8×6; A=[1,5)×[1,5) (16), B=[5,7)×[1,5) (8), addition T=[3,6)×[2,4) (6); Transfer | donor A loses 4; B gains 4, already owned 2; A=12, B=12, U=24 unchanged |
+| F4 | 7×7 outer A=[1,6)×[1,6) (25); inner B=[2,5)×[2,5) (9) | A=16, hole=1 (FG8/BG4); B=9; U=25 |
+| F5 | F1 with all A locked | Transfer clips protected 6; same support as Protect, no mutation A; preview reports blocked 6 |
+| F6 | B candidate fully contained in A, Protect replace of existing B | empty candidate → no-op; old target and history/coverage unchanged |
+| F7 | 6×4 full rectangular S, A=x<3, B=x>=3; move shared boundary at x=3 to x=4 over all 4 rows with valid anchors and no third | A=16, B=8, U=24, intersection=0; exact outside-corridor support invariant |
+| F8 | gap column x=3 between A=x≤2 and B=x≥4, equal distance | tie remains unresolved until human assignment, no automatic class |
+| F9 | A and another same-class donor overlap T; Transfer to B | subtract T from BOTH donors; class union exact, no residual cross-class overlap |
+| F10 | positive click falls in clipped foreign territory | reject AI constrained proposal; no draft/evidence/revision changes |
+| F11 | RLE interval ends at j=H and next begins j=H | set algebra may coalesce; topology must not treat (0,H-1) and (1,0) as 4-neighbors |
+| F12 | policy superseded after exact preview confirmation / before Save | reject/reconfirm under approved authority protocol, no stale durable publication |
+| F13 | source 5×5 solid region, r=1 disk erosion with zero exterior, full ROI | expected centered 3×3=9 pixels, 16 released; no BG inference |
+| F14 | same-class Merge A,B with overlapping 3 px, sizes 10 and 8 | union 15; explicit survivor, no new pixels |
+| F15 | Split source 24 pixels by valid barrier, parts 8 and 16 | pairwise intersection=0, union=24; no lost cut/ridge pixels |
+| F16 | watershed unresolved ridge not assigned; fixed-union operation | no commit until explicitly resolved, no silent nearest-seed fill |
+
+F7 is a set-level oracle for a valid partition, not proof of actual grid-edge drawing/anchor eligibility. Add all §10.1 cases, exact encoded RLE runs across column boundaries, random small masks, holes/disconnected, 200 objects and 60MP high-run adversarial cases, stale worker, fault injection, undo-before-save and old reader tests. Model actual outputs qualify separately; postprocessing oracle consumes actual raw prediction. No scope increase, all ALG.xx are aliases of existing ISTE.xx, not independent requirements. A0 must freeze algorithm choices/thresholds, authority and pending evidence contract, fixture applicability/RTM and resource protocol. Development remains HOLD until §11 conditions.
+
+**Publication disposition v1.3:** documentation only. Algorithmic design 16/16; existing 12 AI requirements and 8 qualification gates unchanged. No implementation, measured SLA, new dependency/schema or authorization. DEC.01–06 remain OPEN; Specification Freeze HOLD; Geometry ENG.RQ/D1 dependencies unchanged. Main unchanged; no automatic CI evidence transfer to successor SHA.
