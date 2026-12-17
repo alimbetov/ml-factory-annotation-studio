@@ -122,6 +122,7 @@ class Canvas(QWidget):
         self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
         self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
         self.freehand_enabled=os.environ.get("MLF_DEV_FREEHAND")=="1"
+        self.obb_enabled=os.environ.get("MLF_DEV_OBB")=="1"
         self._lasso_timer=QTimer(self)
         self._lasso_timer.setSingleShot(True)
         self._lasso_timer.timeout.connect(self._lasso_expired)
@@ -407,7 +408,8 @@ class Canvas(QWidget):
     def set_tool(self, mode):
         if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
                         | ({"ELLIPSE"} if self.ellipse_enabled else set())
-                        | ({"FREEHAND"} if self.freehand_enabled else set())):
+                        | ({"FREEHAND"} if self.freehand_enabled else set())
+                        | ({"OBB"} if self.obb_enabled else set())):
             raise ValueError("Неизвестный инструмент")
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
@@ -812,18 +814,58 @@ class Canvas(QWidget):
         return {"NW":(x,y),"N":(mx,y),"NE":(u,y),"E":(u,my),
                 "SE":(u,v),"S":(mx,v),"SW":(x,v),"W":(x,my)}
 
+    def selected_obb_frame(self):
+        from backend.studio.cv2d_geometry import manual_obb_frame
+        if (not self.obb_enabled or not self.intent_enabled or self.image.isNull()
+                or not 0<=self.selected_index<len(self.objects)):return None
+        obj=self.objects[self.selected_index]
+        return manual_obb_frame(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+
+    def obb_screen_handles(self,frame):
+        cx,cy,bw,bh,angle=frame
+        c,t=math.cos(angle),math.sin(angle)
+        handles={name:self.map_point((cx+x*c-y*t,cy+x*t+y*c))
+                 for name,(x,y) in self.box_handles((-bw/2,-bh/2,bw/2,bh/2)).items()}
+        center=self.map_point((cx,cy))
+        delta=handles["N"]-center
+        length=math.hypot(delta.x(),delta.y())
+        if length>0:handles["ROTATE"]=handles["N"]+delta*(24/length)
+        return handles
+
+    def _obb_hit(self,frame,point):
+        handles=self.obb_screen_handles(frame)
+        hits=[]
+        for name,xy in handles.items():
+            delta=xy-point
+            distance=delta.x()**2+delta.y()**2
+            if distance<=8**2:hits.append((distance,name))
+        if hits:return min(hits)[1]
+        cx,cy,bw,bh,a=frame
+        x,y=self.raw_image_point(point);dx,dy=x-cx,y-cy
+        u,v=dx*math.cos(a)+dy*math.sin(a),-dx*math.sin(a)+dy*math.cos(a)
+        return "MOVE" if abs(u)<=bw/2 and abs(v)<=bh/2 else None
+
     def _box_press(self,point):
         if not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED"):
             raise ValueError("BOX: включите режим контуров.")
         raw=self.raw_image_point(point)
-        if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+        frame=self.selected_obb_frame() if self.tool_mode=="OBB" and not self.pending else None
+        obb_handle=self._obb_hit(frame,point) if frame is not None else None
+        if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()) and obb_handle!="ROTATE":
             raise ValueError("Точка вне изображения.")
         if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.intent_enabled or self.pending):
             raise ValueError("Ellipse: требуется versioned Geometry Intent workspace.")
         if self.tool_mode=="FREEHAND" and (not self.freehand_enabled or not self.intent_enabled or self.pending):
             raise ValueError("Lasso: требуется versioned Geometry Intent workspace.")
+        if self.tool_mode=="OBB" and (not self.obb_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("OBB: требуется versioned Geometry Intent workspace.")
         bounds=self.selected_box_bounds() if self.tool_mode=="BOX" and not self.pending else None
         handle=None;source=None
+        if obb_handle:
+            if self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index):
+                raise ValueError("OBB: объект скрыт, заблокирован или ожидает сохранения.")
+            handle=obb_handle
+            source=copy.deepcopy(self.objects[self.selected_index])
         if bounds is not None:
             hits=[]
             for name,xy in self.box_handles(bounds).items():
@@ -837,7 +879,7 @@ class Canvas(QWidget):
                     raise ValueError("BOX: объект скрыт, заблокирован или ожидает сохранения.")
                 source=copy.deepcopy(self.objects[self.selected_index])
         self._box_gesture={"screen":QPointF(point),"origin":raw,"anchor":copy.deepcopy(self.pending),
-                           "handle":handle,"bounds":bounds,"source":source,
+                           "handle":handle,"bounds":bounds,"frame":frame,"source":source,
                            "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
                            "category":self.category,"image":self.image.cacheKey(),"tool":self.tool_mode}
         if self.tool_mode=="FREEHAND":
@@ -850,9 +892,16 @@ class Canvas(QWidget):
         self.update()
 
     def _box_candidate(self,gesture,point,*,circle=False):
-        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit,ellipse_bounds
+        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit,ellipse_bounds,manual_obb_edit,manual_obb_points
         target=self.raw_image_point(point)
         w,h=self.image.width(),self.image.height()
+        if gesture["tool"]=="OBB":
+            if gesture["handle"]:
+                frame=manual_obb_edit(gesture["frame"],gesture["handle"],gesture["origin"],target,w,h,snap=circle)
+                return manual_obb_points(frame,w,h)
+            # Initial creation uses bounding drag; orientation is subsequently
+            # set by the same local-axis rotation gesture.
+            return rectangle_points(gesture["origin"],target,w,h)
         if gesture["tool"]=="ELLIPSE":
             return ellipse_bounds(gesture["origin"],target,w,h,circle=circle)
         if gesture["handle"]:
@@ -933,13 +982,35 @@ class Canvas(QWidget):
                         or self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)):
                     raise ValueError("BOX: выбранный объект изменился.")
                 if not dragged:return
-                points=self._box_candidate(gesture,point)
+                points=self._box_candidate(gesture,point,circle=circle)
+                if gesture["tool"]=="OBB":
+                    if not self.obb_enabled or not self.intent_enabled:
+                        raise ValueError("OBB: versioned Geometry Intent required.")
+                    # A snapped angle/no-op must not create a new revision
+                    # merely because of floating-point reconstruction.
+                    if all(math.hypot(a[0]-b[0],a[1]-b[1])<=1e-9
+                           for a,b in zip(points,source["points"])):
+                        return
                 checked=validate_objects([dict(source,points=points)],self.image.width(),
                                          self.image.height(),self.categories)[0]
                 if checked==source:return
                 objects=list(self.objects);objects[self.selected_index]=checked
                 if self._commit_draft(objects,intent_updates={source["id"]:gesture["claim"]}):
                     self.changed.emit()
+            elif gesture["tool"]=="OBB":
+                if not dragged:return
+                if not self.obb_enabled or not self.intent_enabled:
+                    raise ValueError("OBB: versioned Geometry Intent required.")
+                if len(self.objects)>=200:raise ValueError("Максимум 200 объектов на изображении")
+                identifier=str(uuid.uuid4())
+                points=self._box_candidate(gesture,point,circle=circle)
+                obj=validate_objects([{"id":identifier,"categoryId":self.category,"points":points}],
+                                     self.image.width(),self.image.height(),self.categories)[0]
+                if self._commit_draft(self.objects+[obj],intent_updates={
+                        identifier:{"intent":"ORIENTED_BOUND","sourceTool":"OBB"}}):
+                    self.changed.emit()
+                    # Select newly created object for immediate rotation.
+                    self.objectSelected.emit(len(self.objects)-1)
             elif not gesture["anchor"] and not dragged:
                 raw=self.raw_image_point(point)
                 if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
@@ -1118,6 +1189,36 @@ class Canvas(QWidget):
                 for xy in self.box_handles(bounds).values():
                     center=map_point(xy)
                     painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+        if (self.obb_enabled and self.tool_mode=="OBB" and self.overlays_visible
+                and self.overlay_mode in ("POLYGON","COMBINED") and not self.edit_block_reason):
+            from backend.studio.cv2d_geometry import manual_obb_frame
+            painter.save()
+            frame=self.selected_obb_frame()
+            if self._box_preview is not None:
+                painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(QPolygonF([map_point(p) for p in self._box_preview]))
+                frame=manual_obb_frame({"points":self._box_preview},{"intent":"ORIENTED_BOUND","sourceTool":"OBB"},
+                                       self.image.width(),self.image.height())
+            if frame is not None and (self._box_preview is not None or
+                    (not self.object_protected(self.selected_index) and not self.mask_output_awaits_save(self.selected_index))):
+                handles=self.obb_screen_handles(frame)
+                painter.setPen(QPen(QColor("#70b7ff"),1.5))
+                painter.setBrush(QColor("white"))
+                for name,center in handles.items():
+                    if name=="ROTATE":continue
+                    painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+                if "ROTATE" in handles:
+                    painter.setPen(QPen(QColor("#ffcf55"),1.5))
+                    painter.setBrush(QColor("#ffcf55"))
+                    painter.drawLine(handles["N"],handles["ROTATE"])
+                    painter.drawEllipse(handles["ROTATE"],5,5)
+                cx,cy,bw,bh,a=frame
+                center=map_point((cx,cy))
+                painter.drawText(handles["NW"]+QPointF(4,-8),
+                    f"{bw:.1f} × {bh:.1f} px · {math.degrees(a):.1f}°")
+                painter.drawEllipse(center,2,2)
+            painter.restore()
         if (self._box_gesture is not None and self._box_gesture["tool"]=="FREEHAND"
                 and self.overlays_visible and not self.edit_block_reason):
             trace=self._box_gesture["trace"]
@@ -1492,11 +1593,12 @@ class Canvas(QWidget):
         rect = self.image_rect()
         point = event.position()
         if not rect.contains(point):
-            return
+            frame=self.selected_obb_frame() if self.tool_mode=="OBB" else None
+            if frame is None or self._obb_hit(frame,point)!="ROTATE":return
         if self.edit_block_reason:
             self.editBlocked.emit(self.edit_block_reason)
             return
-        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
+        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "OBB", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
@@ -1562,7 +1664,7 @@ class Canvas(QWidget):
                 self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
-            elif self.tool_mode in ("ELLIPSE","FREEHAND"):
+            elif self.tool_mode in ("ELLIPSE","FREEHAND","OBB"):
                 self._box_press(point)
                 event.accept()
                 return
@@ -1954,6 +2056,8 @@ class StudioWindow(QMainWindow):
             self.tool.addItem("Эллипс / окружность (Shift) · DEV","ELLIPSE")
         if self.canvas.freehand_enabled:
             self.tool.addItem("Свободный контур / Lasso · DEV","FREEHAND")
+        if self.canvas.obb_enabled:
+            self.tool.addItem("Поворотный прямоугольник · OBB (Shift 15°) · DEV","OBB")
         self.tool.currentIndexChanged.connect(self.change_tool)
         # The rail is the visible selector; retain the single underlying combo model.
         common.addWidget(self.tool)
@@ -1963,6 +2067,7 @@ class StudioWindow(QMainWindow):
         tools=[("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")]
         if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс",None))
         if self.canvas.freehand_enabled:tools.insert(3 if self.canvas.ellipse_enabled else 2,("FREEHAND","Лассо",None))
+        if self.canvas.obb_enabled:tools.insert(2+int(self.canvas.ellipse_enabled)+int(self.canvas.freehand_enabled),("OBB","OBB",None))
         for code,label,key in tools:
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
@@ -2035,6 +2140,12 @@ class StudioWindow(QMainWindow):
             self.box_info.setWordWrap(True)
             self.box_info.setVisible(False)
             right_l.addWidget(self.box_info)
+        if self.canvas.obb_enabled:
+            self.obb_info=QLabel()
+            self.obb_info.setObjectName("obb_inspector")
+            self.obb_info.setWordWrap(True)
+            self.obb_info.setVisible(False)
+            right_l.addWidget(self.obb_info)
         history = QHBoxLayout()
         self.undo_btn = QPushButton("Undo")
         self.redo_btn = QPushButton("Redo")
@@ -3475,6 +3586,12 @@ class StudioWindow(QMainWindow):
             if bounds is not None:
                 x,y,u,v=bounds
                 self.box_info.setText(f"BOX · X {x:.2f} · Y {y:.2f} px\nW {u-x:.2f} · H {v-y:.2f} px\nS {(u-x)*(v-y):.2f} px² (геометрическая площадь)")
+        if hasattr(self,"obb_info"):
+            frame=self.canvas.selected_obb_frame()
+            self.obb_info.setVisible(frame is not None)
+            if frame is not None:
+                cx,cy,bw,bh,a=frame
+                self.obb_info.setText(f"OBB · C ({cx:.2f}, {cy:.2f}) px\nW {bw:.2f} · H {bh:.2f} px\nУгол локальной оси {math.degrees(a):.2f}°\nS {bw*bh:.2f} px² (геометрическая площадь)")
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)

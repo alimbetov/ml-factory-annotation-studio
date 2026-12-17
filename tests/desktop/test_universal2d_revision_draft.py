@@ -1505,3 +1505,37 @@ def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch):
             if w._job is not None:
                 w._job.control.cancel();w._job.wait(10000);app.processEvents()
             w.dirty=False;w.canvas.cancel_pending();w.close();w.deleteLater();app.processEvents()
+
+
+def test_eng_c3_manual_obb_versioned_save_reopen_edit(tmp_path):
+    import math
+    from backend.studio.cv2d_geometry import manual_obb_points,manual_obb_frame,manual_obb_edit
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        claims=[(p,sha,facts)]
+        frame=(32.,24.,20.,10.,math.radians(30))
+        obj={"id":"manual","categoryId":"PL-DAMAGE","points":manual_obb_points(frame,64,48)}
+        intent={"manual":{"intent":"ORIENTED_BOUND","sourceTool":"OBB"}}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                         [obj],claims,intent,migrate=True)["asset"]
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==saved
+        version,orig,present=runtime_geometry_state(studio,session,authority,identifier,
+                                          saved["revision"],include_presence=True)
+        assert (version,orig,present)==(8,intent,True)
+        recovered=manual_obb_frame(saved["objects"][0],orig["manual"],64,48)
+        assert recovered==pytest.approx(frame)
+        moved=manual_obb_edit(recovered,"MOVE",(32,24),(35,26),64,48)
+        edited=dict(saved["objects"][0],points=manual_obb_points(moved,64,48))
+        revised=save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                                            [edited],claims,intent)["asset"]
+        assert revised["revision"]==saved["revision"]+1
+        assert manual_obb_frame(revised["objects"][0],orig["manual"],64,48)==pytest.approx(moved)
+        assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                                      include_presence=True)==(8,intent,True)

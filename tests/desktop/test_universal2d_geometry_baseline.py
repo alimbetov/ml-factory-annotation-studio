@@ -300,3 +300,72 @@ def test_eng_c2_lasso_exact_fallback_and_candidate_budget(monkeypatch):
         g.lasso_candidate(trace,32,32,"rle","class-1",{"class-1":"Object"})
     with pytest.raises(GeometryError,match="LASSO_RESOURCE_BUDGET"):
         g.lasso_candidate(trace,32,32,"rle","class-1",{"class-1":"Object"},budget_bytes=1)
+
+
+@pytest.mark.parametrize("angle",[0,29,90,137,179,-45,-117,-179])
+@pytest.mark.parametrize("size",[(26,13),(15,15),(15,15.00001)])
+def test_eng_c3_manual_obb_independent_axes_and_inverse(angle,size):
+    import math
+    from backend.studio.cv2d_geometry import manual_obb_points,manual_obb_frame,oriented_box
+    bw,bh=size;cx,cy=50.,40.;a=math.radians(angle)
+    points=manual_obb_points((cx,cy,bw,bh,a),100,80)
+    # Independent rotate-and-inverse oracle: each vertex must land on
+    # the explicit local offsets, not on the derived fitted OBB.
+    p=np.asarray(points);d=p-[cx,cy]
+    matrix=np.array([[math.cos(a),-math.sin(a)],[math.sin(a),math.cos(a)]])
+    np.testing.assert_allclose(d@matrix,[[-bw/2,-bh/2],[bw/2,-bh/2],[bw/2,bh/2],[-bw/2,bh/2]],atol=1e-10)
+    e=p[1]-p[0];f=p[3]-p[0]
+    assert float(e@f)==pytest.approx(0.,abs=1e-10)
+    obj={"id":"manual","categoryId":"class-1","points":points}
+    claim={"intent":"ORIENTED_BOUND","sourceTool":"OBB"}
+    recovered=manual_obb_frame(obj,claim,100,80)
+    assert recovered is not None
+    np.testing.assert_allclose(manual_obb_points(recovered,100,80),points,atol=1e-10)
+    assert oriented_box(obj,100,80)["area"]==pytest.approx(bw*bh)
+    # Normalization is only a numeric check; existing exporter stays
+    # governed by its own profile contract, not the manual editor.
+    normalized=p/[100,80]
+    np.testing.assert_allclose(normalized*[100,80],p,atol=1e-12)
+    for operation,expected in (
+        ("HFLIP",np.column_stack((100-p[:,0],p[:,1]))),
+        ("ROTATE_90_CW",np.column_stack((80-p[:,1],p[:,0])))):
+        transformed,w,h=transform_objects([obj],100,80,operation)
+        np.testing.assert_allclose(transformed[0]["points"],expected,atol=1e-10)
+
+
+@pytest.mark.parametrize("handle,local_delta,want",[
+    ("NW",(2,3),(-8,-2,10,5)),("N",(2,3),(-10,-2,10,5)),
+    ("NE",(2,3),(-10,-2,12,5)),("E",(2,3),(-10,-5,12,5)),
+    ("SE",(2,3),(-10,-5,12,8)),("S",(2,3),(-10,-5,10,8)),
+    ("SW",(2,3),(-8,-5,10,8)),("W",(2,3),(-8,-5,10,5)),
+    ("MOVE",(2,3),(-8,-2,12,8))])
+def test_eng_c3_local_resize_stable_opposite_edges(handle,local_delta,want):
+    import math
+    from backend.studio.cv2d_geometry import manual_obb_edit,manual_obb_points
+    a=math.radians(37);center=np.array([50.,40.])
+    matrix=np.array([[math.cos(a),-math.sin(a)],[math.sin(a),math.cos(a)]])
+    delta=matrix@np.array(local_delta)
+    updated=manual_obb_edit((50.,40.,20.,10.,a),handle,center,center+delta,100,80)
+    p=np.asarray(manual_obb_points(updated,100,80))
+    x,y,u,v=want
+    np.testing.assert_allclose((p-center)@matrix,[[x,y],[u,y],[u,v],[x,v]],atol=1e-10)
+
+
+def test_eng_c3_manual_obb_rotation_snap_and_provenance():
+    import math
+    from backend.studio.cv2d_geometry import manual_obb_edit,manual_obb_points,manual_obb_frame
+    frame=(50.,40.,20.,10.,0.)
+    a=math.radians(22)
+    rotated=manual_obb_edit(frame,"ROTATE",(50,20),(50+20*math.sin(a),40-20*math.cos(a)),100,80,snap=True)
+    assert rotated[:4]==frame[:4]
+    assert math.degrees(rotated[4])==pytest.approx(15)
+    obj={"points":manual_obb_points(rotated,100,80)}
+    claim={"intent":"ORIENTED_BOUND","sourceTool":"OBB"}
+    assert manual_obb_frame(obj,None,100,80) is None
+    assert manual_obb_frame(dict(obj,maskRle={}),claim,100,80) is None
+    altered=[p[:] for p in obj["points"]];altered[2][0]+=.01
+    assert manual_obb_frame({"points":altered},claim,100,80) is None
+    assert manual_obb_frame({"points":[obj["points"][i] for i in (0,2,1,3)]},claim,100,80) is None
+    for handle,target in (("W",(75,40)),("MOVE",(-100,40)),("ROTATE",(50,40))):
+        with pytest.raises(GeometryError):manual_obb_edit(frame,handle,(50,40) if handle!="ROTATE" else (50,20),target,100,80)
+    with pytest.raises(GeometryError):manual_obb_points((5.,5.,20.,10.,a),100,80)

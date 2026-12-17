@@ -633,3 +633,56 @@ def test_eng_c2_freehand_capture_abort_preserves_history(canvas,monkeypatch,fail
     assert not requests and not canvas.pointer_capture_active() and not canvas._lasso_timer.isActive()
     assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
     assert bool(errors)==(failure!="cancel")
+
+
+def test_eng_c3_actual_qt_manual_obb_create_rotate_resize_undo(canvas):
+    import math
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.obb_enabled=True;canvas.intent_enabled=True
+    canvas.objects=[];canvas.selected_index=-1
+    canvas.objectSelected.connect(lambda index:canvas.set_overlay("POLYGON",index))
+    canvas.set_tool("OBB")
+    canvas.show();QApplication.processEvents()
+    errors=[];canvas.editBlocked.connect(errors.append);canvas.editFailed=lambda exc:errors.append(str(exc))
+    def drag(a,b,modifier=Qt.KeyboardModifier.NoModifier):
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,modifier,a)
+        assert canvas.pointer_capture_active() and not canvas.can_undo()
+        QTest.mouseMove(canvas,b)
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,modifier,b)
+        QApplication.processEvents()
+    drag(canvas.map_point((150,120)).toPoint(),canvas.map_point((350,250)).toPoint())
+    assert len(canvas.objects)==1 and len(canvas._undo)==1 and not errors,errors
+    original=copy.deepcopy(canvas.objects)
+    identifier=original[0]["id"]
+    claim={"intent":"ORIENTED_BOUND","sourceTool":"OBB"}
+    assert canvas.geometry_intent[identifier]==claim
+    frame=canvas.selected_obb_frame();assert frame is not None
+    handles=canvas.obb_screen_handles(frame)
+    center=canvas.map_point(frame[:2]);delta=handles["ROTATE"]-center
+    a=math.radians(30)
+    rotated=center+QPointF(delta.x()*math.cos(a)-delta.y()*math.sin(a),
+                           delta.x()*math.sin(a)+delta.y()*math.cos(a))
+    drag(handles["ROTATE"].toPoint(),rotated.toPoint(),Qt.KeyboardModifier.ShiftModifier)
+    changed=canvas.selected_obb_frame();assert changed is not None
+    assert changed[:4]==pytest.approx(frame[:4])
+    assert math.degrees(changed[4])==pytest.approx(30.)
+    assert len(canvas._undo)==2 and not errors,errors
+    handles=canvas.obb_screen_handles(changed)
+    a=changed[4]
+    start=handles["E"].toPoint()
+    target=canvas.map_point((changed[0]+(changed[2]/2+30)*math.cos(a),
+                             changed[1]+(changed[2]/2+30)*math.sin(a))).toPoint()
+    drag(start,target)
+    resized=canvas.selected_obb_frame()
+    assert resized[2]>changed[2] and resized[3]==pytest.approx(changed[3])
+    assert len(canvas._undo)==3 and canvas.geometry_intent[identifier]==claim
+    canvas.undo();assert canvas.selected_obb_frame()==pytest.approx(changed)
+    canvas.undo();assert canvas.objects==original
+    canvas.redo();canvas.redo();assert canvas.selected_obb_frame()==pytest.approx(resized)
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    canvas.locked_objects.add(identifier)
+    start=canvas.obb_screen_handles(resized)["E"].toPoint()
+    QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=start)
+    assert errors and not canvas.pointer_capture_active()
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before

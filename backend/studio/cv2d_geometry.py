@@ -469,3 +469,94 @@ def lasso_candidate(trace,width,height,identifier,category,categories,*,
     obj=validate_objects([obj],width,height,categories)[0]
     return {"object":obj,"representation":"RLE","rawVertices":len(points),
             "referenceArea":area,"xorPixels":0,"boundaryUpperBound":None}
+
+
+# Manual OBB: transient local axes, no new canonical geometry type.
+# Development snap convention; owner qualification remains open.
+OBB_SNAP_DEGREES=15
+
+
+def manual_obb_points(frame,width,height):
+    """Clockwise pixel-edge corners, in local NW/NE/SE/SW order.
+
+    Frame = (cx,cy,local width,local height,axis radians), transient only.
+    No clipping, fitting or rounding of canonical image coordinates.
+    """
+    _dimensions(width,height)
+    cx,cy,bw,bh,angle=frame
+    if not all(math.isfinite(v) for v in frame) or min(bw,bh)<=0:
+        raise GeometryError("MANUAL_OBB_INVALID_FRAME")
+    c,t=math.cos(angle),math.sin(angle)
+    result=[[cx+x*c-y*t,cy+x*t+y*c] for x,y in
+            ((-bw/2,-bh/2),(bw/2,-bh/2),(bw/2,bh/2),(-bw/2,bh/2))]
+    if not all(0<=x<=width and 0<=y<=height for x,y in result):
+        raise GeometryError("MANUAL_OBB_OUTSIDE_IMAGE")
+    return result
+
+
+def manual_obb_frame(obj,claim,width,height):
+    """Recover only a proven OBB claim with valid ordered rectangle corners.
+
+    Numerical equality tolerance covers floating-point round-off, not
+    approximate rectangularity. Do not infer origin from a fitted rectangle.
+    """
+    if claim!={"intent":"ORIENTED_BOUND","sourceTool":"OBB"}:
+        return None
+    if "maskRle" in obj or obj.get("geometryType")=="MASK":return None
+    pts=obj.get("points",[])
+    if len(pts)!=4:return None
+    try:
+        p=np.asarray(pts,dtype=np.float64)
+        if p.shape!=(4,2) or not np.isfinite(p).all():return None
+        if np.any(p<0) or np.any(p[:,0]>width) or np.any(p[:,1]>height):return None
+        e=p[1]-p[0];f=p[3]-p[0]
+        bw,bh=float(np.linalg.norm(e)),float(np.linalg.norm(f))
+        if min(bw,bh)<=0:return None
+        if abs(float((e/bw)@(f/bh)))>1e-10:return None
+        if float(e[0]*f[1]-e[1]*f[0])<=0:return None
+        tolerance=max(1e-8,32*math.ulp(float(max(width,height))))
+        if np.max(np.abs(p[2]-(p[0]+e+f)))>tolerance:return None
+        cx,cy=map(float,p.mean(axis=0))
+        angle=math.atan2(float(e[1]),float(e[0]))
+        c,t=math.cos(angle),math.sin(angle)
+        reconstructed=np.array([[cx+x*c-y*t,cy+x*t+y*c] for x,y in
+            ((-bw/2,-bh/2),(bw/2,-bh/2),(bw/2,bh/2),(-bw/2,bh/2))])
+        if np.max(np.abs(reconstructed-p))>tolerance:return None
+        return cx,cy,bw,bh,angle
+    except (TypeError,ValueError,OverflowError):return None
+
+
+def manual_obb_edit(frame,handle,origin,target,width,height,*,snap=False):
+    """Local resize fixes opposite edge; rotation preserves center and size."""
+    cx,cy,bw,bh,angle=frame
+    if not all(math.isfinite(v) for v in (*origin,*target)):
+        raise GeometryError("MANUAL_OBB_INVALID_POINTER")
+    dx,dy=target[0]-origin[0],target[1]-origin[1]
+    c,t=math.cos(angle),math.sin(angle)
+    if handle=="MOVE":
+        result=(cx+dx,cy+dy,bw,bh,angle)
+    elif handle=="ROTATE":
+        a,b=origin[0]-cx,origin[1]-cy
+        u,v=target[0]-cx,target[1]-cy
+        if min(math.hypot(a,b),math.hypot(u,v))<=1e-9:
+            raise GeometryError("MANUAL_OBB_ROTATION_CENTER")
+        angle+=math.atan2(a*v-b*u,a*u+b*v)
+        if snap:
+            step=math.radians(OBB_SNAP_DEGREES)
+            angle=step*math.floor(angle/step+.5)
+        angle=math.atan2(math.sin(angle),math.cos(angle))
+        result=(cx,cy,bw,bh,angle)
+    else:
+        if handle not in ("NW","N","NE","E","SE","S","SW","W"):
+            raise GeometryError("MANUAL_OBB_HANDLE")
+        du,dv=dx*c+dy*t,-dx*t+dy*c
+        x,y,u,v=-bw/2,-bh/2,bw/2,bh/2
+        if "W" in handle:x+=du
+        if "E" in handle:u+=du
+        if "N" in handle:y+=dv
+        if "S" in handle:v+=dv
+        if not x<u or not y<v:raise GeometryError("MANUAL_OBB_INVERSION")
+        mx,my=(x+u)/2,(y+v)/2
+        result=(cx+mx*c-my*t,cy+mx*t+my*c,u-x,v-y,angle)
+    manual_obb_points(result,width,height)
+    return result
