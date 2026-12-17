@@ -1400,7 +1400,7 @@ def test_eng_c0_versioned_rectangle_reopen_retains_edit_provenance(tmp_path):
                                       include_presence=True)==(8,intent,True)
 
 
-def test_eng_c1_ellipse_actual_worker_versioned_draft(tmp_path,monkeypatch):
+def test_eng_c1_ellipse_actual_worker_versioned_draft(tmp_path,monkeypatch,close_test_editor):
     import time
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -1453,10 +1453,10 @@ def test_eng_c1_ellipse_actual_worker_versioned_draft(tmp_path,monkeypatch):
         finally:
             if w._job is not None:
                 w._job.control.cancel();w._job.wait(10000);app.processEvents()
-            w.dirty=False;w.canvas.cancel_pending();w.close();w.deleteLater();app.processEvents()
+            close_test_editor(w)
 
 
-def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch):
+def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch,close_test_editor):
     import time
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -1508,7 +1508,7 @@ def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch):
         finally:
             if w._job is not None:
                 w._job.control.cancel();w._job.wait(10000);app.processEvents()
-            w.dirty=False;w.canvas.cancel_pending();w.close();w.deleteLater();app.processEvents()
+            close_test_editor(w)
 
 
 def test_eng_c3_manual_obb_versioned_save_reopen_edit(tmp_path):
@@ -1655,7 +1655,7 @@ def test_rq_runtime_known_chain_gap_fails_read_and_write(tmp_path):
     ("BOX","AXIS_ALIGNED_BOUND"),("ELLIPSE","APPROXIMATE_REGION"),
     ("FREEHAND","REGION_CONTOUR"),("OBB","ORIENTED_BOUND"),
 ])
-def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mode,expected_intent):
+def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mode,expected_intent,close_test_editor):
     """All agreed controls coexist; exercise real rail, gesture, history and Save.
 
     The five development gates remain explicit. This is not release admission.
@@ -1794,11 +1794,7 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
                 window._job.control.cancel()
                 window._job.wait(10000)
                 app.processEvents()
-            window.dirty=False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            close_test_editor(window)
     # New Studio and ClientWindow, not a reload of the same editor instance.
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==revised
@@ -1876,14 +1872,14 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
                 window._job.control.cancel()
                 window._job.wait(10000)
                 app.processEvents()
-            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+            close_test_editor(window)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==revised
         assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
                     include_presence=True)==(8,intent,True)
 
 
-def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch):
+def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,close_test_editor):
     import copy,time
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
@@ -2000,10 +1996,10 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch):
             window._derived_refresh_pending=False
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
-            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+            close_test_editor(window)
 
 
-def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch):
+def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch,close_test_editor):
     import copy,time
     from PySide6.QtCore import Qt,QTimer
     from PySide6.QtWidgets import QApplication,QDialog,QListWidget,QPushButton
@@ -2072,7 +2068,7 @@ def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch):
             window._derived_refresh_pending=False
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
-            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+            close_test_editor(window)
 
 
 def test_rq_restore_trusted_backup_digest_rejects_removed_intent(tmp_path):
@@ -2109,7 +2105,7 @@ def test_rq_restore_trusted_backup_digest_rejects_removed_intent(tmp_path):
 
 
 @pytest.mark.parametrize("mode,expected_a,expected_b", [("Protect",100,50),("Transfer",50,100),("AutoProtect",100,50)])
-def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,expected_a,expected_b):
+def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,expected_a,expected_b,close_test_editor):
     """Actual workspace button/worker/preview/history/save; modal choices scripted."""
     import copy,time
     from PySide6.QtWidgets import QApplication,QDialog,QInputDialog,QLabel
@@ -2286,7 +2282,7 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
             window._derived_refresh_pending=False
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
-            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+            close_test_editor(window)
 
 
 def test_iste_guarded_writer_rejects_conflict(tmp_path):
@@ -2552,7 +2548,7 @@ def test_iste_pending_canvas_history_is_atomic():
 
 
 @pytest.mark.parametrize("multiple",[False,True,"merge","split"])
-def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,multiple):
+def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,multiple,close_test_editor):
     """Real Proposal fixture through existing ClientWindow action; not inference."""
     import copy,time
     import numpy as np
@@ -2693,7 +2689,7 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
             window._derived_refresh_pending=False
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
-            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+            close_test_editor(window)
 
 def test_iste_ordered_chain_two_ai_and_merge():
     import copy

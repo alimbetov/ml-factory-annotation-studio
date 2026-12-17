@@ -2,7 +2,7 @@
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
 from backend.studio.project_taxonomy import fixture_snapshot
@@ -11,7 +11,7 @@ from desktop.client_shell import ClientWindow
 
 
 @pytest.mark.parametrize("focus_mode", [False, True])
-def test_polygon_button_history_and_project_admission(tmp_path, focus_mode):
+def test_polygon_button_history_and_project_admission(tmp_path, focus_mode, monkeypatch, close_test_editor):
     app = QApplication.instance() or QApplication([])
     authority = MockCatalog(tmp_path)
     session = MockSession("annotator-a", "plants")
@@ -92,15 +92,26 @@ def test_polygon_button_history_and_project_admission(tmp_path, focus_mode):
             canvas.setFocus()
             QTest.keyClick(canvas, Qt.Key.Key_Return)
             assert len(canvas.objects) == 2 and not canvas.pending and window.dirty
-        finally:
+
+            # A stale dirty flag must not bypass the actual close guard.
+            saved = studio.get_asset("demo-image")
             window.dirty = False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            assert window.draft_changed()
+            questions = []
+            def reject_discard(parent, title, message, *args, **kwargs):
+                questions.append((parent, title))
+                return QMessageBox.StandardButton.No
+            with monkeypatch.context() as guard:
+                guard.setattr(QMessageBox, "question", reject_discard)
+                assert not window.close()
+            assert questions == [(window, "Несохранённая разметка")]
+            assert len(canvas.objects) == 2 and window.draft_changed()
+            assert studio.get_asset("demo-image") == saved
+        finally:
+            close_test_editor(window)
 
 @pytest.mark.parametrize("focus_mode", [False, True])
-def test_close_on_first_vertex_and_right_drag(tmp_path, focus_mode, monkeypatch):
+def test_close_on_first_vertex_and_right_drag(tmp_path, focus_mode, monkeypatch, close_test_editor):
     import copy
     import numpy as np
     app = QApplication.instance() or QApplication([])
@@ -174,15 +185,11 @@ def test_close_on_first_vertex_and_right_drag(tmp_path, focus_mode, monkeypatch)
             QTest.mouseClick(window.save_btn, Qt.MouseButton.LeftButton)
             assert studio.get_asset("demo-image")["objects"] == canvas.objects
         finally:
-            window.dirty = False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            close_test_editor(window)
 
 
 
-def test_list_double_click_polygon_edit(tmp_path):
+def test_list_double_click_polygon_edit(tmp_path, close_test_editor):
     import copy
     import numpy as np
     app = QApplication.instance() or QApplication([])
@@ -236,8 +243,4 @@ def test_list_double_click_polygon_edit(tmp_path):
             row_click(0, True)
             assert canvas.list_polygon_edit is False
         finally:
-            window.dirty = False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            close_test_editor(window)
