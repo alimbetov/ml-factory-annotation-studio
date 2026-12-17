@@ -440,7 +440,8 @@ class Canvas(QWidget):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
         obj = self.objects[self.selected_index]
-        if self.edit_block_reason or self.object_protected(self.selected_index) or self.has_unfinished_geometry():
+        if (self.edit_block_reason or self.object_protected(self.selected_index) or self.has_unfinished_geometry()
+                or self.mask_output_awaits_save(self.selected_index)):
             raise ValueError("Объект недоступен для редактирования")
         if "maskRle" in obj or obj.get("geometryType") == "MASK":
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
@@ -475,11 +476,12 @@ class Canvas(QWidget):
         self.edit_vertices(points)
 
     def can_insert_midpoints(self, all_edges=False):
-        if (self.edit_block_reason or self.pending or self.stroke or self._vertex_drag is not None or self.translation is not None
+        if (self.edit_block_reason or self.has_unfinished_geometry()
                 or not 0 <= self.selected_index < len(self.objects)):
             return False
         obj = self.objects[self.selected_index]
-        if self.object_protected(self.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if (self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)
+                or "maskRle" in obj or obj.get("geometryType") == "MASK"):
             return False
         count = len(obj.get("points", []))
         return 3 <= count and (2*count if all_edges else count+1) <= 5000
@@ -1565,7 +1567,8 @@ class Canvas(QWidget):
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
                 continue
-            if self.object_protected(index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+            if (self.object_protected(index) or self.mask_output_awaits_save(index)
+                    or "maskRle" in obj or obj.get("geometryType") == "MASK"):
                 continue
             for vertex, p in enumerate(obj["points"]):
                 delta = self.map_point(p) - point
@@ -1611,6 +1614,9 @@ class Canvas(QWidget):
             if frame is None or self._obb_hit(frame,point)!="ROTATE":return
         if self.edit_block_reason:
             self.editBlocked.emit(self.edit_block_reason)
+            return
+        if self.overlay_mode in DERIVED_OVERLAYS:
+            self.editBlocked.emit("Производное представление: только просмотр. Выберите инструмент или режим контуров.")
             return
         if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "OBB", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
@@ -2420,7 +2426,7 @@ class StudioWindow(QMainWindow):
                 self.status.setText("Инструмент недоступен в текущем workspace.")
                 self.sync_tools()
                 return
-            if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
+            if index == self.tool.currentIndex():
                 self.change_tool()
             else:
                 self.tool.setCurrentIndex(index)
@@ -2430,6 +2436,16 @@ class StudioWindow(QMainWindow):
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def sync_tools(self):
+        # Describe the effective workspace capability, not the process flag.
+        box_label=("Прямоугольник (2 угла / drag)" if self.canvas.professional_box
+                   and self.canvas.intent_enabled else "Прямоугольник (2 угла)")
+        index=self.tool.findData("BOX")
+        if index>=0 and self.tool.itemText(index)!=box_label:
+            self.tool.setItemText(index,box_label)
+        box=self.tool_buttons.get("BOX")
+        if box is not None:
+            box.setAccessibleName(box_label)
+            box.setToolTip(box_label+" (R)")
         for code,button in self.tool_buttons.items():
             button.setChecked(code==self.tool.currentData())
             allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
@@ -3381,7 +3397,7 @@ class StudioWindow(QMainWindow):
             self.canvas.set_tool(self.tool.currentData())
             if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
                 self.overlay.setCurrentIndex(self.overlay.findData("MASK"))
-            if self.canvas.tool_mode in {"MOVE","INSERT","DELETE","BOX"}|VERSIONED_TOOLS and self.overlay.currentData() in {"MASK","DIFF","ALL_MASKS"}|DERIVED_OVERLAYS:
+            if self.canvas.tool_mode in {"DRAW","MOVE","INSERT","DELETE","BOX"}|VERSIONED_TOOLS and self.overlay.currentData() in {"MASK","DIFF","ALL_MASKS"}|DERIVED_OVERLAYS:
                 self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
         except Exception as exc:
             self.tool.blockSignals(True)
@@ -3475,6 +3491,7 @@ class StudioWindow(QMainWindow):
             self._derived_refresh_pending=False
             self._derived_timer.stop()
             return
+        self.overlay.setToolTip("Расчёт производного представления.")
         self._derived_refresh_pending=True
         self._derived_timer.start(0)
 
@@ -3736,6 +3753,7 @@ class StudioWindow(QMainWindow):
                 blocked=self.overlay.blockSignals(True)
                 try:self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
                 finally:self.overlay.blockSignals(blocked)
+                self._queue_derived_overlay()
                 self.canvas.update()
                 self.show_error(exc)
             self._update_derived_details()
@@ -3788,7 +3806,8 @@ class StudioWindow(QMainWindow):
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
             return False
         obj = self.canvas.objects[self.canvas.selected_index]
-        if self.canvas.object_protected(self.canvas.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if (self.canvas.object_protected(self.canvas.selected_index) or self.canvas.mask_output_awaits_save(self.canvas.selected_index)
+                or "maskRle" in obj or obj.get("geometryType") == "MASK"):
             return False
         return bool(obj.get("points"))
 
@@ -4269,6 +4288,7 @@ class StudioWindow(QMainWindow):
             try:action()
             finally:widget.blockSignals(blocked)
         self.sara_review_btn.setVisible(False)
+        self.sync_tools()
         self.image_title.setText("Откройте материал")
         self.image_meta.setText(reason)
         self.status.setText(reason)
