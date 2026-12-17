@@ -170,19 +170,33 @@ def allocate(rows,value,group_locks=None,image_locks=None):
         add(rs,min(allowed,key=cost),weight)
     return assign
 
+def _previous_state(registry,db,project,dataset_id,policy_sha):
+    """Pin the latest verified snapshot and both existing split-lock maps."""
+    previous=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
+                        (project,dataset_id)).fetchone()[0]
+    groups=dict(db.execute("SELECT group_id,split FROM mock_dataset_group_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
+    images=dict(db.execute("SELECT image_sha,split FROM mock_dataset_image_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
+    previous_sha=None
+    if previous:
+        saved=registry._read_snapshot(db,project,dataset_id,previous)
+        old=saved["manifest"]
+        require(old["schemaVersion"]==SNAPSHOT and old["policySha256"]==policy_sha,"RECIPE_DATASET_CONTRACT_OR_POLICY_CONFLICT")
+        previous_sha=saved["manifestSha256"]
+        for item in old["items"]:
+            require(groups.get(item["groupId"])==item["split"] and images.get(item["imageSha256"])==item["split"],
+                    "RECIPE_PREVIOUS_SPLIT_LOCK_MISMATCH")
+    else:
+        require(not groups and not images,"RECIPE_ORPHAN_SPLIT_LOCKS")
+    return previous,previous_sha,groups,images
+
+
 def _prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint):
     registry._identity(dataset_id);validate_recipe(value)
     project=registry.review._project(reviewer)
     policy,rows,excluded,universe,checked=_pool(registry,reviewer,policy_sha,checkpoint)
     with transaction(registry.authority.db) as db:
-        latest=db.execute("SELECT version,manifest FROM mock_dataset_versions WHERE project=? AND dataset_id=? ORDER BY version DESC LIMIT 1",
-                          (project,dataset_id)).fetchone()
-        previous=latest["version"] if latest else 0
-        if latest:
-            old=json.loads(latest["manifest"])
-            require(old["schemaVersion"]==SNAPSHOT and old["policySha256"]==policy_sha,"RECIPE_DATASET_CONTRACT_OR_POLICY_CONFLICT")
-        group_locks=dict(db.execute("SELECT group_id,split FROM mock_dataset_group_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
-        image_locks=dict(db.execute("SELECT image_sha,split FROM mock_dataset_image_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
+        state=_previous_state(registry,db,project,dataset_id,policy_sha)
+        previous,_,group_locks,image_locks=state
     collection=value["ratios"]=={"TRAIN":100,"VAL":0,"TEST":0}
     assignment=allocate(rows,value,group_locks,image_locks) if rows else {}
     items=[dict(r["item"],split=assignment[r["item"]["groupId"]]) for r in rows]
@@ -194,13 +208,13 @@ def _prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint):
             "recipe":value,"collectionOnly":collection,"poolCount":len(rows),"items":items,"excluded":excluded,
             "counts":counts,"strata":strata,"warnings":warnings,"trainingEligible":False}
     report["planSha256"]=digest(canonical(report))
-    return report,universe,checked
+    return report,universe,checked,state
 
 def preview(registry,reviewer,dataset_id,value,policy_sha,*,checkpoint=lambda:None):
     return _prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint)[0]
 
 def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,checkpoint=lambda:None,before_commit=lambda:None):
-    plan,universe,checked=_prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint)
+    plan,universe,checked,state=_prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint)
     require(plan["planSha256"]==expected_plan_sha,"RECIPE_STALE_PREVIEW")
     require(not plan["collectionOnly"] and plan["items"] and not plan["warnings"],"RECIPE_COLLECTION_OR_EMPTY_SPLIT")
     project=plan["projectId"];previous=plan["expectedVersion"]
@@ -215,9 +229,8 @@ def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,che
     validate_frozen(manifest)
     raw=canonical(manifest);sha=digest(raw)
     with transaction(registry.authority.db,write=True) as db:
-        current=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
-                           (project,dataset_id)).fetchone()[0]
-        require(current==previous and _universe(db,project)==universe,"RECIPE_STALE_AUTHORITY")
+        require(_previous_state(registry,db,project,dataset_id,policy_sha)==state
+                and _universe(db,project)==universe,"RECIPE_STALE_AUTHORITY")
         for user,operation,receipt,info,source in checked:
             checkpoint();_check(registry,db,project,user,operation,receipt,info,source)
         for item in manifest["items"]:

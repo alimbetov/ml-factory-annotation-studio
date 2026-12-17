@@ -44,6 +44,16 @@ class MockDatasetRegistry:
                 for action in ("UPDATE","DELETE"):
                     db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()}
                         BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
+            # REPLACE can bypass DELETE triggers when recursive_triggers is OFF.
+            # Reject conflicting INSERT before SQLite resolves the conflict.
+            for table,key in (("mock_dataset_versions","version"),
+                              ("mock_dataset_group_splits","group_id"),
+                              ("mock_dataset_image_splits","image_sha")):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_replace
+                    BEFORE INSERT ON {table}
+                    WHEN EXISTS (SELECT 1 FROM {table}
+                        WHERE project=NEW.project AND dataset_id=NEW.dataset_id AND {key}=NEW.{key})
+                    BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
 
     @staticmethod
     def _identity(dataset_id):
@@ -71,10 +81,14 @@ class MockDatasetRegistry:
         # Identifiers are internal constants only; values parameterised.
         require((table,column) in {("mock_dataset_group_splits","group_id"),
                                    ("mock_dataset_image_splits","image_sha")}, "Invalid split registry")
-        db.execute(f"INSERT OR IGNORE INTO {table} VALUES (?,?,?,?)",(project,dataset_id,key,split))
+        # Both callers already hold the authority write transaction. A matching
+        # lock is an idempotent read, not a replacement or conflicting INSERT.
         row = db.execute(f"SELECT split FROM {table} WHERE project=? AND dataset_id=? AND {column}=?",
                          (project,dataset_id,key)).fetchone()
-        require(row is not None and row["split"] == split, "Cross-version split conflict")
+        if row is None:
+            db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",(project,dataset_id,key,split))
+        else:
+            require(row["split"] == split, "Cross-version split conflict")
 
     def create(self, reviewer, dataset_id, expected_version, selections, group_splits):
         """selections: distinct (annotator_id, operation_id), split mapping by authority group."""
@@ -117,8 +131,8 @@ class MockDatasetRegistry:
                                   (project,dataset_id)).fetchone()[0]
             require(previous == expected_version, "Dataset version conflict")
             if previous:
-                old=db.execute("SELECT manifest FROM mock_dataset_versions WHERE project=? AND dataset_id=? AND version=?",(project,dataset_id,previous)).fetchone()
-                require(json.loads(old["manifest"])["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1","CV2D recipe dataset requires recipe route")
+                old=self._read_snapshot(db,project,dataset_id,previous)["manifest"]
+                require(old["schemaVersion"]=="MOCK_DATASET_SNAPSHOT_1","CV2D recipe dataset requires recipe route")
             items = []
             for user,operation,receipt,info,split in sorted(candidates,key=lambda x:(x[0],x[1])):
                 decision = self._assert_current_approved(db,project,user,operation,receipt)
@@ -171,15 +185,20 @@ class MockDatasetRegistry:
         self._identity(dataset_id)
         require(type(version) is int and version > 0, "Invalid dataset version")
         with transaction(self.authority.db) as db:
-            row = db.execute("SELECT * FROM mock_dataset_versions WHERE project=? AND dataset_id=? AND version=?",
-                             (project,dataset_id,version)).fetchone()
-            require(row is not None and digest(row["manifest"]) == row["manifest_sha"], "Dataset snapshot unavailable or corrupt")
-            manifest = json.loads(row["manifest"])
-            require(manifest["projectId"] == project and manifest["datasetId"] == dataset_id
-                    and manifest["version"] == version, "Dataset snapshot identity mismatch")
-            from .cv2d_dataset_recipe import SNAPSHOT,validate_frozen
-            if manifest["schemaVersion"]==SNAPSHOT:validate_frozen(manifest)
-            return {"manifest":manifest,"manifestSha256":row["manifest_sha"]}
+            return self._read_snapshot(db,project,dataset_id,version)
+
+    @staticmethod
+    def _read_snapshot(db,project,dataset_id,version):
+        """Existing snapshot verifier, reusable inside the caller's transaction."""
+        row = db.execute("SELECT * FROM mock_dataset_versions WHERE project=? AND dataset_id=? AND version=?",
+                         (project,dataset_id,version)).fetchone()
+        require(row is not None and digest(row["manifest"]) == row["manifest_sha"], "Dataset snapshot unavailable or corrupt")
+        manifest = json.loads(row["manifest"])
+        require(manifest["projectId"] == project and manifest["datasetId"] == dataset_id
+                and manifest["version"] == version, "Dataset snapshot identity mismatch")
+        from .cv2d_dataset_recipe import SNAPSHOT,validate_frozen
+        if manifest["schemaVersion"]==SNAPSHOT:validate_frozen(manifest)
+        return {"manifest":manifest,"manifestSha256":row["manifest_sha"]}
 
     def require_train_parent(self, reviewer, dataset_id, version, user, operation):
         """Admission predicate for future augmentation publication; no output is generated."""

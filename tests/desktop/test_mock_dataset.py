@@ -75,6 +75,25 @@ def test_registry_split_snapshot_and_train_guard(tmp_path):
     with pytest.raises(sqlite3.IntegrityError,match="Immutable"):
         with transaction(authority.db,write=True) as db:
             db.execute("UPDATE mock_dataset_versions SET manifest_sha='x'")
+    # Simulate historical registry creation before the INSERT guard existed.
+    tables=("mock_dataset_versions","mock_dataset_group_splits","mock_dataset_image_splits")
+    with transaction(authority.db,write=True) as db:
+        for table in tables:
+            db.execute(f"DROP TRIGGER {table}_no_replace")
+    registry=MockDatasetRegistry(authority)
+    with transaction(authority.db) as db:
+        before={table:[tuple(r) for r in db.execute(f"SELECT rowid,* FROM {table} ORDER BY rowid")] for table in tables}
+    for table in tables:
+        with pytest.raises(sqlite3.IntegrityError,match="Immutable"):
+            with transaction(authority.db,write=True) as db:
+                db.execute("PRAGMA recursive_triggers=OFF")
+                db.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}")
+    with transaction(authority.db) as db:
+        assert {table:[tuple(r) for r in db.execute(f"SELECT rowid,* FROM {table} ORDER BY rowid")] for table in tables}==before
+    assert registry.get(REVIEWER,"dataset",1)==one
+    assert registry.get(REVIEWER,"dataset",2)==two
+    three=registry.create(REVIEWER,"dataset",2,selections[:3],splits)
+    assert three["manifest"]["version"]==3
 
 def test_identical_pixels_different_raw_groups_cannot_cross_splits(tmp_path):
     from PIL.PngImagePlugin import PngInfo

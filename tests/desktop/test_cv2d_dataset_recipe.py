@@ -163,3 +163,36 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path):
         assert after[0][0] == before[0][0] and after[1:] == before[1:]
         assert second["manifest"]["version"]==2
         assert reg.get(reviewer,"candidate",1)==snapshot
+        # A damaged preceding snapshot cannot be used for a fresh plan or freeze.
+        # Simulate out-of-band corruption, not an allowed application operation.
+        plan3=reg.preview_recipe(reviewer,"candidate",value,sha)
+        with transaction(authority.db,write=True) as db:
+            db.execute("DROP TRIGGER mock_dataset_versions_no_update")
+            db.execute("UPDATE mock_dataset_versions SET manifest_sha=? WHERE project=? AND dataset_id=? AND version=2",
+                       ("0"*64,session.project_id,"candidate"))
+        damaged=_registry_state(authority,session.project_id,"candidate")
+        with pytest.raises(ValueError,match="unavailable or corrupt"):
+            reg.preview_recipe(reviewer,"candidate",value,sha)
+        with pytest.raises(ValueError,match="unavailable or corrupt"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan3["planSha256"])
+        assert _registry_state(authority,session.project_id,"candidate")==damaged
+        with transaction(authority.db,write=True) as db:
+            db.execute("UPDATE mock_dataset_versions SET manifest_sha=? WHERE project=? AND dataset_id=? AND version=2",
+                       (second["manifestSha256"],session.project_id,"candidate"))
+        for table,column,key in (("mock_dataset_group_splits","group_id","groupId"),
+                                 ("mock_dataset_image_splits","image_sha","imageSha256")):
+            item=second["manifest"]["items"][0]
+            with transaction(authority.db,write=True) as db:
+                db.execute(f"DROP TRIGGER {table}_no_delete")
+                db.execute(f"DELETE FROM {table} WHERE project=? AND dataset_id=? AND {column}=?",
+                           (session.project_id,"candidate",item[key]))
+            damaged=_registry_state(authority,session.project_id,"candidate")
+            with pytest.raises(ValueError,match="RECIPE_PREVIOUS_SPLIT_LOCK_MISMATCH"):
+                reg.preview_recipe(reviewer,"candidate",value,sha)
+            with pytest.raises(ValueError,match="RECIPE_PREVIOUS_SPLIT_LOCK_MISMATCH"):
+                reg.freeze_recipe(reviewer,"candidate",value,sha,plan3["planSha256"])
+            assert _registry_state(authority,session.project_id,"candidate")==damaged
+            with transaction(authority.db,write=True) as db:
+                db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
+                           (session.project_id,"candidate",item[key],item["split"]))
+        assert reg.preview_recipe(reviewer,"candidate",value,sha)==plan3
