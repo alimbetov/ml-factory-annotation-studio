@@ -449,7 +449,7 @@ class Canvas(QWidget):
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
         return obj
 
-    def edit_vertices(self, points):
+    def edit_vertices(self, points, *, iste_tool="POLYGON_EDIT"):
         obj = self.editable_object()
         updated = dict(obj, points=points)
         checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
@@ -457,7 +457,8 @@ class Canvas(QWidget):
             return
         objects=list(self.objects)
         objects[self.selected_index]=checked
-        self._commit_draft(objects)
+        if not self._commit_draft(objects,iste_tool=iste_tool):
+            return
         self.edge_hint = None
         self.vertex_index = -1
         self.changed.emit()
@@ -1538,8 +1539,16 @@ class Canvas(QWidget):
             self.preview_error = ""
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
-                    self.move_vertex(vertex, self.canonical_point(event.position()))
-                    self.vertex_index = vertex
+                    point=self.canonical_point(event.position())
+                    self.move_vertex(vertex,point)
+                    if self.iste_guard is None:
+                        self.vertex_index = vertex
+                    else:
+                        # Clipping may reorder or remove vertices, or yield RLE.
+                        # Never leave a handle index into a different contour.
+                        obj=next((o for o in self.objects if o["id"]==original_id),{})
+                        points=obj.get("points",[])
+                        self.vertex_index=points.index(point) if point in points else -1
             except Exception as exc:
                 if self.editFailed is not None:
                     self.editFailed(exc)
@@ -3837,6 +3846,8 @@ class StudioWindow(QMainWindow):
             self.contour_contrast_btn.setEnabled(self.can_refine_polygon())
 
     def can_refine_polygon(self):
+        if self.canvas.iste_guard is not None:
+            return False  # Refinement needs its own constrained preview/evidence route.
         if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
                 or self.canvas.has_unfinished_geometry()
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
@@ -3848,6 +3859,8 @@ class StudioWindow(QMainWindow):
         return bool(obj.get("points"))
 
     def can_refine_polygon_ai(self):
+        if self.canvas.iste_guard is not None:
+            return False  # AI contour cannot be relabeled as a manual edit.
         if not self.can_refine_polygon() or not hasattr(self,"ai_model") or not self.ai_model.currentData():
             return False
         cap=engine_spec(self.ai_model.currentData()).capability
@@ -3894,7 +3907,7 @@ class StudioWindow(QMainWindow):
                     f"Режим: {label}. Оранжевый пунктир — предложение. Перемещено: {result['moved']} вершин; "
                     f"максимум: {result['maxShift']:.1f} px. Применить?")
                 if answer==QMessageBox.StandardButton.Yes and current():
-                    self.canvas.edit_vertices(result["points"])
+                    self.canvas.edit_vertices(result["points"],iste_tool="CONTRAST_CONTOUR")
                     self.select_tool("MOVE")
                     self.status.setText("Контрастный контур применён. Проверьте; Undo доступен.")
                 else:
@@ -3950,7 +3963,7 @@ class StudioWindow(QMainWindow):
                     f"Максимум: {result['maxShift']:.1f} px. IoU с маской модели: "
                     f"{result['beforeIoU']:.3f} → {result['afterIoU']:.3f}. Применить изменения?")
                 if answer == QMessageBox.StandardButton.Yes and current():
-                    self.canvas.edit_vertices(result["points"])
+                    self.canvas.edit_vertices(result["points"],iste_tool="AI_CONTOUR")
                     self.select_tool("MOVE")
                     self.status.setText("AI-контур применён к черновику. Проверьте и сохраните; Undo доступен.")
                 else:
