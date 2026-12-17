@@ -626,3 +626,25 @@ Semantic Map now pins current taxonomy/policy-set identity for all maps, not onl
 ### 56.1 Runtime chain checks and bounded authority identity polling
 
 Parent `54ea7ac5a87550700684aa1b682270c382a9f7c0`: shared existing known-chain SQL coverage now applied before versioned writes, before savepoint release, on both runtime read snapshots and Restore. Reject a missing middle revision or missing exact Task Evidence even when newest intent exists and DDL is intact. Added actual three-version fixture with deliberately removed middle sidecar and exact trigger restored; expected read/write denial, not executed here. Still cannot prove a wholly deleted per-asset chain from surviving local bytes without independent trusted backup/evidence manifest. Current existing restore expected SHA remains the external trust boundary. No new physical schema. Authority timer uses current taxonomy/policy IDs in one scoped transaction rather than repeated full policy verification; initial full proof validates payloads, poll is identity-only, not disk-tamper protection or hard realtime. Reset/close and draft/category changes revoke UI detail state. Corrected rebind test publication CAS expected_sha. No qualification PASS, no changes main.
+
+
+## 57. ENG.RQ native GUI consolidated remediation — GUI.RV.01–13
+
+Review baseline `0a4a304a22b503ea8a755923c927dcb4381eed4b`; implementation evidence through `862a8cb9c480b843da6c0d502df44cbc3863e6bc`. Existing normative TZ v1.6, same branch, no new RTM IDs or acceptance thresholds. Source changes and authored tests are not executed qualification. No result transfer from previous SHA.
+
+| Review | Source disposition | Remaining admission |
+|---|---|---|
+| GUI.RV.01 | Retain five development flags and current eligibility; no bypass | A2/B/C and final release activation |
+| GUI.RV.02 | Shared unfinished-geometry guard for midpoints; protect unsaved mask outputs in vertex/refinement routes | Actual four capture cases, existing regression |
+| GUI.RV.03 | Rectangle label/tooltip uses effective v8 intent capability | Actual legacy/v8 transition |
+| GUI.RV.04 | Existing read-only Rectangle/OBB inspector and transient ellipse preview retained; no inference of primitive from Polygon/RLE | Actual parameter fidelity across gestures |
+| GUI.RV.05 | Same-mode reselection restores contour mode; derived canvas left-click denies editing; reset resynchronizes rail | Actual context/shortcut/lock/cancel matrix |
+| GUI.RV.06 | Authored integrated AABB→OBB→combined→Semantic Map→Polygon test, canonical state and durable revision invariant | Actual worker/paint results |
+| GUI.RV.07 | Reset derived tooltip on scheduled refresh/fallback; prior authority proof retained | Actual supersession/cancellation/conflict race evidence |
+| GUI.RV.08 | Authored real Save, reload, E-handle re-edit, Undo/Redo and second revision for BOX/OBB, final SQLite reopen; 18 handle/move cases on Canvas | Full close/reopen/re-edit UI, all shape modes, actual execution |
+| GUI.RV.09 | No new trust anchor or schema | Independent trusted per-asset chain evidence decision |
+| GUI.RV.10/11 | Existing scroll rail and C/L/O retained; integrated layout/shortcut tests also selected in DPR 2 process | Actual three OS, light/dark/focus and physical HiDPI |
+| GUI.RV.12 | Existing resource probe and thresholds unchanged | Full toolkit ceiling, measured p95/RSS, physical host |
+| GUI.RV.13 | Existing ENG.R2 steps no longer feature-only; added five-case simulated HiDPI evidence, mlH915 push no longer path-filtered | Exact-SHA execution, complete required-check inventory and admission |
+
+Changes use existing Canvas/History/Save/authority; no new geometry types, storage schema, export activation or LIVE admission. Main unchanged; D1 HOLD. No local execution or physical UAT. Source and qualification dispositions above supplement the sole §5 RTM; no unverified DONE status.
