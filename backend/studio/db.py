@@ -29,18 +29,33 @@ def _require_schema_version(db, supported, message):
         raise ValueError(message)
 
 
+def _check_runtime_schema(db, name):
+    if name == "studio.sqlite3":
+        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+    elif name == "mock-authority.sqlite3":
+        _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
+
+
 def connect(path: Path) -> sqlite3.Connection:
+    path = Path(path)
+    name = path.name
+    # Existing canonical DBs must pass a read-only SQLite view before any
+    # read-write connection. Do not inspect only the file header or use
+    # immutable=1: committed user_version may still reside in the WAL.
+    # SQLite may need WAL/SHM sidecar coordination even in read-only mode.
+    if name in ("studio.sqlite3", "mock-authority.sqlite3") and path.exists():
+        probe = sqlite3.connect(path.absolute().as_uri()+"?mode=ro",
+                                uri=True, timeout=10, isolation_level=None)
+        try:
+            _check_runtime_schema(probe, name)
+        finally:
+            probe.close()
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
-        # Current canonical runtime paths have distinct compatibility ranges.
-        # Check the actual SQLite view (including WAL), before application
-        # configuration, transactions or DDL. Keep SQLite's recovery behavior.
-        # This is NOT a pre-open fence or protection against old executables.
-        name = Path(path).name
-        if name == "studio.sqlite3":
-            _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
-        elif name == "mock-authority.sqlite3":
-            _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
+        # Recheck before application SQL. This is not an exclusive migration
+        # lease, a guarantee against concurrent external writers, or a fence
+        # for historical executables that do not implement this check.
+        _check_runtime_schema(db, name)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=10000")

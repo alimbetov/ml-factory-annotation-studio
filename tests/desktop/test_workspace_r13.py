@@ -68,12 +68,13 @@ def test_schema_guard_rejects_unknown_versions_before_application_sql(tmp_path, 
         raw.execute(f"PRAGMA user_version={version}")
         raw.commit()
     before = path.read_bytes()
-    statements, opened = [], []
+    statements, opened, modes = [], [], []
 
     def traced_connect(*args, **kwargs):
         db = real_connect(*args, **kwargs)
         db.set_trace_callback(statements.append)
         opened.append(db)
+        modes.append((str(args[0]),kwargs.get("uri",False)))
         return db
 
     monkeypatch.setattr(sqlite3, "connect", traced_connect)
@@ -83,6 +84,7 @@ def test_schema_guard_rejects_unknown_versions_before_application_sql(tmp_path, 
                 pytest.fail("Unsupported schema reached the application transaction")
     assert statements == ["PRAGMA user_version", "PRAGMA user_version"]
     assert len(opened) == 2
+    assert modes == [(path.absolute().as_uri()+"?mode=ro",True)]*2
     for db in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             db.execute("SELECT 1")
@@ -115,9 +117,10 @@ def test_schema_guard_preserves_current_creation_and_version_ranges(tmp_path, na
     ("studio.sqlite3", 7, 8, "новее"),
     ("mock-authority.sqlite3", 0, 1, "Unsupported MOCK authority"),
 ])
-def test_schema_guard_reads_committed_wal_version(tmp_path, name, current, future, message):
+def test_schema_guard_reads_committed_wal_version(tmp_path, monkeypatch, name, current, future, message):
     path = tmp_path / name
-    with closing(sqlite3.connect(path)) as raw:
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as raw:
         assert raw.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
         raw.execute("PRAGMA wal_autocheckpoint=0")
         raw.execute(f"PRAGMA user_version={current}")
@@ -125,9 +128,19 @@ def test_schema_guard_reads_committed_wal_version(tmp_path, name, current, futur
         raw.execute(f"PRAGMA user_version={future}")
         assert path.with_name(path.name + "-wal").stat().st_size > 0
         assert int.from_bytes(path.read_bytes()[60:64], "big") == current
+        main_before=path.read_bytes()
+        wal=path.with_name(path.name+"-wal")
+        wal_before=wal.read_bytes()
+        modes=[]
+        def traced(*args,**kwargs):
+            modes.append((str(args[0]),kwargs.get("uri",False)))
+            return real_connect(*args,**kwargs)
+        monkeypatch.setattr(sqlite3,"connect",traced)
         with pytest.raises(ValueError, match=message):
             with transaction(path, write=True):
                 pytest.fail("WAL version was ignored")
+        assert modes==[(path.absolute().as_uri()+"?mode=ro",True)]
+        assert path.read_bytes()==main_before and wal.read_bytes()==wal_before
         assert raw.execute("PRAGMA user_version").fetchone() == (future,)
 
 
@@ -143,3 +156,25 @@ def test_mock_authority_future_version_rejected_on_reopen_and_authorize(tmp_path
     with pytest.raises(ValueError, match="Unsupported MOCK authority"):
         authorize(MockSession("annotator-a", "plants", authority.root))
     assert authority.db.read_bytes() == before
+
+def test_schema_guard_rechecks_after_readonly_probe(tmp_path,monkeypatch):
+    """Simulated external version change in the probe-to-open interval."""
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as raw:
+        raw.execute("PRAGMA user_version=7")
+        raw.commit()
+    modes=[]
+    def traced(*args,**kwargs):
+        mode=kwargs.get("uri",False)
+        modes.append(mode)
+        if not mode:
+            with closing(real_connect(path)) as raw:
+                raw.execute("PRAGMA user_version=8")
+                raw.commit()
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="новее"):
+        with transaction(path,write=True):
+            pytest.fail("Future schema reached transaction")
+    assert modes==[True,False]

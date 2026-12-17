@@ -76,3 +76,6 @@ Parent `54a86b6ad2d4987718eca0b0d2b1f59832b3905a`. AS-DEF-008: Candidate QC prev
 
 ## 11. Geometry Intent decision and isolated contract
 AS-DEF-007: owner approved one versioned revision-bound evidence record and preservation of Polygon/RLE/COCO (17.12.2026). Existing CV2D module now has isolated canonical candidate build/verify routines and strict contract tests; no physical storage, migration, new tool, native-parameter reconstruction, or admission activation. State remains OPEN pending A1 inventory, actual tests, Version Fence, atomic integration and independent review. AS-DEF-014: numeric host/history/overlay/RSS/p95 targets approved; actual end-to-end measurements and overflow policy still open. See existing ENG.R1–R2 §21.
+
+## 12. Existing Version Fence preflight
+AS-DEF-009: parent `75799e1b5a69d492849fd45661c54a9c2c9393ad`; canonical existing DB read-only user_version check before read-write connection, WAL-aware, repeat version validation before app SQL. Existing schema remains v7. Authored regression probes supported and unsupported versions, actual connection mode, unchanged main/WAL bytes and intervening version change. Full old executable/concurrent migration and physical qualification remain OPEN. Geometry Intent persistence not activated.
