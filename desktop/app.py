@@ -1782,6 +1782,9 @@ class StudioWindow(QMainWindow):
         self._derived_timer=QTimer(self)
         self._derived_timer.setSingleShot(True)
         self._derived_timer.timeout.connect(self._refresh_derived_overlay)
+        self._derived_authority_timer=QTimer(self)
+        self._derived_authority_timer.setInterval(2000)
+        self._derived_authority_timer.timeout.connect(self._check_derived_authority)
         self.sam=SamProcess()
         self.ai_proposal=None
         self.ai_refine=None
@@ -2160,6 +2163,11 @@ class StudioWindow(QMainWindow):
             self.obb_info.setWordWrap(True)
             self.obb_info.setVisible(False)
             right_l.addWidget(self.obb_info)
+        self.derived_details=QPushButton("Semantic Map · классы / конфликт…")
+        self.derived_details.setObjectName("derived_details")
+        self.derived_details.clicked.connect(self._show_derived_details)
+        self.derived_details.hide()
+        right_l.addWidget(self.derived_details)
         history = QHBoxLayout()
         self.undo_btn = QPushButton("Undo")
         self.redo_btn = QPushButton("Redo")
@@ -3436,12 +3444,36 @@ class StudioWindow(QMainWindow):
         if not hasattr(self,"overlay"):return
         mode=self.overlay.currentData()
         if mode not in DERIVED_OVERLAYS:
+            self._derived_authority_timer.stop()
             self.overlay.setToolTip("Режим отображения разметки.")
             self._derived_refresh_pending=False
             self._derived_timer.stop()
             return
         self._derived_refresh_pending=True
         self._derived_timer.start(0)
+
+    def _check_derived_authority(self):
+        """MOCK authority freshness while displaying a derived semantic map.
+
+        Bounded periodic check, never DB I/O in paintEvent. The result is a
+        diagnostic snapshot, not an approval; no continuous-time guarantee.
+        """
+        if self._job is not None:return
+        result=self.canvas._current_derived_view()
+        if (self.canvas.overlay_mode!="SEMANTIC_MAP" or result is None
+                or not result.get("authorityProof")):
+            self._derived_authority_timer.stop()
+            return
+        from backend.studio.cv2d_preview import verify_derived_authority_proof
+        try:
+            verify_derived_authority_proof(self.session,self.authority,result["authorityProof"])
+        except Exception:
+            self._derived_authority_timer.stop()
+            self.canvas._derived_view=None
+            self.canvas.update()
+            self.overlay.setToolTip("Semantic Map: authority изменилась. Обновите классификатор и пересчитайте.")
+            self.status.setText("Semantic Map: устаревший результат отозван.")
+            self._update_derived_details()
 
     def _refresh_derived_overlay(self):
         if self._job is not None:
@@ -3471,7 +3503,9 @@ class StudioWindow(QMainWindow):
         canvas=self.canvas
         if (self._job is not None or self.overlay.findData(mode)<0
                 or self.overlay.currentData()!=mode or canvas.overlay_mode!=mode):return
+        self._derived_authority_timer.stop()
         canvas._derived_view=None
+        self._update_derived_details()
         self.overlay.setToolTip("Расчёт производного представления.")
         canvas.update()
         index=self.object_list.currentRow()
@@ -3524,6 +3558,8 @@ class StudioWindow(QMainWindow):
                 rows=sorted((c for c in snapshot["categories"] if c["active"] and c["assignable"]
                             and c["scope"] in ("INSTANCE","BOTH")),key=lambda c:c["code"])
                 indices={c["categoryId"]:i+1 for i,c in enumerate(rows)}
+                from backend.studio.cv2d_preview import derived_authority_proof,verify_derived_authority_proof
+                authority_proof=derived_authority_proof(session,authority,snapshot)
                 background=False
                 proof=None
                 if saved:
@@ -3562,6 +3598,9 @@ class StudioWindow(QMainWindow):
                         verify_derived_background_proof(session,authority,proof)
                     result.update(tiles=tiles,stats=stats,legend=legend,displaySize=[w,h],
                                   backgroundProof=proof)
+                if authority_proof:
+                    verify_derived_authority_proof(session,authority,authority_proof)
+                result["authorityProof"]=authority_proof
             control.checkpoint()
             control.publish()
             return result
@@ -3580,7 +3619,12 @@ class StudioWindow(QMainWindow):
             if result.get("backgroundProof"):
                 from backend.studio.cv2d_preview import verify_derived_background_proof
                 verify_derived_background_proof(session,authority,result["backgroundProof"])
+            if result.get("authorityProof"):
+                from backend.studio.cv2d_preview import verify_derived_authority_proof
+                verify_derived_authority_proof(session,authority,result["authorityProof"])
             canvas._derived_view=(mode,image_key,source,claims,result)
+            if result.get("authorityProof"):self._derived_authority_timer.start()
+            self._update_derived_details()
             canvas.update()
             messages=[mode+" · только просмотр"]
             if "aabb" in result:
@@ -3606,6 +3650,54 @@ class StudioWindow(QMainWindow):
             self.status.setText(" · ".join(messages))
         self.start_job("Universal2D · derived "+mode+"…",operation,success)
 
+    def _update_derived_details(self):
+        if not hasattr(self,"derived_details"):return
+        result=self.canvas._current_derived_view()
+        self.derived_details.setVisible(bool(result and ("legend" in result or "conflict" in result)))
+
+    def _show_derived_details(self):
+        if self._job is not None:return
+        result=self.canvas._current_derived_view()
+        if not result:return
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Semantic Map · диагностика")
+        layout=QVBoxLayout(dialog)
+        rows=QListWidget()
+        layout.addWidget(rows)
+        conflict=result.get("conflict")
+        if conflict:
+            layout.addWidget(QLabel(f"Первая конфликтующая пара · {conflict['pixelCount']} px. Выберите объект."))
+            for identifier in conflict["objectIds"]:
+                obj=next((o for o in self.canvas.objects if o["id"]==identifier),None)
+                if obj is not None:
+                    row=QListWidgetItem(self.category_display.get(obj["categoryId"],obj["categoryId"])+" · "+identifier)
+                    row.setData(Qt.ItemDataRole.UserRole,identifier)
+                    rows.addItem(row)
+            if rows.count():rows.setCurrentRow(0)
+            action=QPushButton("Выбрать объект")
+            action.clicked.connect(dialog.accept)
+            layout.addWidget(action)
+        else:
+            stats=result["stats"]
+            layout.addWidget(QLabel(f"BG: {stats['backgroundPixels']} · IGNORE: {stats['ignorePixels']}"))
+            for c in result["legend"]:
+                rows.addItem(f"{c['index']} · {c['categoryCode']} · {c['title']} · {c['pixels']} px")
+        close=QPushButton("Закрыть")
+        close.clicked.connect(dialog.reject)
+        layout.addWidget(close)
+        dialog.resize(560,420)
+        if dialog.exec()!=QDialog.DialogCode.Accepted or not conflict:return
+        if self._job is not None or self.canvas._current_derived_view() is not result:return
+        item=rows.currentItem()
+        if item is None:return
+        identifier=item.data(Qt.ItemDataRole.UserRole)
+        index=next((i for i,o in enumerate(self.canvas.objects) if o["id"]==identifier),-1)
+        if index<0:return
+        # Select through the existing object list; do not change hide/lock/geometry.
+        self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
+        self.object_list.setCurrentRow(index)
+        self.status.setText("Выбран конфликтующий объект: "+identifier)
+
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
             try:
@@ -3620,6 +3712,7 @@ class StudioWindow(QMainWindow):
                 finally:self.overlay.blockSignals(blocked)
                 self.canvas.update()
                 self.show_error(exc)
+            self._update_derived_details()
             self.update_midpoints_action()
             self.update_object_actions()
 
@@ -4384,6 +4477,8 @@ class StudioWindow(QMainWindow):
             event.ignore()
             return
         if self.confirm_discard():
+            self._derived_authority_timer.stop()
+            self._derived_timer.stop()
             self.sam.close()
             self.studio.close()
             event.accept()

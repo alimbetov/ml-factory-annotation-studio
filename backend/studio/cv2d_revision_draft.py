@@ -383,7 +383,7 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
                                     objects,task_claims,intent_claims,*,
                                     mask_operation=None,checkpoint=None,before_commit=lambda:None,
-                                    mutation=None):
+                                    mutation=None,taxonomy_cache=None):
     """Candidate integration on an already fenced v8 transaction.
 
     One canonical DRAFT plus existing mask/task evidence and intent. The
@@ -417,7 +417,23 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
             frozen_intent={key:{"intent":value["intent"],"sourceTool":value["sourceTool"]}
                            for key,value in prior["objects"].items()}
             kind,payload=mutation
-            if kind=="ATTRIBUTES":
+            if kind in ("CLASSIFICATION","REBIND"):
+                from .semantic_binding import _classify_material_in_transaction,_rebind_material_in_transaction
+                require(taxonomy_cache is not None and taxonomy_cache.studio is studio
+                        and taxonomy_cache.authority is authority and taxonomy_cache.session==session,
+                        "GEOMETRY_INTENT_TAXONOMY_CACHE_SCOPE")
+                if kind=="CLASSIFICATION":
+                    asset=_classify_material_in_transaction(studio,db,taxonomy_cache,identifier,expected,
+                                                           payload,intent_write=True)
+                else:
+                    labels,mapping=payload
+                    previous_objects={o["id"]:o for o in studio._current(db,studio._asset(db,identifier))["objects"]}
+                    asset=_rebind_material_in_transaction(studio,db,taxonomy_cache,descriptor,identifier,expected,
+                                                          labels,mapping,intent_write=True)
+                    # A changed canonical object/class must not inherit a claim.
+                    frozen_intent={o["id"]:frozen_intent[o["id"]] if previous_objects.get(o["id"])==o
+                                   else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in asset["objects"]}
+            elif kind=="ATTRIBUTES":
                 asset=studio._set_semantic_attributes_in_transaction(db,identifier,expected,
                                                                     copy.deepcopy(payload),intent_write=True)
             elif kind=="NEGATIVE":
@@ -443,6 +459,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
             else:
                 raise ValueError("GEOMETRY_INTENT_MUTATION_KIND")
         number=asset["revision"]
+        require(number==expected+1,"GEOMETRY_INTENT_REVISION_APPEND_REQUIRED")
         ai_rows=lambda:tuple(tuple(row) for row in db.execute(
             "SELECT proposal_id,evidence_json,evidence_sha FROM ai_acceptance_events WHERE asset_id=? AND revision=? ORDER BY proposal_id",
             (identifier,number)))
@@ -553,12 +570,13 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
 
 
 def save_runtime_semantic_draft(studio,session,authority,identifier,expected,task_claims,
-                                *,mutation,checkpoint=None,before_commit=lambda:None):
-    """Versioned existing AI/attributes/negative mutation, one outer commit."""
+                                *,mutation,checkpoint=None,before_commit=lambda:None,taxonomy_cache=None):
+    """Versioned existing semantic mutation, one outer commit."""
     _scope(studio,session,authority)
     require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
     frozen=copy.deepcopy(mutation)
     with transaction(studio.db_path,write=True) as db:
         _intent_candidate_boundary(db,write=True)
         return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
-            None,task_claims,{},mutation=frozen,checkpoint=checkpoint,before_commit=before_commit)
+            None,task_claims,{},mutation=frozen,checkpoint=checkpoint,before_commit=before_commit,
+            taxonomy_cache=taxonomy_cache)

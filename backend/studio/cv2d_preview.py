@@ -175,3 +175,19 @@ def verify_derived_background_proof(session,authority,proof):
     with transaction(authority.db) as db:
         authority.check_member(session,db)
         verify_pins(db,session.project_id,taxonomy_sha,bundle,current=True)
+
+
+def derived_authority_proof(session,authority,snapshot):
+    """MOCK diagnostic snapshot identity, not review/training admission."""
+    if session is None or authority is None:return None
+    d,t=TaxonomyAuthority(authority).current(session)
+    require(parse_snapshot(d,t)==snapshot,"CV2D_TAXONOMY_NOT_CURRENT")
+    from .cv2d_policy_authority import list_current
+    return d.sha256,tuple(sha for sha,_ in list_current(authority,session))
+
+
+def verify_derived_authority_proof(session,authority,proof):
+    from .cv2d_policy_authority import list_current
+    d,_=TaxonomyAuthority(authority).current(session)
+    require((d.sha256,tuple(sha for sha,_ in list_current(authority,session)))==proof,
+            "CV2D_DERIVED_AUTHORITY_SUPERSEDED")

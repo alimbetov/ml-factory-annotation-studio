@@ -1554,9 +1554,9 @@ class ClientWindow(StudioWindow):
             with transaction(studio.db_path) as db:
                 intent_present=has_geometry_intent(db,identifier)
             if intent_present:
-                self.status.setText("Geometry Intent: изменение классификации и версии таксономии "
-                                    "недоступно до допуска versioned workflow. Сохранённые данные не изменены.")
-                return
+                from backend.studio.cv2d_revision_draft import runtime_geometry_state
+                runtime_geometry_state(studio,self.session,self.authority,identifier,
+                                       asset["revision"],include_presence=True)
             existing = set(json.loads(bound["material_json"])) if bound and not migration else set()
             dialog = QDialog(self)
             dialog.setWindowTitle("Классификация материала")
@@ -1610,6 +1610,21 @@ class ClientWindow(StudioWindow):
                 return
             labels = [choices.item(i).data(Qt.ItemDataRole.UserRole) for i in range(choices.count())
                       if choices.item(i).checkState() == Qt.CheckState.Checked]
+            if intent_present:
+                if not migration and labels==json.loads(bound["material_json"]):
+                    self.status.setText("Классификация не изменилась.")
+                    return
+                mapping={key:selector.currentData() for key,selector in selectors.items()}
+                def still_current():
+                    selected=self.workspace_items.currentItem()
+                    return (self.saved_target_current(context,asset)
+                            and selected is not None and selected.data(Qt.ItemDataRole.UserRole)==identifier
+                            and self.taxonomy_cache is cache and self.taxonomy_repository.current()[0]==descriptor
+                            and studio.material_binding(identifier)==bound)
+                mutation=("REBIND",(labels,mapping)) if migration else ("CLASSIFICATION",labels)
+                self._versioned_saved_mutation(asset,still_current,mutation,"Классификация материала",
+                                               taxonomy_cache=cache)
+                return
             if migration:
                 mapping = {key: selector.currentData() for key, selector in selectors.items()}
                 studio.rebind_project_taxonomy(cache,descriptor,identifier,asset["revision"],labels,mapping)
@@ -1689,7 +1704,7 @@ class ClientWindow(StudioWindow):
     def _versioned_semantic_available(self):
         return self.canvas.intent_enabled
 
-    def _versioned_saved_mutation(self,target,current,mutation,label):
+    def _versioned_saved_mutation(self,target,current,mutation,label,*,taxonomy_cache=None):
         from backend.studio.cv2d_policy_authority import list_current
         from backend.studio.cv2d_revision_draft import save_runtime_semantic_draft
         from desktop.cv2d_task_dialog import TaskFactsDialog
@@ -1706,7 +1721,8 @@ class ClientWindow(StudioWindow):
         frozen=copy.deepcopy(mutation)
         def persist(control):
             return save_runtime_semantic_draft(studio,session,authority,target["id"],target["revision"],
-                claims,mutation=frozen,checkpoint=control.checkpoint,before_commit=control.publish)
+                claims,mutation=frozen,checkpoint=control.checkpoint,before_commit=control.publish,
+                taxonomy_cache=taxonomy_cache)
         def saved(result):
             asset=result["asset"]
             if self.asset and self.asset["id"]==asset["id"]:

@@ -1543,3 +1543,73 @@ def test_eng_c3_manual_obb_versioned_save_reopen_edit(tmp_path):
         assert manual_obb_frame(revised["objects"][0],orig["manual"],64,48)==pytest.approx(moved)
         assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
                                       include_presence=True)==(8,intent,True)
+
+
+@pytest.mark.parametrize("kind",["CLASSIFICATION","REBIND"])
+def test_rq_versioned_taxonomy_mutation_atomic(tmp_path,kind):
+    import json
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,save_runtime_semantic_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import snapshot_bytes,TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+    registry=TaxonomyAuthority(authority)
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        cache=TaxonomyCache(studio,session,authority)
+        d,t=registry.current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="rq-taxonomy",guideline_version="1",guideline_text="Bounds")
+        sha=publish(authority,admin,p)
+        facts={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+        obj={"id":"box","categoryId":"PL-DAMAGE","points":[[2,2],[13,2],[13,13],[2,13]]}
+        intent={"box":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+        old=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                        [obj],[(p,sha,facts)],intent,migrate=True)["asset"]
+        bound=studio.material_binding(identifier)
+        if kind=="REBIND":
+            row,(_,raw)=registry.admin_current(admin)
+            snapshot=json.loads(raw);snapshot["taxonomyVersion"]="2.0.0"
+            registry.activate(admin,row["generation"],snapshot_bytes(snapshot))
+            d,t=registry.current(session);cache.store(d,t)
+            p=build_policy(d,t,"OBJECT_DETECTION",domain="rq-taxonomy",guideline_version="2",guideline_text="New bounds")
+            sha=publish(authority,admin,p)
+            payload=(["PL-LEAF"],{"PL-DAMAGE":"PL-DAMAGE"})
+        else:
+            payload=[]
+        claims=[(p,sha,facts)]
+        def fail():raise RuntimeError("injected classification publication failure")
+        with pytest.raises(RuntimeError,match="injected classification"):
+            save_runtime_semantic_draft(studio,session,authority,identifier,old["revision"],claims,
+                mutation=(kind,payload),taxonomy_cache=cache,before_commit=fail)
+        assert studio.get_asset(identifier)==old
+        assert studio.material_binding(identifier)==bound
+        assert runtime_geometry_state(studio,session,authority,identifier,old["revision"])==(8,intent)
+        result=save_runtime_semantic_draft(studio,session,authority,identifier,old["revision"],claims,
+                     mutation=(kind,payload),taxonomy_cache=cache)
+        new=result["asset"]
+        assert new["revision"]==old["revision"]+1 and new["objects"]==old["objects"]
+        assert runtime_geometry_state(studio,session,authority,identifier,new["revision"])==(8,intent)
+        assert not result["trainingEligible"]
+        with transaction(studio.db_path) as db:
+            from backend.studio.workspace_restore import verify_database
+            verify_database(db,allow_candidate_v8=True)
+            assert db.execute("SELECT COUNT(*) FROM geometry_intent_evidence WHERE asset_id=?",(identifier,)).fetchone()[0]==2
+
+
+def test_rq_derived_authority_proof_rejects_policy_supersession(tmp_path):
+    from backend.studio.cv2d_preview import derived_authority_proof,verify_derived_authority_proof
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import parse_snapshot,TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+    d,t=TaxonomyAuthority(authority).current(session)
+    p=build_policy(d,t,"OBJECT_DETECTION",domain="rq-view",guideline_version="1",guideline_text="Bounds")
+    sha=publish(authority,admin,p)
+    proof=derived_authority_proof(session,authority,parse_snapshot(d,t))
+    verify_derived_authority_proof(session,authority,proof)
+    new=build_policy(d,t,"OBJECT_DETECTION",domain="rq-view",guideline_version="2",guideline_text="Revised bounds")
+    publish(authority,admin,new,expected_sha=sha)
+    with pytest.raises(ValueError,match="CV2D_DERIVED_AUTHORITY_SUPERSEDED"):
+        verify_derived_authority_proof(session,authority,proof)
