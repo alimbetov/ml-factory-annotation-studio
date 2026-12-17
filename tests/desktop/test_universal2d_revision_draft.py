@@ -2419,7 +2419,7 @@ def test_iste_native_magnetic_logical_scale_and_hidden():
 
 
 @pytest.mark.parametrize("mode",["protect","transfer"])
-@pytest.mark.parametrize("failure",["none","preview_tamper","publication"])
+@pytest.mark.parametrize("failure",["none","preview_tamper","raw_tamper","publication"])
 def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
     import copy
     import numpy as np
@@ -2457,6 +2457,13 @@ def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
         claims=iste_intent_claims(before,after,prior_claims,proposal,prompts)
         if failure=="preview_tamper":
             pending=copy.deepcopy(pending);pending["afterSha256"]="0"*64
+        elif failure=="raw_tamper":
+            # Different valid raw support still satisfies the point prompt.
+            # Matching before/after hashes alone must not permit acceptance.
+            altered=raw.copy();altered[15:17,18:20]=1
+            different=Proposal.from_mask(identity,"PL-HEALTHY",altered,"grabcut","fixture-fingerprint",.8)
+            pending=copy.deepcopy(pending)
+            pending["rawObject"]["maskRle"]=different.object()["maskRle"]
         def gate():
             if failure=="publication":raise RuntimeError("ISTE injected")
         def commit():
@@ -2517,3 +2524,81 @@ def test_iste_pending_canvas_history_is_atomic():
     assert c._commit_draft(after,intent_updates=claims,iste_tool="ISTE_EXPLICIT")
     assert c.iste_pending_ai is None and not c._redo
     c.deleteLater();app.processEvents()
+
+
+def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch):
+    """Real Proposal fixture through existing ClientWindow action; not inference."""
+    import copy,time
+    import numpy as np
+    from PySide6.QtWidgets import QApplication,QDialog,QInputDialog
+    from PySide6.QtTest import QTest
+    from backend.studio.segmentation import Proposal
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    from desktop.client_shell import ClientWindow
+    from desktop.cv2d_task_dialog import TaskFactsDialog
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="iste-ai",
+                       guideline_version="1",guideline_text="Confirm territory support.")
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        facts=[(p,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+            [{"id":"a","categoryId":"PL-DAMAGE","points":[[2,2],[12,2],[12,12],[2,12]]}],
+            facts,{"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},migrate=True)["asset"]
+        window=ClientWindow(studio,session,authority)
+        errors=[];previews=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        monkeypatch.setattr(QInputDialog,"getItem",lambda *args,**kwargs:("Protect",True))
+        original_exec=QDialog.exec
+        def preview(dialog):
+            if dialog.objectName()=="iste_exact_preview":
+                previews.append(True);return QDialog.DialogCode.Accepted
+            return original_exec(dialog)
+        monkeypatch.setattr(QDialog,"exec",preview)
+        def facts_dialog(dialog):
+            dialog.fields["pixelCoverage"].setCurrentText("FOREGROUND_ONLY")
+            dialog.accept();return QDialog.DialogCode.Accepted
+        monkeypatch.setattr(TaskFactsDialog,"exec",facts_dialog)
+        def idle():
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+            assert window._job is None and not errors,errors
+        try:
+            window.resize(1440,900);window.show();window.open_page(window.editor_page)
+            window.load_asset(identifier);app.processEvents()
+            c=window.canvas
+            window.iste_protect_btn.click();assert c.iste_guard is not None and not errors
+            window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
+            window.ai_model.setCurrentIndex(window.ai_model.findData("grabcut"))
+            window.select_tool("AI_POS");window.ai_roi.setChecked(False)
+            c.ai_points=[(14.,7.,1)]
+            identity,_=studio.segmentation_input(identifier)
+            raw=np.zeros((48,64),np.uint8);raw[2:12,7:17]=1
+            proposal=Proposal.from_mask(identity,"PL-HEALTHY",raw,"grabcut","fixture-fingerprint",.8)
+            window.ai_proposal=proposal;window.ai_roi_evidence=None
+            window._ai_proposal_context=window.ai_request_context()
+            c.show_proposal(proposal);window.update_state()
+            assert window.can_accept_ai() and window.ai_accept.isEnabled()
+            window.ai_accept.click();idle()
+            assert previews==[True] and c.iste_pending_ai["rawObject"]==proposal.object()
+            expected=copy.deepcopy(c._history_payload())
+            assert window.dirty and studio.get_asset(identifier)==saved
+            c.undo();assert c.iste_pending_ai is None and c.objects==saved["objects"]
+            c.redo();assert c._history_payload()==expected
+            assert window.save_btn.isEnabled()
+            window.save_btn.click();idle()
+            assert c.iste_pending_ai is None and window.asset["revision"]==saved["revision"]+1
+            assert window.asset["objects"]==expected[0]
+            assert studio.ai_provenance(identifier,window.asset["revision"])[0]["iste"]==expected[3]
+        finally:
+            window._derived_timer.stop();window._derived_authority_timer.stop()
+            window._derived_refresh_pending=False
+            if window._job is not None:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
