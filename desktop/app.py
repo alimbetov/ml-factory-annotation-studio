@@ -4081,6 +4081,9 @@ class StudioWindow(QMainWindow):
             return "Выберите инструмент «Полигон» и поставьте не менее трёх вершин."
         if pending:
             return "Завершите или отмените текущее редактирование."
+        if (not self.canvas.intent_enabled and any(button is self.tool_buttons.get(code)
+                                                  for code in VERSIONED_TOOLS)):
+            return "Инструмент требует совместимого рабочего пространства Geometry Intent v8; текущий материал не допущен."
         if button is self.save_btn:
             return "Внесите изменения в разметку, чтобы сохранить черновик."
         if button is self.undo_btn:
