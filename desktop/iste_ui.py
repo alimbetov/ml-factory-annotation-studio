@@ -159,6 +159,8 @@ def enable_protect(window):
     if (window._job is not None or window.dirty or c.has_unfinished_geometry()
             or c._undo or c._redo or c.edit_block_reason or c.mask_operation is not None):
         raise ValueError("ISTE: включайте режим на чистой сохранённой ревизии")
+    if not c.saved_intent_present:
+        raise ValueError("ISTE: требуется сохранённая Geometry Intent Evidence")
     scope=policy_context(window)
     sha,categories,has_attributes=scope
     if has_attributes:
@@ -171,7 +173,7 @@ def enable_protect(window):
     iste_validate_draft(c.objects,w,h,categories)
 
     def guard(objects,updates,tool):
-        if (not c.intent_enabled or c.edit_block_reason or window.asset!=target
+        if (not c.intent_enabled or not c.saved_intent_present or c.edit_block_reason or window.asset!=target
                 or (window.studio,window.session,window.authority)!=owners
                 or window.studio.get_asset(target["id"])!=target
                 or policy_context(window)!=scope):
