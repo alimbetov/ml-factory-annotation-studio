@@ -38,6 +38,21 @@ def encoded(array, budget):
 
 def topology(mask,budget):
     import cv2
+    if mask.height*mask.width>MAX_PIXELS:
+        # All foreground is contained in the exact bounding box. A padded
+        # exterior preserves the same 8/4 connectivity and hole count.
+        from .iste_runtime import crop
+        H=mask.height;x0=mask.width;y0=H;x1=y1=0
+        for lo,hi in intervals(mask,budget):
+            l,r=lo//H,(hi-1)//H
+            x0=min(x0,l);x1=max(x1,r+1)
+            y0=min(y0,lo%H if l==r else 0)
+            y1=max(y1,(hi-1)%H+1 if l==r else H)
+        if x1<=x0 or y1<=y0:raise ValueError('ISTE_EMPTY_REGION')
+        w,h=x1-x0,y1-y0
+        if w*h>MAX_PIXELS or 128*(w+2)*(h+2)>budget.allocation_bytes:
+            raise ValueError('ISTE_TOPOLOGY_LIMIT')
+        mask=crop(mask,(x0,y0,w,h),budget)
     a=dense(mask,budget)
     if not a.any(): raise ValueError('ISTE_EMPTY_REGION')
     fg=cv2.connectedComponents(a,connectivity=8)[0]-1
@@ -279,3 +294,23 @@ def capsule_stroke(height,width,points,radius,budget):
                              cross*cross<=radius*radius*length))
                 a[yy,lo:hi]|=hit
     return a
+
+
+def sparse_capsule_stroke(height,width,points,radius,budget):
+    """Canonical exact swept disk; rasterize only its bounded support box."""
+    from .iste_geometry import Mask,_size
+    from .iste_runtime import lift
+    _size(Mask(height,width,""))
+    if type(radius) is not int or not 1<=radius<=100 or not 1<=len(points)<=10000:
+        raise ValueError("ISTE_BRUSH_LIMIT")
+    for x,y in points:
+        if type(x) is not int or type(y) is not int or not (0<=x<width and 0<=y<height):
+            raise ValueError("ISTE_BRUSH_POINT")
+    x=max(0,min(p[0] for p in points)-radius)
+    y=max(0,min(p[1] for p in points)-radius)
+    w=min(width,max(p[0] for p in points)+radius+1)-x
+    h=min(height,max(p[1] for p in points)+radius+1)-y
+    if w*h>MAX_PIXELS or 128*w*h>budget.allocation_bytes:
+        raise ValueError("ISTE_BRUSH_ROI_LIMIT")
+    local=capsule_stroke(h,w,[(u-x,v-y) for u,v in points],radius,budget)
+    return lift(encoded(local,budget),Mask(height,width,""),(x,y,w,h),budget)

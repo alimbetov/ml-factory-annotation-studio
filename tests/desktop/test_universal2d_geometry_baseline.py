@@ -650,3 +650,29 @@ def test_iste_large_exact_local_preview_and_recovery(monkeypatch):
     assert recovered.get("points") and recovered["id"]=="foreign"
     assert coco_stats(recovered,w,h,decode_mask=False)["rle"]["counts"].decode("ascii")==raw.counts
     assert iste_recover_polygon(foreign,w,h,cats)==recovered
+
+def test_iste_large_sparse_identity_and_morphology(monkeypatch):
+    from backend.studio.cv2d_geometry import iste_identity_candidate,iste_replay_identity,iste_spatial_candidate,iste_replay_spatial
+    from backend.studio.iste_geometry import Budget,encode
+    w,h=10000,6000;x,y=8000,4000;cats={"a":"A"}
+    def obj(i,left,right):
+        m=encode(h,w,((col*h+y,col*h+y+20) for col in range(left,right)),Budget(100000,100000))
+        return {"id":i,"categoryId":"a","geometryType":"MASK","maskRle":{"size":[h,w],"counts":m.counts}}
+    objects=[obj("a",x,x+10),obj("b",x+10,x+20)]
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for o in objects}
+    decode=coco_mask.decode
+    def bounded(rle,*args,**kwargs):
+        assert rle["size"][0]*rle["size"][1]<=2_000_000
+        return decode(rle,*args,**kwargs)
+    monkeypatch.setattr(coco_mask,"decode",bounded)
+    merged=iste_identity_candidate(objects,w,h,cats,claims,set(),"merge",["a","b"],"a")
+    assert merged["objects"]==[obj("a",x,x+20)]
+    assert iste_replay_identity(objects,w,h,cats,claims,set(),merged["binding"])==merged["objects"]
+    selected=obj("selector",x+10,x+20)["maskRle"]
+    split=iste_identity_candidate(merged["objects"],w,h,cats,{"a":claims["a"]},set(),"split",["a"],"a",
+                                  new_id="b",new_category="a",selector=selected)
+    assert split["objects"]==objects
+    out=iste_spatial_candidate([objects[0]],w,h,cats,{"a":claims["a"]},set(),"expand","a",radius=1)
+    assert out["changes"][0]["after"]==260
+    assert out["changes"][0]["afterTopology"]==[1,0]
+    assert iste_replay_spatial([objects[0]],w,h,cats,{"a":claims["a"]},set(),out["binding"])==out["objects"]

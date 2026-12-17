@@ -809,7 +809,8 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
     else:
         if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","TRANSFER"):
             raise GeometryError("ISTE_MANUAL_TOOL")
-        checked=validate_objects([candidate],width,height,categories)[0]
+        large=width*height>2_000_000
+        checked=validate_objects([candidate],width,height,categories,decode_mask=not large)[0]
         identifier=checked["id"]
         existing=identifier in old
         if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT")) or (
@@ -824,11 +825,19 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
             if checked.get("geometryType")!="MASK":
                 raise GeometryError("ISTE_MANUAL_MASK_REQUIRED")
             if existing:
-                prior=coco_stats(old[identifier],width,height)["rle"]
-                proposed=coco_stats(checked,width,height)["rle"]
-                common=int(coco_mask.area(coco_mask.merge([prior,proposed],intersect=True)))
-                expected=int(coco_mask.area(prior if tool=="BRUSH" else proposed))
-                if common!=expected:
+                prior=coco_stats(old[identifier],width,height,decode_mask=not large)["rle"]
+                proposed=coco_stats(checked,width,height,decode_mask=not large)["rle"]
+                if large:
+                    from .iste_geometry import Mask,Budget,combine,area
+                    a,b=(Mask(height,width,r["counts"].decode("ascii")) for r in (prior,proposed))
+                    budget=Budget(50_000_000,50_000_000,checkpoint)
+                    invalid=area(combine(a,b,"difference",budget) if tool=="BRUSH"
+                                 else combine(b,a,"difference",budget),budget)
+                else:
+                    common=int(coco_mask.area(coco_mask.merge([prior,proposed],intersect=True)))
+                    expected=int(coco_mask.area(prior if tool=="BRUSH" else proposed))
+                    invalid=common!=expected
+                if invalid:
                     raise GeometryError("ISTE_MANUAL_STROKE_DIRECTION")
         result=iste_region_candidate(objects,checked,width,height,categories,claims,protected,
                     "transfer" if tool=="TRANSFER" else "protect",
@@ -884,8 +893,10 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     from .training_class_mapping import canonical,digest
     import copy
     _dimensions(width,height)
-    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
-    if validate_objects(objects,width,height,categories)!=objects:
+    large=width*height>2_000_000
+    if large and operation not in ("expand","shrink"):
+        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    if validate_objects(objects,width,height,categories,decode_mask=not large)!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
         raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
@@ -893,7 +904,7 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     old=[];bounds={}
     for obj in objects:
         checkpoint()
-        stats=coco_stats(obj,width,height)
+        stats=coco_stats(obj,width,height,decode_mask=not large)
         bounds[obj["id"]]=stats["bbox"]
         raw=stats["rle"]["counts"]
         old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
@@ -945,23 +956,27 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
         if a.locked:raise GeometryError("ISTE_TARGET")
         obj={"id":b.id,"categoryId":b.category,"geometryType":"MASK",
              "maskRle":{"size":[height,width],"counts":b.mask.counts}}
-        if original.get("points") and "maskRle" not in original and attempts and recovery_pixels>=width*height:
+        if not large and original.get("points") and "maskRle" not in original and attempts and recovery_pixels>=width*height:
             attempts-=1;recovery_pixels-=width*height
             obj=iste_recover_polygon(obj,width,height,categories,checkpoint=checkpoint)
         ba,bc,bh=topology(a.mask,budget);aa,ac,ah=topology(b.mask,budget)
         changes.append({"id":b.id,"categoryId":b.category,"before":ba,"after":aa,
                         "beforeTopology":[bc,bh],"afterTopology":[ac,ah]})
         output.append(obj)
-    if validate_objects(output,width,height,categories)!=output:
+    if validate_objects(output,width,height,categories,decode_mask=not large)!=output:
         raise GeometryError("ISTE_CANONICAL_OUTPUT")
-    indices={k:i+1 for i,k in enumerate(sorted(categories))}
-    before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
-    after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
+    if large:
+        preview=iste_local_preview(objects,output,width,height,categories,changes,checkpoint=checkpoint)
+    else:
+        indices={k:i+1 for i,k in enumerate(sorted(categories))}
+        before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
+        after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
+        preview={"before":before,"after":after}
     binding={"operation":operation,"targetId":target_id,"otherId":other_id,
              "trace":copy.deepcopy(trace),"radius":radius,"seed":list(seed) if seed is not None else None,
              "protectedIds":sorted(protected),"beforeSha256":digest(canonical(objects)),
              "afterSha256":digest(canonical(output)),"intentSha256":digest(canonical(claims))}
-    return {"objects":output,"changes":changes,"before":before,"after":after,"binding":binding,
+    return {"objects":output,"changes":changes,**preview,"binding":binding,
             "candidatePixels":sum(c["after"] for c in changes),"targetId":target_id,"policyMode":operation}
 
 
@@ -981,7 +996,6 @@ def iste_replay_spatial(objects,width,height,categories,claims,protected,binding
 def iste_partition_selector(points,width,height,category,categories):
     """Closed subregion selector, canonical COCO support (not an inferred cut)."""
     _dimensions(width,height)
-    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
     obj=validate_objects([{"id":"partition-selector","categoryId":category,"points":points}],
                          width,height,categories)[0]
     rle=coco_stats(obj,width,height)["rle"]
@@ -1004,8 +1018,8 @@ def iste_identity_candidate(objects,width,height,categories,claims,protected,ope
     from .iste_advanced import merge,split
     from .training_class_mapping import canonical,digest
     _dimensions(width,height)
-    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
-    if validate_objects(objects,width,height,categories)!=objects:
+    large=width*height>2_000_000
+    if validate_objects(objects,width,height,categories,decode_mask=not large)!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     by_id={o["id"]:o for o in objects}
     if not isinstance(source_ids,(list,tuple)) or not source_ids or any(
@@ -1024,7 +1038,7 @@ def iste_identity_candidate(objects,width,height,categories,claims,protected,ope
     old=[]
     for obj in objects:
         checkpoint()
-        raw=coco_stats(obj,width,height)["rle"]["counts"]
+        raw=coco_stats(obj,width,height,decode_mask=not large)["rle"]["counts"]
         old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
                    raw.decode("ascii") if isinstance(raw,bytes) else raw),obj["id"] in protected))
     old=tuple(old);_check(old,budget)
@@ -1057,25 +1071,47 @@ def iste_identity_candidate(objects,width,height,categories,claims,protected,ope
         else:
             output.append({"id":region.id,"categoryId":region.category,"geometryType":"MASK",
                            "maskRle":{"size":[height,width],"counts":region.mask.counts}})
-    if validate_objects(output,width,height,categories)!=output:
+    if validate_objects(output,width,height,categories,decode_mask=not large)!=output:
         raise GeometryError("ISTE_CANONICAL_OUTPUT")
-    # The canonical COCO consumer independently verifies pixel conservation.
-    selected_before=np.zeros((height,width),dtype=bool)
-    selected_after=np.zeros_like(selected_before)
     output_ids={row["outputId"] for row in lineage}
-    for obj in objects:
-        if obj["id"] in ids:
-            checkpoint()
-            selected_before |= coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
-    for obj in output:
-        if obj["id"] in output_ids:
-            checkpoint()
-            mask=coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
-            if operation=="split" and np.any(selected_after & mask):
+    if large:
+        # Separate interval-union oracle, independent of combine/plan.
+        # Compare the complete foreground union and total split area.
+        from heapq import merge as merge_streams
+        from itertools import zip_longest
+        from .iste_geometry import intervals
+        from .iste_runtime import _coalesce
+        def union_stream(rows):
+            return _coalesce(merge_streams(*(intervals(r.mask,budget) for r in rows)))
+        left=[r for r in old if r.id in ids]
+        right=[r for r in result if r.id in output_ids]
+        total=0
+        for a,b in zip_longest(union_stream(left),union_stream(right)):
+            if a!=b:raise GeometryError("ISTE_IDENTITY_PIXEL_CONSERVATION")
+            total+=a[1]-a[0]
+        if operation=="split":
+            # Independent native COCO area; no dense decode or merge.
+            if sum(coco_stats(o,width,height,decode_mask=False)["area"]
+                   for o in output if o["id"] in output_ids)!=total:
                 raise GeometryError("ISTE_SPLIT_OVERLAP")
-            selected_after |= mask
-    if not np.array_equal(selected_before,selected_after):
-        raise GeometryError("ISTE_IDENTITY_PIXEL_CONSERVATION")
+    else:
+        # Keep the original independent dense oracle for smaller materials.
+        selected_before=np.zeros((height,width),dtype=bool)
+        selected_after=np.zeros_like(selected_before)
+        output_ids={row["outputId"] for row in lineage}
+        for obj in objects:
+            if obj["id"] in ids:
+                checkpoint()
+                selected_before |= coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
+        for obj in output:
+            if obj["id"] in output_ids:
+                checkpoint()
+                mask=coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
+                if operation=="split" and np.any(selected_after & mask):
+                    raise GeometryError("ISTE_SPLIT_OVERLAP")
+                selected_after |= mask
+        if not np.array_equal(selected_before,selected_after):
+            raise GeometryError("ISTE_IDENTITY_PIXEL_CONSERVATION")
     # Avoid aliasing caller-owned mutable lists in a confirmed preview.
     import copy
     binding={"operation":operation,"sourceIds":ids,"survivorId":survivor_id,

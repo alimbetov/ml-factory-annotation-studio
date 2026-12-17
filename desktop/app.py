@@ -620,8 +620,7 @@ class Canvas(QWidget):
             raise ValueError("Откройте изображение")
         if w*h>60_000_000:
             raise ValueError("Размер изображения превышает допустимый предел маски")
-        if self.iste_guard is not None and w*h>2_000_000:
-            raise ValueError("ISTE: локальный Brush для большого изображения ещё не квалифицирован")
+        large_iste=self.iste_guard is not None and w*h>2_000_000
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
@@ -631,15 +630,33 @@ class Canvas(QWidget):
             if self.mask_output_awaits_save(self.selected_index):
                 raise ValueError("Сохраните результат операции с маской или отмените его (Undo).")
             obj = self.objects[self.selected_index]
-            mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
+            if not large_iste:mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
         else:
             if self.category not in self.categories:
                 raise ValueError("Выберите доступный класс объекта")
             if len(self.objects) >= 200:
                 raise ValueError("Максимум 200 объектов на изображении")
             obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
-            mask = np.zeros((h, w), dtype=np.uint8)
+            if not large_iste:mask = np.zeros((h, w), dtype=np.uint8)
         r = self.brush_radius
+        if large_iste:
+            from backend.studio.iste_spatial import sparse_capsule_stroke
+            from backend.studio.iste_geometry import Mask,Budget,encode,combine,area
+            budget=Budget(50_000_000,50_000_000)
+            trace=[(max(0,min(w-1,int(x))),max(0,min(h-1,int(y)))) for x,y in points]
+            footprint=sparse_capsule_stroke(h,w,trace,r,budget)
+            prior=Mask(h,w,coco_stats(obj,w,h,decode_mask=False)["rle"]["counts"].decode("ascii")) if selected else encode(h,w,[],budget)
+            result=combine(prior,footprint,"difference" if erase else "union",budget)
+            if result==prior:return
+            if not area(result,budget):raise ValueError("ISTE_EMPTY_TARGET")
+            updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK",
+                     "maskRle":{"size":[h,w],"counts":result.counts}}
+            objects=list(self.objects)
+            if selected:objects[self.selected_index]=updated
+            else:objects.append(updated)
+            if self._commit_draft(objects,iste_tool="ERASER" if erase else "BRUSH"):
+                self.changed.emit();self.update()
+            return
         changed = False
         target = 0 if erase else 1
         def disk(point):

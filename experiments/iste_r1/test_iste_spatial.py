@@ -140,3 +140,19 @@ def test_editor_general_trace_matches_explicit_grid_barrier():
     assert np.array_equal(dense(out[0].mask,budget())|dense(out[1].mask,budget()),a|b)
     with pytest.raises(ValueError,match="ORTHOGONAL"):
         shared_trace(old,'a','b',diagonal,budget())
+
+def test_large_sparse_capsule_and_topology_match_local_oracle():
+    from backend.studio.iste_spatial import sparse_capsule_stroke,capsule_stroke,topology,dense,encoded
+    from backend.studio.iste_runtime import crop
+    from backend.studio.iste_geometry import Budget,area
+    def q():return Budget(50_000_000,50_000_000)
+    h,w=6000,10000;x,y=8000,4000
+    local=[(5,7),(30,22),(37,10)]
+    trace=[(x+u,y+v) for u,v in local]
+    expected=capsule_stroke(40,48,local,3,q())
+    out=sparse_capsule_stroke(h,w,trace,3,q())
+    assert np.array_equal(dense(crop(out,(x,y,48,40),q()),q()),expected)
+    assert area(out,q())==int(expected.sum())
+    assert topology(out,q())==topology(encoded(expected,q()),q())
+    with pytest.raises(ValueError,match="ISTE_BRUSH_ROI_LIMIT"):
+        sparse_capsule_stroke(h,w,[(0,0),(w-1,h-1)],3,q())

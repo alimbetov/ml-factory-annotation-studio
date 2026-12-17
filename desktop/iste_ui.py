@@ -507,7 +507,6 @@ def can_identity(window,operation_name,*,partition=None):
     """Narrow native candidate scope; no implicit reference/attribute transfer."""
     c=window.canvas
     if (operation_name not in ("merge","split") or c.iste_guard is None
-            or (window.asset and window.asset["width"]*window.asset["height"]>2_000_000)
             or not callable(getattr(c.iste_guard,"extend_chain",None))
             or not window.asset or window._job is not None or c.edit_block_reason
             or (c.has_unfinished_geometry() and not (operation_name=="split" and partition is not None
@@ -539,7 +538,7 @@ def identity_selected(window,operation_name,*,partition=None):
     protected=frozenset(c.hidden_objects|c.locked_objects)
     context=editor_context(window);image_key=c.image.cacheKey()
     w,h=target["width"],target["height"]
-    if w*h>2_000_000:raise ValueError("ISTE_EDITOR_PREVIEW_LIMIT")
+    large=w*h>2_000_000
     with transaction(window.studio.db_path) as db:
         if db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(target["id"],)).fetchone():
             raise ValueError("ISTE_IDENTITY_DEPENDENT_MATERIAL")
@@ -565,32 +564,43 @@ def identity_selected(window,operation_name,*,partition=None):
         axis,ok=QInputDialog.getItem(window,"ISTE · Split","Линия разделения:",["X","Y"],0,False)
         if not ok or not current():return
         if axis not in ("X","Y"):raise ValueError("ISTE_SPLIT_AXIS")
-        x,y,bw,bh=coco_stats(obj,w,h)["bbox"]
+        x,y,bw,bh=coco_stats(obj,w,h,decode_mask=not large)["bbox"]
         low,high=(int(x)+1,int(x+bw)-1) if axis=="X" else (int(y)+1,int(y+bh)-1)
         if low>high:raise ValueError("ISTE_SPLIT_EMPTY")
         cut,ok=QInputDialog.getInt(window,"ISTE · Split","Координата разделения (px); правая/нижняя часть получает новый ID",
                                    (low+high)//2,low,high)
         if not ok or not current():return
         new_id=str(uuid.uuid4());new_category=obj["categoryId"]
-        mask=np.zeros((h,w),np.uint8)
-        if axis=="X":mask[:,cut:]=1
-        else:mask[cut:,:]=1
-        selector=mask_from_array(mask,w,h)
+        if large:
+            from backend.studio.iste_geometry import encode,Budget
+            spans=[(cut*h,w*h)] if axis=="X" else ((col*h+cut,(col+1)*h) for col in range(w))
+            m=encode(h,w,spans,Budget(50_000_000,50_000_000))
+            selector={"size":[h,w],"counts":m.counts}
+        else:
+            mask=np.zeros((h,w),np.uint8)
+            if axis=="X":mask[:,cut:]=1
+            else:mask[cut:,:]=1
+            selector=mask_from_array(mask,w,h)
     def operation(control):
         result=iste_identity_candidate(source[0],w,h,categories,source[2],protected,
               operation_name,ids,obj["id"],new_id=new_id,new_category=new_category,selector=selector,
               checkpoint=control.checkpoint)
-        indices={k:i+1 for i,k in enumerate(sorted(categories))}
-        before,_=semantic_mask(source[0],w,h,indices,checkpoint=control.checkpoint)
-        after,_=semantic_mask(result["objects"],w,h,indices,checkpoint=control.checkpoint)
         old={o["id"]:o for o in source[0]};new={o["id"]:o for o in result["objects"]}
         changes=[]
         for i in dict.fromkeys([*old,*new]):
             if old.get(i)==new.get(i):continue
             changes.append({"id":i,"categoryId":(new.get(i) or old[i])["categoryId"],
-                            "before":coco_stats(old[i],w,h)["area"] if i in old else 0,
-                            "after":coco_stats(new[i],w,h)["area"] if i in new else 0})
-        return dict(result,before=before,after=after,changes=changes,policyMode=operation_name,
+                            "before":coco_stats(old[i],w,h,decode_mask=not large)["area"] if i in old else 0,
+                            "after":coco_stats(new[i],w,h,decode_mask=not large)["area"] if i in new else 0})
+        if large:
+            from backend.studio.cv2d_geometry import iste_local_preview
+            preview=iste_local_preview(source[0],result["objects"],w,h,categories,changes,checkpoint=control.checkpoint)
+        else:
+            indices={k:i+1 for i,k in enumerate(sorted(categories))}
+            before,_=semantic_mask(source[0],w,h,indices,checkpoint=control.checkpoint)
+            after,_=semantic_mask(result["objects"],w,h,indices,checkpoint=control.checkpoint)
+            preview={"before":before,"after":after}
+        return dict(result,**preview,changes=changes,policyMode=operation_name,
                     candidatePixels=sum(v["after"] for v in changes))
     def success(result):
         if not current():raise ValueError("ISTE: контекст изменился")
