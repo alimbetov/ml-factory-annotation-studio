@@ -661,3 +661,110 @@ def save_runtime_semantic_draft(studio,session,authority,identifier,expected,tas
         return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
             None,task_claims,{},mutation=frozen,checkpoint=checkpoint,before_commit=before_commit,
             taxonomy_cache=taxonomy_cache)
+
+# Development-only serializable revision evidence candidate. Do not publish
+# these bytes in an existing sidecar until the reader/writer fence is agreed.
+ISTE_CHAIN_VERSION="ISTE_OPERATION_CHAIN_CANDIDATE_1"
+ISTE_CHAIN_MAX_BYTES=16*1024*1024
+ISTE_CHAIN_MAX_OPERATIONS=50
+
+
+def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_objects,base_claims,
+                               protected,operations,*,checkpoint=lambda:None):
+    """Replay explicit AI/identity operations in order; no database side effects.
+
+    The caller supplies trusted material/policy/taxonomy context and a fixed
+    protected-ID set. Changes of authority or protections require a new draft.
+    Every event is checked against the preceding replay result, not snapshots
+    supplied by the caller. Derived identities with changed geometry remain
+    UNKNOWN until the lineage/intent policy is approved. No human approval,
+    training admission, historical ID allocation or durable publication.
+    """
+    from .ai_provenance import rebuild_iste,iste_intent_claims
+    from .cv2d_geometry import iste_validate_draft,iste_replay_identity
+    from .cv2d_task_policy import GEOMETRY_INTENT_KINDS,GEOMETRY_ORIGIN_TOOLS
+    def sha(value):
+        return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
+    require(sha(identity.sha256) and sha(taxonomy_sha) and sha(policy_sha)
+            and type(identity.revision) is int and identity.revision>0
+            and isinstance(identity.asset_id,str) and bool(identity.asset_id),
+            "ISTE_CHAIN_CONTEXT")
+    require(isinstance(operations,list) and 1<=len(operations)<=ISTE_CHAIN_MAX_OPERATIONS,
+            "ISTE_CHAIN_COUNT")
+    require(len(canonical(operations))<=ISTE_CHAIN_MAX_BYTES,"ISTE_CHAIN_SIZE")
+    iste_validate_draft(base_objects,identity.width,identity.height,categories,checkpoint=checkpoint)
+    seen={o["id"] for o in base_objects}
+    require(isinstance(base_claims,dict) and set(base_claims)==seen
+            and all(isinstance(v,dict) and set(v)=={"intent","sourceTool"}
+                    and v["intent"] in GEOMETRY_INTENT_KINDS
+                    and v["sourceTool"] in GEOMETRY_ORIGIN_TOOLS
+                    and (v["intent"]=="UNKNOWN" or v["sourceTool"]!="UNKNOWN")
+                    for v in base_claims.values()),"ISTE_CHAIN_INTENT")
+    require(isinstance(protected,(set,frozenset)) and protected<=seen,"ISTE_CHAIN_PROTECTION")
+    current=copy.deepcopy(base_objects);claims=copy.deepcopy(base_claims)
+    entries=[]
+    for index,operation in enumerate(operations,1):
+        checkpoint()
+        require(isinstance(operation,dict) and set(operation)=={"kind","evidence"}
+                and isinstance(operation["evidence"],dict),"ISTE_CHAIN_OPERATION")
+        kind=operation["kind"];evidence=operation["evidence"]
+        before=current;before_claims=claims
+        require(evidence.get("protectedIds")==sorted(protected),"ISTE_CHAIN_PROTECTION")
+        if kind=="AI":
+            proposal,prompts,current=rebuild_iste(evidence,before,identity,categories,
+                                               before_claims,policy_sha,checkpoint=checkpoint)
+            require(proposal.proposal_id not in seen,"ISTE_CHAIN_ID_REUSE")
+            claims=iste_intent_claims(before,current,before_claims,proposal,prompts)
+        elif kind in ("MERGE","SPLIT"):
+            require(evidence.get("operation")==kind.lower(),"ISTE_CHAIN_OPERATION")
+            current=iste_replay_identity(before,identity.width,identity.height,categories,
+                                       before_claims,protected,evidence,checkpoint=checkpoint)
+            old={o["id"]:o for o in before}
+            claims={o["id"]:copy.deepcopy(before_claims[o["id"]]) if old.get(o["id"])==o
+                    else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in current}
+        else:raise ValueError("ISTE_CHAIN_OPERATION")
+        old_ids={o["id"] for o in before};new_ids={o["id"] for o in current}
+        created=new_ids-old_ids
+        require(not created.intersection(seen),"ISTE_CHAIN_ID_REUSE")
+        seen.update(created)
+        require(canonical(before)!=canonical(current),"ISTE_CHAIN_NO_OP")
+        entries.append({"sequence":index,"kind":kind,"evidence":copy.deepcopy(evidence),
+                        "beforeObjectsSha256":digest(canonical(before)),
+                        "afterObjectsSha256":digest(canonical(current)),
+                        "beforeIntentSha256":digest(canonical(before_claims)),
+                        "afterIntentSha256":digest(canonical(claims))})
+    value={"schemaVersion":ISTE_CHAIN_VERSION,"assetId":identity.asset_id,
+           "canonicalSha256":identity.sha256,"baseRevision":identity.revision,
+           "size":[identity.height,identity.width],"taxonomySha256":taxonomy_sha,
+           "policySha256":policy_sha,"protectedIds":sorted(protected),
+           "baseObjectsSha256":digest(canonical(base_objects)),
+           "baseIntentSha256":digest(canonical(base_claims)),
+           "operations":entries,"finalObjectsSha256":digest(canonical(current)),
+           "finalIntentSha256":digest(canonical(claims))}
+    raw=canonical(value)
+    require(len(raw)<=ISTE_CHAIN_MAX_BYTES,"ISTE_CHAIN_SIZE")
+    return raw,digest(raw),current,claims
+
+
+def verify_iste_operation_chain(raw,expected_sha,identity,taxonomy_sha,policy_sha,categories,
+                                base_objects,base_claims,protected,final_objects,final_claims,
+                                *,checkpoint=lambda:None):
+    """Exact canonical roundtrip with independently provided expected digest/context."""
+    require(isinstance(raw,bytes) and 0<len(raw)<=ISTE_CHAIN_MAX_BYTES,"ISTE_CHAIN_SIZE")
+    require(digest(raw)==expected_sha,"ISTE_CHAIN_CHECKSUM")
+    value=json_object(raw)
+    require(value.get("schemaVersion")==ISTE_CHAIN_VERSION,"ISTE_CHAIN_VERSION")
+    entries=value.get("operations")
+    require(isinstance(entries,list) and 1<=len(entries)<=ISTE_CHAIN_MAX_OPERATIONS,
+            "ISTE_CHAIN_COUNT")
+    try:
+        operations=[{"kind":e["kind"],"evidence":e["evidence"]} for e in entries]
+    except (KeyError,TypeError) as exc:
+        raise ValueError("ISTE_CHAIN_OPERATION") from exc
+    expected,_,objects,claims=build_iste_operation_chain(identity,taxonomy_sha,policy_sha,
+        categories,base_objects,base_claims,protected,operations,checkpoint=checkpoint)
+    require(raw==expected,"ISTE_CHAIN_REPLAY_MISMATCH")
+    require(canonical(objects)==canonical(final_objects) and canonical(claims)==canonical(final_claims),
+            "ISTE_CHAIN_FINAL_MISMATCH")
+    return objects,claims
+

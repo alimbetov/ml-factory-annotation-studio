@@ -2627,3 +2627,78 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch):
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+
+def test_iste_ordered_chain_two_ai_and_merge():
+    import copy
+    import json
+    import numpy as np
+    from backend.studio.segmentation import ImageIdentity,Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+    from backend.studio.cv2d_geometry import iste_region_candidate,iste_identity_candidate
+    from backend.studio.cv2d_revision_draft import build_iste_operation_chain,verify_iste_operation_chain
+    from backend.studio.training_class_mapping import canonical,digest
+    identity=ImageIdentity("chain-fixture","a"*64,3,24,20)
+    tax,policy="b"*64,"c"*64
+    categories={"class-1":"A"}
+    base=[];base_claims={};objects=[];claims={};ops=[]
+    for x in (2,10):
+        mask=np.zeros((20,24),np.uint8);mask[2:8,x:x+6]=1
+        proposal=Proposal.from_mask(identity,"class-1",mask,"grabcut","fixture",.8)
+        prompts=Prompts(((float(x+1),3.,1),))
+        after=iste_region_candidate(objects,proposal.object(),24,20,categories,claims,set(),"protect",
+                                   proposal=proposal,prompts=prompts,expected_image=identity)["objects"]
+        ops.append({"kind":"AI","evidence":prepare_iste(proposal,prompts,"protect",set(),policy,objects,after)})
+        claims=iste_intent_claims(objects,after,claims,proposal,prompts);objects=after
+    ids=[o["id"] for o in objects]
+    merged=iste_identity_candidate(objects,24,20,categories,claims,set(),"merge",ids,ids[0])
+    ops.append({"kind":"MERGE","evidence":merged["binding"]})
+    original=copy.deepcopy(ops)
+    raw,sha,final,final_claims=build_iste_operation_chain(identity,tax,policy,categories,base,base_claims,set(),ops)
+    assert ops==original and base==[] and base_claims=={}
+    assert final==merged["objects"]
+    assert final_claims=={ids[0]:{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}}
+    value=json.loads(raw);assert [e["sequence"] for e in value["operations"]]==[1,2,3]
+    assert value["operations"][2]["evidence"]["lineage"]==[{"outputId":ids[0],"sourceIds":ids}]
+    assert verify_iste_operation_chain(raw,sha,identity,tax,policy,categories,base,base_claims,set(),
+                                       final,final_claims)==(final,final_claims)
+    for field in ("sequence","afterObjectsSha256"):
+        altered=copy.deepcopy(value);altered["operations"][0][field]=0
+        data=canonical(altered)
+        with pytest.raises(ValueError,match="ISTE_CHAIN_REPLAY_MISMATCH"):
+            verify_iste_operation_chain(data,digest(data),identity,tax,policy,categories,
+                                        base,base_claims,set(),final,final_claims)
+    with pytest.raises(ValueError,match="ISTE_CHAIN_FINAL_MISMATCH"):
+        verify_iste_operation_chain(raw,sha,identity,tax,policy,categories,base,base_claims,set(),[],{})
+    with pytest.raises(ValueError):
+        build_iste_operation_chain(identity,tax,policy,categories,base,base_claims,set(),[ops[1],ops[0]])
+    with pytest.raises(ValueError,match="ISTE_CHAIN_REPLAY_MISMATCH"):
+        verify_iste_operation_chain(raw,sha,identity,"d"*64,policy,categories,base,base_claims,set(),final,final_claims)
+    with pytest.raises(ValueError,match="ISTE_CHAIN_COUNT"):
+        build_iste_operation_chain(identity,tax,policy,categories,base,base_claims,set(),ops*17)
+    assert ops==original
+
+
+def test_iste_ordered_chain_split_roundtrip_and_cancel():
+    import numpy as np
+    from backend.studio.segmentation import ImageIdentity
+    from backend.studio.geometry import mask_from_array,validate_objects
+    from backend.studio.cv2d_geometry import iste_identity_candidate
+    from backend.studio.cv2d_revision_draft import build_iste_operation_chain,verify_iste_operation_chain
+    identity=ImageIdentity("split-fixture","a"*64,2,16,12)
+    categories={"class-1":"A"}
+    base=validate_objects([{"id":"a","categoryId":"class-1","points":[[1,1],[11,1],[11,9],[1,9]]}],16,12,categories)
+    claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    mask=np.zeros((12,16),np.uint8);mask[:,6:]=1
+    split=iste_identity_candidate(base,16,12,categories,claims,set(),"split",["a"],"a",
+                                 new_id="b",new_category="class-1",selector=mask_from_array(mask,16,12))
+    ops=[{"kind":"SPLIT","evidence":split["binding"]}]
+    args=(identity,"b"*64,"c"*64,categories,base,claims,set())
+    raw,sha,final,intent=build_iste_operation_chain(*args,ops)
+    assert final==split["objects"] and set(intent)=={"a","b"}
+    assert all(v=={"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for v in intent.values())
+    assert verify_iste_operation_chain(raw,sha,*args,final,intent)==(final,intent)
+    def cancel():raise RuntimeError("cancelled")
+    with pytest.raises(RuntimeError,match="cancelled"):
+        build_iste_operation_chain(*args,ops,checkpoint=cancel)
+    assert len(base)==1 and claims["a"]["sourceTool"]=="DRAW"
+

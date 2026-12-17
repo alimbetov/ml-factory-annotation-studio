@@ -122,8 +122,8 @@ def prepare_iste(proposal,prompts,mode,protected,policy_sha,before,after):
     return value
 
 
-def replay_iste(value,before,after,identity,categories,claims,policy_sha,*,checkpoint=lambda:None):
-    """Rebuild using the same bounded canonical planner; exact confirmed bytes required."""
+def rebuild_iste(value,before,identity,categories,claims,policy_sha,*,checkpoint=lambda:None):
+    """Replay raw AI evidence without trusting a caller-supplied after state."""
     from .segmentation import Proposal,Prompts
     from .cv2d_geometry import iste_region_candidate
     if not isinstance(value,dict) or len(encoded(value))>ISTE_AI_MAX_BYTES:
@@ -135,14 +135,25 @@ def replay_iste(value,before,after,identity,categories,claims,policy_sha,*,check
         prompts=Prompts(tuple(tuple(p) for p in prompt["points"]),
                         tuple(prompt["box"]) if prompt["box"] is not None else None)
         protected=value["protectedIds"]
-        expected=prepare_iste(proposal,prompts,value["mode"],protected,policy_sha,before,after)
+        if (value["policySha256"]!=policy_sha or
+                value["beforeSha256"]!=digest(encoded(before)) or
+                raw!=proposal.object() or not isinstance(protected,list)):
+            raise ValueError("ISTE_AI_EVIDENCE_MISMATCH")
+        result=iste_region_candidate(before,proposal.object(),identity.width,identity.height,
+                  categories,claims,set(protected),value["mode"],proposal=proposal,prompts=prompts,
+                  expected_image=identity,checkpoint=checkpoint,preview=False)["objects"]
+        expected=prepare_iste(proposal,prompts,value["mode"],protected,policy_sha,before,result)
     except (KeyError,TypeError,IndexError) as exc:
         raise ValueError("ISTE_AI_EVIDENCE_FIELDS") from exc
     if encoded(value)!=encoded(expected):raise ValueError("ISTE_AI_EVIDENCE_MISMATCH")
-    result=iste_region_candidate(before,proposal.object(),identity.width,identity.height,
-              categories,claims,set(protected),value["mode"],proposal=proposal,prompts=prompts,
-              expected_image=identity,checkpoint=checkpoint,preview=False)
-    if encoded(result["objects"])!=encoded(after):
+    return proposal,prompts,result
+
+
+def replay_iste(value,before,after,identity,categories,claims,policy_sha,*,checkpoint=lambda:None):
+    """Rebuild using the same bounded canonical planner; exact confirmed bytes required."""
+    proposal,prompts,result=rebuild_iste(value,before,identity,categories,claims,policy_sha,
+                                       checkpoint=checkpoint)
+    if encoded(result)!=encoded(after):
         raise ValueError("ISTE_AI_REPLAY_MISMATCH")
     return proposal,prompts
 
