@@ -560,3 +560,71 @@ def manual_obb_edit(frame,handle,origin,target,width,height,*,snap=False):
         result=(cx+mx*c-my*t,cy+mx*t+my*c,u-x,v-y,angle)
     manual_obb_points(result,width,height)
     return result
+
+
+def iste_region_candidate(objects, candidate, width, height, categories, claims, protected,
+                          mode, *, checkpoint=lambda:None, proposal=None, prompts=None,
+                          expected_image=None):
+    """Explicit bounded editor proposal; not a policy, writer or admission authority.
+
+    Keep canonical bytes of unchanged objects. A changed donor loses its prior
+    intent in the existing history owner; no new sourceTool is fabricated.
+    """
+    from .iste_geometry import Mask, Region, Budget, plan, area
+    from .iste_proposal import constrain_proposal
+    _dimensions(width,height)
+    if width*height>2_000_000:
+        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    if mode not in ("protect","transfer"):
+        raise GeometryError("ISTE_OPERATION")
+    normalized=validate_objects(objects,width,height,categories)
+    if normalized!=objects:
+        raise GeometryError("ISTE_CANONICAL_INPUT")
+    checked=validate_objects([candidate],width,height,categories)[0]
+    if any(o["id"]==checked["id"] for o in objects):
+        raise GeometryError("ISTE_NEW_REGION_REQUIRED")
+    if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
+        raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    def region(o):
+        checkpoint()
+        raw=coco_stats(o,width,height)["rle"]["counts"]
+        counts=raw.decode("ascii") if isinstance(raw,bytes) else raw
+        return Region(o["id"],o["categoryId"],Mask(height,width,counts),o["id"] in protected)
+    old=tuple(region(o) for o in objects)
+    new=region(checked)
+    if proposal is None:
+        result=plan(old,new,mode,budget)
+    else:
+        from .segmentation import require_consistent_proposal
+        if proposal.object()!=checked or expected_image is None or prompts is None:
+            raise GeometryError("ISTE_PROPOSAL_IDENTITY")
+        require_consistent_proposal(proposal,prompts)
+        result=constrain_proposal(old,proposal,prompts,expected_image,new.id,new.category,mode,budget)
+    source={o["id"]:o for o in objects}
+    previous={r.id:r for r in old}
+    output=[]; changes=[]
+    for r in result:
+        checkpoint()
+        prior=previous.get(r.id)
+        if prior is not None and r is prior:
+            output.append(source[r.id])
+            continue
+        if prior is None and r.mask==new.mask:
+            obj=checked
+        else:
+            obj={"id":r.id,"categoryId":r.category,"geometryType":"MASK",
+                 "maskRle":{"size":[height,width],"counts":r.mask.counts}}
+        output.append(obj)
+        changes.append({"id":r.id,"categoryId":r.category,
+                        "before":area(prior.mask,budget) if prior else 0,
+                        "after":area(r.mask,budget)})
+    if validate_objects(output,width,height,categories)!=output:
+        raise GeometryError("ISTE_CANONICAL_OUTPUT")
+    # Independent existing raster consumer, not the interval planner itself.
+    indices={k:i+1 for i,k in enumerate(sorted(categories))}
+    before,_=semantic_mask(objects,width,height,indices,checkpoint=checkpoint)
+    after,_=semantic_mask(output,width,height,indices,checkpoint=checkpoint)
+    return {"objects":output,"changes":changes,"before":before,"after":after,
+            "candidatePixels":area(new.mask,budget),
+            "targetId":new.id,"policyMode":mode}
