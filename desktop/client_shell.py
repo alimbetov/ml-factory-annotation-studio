@@ -191,6 +191,11 @@ class ClientWindow(StudioWindow):
         self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
         self.editor_task_btn.clicked.connect(self.open_editor_task)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.editor_task_btn)
+        self.iste_btn=QPushButton("ISTE · контур / AI Preview")
+        self.iste_btn.setObjectName("iste_region_candidate")
+        self.iste_btn.setToolTip("Явная операция Protect/Transfer для текущей Semantic Policy; AI только Preview")
+        self.iste_btn.clicked.connect(self.open_iste_candidate)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_btn)
         from desktop import video_preview_ui
         self.video_preview_btn=QPushButton("Video AI · Preview (candidate)")
         self.video_preview_btn.setObjectName("video_ai_preview")
@@ -490,6 +495,11 @@ class ClientWindow(StudioWindow):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
                 and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
                 and not self.canvas.has_unfinished_geometry()))
+        if hasattr(self,"iste_btn"):
+            self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
+                and not self.canvas.edit_block_reason and self.asset["width"]*self.asset["height"]<=2_000_000
+                and ((self.canvas.tool_mode=="DRAW" and len(self.canvas.pending)>=3
+                      and not self.canvas.pointer_capture_active()) or self.can_accept_ai())))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
@@ -1677,6 +1687,10 @@ class ClientWindow(StudioWindow):
         item=self.qc_items.currentItem()
         if item is None or self._job is not None:return
         self.open_task_evidence(*item.data(Qt.ItemDataRole.UserRole))
+
+    def open_iste_candidate(self):
+        from desktop import iste_ui
+        iste_ui.run(self)
 
     def _read_geometry_state(self,asset):
         from backend.studio.cv2d_revision_draft import runtime_geometry_state
