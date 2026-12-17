@@ -53,3 +53,23 @@ def test_composite_renders_two_disjoint_instances(app):
     assert canvas.mask_preview.pixelColor(7,10).alpha()>0
     assert canvas.mask_preview.pixelColor(43,10).alpha()>0
     assert canvas.mask_preview.pixelColor(25,30).alpha()==0
+
+def test_noop_mask_stroke_preserves_redo_and_history(app):
+    import copy
+    canvas=Canvas()
+    mask=np.zeros((60,80),dtype=np.uint8);mask[10:40,10:40]=1
+    obj={"id":"m","categoryId":"class-1","geometryType":"MASK",
+         "maskRle":mask_from_array(mask,80,60)}
+    canvas.set_asset(canvas_image(),[obj])
+    canvas.set_overlay("MASK",0)
+    canvas.brush_radius=3
+    canvas.paint_stroke([[20,20]],erase=True)
+    canvas.undo()
+    assert canvas.can_redo()
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    changed=[]
+    canvas.changed.connect(lambda:changed.append(True))
+    canvas.paint_stroke([[20,20]])
+    canvas.paint_stroke([[65,50]],erase=True)
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    assert not changed and canvas.can_redo()

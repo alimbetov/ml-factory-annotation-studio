@@ -331,6 +331,11 @@ class Canvas(QWidget):
         return (0 <= index < len(self.objects)
                 and self.objects[index]["id"] in (self.hidden_objects | self.locked_objects))
 
+    def mask_output_awaits_save(self, index):
+        """Operation outputs must match the replay evidence until saved or undone."""
+        return (self.mask_operation is not None and 0 <= index < len(self.objects)
+                and any(o["id"] == self.objects[index]["id"] for o in self.mask_operation["outputs"]))
+
     def editable_object(self):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
@@ -486,6 +491,8 @@ class Canvas(QWidget):
         if self.edit_block_reason or self.geometry_gesture_active() or (selected and self.object_protected(self.selected_index)):
             raise ValueError("Объект недоступен для редактирования")
         if selected:
+            if self.mask_output_awaits_save(self.selected_index):
+                raise ValueError("Сохраните результат операции с маской или отмените его (Undo).")
             obj = self.objects[self.selected_index]
             mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
         else:
@@ -507,6 +514,8 @@ class Canvas(QWidget):
                 disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
         updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
                    "maskRle": mask_from_array(mask,w,h)}
+        if selected and updated == obj:
+            return
         self._remember()
         if selected:
             self.objects[self.selected_index] = updated
@@ -567,6 +576,9 @@ class Canvas(QWidget):
 
     def remove_object(self, index):
         if not self.edit_block_reason and not self.has_unfinished_geometry() and 0 <= index < len(self.objects) and not self.object_protected(index):
+            if self.mask_output_awaits_save(index):
+                self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
+                return
             self._remember()
             self.objects.pop(index)
             self.changed.emit()
@@ -966,6 +978,9 @@ class Canvas(QWidget):
             return
         if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
             self.editBlocked.emit("Объект скрыт или заблокирован")
+            return
+        if self.tool_mode in {"BRUSH","ERASER"} and self.mask_output_awaits_save(self.selected_index):
+            self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
             return
         canonical = self.canonical_point(point)
         try:
@@ -2189,7 +2204,8 @@ class StudioWindow(QMainWindow):
 
     def on_canvas_changed(self):
         self.clear_ai()
-        self.dirty = self.asset is not None and self.canvas.objects != self.asset["objects"]
+        self.dirty = self.asset is not None and (self.canvas.objects != self.asset["objects"]
+                                                or self.canvas.mask_operation is not None)
         self.refresh_object_list()
         self.update_state()
 
@@ -2501,7 +2517,8 @@ class StudioWindow(QMainWindow):
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)
-                   and not self.canvas.object_protected(index))
+                   and not self.canvas.object_protected(index)
+                   and not self.canvas.mask_output_awaits_save(index))
         self.remove_btn.setEnabled(allowed)
         if hasattr(self, "reclassify_btn"):
             self.reclassify_btn.setEnabled(allowed and self.category.currentData() in self.canvas.categories
@@ -2665,6 +2682,9 @@ class StudioWindow(QMainWindow):
             return
         if self.canvas.objects[index]["categoryId"] == category:
             return
+        if self.canvas.mask_output_awaits_save(index):
+            self.status.setText("Сохраните результат операции с маской или отмените его (Undo).")
+            return
         self.canvas._remember()
         self.canvas.objects[index]["categoryId"] = category
         self.canvas.update()
@@ -2716,8 +2736,11 @@ class StudioWindow(QMainWindow):
             if np.array_equal(original,changed):return
             updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,w,h)}
             checked=validate_objects([updated],w,h,self.canvas.categories)[0]
-            self.canvas._remember();self.canvas.objects[index]=checked
-            self.canvas.mask_operation={"operation":dialog.operation.currentData(),"parameters":{"value":dialog.value.value()},"sourceId":obj["id"],"outputs":[copy.deepcopy(checked)]}
+            event={"operation":dialog.operation.currentData(),"parameters":{"value":dialog.value.value()},
+                   "sourceId":obj["id"],"outputs":[copy.deepcopy(checked)]}
+            self.canvas._remember()
+            self.canvas.objects[index]=checked
+            self.canvas.mask_operation=event
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Маска изменена локально; Undo доступен. Сохраните черновик и проверьте QC.")
         except Exception as exc:
@@ -2741,8 +2764,11 @@ class StudioWindow(QMainWindow):
             if not dialog.exec() or dialog.result is None or not dialog.confirm.isChecked():return
             children=[{"id":str(uuid.uuid4()),"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(p,w,h)} for p in dialog.result]
             checked=validate_objects(self.canvas.objects[:index]+children+self.canvas.objects[index+1:],w,h,self.canvas.categories)
-            self.canvas._remember();self.canvas.objects=checked
-            self.canvas.mask_operation={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},"sourceId":obj["id"],"outputs":copy.deepcopy(children)}
+            event={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},
+                   "sourceId":obj["id"],"outputs":copy.deepcopy(children)}
+            self.canvas._remember()
+            self.canvas.objects=checked
+            self.canvas.mask_operation=event
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Разделение в черновике: сохраните, проверьте атрибуты и QC. Undo доступен.")
         except Exception as exc:self.show_error(exc)

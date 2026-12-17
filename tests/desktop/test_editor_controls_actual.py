@@ -569,3 +569,75 @@ def test_live_capture_blocks_competing_editor_actions(editor,monkeypatch,gesture
     assert window.editor_task_btn.isEnabled()
     assert smart_contour_ui.allowed(window) and video_preview_ui.idle(window)
     assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+
+def test_mask_operation_save_boundary_and_rollback(editor,monkeypatch):
+    """Real saved project revision and deterministic replay; inject failure after evidence INSERT."""
+    from desktop.mask_postprocess_dialog import MaskPostprocessDialog
+    from backend.studio import mask_operation_evidence
+    from PySide6.QtWidgets import QDialog
+
+    window,errors=editor
+    rectangle(window)
+    press(window.save_btn)
+    saved=copy.deepcopy(window.asset)
+    canvas=window.canvas
+    def confirmed_preview(dialog):
+        dialog.operation.setCurrentIndex(dialog.operation.findData("ERODE"))
+        dialog.value.setValue(2)
+        dialog.preview()
+        assert dialog.result is not None
+        dialog.confirm.setChecked(True)
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(MaskPostprocessDialog,"exec",confirmed_preview)
+    window.postprocess_mask()
+    assert not errors and window.dirty and window.save_btn.isEnabled()
+    assert canvas.mask_operation is not None and canvas.mask_output_awaits_save(0)
+    assert len(canvas._undo)==1 and not canvas._redo
+    original=copy.deepcopy(saved["objects"])
+    output=copy.deepcopy(canvas.objects)
+    event=copy.deepcopy(canvas.mask_operation)
+    assert output!=original and event["outputs"]==output
+
+    window.history_action(canvas.undo)
+    assert canvas.objects==original and canvas.mask_operation is None and not window.dirty
+    window.history_action(canvas.redo)
+    assert canvas.objects==output and canvas.mask_operation==event and window.dirty
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    assert not window.remove_btn.isEnabled()
+    window.remove_object()
+    with pytest.raises(ValueError,match="Сохраните результат"):
+        canvas.paint_stroke([[240,240]])
+    with pytest.raises(ValueError,match="Сохраните результат"):
+        canvas.paint_stroke([[240,240]],erase=True)
+    other=next(i for i in range(window.category.count())
+               if window.category.itemData(i) in canvas.categories
+               and window.category.itemData(i)!=output[0]["categoryId"])
+    window.category.setCurrentIndex(other)
+    assert not window.reclassify_btn.isEnabled()
+    window.reclassify_object()
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+
+    record=mask_operation_evidence.record
+    def fail_after_insert(*args,**kwargs):
+        record(*args,**kwargs)
+        raise RuntimeError("Injected mask evidence publication failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(mask_operation_evidence,"record",fail_after_insert)
+        window.save()
+    assert errors==["Injected mask evidence publication failure"]
+    errors.clear()
+    assert window.asset==saved and window.studio.get_asset(saved["id"])==saved
+    assert window.studio.mask_operation_evidence(saved["id"],saved["revision"]+1)==[]
+    assert window.dirty and window.save_btn.isEnabled()
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+
+    window.save()
+    assert not errors and not window.dirty
+    assert window.asset["revision"]==saved["revision"]+1 and window.asset["objects"]==output
+    assert canvas.mask_operation is None and not canvas.mask_output_awaits_save(0)
+    evidence=window.studio.mask_operation_evidence(saved["id"],window.asset["revision"])
+    assert len(evidence)==1 and evidence[0]["operation"]=="ERODE"
+    assert evidence[0]["inputRevision"]==saved["revision"]
+    window.load_asset(saved["id"])
+    assert canvas.objects==output and not canvas._undo and not canvas._redo
+    assert window.studio.mask_operation_evidence(saved["id"],window.asset["revision"])==evidence
