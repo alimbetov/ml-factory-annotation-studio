@@ -544,10 +544,15 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                 "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         require(ai_rows()==ai_record,"GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
         if frozen_iste is not None:
-            from .ai_provenance import read as read_ai
-            records=read_ai(db,identifier,number)
-            require(any(e.get("acceptedRevision")==number and e.get("matchesAcceptedObject") is True
-                        and e.get("iste")==frozen_iste for e in records),"ISTE_AI_PUBLICATION_EVIDENCE")
+            from .ai_provenance import _verify_iste_record,encoded
+            event=json_object(ai_record[0][1].encode("utf-8"))
+            require(event.get("iste")==frozen_iste
+                    and event.get("schemaVersion")=="LOCAL_AI_ACCEPTANCE_ISTE_1"
+                    and event["acceptedRevision"]==number
+                    and digest(encoded(event))==ai_record[0][2],"ISTE_AI_PUBLICATION_EVIDENCE")
+            original=db.execute("SELECT objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                                (identifier,number)).fetchone()
+            _verify_iste_record(db,event,original,checkpoint=checkpoint or (lambda:None))
         verify_geometry_intent_schema(db)
         verify_geometry_intent_lifecycle(db,identifier)
         intent_checks=_intent_profile_checks(pins,frozen_intent)
