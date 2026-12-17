@@ -104,3 +104,34 @@ Fresh local child processes, one end-to-end sample each (including generation an
 Work/char accounting for operations respectively 1295662/1175058 and 11000030/8000027; setup has separate quotas, not included. Resource probes are not equivalent to production allocation accounting. Dense mask cost and quadratic validation are actual optimization targets, not PASS against UI p95. No combined dense 60MP/200 objects, no 60MP tiled spatial operation. Windows resource experiment remains unavailable with resource module. No new production dependencies/schema, no GUI integration. Experimental algorithm coverage is not ISTE functional acceptance; DEC.01–06, native COCO CI, exact-SHA, policy, lifecycle/evidence, resources and human pilot remain open.
 
 Do not merge experimental branch or bypass Geometry Portfolio admission. Next work should focus on measured run-count and validation bottlenecks, then complete topology/prompt/authority contracts rather than add new features.
+
+
+## Adaptive Geometry Runtime — increment 4
+
+Local execution on the same Linux environment: final full pytest **53 passed, 1 skipped in 13.93s** (54 collected; 12 new cases). The native COCO test remains skipped because pycocotools is absent. The four Python files changed/added in this increment match locally executed Git blobs:
+- iste_geometry.py 4e0e217bb370c19705b4986f981d7d306e5076aa
+- iste_runtime.py 24c503a1dc01b8305d7ce742923cd9bd5881e47e
+- test_iste_runtime.py d84197d6c82224934a60892f7eb54ff3c5fb60ee
+- qualify_advanced.py ad986699902ecc73343c2563c1499ce69317b88b
+
+### Algorithms and limits
+
+Adaptive dispatch selects a bounded NumPy flat raster only if the full operated mask has <=2,000,000 pixels and either encoded input contains >=4096 characters. Single-character signed COCO differential runs are vectorized and validated; mixed/multi-character decoding falls back to validated intervals; output uses vectorized transitions with a single-character fast path or the existing encoder. This is a heuristic, not an approved numerical policy or a proven globally optimal threshold. Large frames continue to use streaming interval operations, not a full-frame dense buffer. Tests compare decoded outputs and encoded bytes against independent NumPy masks and the original dense-to-RLE route, including mixed codecs and malformed/budget failure. Native COCO and all 3 OS are still mandatory.
+
+Ownership broad phase validates all masks then sweeps sorted first/last foreground linear offsets; disjoint ranges cannot intersect. Overlapping cross-class ranges still require exact intersection; overlapping ranges need not actually overlap in 2D. Worst-case O(n²) remains. No cached mutable authority or bypass of validation. All existing Shared Boundary tests retained, including winding and disconnected denial; no additional general arc/topology qualification.
+
+Canonical ROI crop/lift/patch operates on column-major intervals with explicit bounds, <=2MP local window, exact outside support and no full-frame decode. These are building blocks, not a complete tiled spatial executor. Halo-aware morphology, spatial operation mapping and efficient multi-tile scheduling are still open; current spatial functions remain limited to a 2MP full lab canvas.
+
+Proposal constraint function takes the existing immutable Proposal-shaped interface, expected image identity, prompts, category, target and explicit mode, verifies raw and final point semantics including the clipped positive support, and rejects stale identity, unsupported engine/capability, empty/invalid result. Tests use local immutable fixture classes, not actual repository adapter instances or inference. Model fingerprint admission, authoritative context, explicit ROI restoration, complete prompt/capability matrix and atomic history/evidence remain outside the lab. No model score is modified or treated as class truth.
+
+### Measured same-host comparison
+
+Repeated baseline from parent 85fb99f source and changed kernel, one fresh-process end-to-end measurement each, including input creation and validation. Not p95.
+
+| Case | Before ms | After ms | RSS high-water before / after (new run) MiB |
+|---|---:|---:|---|
+| 60MP / 200 sparse objects, Protect no-op | 562.201 | 6.185 | 93.652 / 93.652 |
+| 1MP / two complementary 500000-run masks, three set ops | 5832.755 | 916.441 | 93.648 / 137.879 |
+| Combined 60MP / 199 sparse + one 256x256 fragmented ROI with 32768 intervals | n/a | 653.475 | 93.766 / 94.141 |
+
+Combined case validates the 200-object Protect no-op and separately extracts, patches and verifies the fragmented mask ROI; not a multi-object Transfer and not 200 dense overlapping masks. The dense case uses more high-water memory after optimization (~44.23 MiB difference); it still cannot be treated as UI event-time work. No actual RSS ceiling, input/paint SLA, or 60MP dense success claim. Work/character quotas are experimental and cumulative, not allocation guarantees. Sparse no-op sweep improvement is data dependent. CI now requires 54 executed tests without skips on Linux/macOS/Windows; combined benchmark on Linux/macOS. Parent CI was queued at review. Main/Geometry feature and normative TZ unchanged, no product imports or persisted changes.
