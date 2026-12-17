@@ -924,9 +924,11 @@ class ClientWindow(StudioWindow):
         self.outgoing_items.clear()
         marks=self.source_family.marks() if mode=="V2" else {}
         evidence=set()
+        cv2d_blocked=False
         if mode=="CV2D":
             # Inventory only; full policy/source replay is the existing stage gate.
             with transaction(self.studio.db_path) as db:
+                cv2d_blocked=db.execute("PRAGMA user_version").fetchone()[0]!=7
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
                     evidence={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
         count=0
@@ -937,11 +939,14 @@ class ClientWindow(StudioWindow):
             identity=(item["id"],item["revision"])
             has=identity in evidence
             if mode=="CV2D":
-                prefix="CV2D · Evidence сохранён" if has else "CV2D · Нужен Task Evidence"
+                prefix=("CV2D · v8: только локальный черновик" if cv2d_blocked else
+                        "CV2D · Evidence сохранён" if has else "CV2D · Нужен Task Evidence")
             else:prefix="[На отправку]" if marks.get(item["id"])==item["revision"] else "PROJECT BOUND"
             row=QListWidgetItem(f"{prefix} | {item['name']} | revision {item['revision']}")
             row.setData(Qt.ItemDataRole.UserRole,identity)
-            row.setData(Qt.ItemDataRole.UserRole+1,has)
+            row.setData(Qt.ItemDataRole.UserRole+1,has and not cv2d_blocked)
+            if cv2d_blocked:
+                row.setToolTip("Geometry Intent v8: формат v3/v3.1 не поддерживает этот Evidence. Подготовка пакета запрещена.")
             self.outgoing_items.addItem(row);count+=1
         self.outgoing_counts.setText(f"{'CV2D DRAFT' if mode=='CV2D' else 'Project bound'}: {count} | Всего локально: APPROVED {approved}, DRAFT {drafts}")
         self.send_action.setEnabled(False)
@@ -1997,7 +2002,16 @@ class ClientWindow(StudioWindow):
             QMessageBox.warning(self, "Черновик",
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
-        return cv2d or self.studio.export_counts()[0] > 0
+        if cv2d:
+            from backend.studio.cv2d_submission import require_submission_schema
+            try:
+                with transaction(self.studio.db_path) as db:
+                    require_submission_schema(db)
+            except ValueError as exc:
+                self.status.setText(str(exc)+": v8 — только локальная разметка.")
+                return False
+            return True
+        return self.studio.export_counts()[0] > 0
 
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)

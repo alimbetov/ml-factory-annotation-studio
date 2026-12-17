@@ -545,3 +545,8 @@ Current disposition against existing C01–C44 inventory (no new registry):
 | C41–C44 | Recipe/review/dataset, wire parsing, separation and Dataset Manager retain existing authority | Indirect consumer semantic inventory and admission |
 
 All 44 IDs accounted for at group level; this is not complete independently verified call-site closure. Full RSS/latency/fidelity/GUI/restore/CI results OPEN. No new stage/entity/tool.
+
+
+## 46. ENG.R2 qualification defect correction — Outgoing schema parity
+
+Candidate `574cdba9e03c368d2fc9f455521062f0616430a8`, Desktop run 50038378855: Ubuntu targeted ENG.R2 and no-skip/SHA steps success at inspection; overall run unfinished, Windows in progress, macOS queued. A static P0 consumer inconsistency requires a new candidate: v8 CV2D rows advertised a stage-enabled package despite the existing backend wire denial; stage's existing-package fast path bypassed build guard and a schema change between build and freeze was not fenced. Centralize the existing v7 submission predicate, reuse it on both stage snapshots and direct UI stage command; local v8 row remains visible but clearly denied. Existing preview/receipt reconciliation/send replay logic unchanged; no wire admission or new feature. Tests cover real Qt stage denial, direct call, legacy frozen archive availability, and injected build-to-freeze version change. Tests authored, not yet executed on new candidate. Previous SHA results historical only; keep existing CI thresholds and main unchanged.

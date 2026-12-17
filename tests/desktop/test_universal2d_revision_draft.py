@@ -1063,3 +1063,81 @@ def test_versioned_negative_policy_and_backup_restore(tmp_path,allowed):
                 assert db.execute("PRAGMA user_version").fetchone()[0]==8
                 assert tuple(tuple(r) for r in db.execute("SELECT * FROM geometry_intent_evidence ORDER BY asset_id,revision"))==original
                 assert tuple(tuple(r) for r in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision"))==tasks
+
+
+def test_v8_outgoing_stage_denied_in_ui_and_backend(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from desktop.client_shell import ClientWindow
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        claims=[(p,sha,facts)]
+        legacy=save_task_draft(studio,session,authority,identifier,draft["revision"],claims)["asset"]
+        outbox=MockOutbox(studio,session,authority)
+        first=outbox.stage_cv2d(identifier,legacy["revision"])
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,legacy["revision"],
+                                         [],claims,{},migrate=True)["asset"]
+        # Both fresh stage and the existing-package fast path obey the v8 fence.
+        for rev in (legacy["revision"],saved["revision"]):
+            with pytest.raises(ValueError,match="GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED"):
+                outbox.stage_cv2d(identifier,rev)
+        assert len(outbox.jobs())==1 and outbox.jobs()[0]["id"]==first["id"]
+        assert outbox.preview(first["id"])["archiveSha256"]==first["archiveSha256"]
+        w=ClientWindow(studio,session,authority)
+        try:
+            w.show()
+            w.open_page(w.outgoing)
+            w.outgoing_mode.setCurrentIndex(w.outgoing_mode.findData("CV2D"))
+            w.refresh_outgoing()
+            for i in range(w.outgoing_items.count()):
+                row=w.outgoing_items.item(i)
+                if tuple(row.data(Qt.ItemDataRole.UserRole))==(identifier,saved["revision"]):
+                    w.outgoing_items.setCurrentRow(i)
+                    break
+            else:pytest.fail("Versioned draft missing from local inventory")
+            app.processEvents()
+            assert not w.outgoing_stage.isEnabled()
+            assert "только локальный" in w.outgoing_items.currentItem().text()
+            w.stage_submission()  # Direct call cannot bypass disabled button.
+            assert w._job is None
+            assert len(outbox.jobs())==1
+        finally:
+            w.close()
+            w.deleteLater()
+            app.processEvents()
+
+
+def test_cv2d_stage_rechecks_schema_at_archive_freeze(tmp_path,monkeypatch):
+    from backend.studio import cv2d_submission
+    from backend.studio.mock_outbox import MockOutbox
+    from backend.studio.cv2d_revision_draft import _migrate_intent_candidate_copy
+    from backend.studio.cv2d_policy_authority import publish
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[(p,sha,facts)])["asset"]
+        outbox=MockOutbox(studio,session,authority)
+        original=cv2d_submission.build
+        def build_then_migrate(*args,**kwargs):
+            raw=original(*args,**kwargs)
+            # Simulate schema supersession between build and freeze, without
+            # changing this material's revision. No supported migration-only UI.
+            with transaction(studio.db_path,write=True) as db:
+                _migrate_intent_candidate_copy(db)
+            return raw
+        monkeypatch.setattr(cv2d_submission,"build",build_then_migrate)
+        with pytest.raises(ValueError,match="GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED"):
+            outbox.stage_cv2d(identifier,saved["revision"])
+        assert studio.get_asset(identifier)==saved
+        assert outbox.jobs()==[]

@@ -100,6 +100,7 @@ class MockOutbox:
     def _stage(self,identifier,revision,*,cv2d):
         self.authority.check_member(self.session)
         with transaction(self.studio.db_path) as db:
+            if cv2d:cv2d_submission.require_submission_schema(db)
             existing = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
         if existing:
@@ -113,6 +114,10 @@ class MockOutbox:
                 self.require_sara_approval(db,info["sara"]["baseImageId"],info["sara"]["baseRevision"])
         operation = str(uuid.uuid4())
         with transaction(self.studio.db_path, write=True) as db:
+            # Recheck after building outside the local writer transaction.
+            # A concurrent v7 -> v8 migration may have changed admission even
+            # when this particular material's revision is unchanged.
+            if cv2d:cv2d_submission.require_submission_schema(db)
             existing = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=?",
                                   (identifier,revision)).fetchone()
             if existing:
