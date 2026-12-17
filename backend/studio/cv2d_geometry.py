@@ -740,8 +740,14 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
         out=[copy.deepcopy(o) for o in objects if o["id"]!=candidate]
         if not out:raise GeometryError("ISTE_EMPTY_DRAFT")
         updated={i:copy.deepcopy(v) for i,v in claims.items() if i!=candidate}
+    elif tool=="RECOVER":
+        if not isinstance(candidate,str) or candidate not in old or candidate in protected or old[candidate].get("geometryType")!="MASK":
+            raise GeometryError("ISTE_TARGET")
+        recovered=iste_recover_polygon(old[candidate],width,height,categories,checkpoint=checkpoint)
+        out=[recovered if o["id"]==candidate else copy.deepcopy(o) for o in objects]
+        updated=copy.deepcopy(claims)
     else:
-        if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT"):
+        if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","TRANSFER"):
             raise GeometryError("ISTE_MANUAL_TOOL")
         checked=validate_objects([candidate],width,height,categories)[0]
         identifier=checked["id"]
@@ -749,13 +755,17 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
         if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT")) or (
                 not existing and tool in ("ERASER","POLYGON_EDIT")):
             raise GeometryError("ISTE_TARGET")
-        result=iste_region_candidate(objects,checked,width,height,categories,claims,protected,"protect",
+        if tool=="TRANSFER" and (not checked.get("points") or "maskRle" in checked):
+            raise GeometryError("ISTE_TRANSFER_POLYGON_REQUIRED")
+        result=iste_region_candidate(objects,checked,width,height,categories,claims,protected,
+                    "transfer" if tool=="TRANSFER" else "protect",
                     replace_existing=existing,polygon_edit=tool=="POLYGON_EDIT",preview=False,checkpoint=checkpoint)
         out=result["objects"]
-        updated=copy.deepcopy(claims)
+        updated={o["id"]:copy.deepcopy(claims[o["id"]]) if old.get(o["id"])==o
+                 else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in out}
         if out!=objects:
             updated[identifier]=copy.deepcopy(claims[identifier]) if tool=="POLYGON_EDIT" else {
-                "intent":"REGION_CONTOUR","sourceTool":tool}
+                "intent":"REGION_CONTOUR","sourceTool":"DRAW" if tool=="TRANSFER" else tool}
         candidate=checked
     binding={"operation":"manual","tool":tool,"candidate":copy.deepcopy(candidate),
              "protectedIds":sorted(protected),"beforeSha256":digest(canonical(objects)),

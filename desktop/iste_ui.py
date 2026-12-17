@@ -113,14 +113,12 @@ def run(window):
     c=window.canvas
     if window._job is not None or not window.asset or c.edit_block_reason or not c.intent_enabled:return
     try:
-        if c.iste_pending_ai is not None and not (window._ai_draft_eligible() or can_shared(window)):
-            raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if c.pointer_capture_active() or c.mask_operation is not None:
             raise ValueError("ISTE: завершите жест или сохраните операцию маски")
         manual=c.tool_mode=="DRAW" and len(c.pending)>=3
         shared_ready=can_shared(window)
         ai=not (manual or shared_ready) and window.can_accept_ai()
-        if c.iste_pending_ai is not None and not (ai or shared_ready):
+        if c.iste_pending_ai is not None and not (manual or ai or shared_ready or can_recover(window)):
             raise ValueError("ISTE: pending chain permits only replayable operations")
         if not (manual or shared_ready or ai):
             return recover_selected(window)
@@ -160,7 +158,7 @@ def run(window):
                                    and window.ai_proposal==proposal))
                     and window.studio.get_asset(target["id"])==target
                     and policy_context(window)==authority)
-        modes=["Protect","Transfer"] if ai or (manual and pending_evidence is None) else []
+        modes=["Protect","Transfer"] if ai or manual else []
         if shared_ready:modes.extend(["Shared Boundary","Shared Boundary · General Trace"])
         mode,ok=QInputDialog.getItem(window,"ISTE","Режим территории:",modes,0,False)
         if not ok or not current():return
@@ -209,11 +207,17 @@ def run(window):
             # origin of the newly drawn region, not a new persisted ISTE operation code.
             updates=({change["id"]:source[2][change["id"]] for change in result["changes"]}
                      if pair else {result["targetId"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}})
-            chain=bool(pair and (pending_evidence is not None or
+            chain=bool(pair and (pending_evidence is not None or c.iste_chain_required or
                        (source[0]==target["objects"] and source[2]==c.saved_geometry_intent)))
-            if c._commit_draft(result["objects"],intent_updates=updates,
-                               iste_tool="ISTE_SPATIAL" if chain else "ISTE_EXPLICIT",
-                               iste_pending=result["binding"] if chain else None):
+            tool="ISTE_SPATIAL" if chain else "ISTE_EXPLICIT"
+            evidence=result["binding"] if chain else None
+            if not pair and guard is not None and (c.iste_chain_required or pending_evidence is not None):
+                from backend.studio.cv2d_geometry import iste_manual_candidate
+                out,updates,evidence=iste_manual_candidate(source[0],target["width"],target["height"],
+                    categories,source[2],protected,"TRANSFER" if mode=="transfer" else "DRAW",candidate)
+                if out!=result["objects"]:raise ValueError("ISTE_MANUAL_PREVIEW_MISMATCH")
+                tool="ISTE_MANUAL"
+            if c._commit_draft(result["objects"],intent_updates=updates,iste_tool=tool,iste_pending=evidence):
                 c.pending=[];c.changed.emit();c.pendingChanged.emit();c.update()
                 c.polygonFinished.emit()
                 window.status.setText("ISTE · "+mode+" · локальный черновик; Save через существующий Task Evidence")
@@ -341,7 +345,8 @@ def enable_protect(window):
 
 def can_recover(window):
     c=window.canvas
-    return bool(c.iste_guard is not None and c.iste_pending_ai is None and window.asset and window._job is None
+    return bool(c.iste_guard is not None and window.asset and window._job is None
+                and all(c.geometry_intent.get(o["id"],{}).get("intent")=="REGION_CONTOUR" for o in c.objects)
                 and not c.edit_block_reason and not c.has_unfinished_geometry()
                 and c.mask_operation is None and 0<=c.selected_index<len(c.objects)
                 and not c.object_protected(c.selected_index)
@@ -357,6 +362,7 @@ def recover_selected(window):
     sha,categories,has_attributes=scope
     if has_attributes:raise ValueError("ISTE: типизированные атрибуты не поддержаны")
     target=copy.deepcopy(window.asset);source=copy.deepcopy(c._history_state())
+    pending_evidence=copy.deepcopy(c.iste_pending_ai)
     index=c.selected_index;obj=source[0][index]
     protected=frozenset(c.hidden_objects|c.locked_objects)
     context=editor_context(window);image_key=c.image.cacheKey()
@@ -364,7 +370,7 @@ def recover_selected(window):
         return (can_recover(window) and c.iste_guard is guard
                 and c.selected_index==index and window.asset==target
                 and editor_context(window)==context and c.image.cacheKey()==image_key
-                and c._history_state()==source
+                and c._history_state()==source and c.iste_pending_ai==pending_evidence
                 and frozenset(c.hidden_objects|c.locked_objects)==protected
                 and policy_context(window)==scope
                 and window.studio.get_asset(target["id"])==target)
@@ -380,8 +386,14 @@ def recover_selected(window):
             "Найден точный контур (XOR = 0). Перейти к редактируемому полигону?")==QMessageBox.StandardButton.Yes:
             if not current():raise ValueError("ISTE: контекст изменился после подтверждения")
             objects=copy.deepcopy(source[0]);objects[index]=result
-            if c._commit_draft(objects,intent_updates={obj["id"]:source[2][obj["id"]]},
-                               iste_tool="ISTE_EXPLICIT"):
+            updates={obj["id"]:source[2][obj["id"]]};evidence=None;tool="ISTE_EXPLICIT"
+            if c.iste_chain_required or pending_evidence is not None:
+                from backend.studio.cv2d_geometry import iste_manual_candidate
+                out,updates,evidence=iste_manual_candidate(source[0],target["width"],target["height"],
+                    categories,source[2],protected,"RECOVER",obj["id"])
+                if out!=objects:raise ValueError("ISTE_MANUAL_PREVIEW_MISMATCH")
+                tool="ISTE_MANUAL"
+            if c._commit_draft(objects,intent_updates=updates,iste_tool=tool,iste_pending=evidence):
                 c.changed.emit();c.update()
                 window.select_tool("MOVE")
                 window.status.setText("ISTE: точный Polygon восстановлен; Undo доступен")

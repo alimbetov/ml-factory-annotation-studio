@@ -545,3 +545,19 @@ def test_iste_manual_operation_chain_replays_native_edit_and_delete():
         iste_manual_candidate(objects,w,h,categories,claims,{"a"},"POLYGON_EDIT",candidate)
     with pytest.raises(ValueError,match="ISTE_MANUAL_EVIDENCE_MISMATCH"):
         iste_replay_manual(objects,w,h,categories,claims,set(),dict(event,afterSha256="0"*64))
+
+def test_iste_manual_transfer_invalidates_changed_donor_and_recover_preserves_claim():
+    from backend.studio.cv2d_geometry import iste_manual_candidate,iste_replay_manual
+    w=h=20;categories={"a":"A","b":"B"}
+    mask=np.zeros((h,w),np.uint8);mask[2:10,2:10]=1
+    objects=[{"id":"a","categoryId":"a","geometryType":"MASK","maskRle":mask_from_array(mask,w,h)}]
+    claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}}
+    recovered,intent,event=iste_manual_candidate(objects,w,h,categories,claims,set(),"RECOVER","a")
+    assert recovered!=objects and intent==claims and recovered[0].get("points")
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(recovered[0],w,h)["rle"]),mask)
+    assert iste_replay_manual(objects,w,h,categories,claims,set(),event)==(recovered,intent)
+    candidate={"id":"b","categoryId":"b","points":[[8,4],[12,4],[12,8],[8,8]]}
+    out,updated,event=iste_manual_candidate(recovered,w,h,categories,intent,set(),"TRANSFER",candidate)
+    assert updated["a"]=={"intent":"UNKNOWN","sourceTool":"UNKNOWN"}
+    assert updated["b"]=={"intent":"REGION_CONTOUR","sourceTool":"DRAW"}
+    assert iste_replay_manual(recovered,w,h,categories,intent,set(),event)==(out,updated)
