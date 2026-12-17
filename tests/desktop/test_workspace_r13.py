@@ -178,3 +178,20 @@ def test_schema_guard_rechecks_after_readonly_probe(tmp_path,monkeypatch):
         with transaction(path,write=True):
             pytest.fail("Future schema reached transaction")
     assert modes==[True,False]
+
+
+def test_v8_schema_guard_denies_missing_intent_contract_before_mutable_open(tmp_path,monkeypatch):
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as db:
+        db.execute("PRAGMA user_version=8")
+    before=path.read_bytes()
+    modes=[]
+    def traced(*args,**kwargs):
+        modes.append(kwargs.get("uri",False))
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT_SCHEMA_INCOMPLETE"):
+        with transaction(path,write=True):
+            pytest.fail("Malformed v8 reached mutable runtime")
+    assert modes==[True] and path.read_bytes()==before

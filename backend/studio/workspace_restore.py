@@ -14,8 +14,8 @@ BLOBS=(("assets","canonical_blob","canonical_sha"),("assets","source_blob","sour
        ("video_sources","source_blob","source_sha"),("video_frames","frame_blob","frame_sha"))
 
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False):
-    # Explicit engineering-copy verification only. The normal workspace
-    # restore/runtime remains v7 until compatibility/admission is qualified.
+    # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
+    # qualification and admission to submission/training remain separate.
     version=db.execute("PRAGMA user_version").fetchone()[0]
     if version!=7 and not (allow_candidate_v8 is True and version==8):
         raise ValueError("Restore requires schema v7")
@@ -172,7 +172,7 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,a
         _publish_no_replace(partial,target)
         published=True
         ContentStore._sync_directory(dest);ContentStore._sync_directory(parent)
-        return {"status":("CANDIDATE_V8_RESTORED_RUNTIME_NOT_ADMITTED" if version==8
+        return {"status":("SQLITE_V8_RESTORED_LOCAL_ONLY" if version==8
                           else "SQLITE_RESTORED_FILES_NOT_RESTORED"),"workspace":str(dest),
                 "backupSha256":expected_sha,"verifiedBlobCount":count,"verifiedBlobBytes":total,
                 "unverifiedRetentionRecords":missing,"unrestoredManagedRecords":managed,

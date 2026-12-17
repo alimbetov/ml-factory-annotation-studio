@@ -464,8 +464,11 @@ class Studio:
         # Task Evidence refresh of identical geometry preserves an explicit
         # negative decision. Changed geometry follows the existing invalidation.
         disposition=image_disposition(db,identifier,expected,checked) if intent_write and previous and checked==list(old.values()) else None
-        self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator",
-                              disposition=disposition,intent_write=intent_write)
+        if intent_write:
+            self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator",
+                                  disposition=disposition,intent_write=True)
+        else:
+            self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator")
         if mask_operation is not None:
             from .mask_operation_evidence import record
             record(db,asset,expected+1,old,checked,mask_operation)
@@ -1076,6 +1079,9 @@ class Studio:
                     if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or target.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise ValueError("Резервная копия не прошла проверку целостности")
                     target.execute("PRAGMA journal_mode=DELETE")
+                    if target.execute("PRAGMA user_version").fetchone()[0]==8:
+                        from .workspace_restore import verify_database
+                        verify_database(target,allow_candidate_v8=True)
                 finally:
                     target.close()
             with open(temporary, "r+b") as result:

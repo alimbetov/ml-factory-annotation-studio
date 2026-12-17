@@ -477,13 +477,13 @@ def runtime_geometry_state(studio,session,authority,identifier,expected):
     Historical claims are not current policy approval. Legacy rows have no
     inferred origin; absence is allowed only before an asset enters v8 intent.
     """
-    _scope(studio,session,authority)
     with transaction(studio.db_path) as db:
         version=db.execute("PRAGMA user_version").fetchone()[0]
         asset=studio._asset(db,identifier)
         studio._expect(db,asset,expected)
         if version==7:
             return version,{}
+        _scope(studio,session,authority)
         row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()
         if row is None:

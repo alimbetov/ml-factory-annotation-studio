@@ -533,7 +533,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                     restore_workspace(closed_path,dest,backup_sha)
                 assert not dest.exists()
                 report=restore_workspace(closed_path,dest,backup_sha,allow_candidate_v8=True)
-                assert report["status"]=="CANDIDATE_V8_RESTORED_RUNTIME_NOT_ADMITTED"
+                assert report["status"]=="SQLITE_V8_RESTORED_LOCAL_ONLY"
                 with closing(sqlite3.connect(dest/"studio.sqlite3")) as recovered:
                     assert recovered.execute("PRAGMA user_version").fetchone()[0]==8
                     assert recovered.execute("SELECT * FROM geometry_intent_evidence").fetchone()==tuple(row)
@@ -780,3 +780,85 @@ def test_runtime_geometry_intent_migration_save_reopen(tmp_path,fail,monkeypatch
             legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(8)))
             with pytest.raises(ValueError,match="новее"):
                 with transaction(studio.db_path):pass
+
+
+def test_mock_window_runtime_intent_save_reopen(tmp_path,monkeypatch):
+    """Drive the existing Save button and actual Qt dialog/worker on v8."""
+    import copy
+    import time
+    from PySide6.QtWidgets import QApplication,QDialog
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from desktop.cv2d_task_dialog import TaskFactsDialog
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="qt-intent",
+                       guideline_version="1",guideline_text="Review object bounds.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        facts=[(p,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})]
+        objects=[{"id":"object1","categoryId":"PL-DAMAGE","points":[[2,2],[13,2],[13,13],[2,13]]}]
+        intent={"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                            objects,facts,intent,migrate=True)
+        window=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        window.canvas.editFailed=lambda exc:errors.append(str(exc))
+        def confirm(dialog):
+            dialog.fields["objectCoverage"].setCurrentText("COMPLETE")
+            dialog.fields["negativeConfirmed"].setChecked(False)
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+        monkeypatch.setattr(TaskFactsDialog,"exec",confirm)
+        try:
+            window.resize(1440,900)
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            app.processEvents()
+            assert window.canvas.intent_enabled
+            assert window.canvas.geometry_intent==intent==window.canvas.saved_geometry_intent
+            assert not window.dirty and not window.draft_changed()
+            window.object_list.setCurrentRow(0)
+            window.canvas.set_tool("MOVE")
+            window.canvas.move_vertex(0,[1,2])
+            assert window.dirty and window.canvas.geometry_intent=={}
+            window.canvas.undo()
+            assert not window.dirty and window.canvas.geometry_intent==intent
+            window.canvas.redo()
+            assert window.dirty
+            assert window.save_btn.isEnabled()
+            QTest.mouseClick(window.save_btn,Qt.MouseButton.LeftButton)
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents()
+                QTest.qWait(10)
+            assert window._job is None and not errors
+            assert window.asset["revision"]==result["asset"]["revision"]+1
+            expected={"object1":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}}
+            assert runtime_geometry_state(studio,session,authority,identifier,window.asset["revision"])==(8,expected)
+            assert window.canvas.geometry_intent==expected==window.canvas.saved_geometry_intent
+            assert not window.dirty and not window.draft_changed()
+            assert not window.save_btn.isEnabled()
+            window.load_asset(identifier)
+            assert window.canvas.geometry_intent==expected and not window.draft_changed()
+        finally:
+            if window._job is not None:
+                window._job.control.cancel()
+                window._job.wait(10000)
+                app.processEvents()
+            window._ai_timer.stop()
+            if window.asset is not None:
+                window.load_asset(window.asset["id"])
+            window.close()
+            window.deleteLater()
+            app.processEvents()
