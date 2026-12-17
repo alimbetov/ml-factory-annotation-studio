@@ -1801,12 +1801,29 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
                     start=window.canvas.map_point((u,(y+v)/2)).toPoint()
                     target=window.canvas.map_point((u+5,(y+v)/2)).toPoint()
                     assert window.box_info.isVisible()
+                    # Independent corner extrema, not the Inspector formatter's geometry helper.
+                    xs,ys=zip(*expected_objects[0]["points"])
+                    want=(min(xs),min(ys),max(xs)-min(xs),max(ys)-min(ys))
+                    for label,value in zip(("X","Y","W","H"),want):
+                        assert f"{label} {value:.2f}" in window.box_info.text()
+                    assert f"S {want[2]*want[3]:.2f}" in window.box_info.text()
                 else:
                     frame=window.canvas.selected_obb_frame()
                     assert frame is not None
                     start=window.canvas.obb_screen_handles(frame)["E"].toPoint()
                     target=window.canvas.map_point((frame[0]+frame[2]/2+5,frame[1])).toPoint()
                     assert window.obb_info.isVisible()
+                    import math
+                    a,b,_,d=expected_objects[0]["points"]
+                    bw=math.dist(a,b);bh=math.dist(a,d)
+                    cx=sum(p[0] for p in expected_objects[0]["points"])/4
+                    cy=sum(p[1] for p in expected_objects[0]["points"])/4
+                    angle=math.degrees(math.atan2(b[1]-a[1],b[0]-a[0]))
+                    assert f"C ({cx:.2f}, {cy:.2f})" in window.obb_info.text()
+                    assert f"W {bw:.2f}" in window.obb_info.text()
+                    assert f"H {bh:.2f}" in window.obb_info.text()
+                    assert f"{angle:.2f}°" in window.obb_info.text()
+                    assert f"S {bw*bh:.2f}" in window.obb_info.text()
                 QTest.mousePress(window.canvas,Qt.MouseButton.LeftButton,pos=start)
                 assert window.canvas._box_gesture["handle"]=="E"
                 QTest.mouseMove(window.canvas,target)
@@ -1908,6 +1925,51 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch):
             QTest.mouseClick(window.tool_buttons["DRAW"],Qt.MouseButton.LeftButton)
             idle()
             assert window.overlay.currentData()=="POLYGON" and window.canvas.overlay_mode=="POLYGON"
+            assert window.canvas._current_derived_view() is None and not window.derived_details.isVisible()
+            assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+
+            # Cancel a real derived worker at a deterministic cooperative checkpoint.
+            # The wrapper delays only the kernel; the original Qt worker, journal,
+            # cancel button and publication path remain in use.
+            from threading import Event
+            from backend.studio import cv2d_geometry
+            entered=Event();release=Event()
+            original=cv2d_geometry.semantic_draft_view
+            def delayed(*args,**kwargs):
+                entered.set()
+                if not release.wait(10):raise RuntimeError("semantic test barrier timeout")
+                kwargs["checkpoint"]()
+                return original(*args,**kwargs)
+            with monkeypatch.context() as patch:
+                patch.setattr(cv2d_geometry,"semantic_draft_view",delayed)
+                window.overlay.setCurrentIndex(window.overlay.findData("SEMANTIC_MAP"))
+                try:
+                    deadline=time.monotonic()+10
+                    while not entered.is_set() and time.monotonic()<deadline:
+                        app.processEvents();QTest.qWait(10)
+                    assert entered.is_set() and window._job is not None
+                    assert window.job_cancel.isEnabled()
+                    QTest.mouseClick(window.job_cancel,Qt.MouseButton.LeftButton)
+                finally:
+                    release.set()
+                idle()
+                assert window.canvas._current_derived_view() is None
+            assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+            window.overlay.setCurrentIndex(window.overlay.findData("POLYGON"))
+            window.overlay.setCurrentIndex(window.overlay.findData("SEMANTIC_MAP"))
+            idle()
+            assert window.canvas._current_derived_view() is not None
+            # Supersede the exact policy while the view is displayed; action-time
+            # verification must revoke it without waiting for the periodic timer.
+            window._derived_authority_timer.stop()
+            d,t=TaxonomyAuthority(authority).current(session)
+            revised_policy=build_policy(d,t,"CLASSIFICATION",domain="material",
+                         classification_mode="MULTI_LABEL",guideline_version="2",
+                         guideline_text="Revised material confirmation.")
+            publish(authority,"taxonomy-admin-plants",revised_policy,expected_sha=sha)
+            window._check_derived_authority()
             assert window.canvas._current_derived_view() is None and not window.derived_details.isVisible()
             assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
             assert studio.get_asset(identifier)==saved
