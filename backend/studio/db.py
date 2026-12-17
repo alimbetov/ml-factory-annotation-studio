@@ -78,6 +78,36 @@ def require_geometry_intent_anchor(db):
         raise ValueError("GEOMETRY_INTENT_EVIDENCE_EMPTY")
 
 
+def verify_geometry_intent_lifecycle(db,identifier=None):
+    """Check known evidence-chain coverage in one caller-owned snapshot.
+
+    No claim of detecting an entirely removed per-asset chain, or first
+    missing record with no surviving earlier anchor. Restore must also pin
+    the independent expected backup SHA.
+    """
+    if db.execute("PRAGMA user_version").fetchone()[0]!=8:
+        raise ValueError("GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
+    params=() if identifier is None else (identifier,)
+    scope="" if identifier is None else " WHERE asset_id=?"
+    if db.execute("SELECT 1 FROM geometry_intent_evidence"+scope+" LIMIT 1",params).fetchone() is None:
+        return
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone() is None:
+        raise ValueError("Geometry Intent missing exact Task Evidence")
+    where="" if identifier is None else " AND i.asset_id=?"
+    if db.execute("""SELECT 1 FROM geometry_intent_evidence i
+        LEFT JOIN cv2d_revision_drafts d ON d.asset_id=i.asset_id AND d.revision=i.revision
+        WHERE d.asset_id IS NULL"""+where+" LIMIT 1",params).fetchone():
+        raise ValueError("Geometry Intent missing exact Task Evidence")
+    if db.execute("""SELECT 1 FROM annotation_revisions r
+        JOIN (SELECT asset_id,MIN(revision) AS first_revision
+              FROM geometry_intent_evidence"""+scope+""" GROUP BY asset_id) f
+        ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
+        LEFT JOIN geometry_intent_evidence i
+        ON i.asset_id=r.asset_id AND i.revision=r.revision
+        WHERE i.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""",params).fetchone():
+        raise ValueError("Geometry Intent lifecycle gap")
+
+
 def has_geometry_intent(db,identifier):
     return (db.execute("PRAGMA user_version").fetchone()[0]==8
             and db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",

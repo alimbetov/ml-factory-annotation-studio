@@ -34,23 +34,11 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False):
             WHERE typeof(payload)!='blob' OR length(payload)<=0 OR length(payload)>?
             LIMIT 1""",(MAX_BYTES,)).fetchone():
             raise ValueError("Invalid Geometry Intent BLOB descriptor")
-        from .db import verify_geometry_intent_schema,require_geometry_intent_anchor
+        from .db import (verify_geometry_intent_schema,require_geometry_intent_anchor,
+                         verify_geometry_intent_lifecycle)
         verify_geometry_intent_schema(db)
         require_geometry_intent_anchor(db)
-        if db.execute("SELECT 1 FROM geometry_intent_evidence LIMIT 1").fetchone():
-            if "cv2d_revision_drafts" not in tables or db.execute("""SELECT 1
-                FROM geometry_intent_evidence i LEFT JOIN cv2d_revision_drafts d
-                ON d.asset_id=i.asset_id AND d.revision=i.revision
-                WHERE d.asset_id IS NULL LIMIT 1""").fetchone():
-                raise ValueError("Geometry Intent missing exact Task Evidence")
-            if db.execute("""SELECT 1 FROM annotation_revisions r
-                JOIN (SELECT asset_id,MIN(revision) AS first_revision
-                      FROM geometry_intent_evidence GROUP BY asset_id) f
-                ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
-                LEFT JOIN geometry_intent_evidence i
-                ON i.asset_id=r.asset_id AND i.revision=r.revision
-                WHERE i.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""").fetchone():
-                raise ValueError("Geometry Intent lifecycle gap")
+        verify_geometry_intent_lifecycle(db)
     count=total=0
     # Project-scoped snapshots and frozen submission packages are also
     # authoritative local bytes, not disposable cache. Validate their stored

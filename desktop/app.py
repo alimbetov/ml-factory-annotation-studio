@@ -2938,6 +2938,8 @@ class StudioWindow(QMainWindow):
 
     def _apply_category_state(self,state):
         self.canvas._derived_view=None
+        self._derived_authority_timer.stop()
+        self._update_derived_details()
         rows,self._pinned_taxonomy,labels,self.category_display,colors=state
         previous=self.category.currentData()
         self.canvas.categories=labels
@@ -3026,6 +3028,8 @@ class StudioWindow(QMainWindow):
 
     def on_canvas_changed(self):
         self.canvas._derived_view=None
+        self._derived_authority_timer.stop()
+        self._update_derived_details()
         # clear_ai itself refreshes action availability. Publish dirty state first.
         self.dirty = self.draft_changed()
         self.clear_ai()
@@ -4205,6 +4209,9 @@ class StudioWindow(QMainWindow):
         """Clear editor authority without reading the workspace or emitting state callbacks."""
         self.asset=None
         self.dirty=False
+        self._derived_authority_timer.stop()
+        self._derived_timer.stop()
+        self._derived_refresh_pending=False
         self.canvas.setEnabled(False)
         self.canvas.edit_block_reason=reason
         self._ai_timer.stop()
@@ -4224,6 +4231,7 @@ class StudioWindow(QMainWindow):
         try:
             self.canvas._install_asset_image(QImage(),[])
             self.canvas.overlay_mode="POLYGON"
+            self._update_derived_details()
         finally:
             self.canvas.blockSignals(blocked)
         concept_ui.reset(self)

@@ -5,7 +5,8 @@ policy publication. SARA remains blocked until parent review and lineage contrac
 """
 import copy
 from .db import (transaction, utc_now, protect_cv2d_drafts,
-                 geometry_intent_schema_statements,verify_geometry_intent_schema)
+                 geometry_intent_schema_statements,verify_geometry_intent_schema,
+                 verify_geometry_intent_lifecycle)
 from .images import digest, import_image
 from .mock_catalog import workspace_for
 from .project_taxonomy import TaxonomyAuthority
@@ -403,6 +404,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     db.execute("SAVEPOINT geometry_intent_candidate_save")
     try:
         _current_draft(studio,db,session,identifier,expected)
+        verify_geometry_intent_lifecycle(db,identifier)
         if checkpoint is not None:checkpoint()
         if mutation is None:
             asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
@@ -511,6 +513,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                 "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         require(ai_rows()==ai_record,"GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
         verify_geometry_intent_schema(db)
+        verify_geometry_intent_lifecycle(db,identifier)
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
@@ -535,6 +538,7 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
         if version==7:
             return (version,{},False) if include_presence else (version,{})
         _scope(studio,session,authority)
+        verify_geometry_intent_lifecycle(db,identifier)
         row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()
         if row is None:
@@ -546,6 +550,7 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
                 for key,entry in value["objects"].items()}
     with transaction(studio.db_path) as db:
         _current_draft(studio,db,session,identifier,expected)
+        verify_geometry_intent_lifecycle(db,identifier)
     return (version,claims,True) if include_presence else (version,claims)
 
 

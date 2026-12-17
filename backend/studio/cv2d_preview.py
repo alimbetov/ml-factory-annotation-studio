@@ -183,11 +183,25 @@ def derived_authority_proof(session,authority,snapshot):
     d,t=TaxonomyAuthority(authority).current(session)
     require(parse_snapshot(d,t)==snapshot,"CV2D_TAXONOMY_NOT_CURRENT")
     from .cv2d_policy_authority import list_current
-    return d.sha256,tuple(sha for sha,_ in list_current(authority,session))
+    proof=d.sha256,tuple(sha for sha,_ in list_current(authority,session))
+    verify_derived_authority_proof(session,authority,proof)
+    return proof
 
 
 def verify_derived_authority_proof(session,authority,proof):
-    from .cv2d_policy_authority import list_current
-    d,_=TaxonomyAuthority(authority).current(session)
-    require((d.sha256,tuple(sha for sha,_ in list_current(authority,session)))==proof,
-            "CV2D_DERIVED_AUTHORITY_SUPERSEDED")
+    """Check current immutable version identities in one authority snapshot.
+
+    Full policy bytes are validated during initial proof construction;
+    polling only checks current identities, not arbitrary disk tampering.
+    """
+    with transaction(authority.db) as db:
+        authority.check_member(session,db)
+        current=TaxonomyAuthority.current_row(db,session.project_id)
+        sha=current["sha"]
+        ids=()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_current'").fetchone():
+            ids=tuple(r[0] for r in db.execute("""SELECT v.sha FROM cv2d_policy_current c
+                JOIN cv2d_policy_versions v ON v.project=c.project AND v.sha=c.sha
+                WHERE c.project=? AND v.taxonomy_sha=? ORDER BY c.profile,c.domain""",
+                (session.project_id,sha)))
+        require((sha,ids)==proof,"CV2D_DERIVED_AUTHORITY_SUPERSEDED")

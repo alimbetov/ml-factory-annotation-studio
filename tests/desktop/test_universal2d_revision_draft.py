@@ -1573,7 +1573,7 @@ def test_rq_versioned_taxonomy_mutation_atomic(tmp_path,kind):
             registry.activate(admin,row["generation"],snapshot_bytes(snapshot))
             d,t=registry.current(session);cache.store(d,t)
             p=build_policy(d,t,"OBJECT_DETECTION",domain="rq-taxonomy",guideline_version="2",guideline_text="New bounds")
-            sha=publish(authority,admin,p)
+            sha=publish(authority,admin,p,expected_sha=sha)
             payload=(["PL-LEAF"],{"PL-DAMAGE":"PL-DAMAGE"})
         else:
             payload=[]
@@ -1613,3 +1613,39 @@ def test_rq_derived_authority_proof_rejects_policy_supersession(tmp_path):
     publish(authority,admin,new,expected_sha=sha)
     with pytest.raises(ValueError,match="CV2D_DERIVED_AUTHORITY_SUPERSEDED"):
         verify_derived_authority_proof(session,authority,proof)
+
+
+def test_rq_runtime_known_chain_gap_fails_read_and_write(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    from backend.studio.db import geometry_intent_schema_statements
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,admin,p)
+        task=[(p,sha,facts)]
+        first=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                        [],task,{},migrate=True)["asset"]
+        middle=save_runtime_geometry_draft(studio,session,authority,identifier,first["revision"],
+                                        [],task,{})["asset"]
+        last=save_runtime_geometry_draft(studio,session,authority,identifier,middle["revision"],
+                                        [],task,{})["asset"]
+        assert runtime_geometry_state(studio,session,authority,identifier,last["revision"])==(8,{})
+        # Deliberate external damage of the test fixture, restoring exact DDL;
+        # surviving first and last sidecars cannot conceal a middle gap.
+        with closing(sqlite3.connect(studio.db_path)) as db:
+            db.execute("DROP TRIGGER geometry_intent_no_delete")
+            db.execute("DELETE FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                       (identifier,middle["revision"]))
+            db.execute(geometry_intent_schema_statements()["geometry_intent_no_delete"])
+            db.commit()
+        with pytest.raises(ValueError,match="Geometry Intent lifecycle gap"):
+            runtime_geometry_state(studio,session,authority,identifier,last["revision"])
+        with pytest.raises(ValueError,match="Geometry Intent lifecycle gap"):
+            save_runtime_geometry_draft(studio,session,authority,identifier,last["revision"],[],task,{})
+        assert studio.get_asset(identifier)==last
