@@ -74,6 +74,20 @@ def _preview(window,result,categories,ai):
         if "beforeTopology" in change:
             bc,bh=change["beforeTopology"];ac,ah=change["afterTopology"]
             lines.append("  Компоненты: %d → %d; отверстия: %d → %d"%(bc,ac,bh,ah))
+    # Count semantic class unions, not instance areas (same-class overlap
+    # must not be counted twice). Unassigned pixels are not confirmed BG.
+    before_counts=np.bincount(result["before"].ravel(),minlength=len(keys)+1)
+    after_counts=np.bincount(result["after"].ravel(),minlength=len(keys)+1)
+    lines.append("Территории классов (объединение):")
+    for i,key in enumerate(keys,1):
+        old,new=int(before_counts[i]),int(after_counts[i])
+        if old or new:
+            lines.append("%s: %d → %d px"%(categories[key],old,new))
+    old_total=int(before_counts[1:len(keys)+1].sum())
+    new_total=int(after_counts[1:len(keys)+1].sum())
+    lines.append("Размечено: %d → %d px"%(old_total,new_total))
+    lines.append("Неразмечено (не подтверждённый фон): %d → %d px"%
+                 (result["before"].size-old_total,result["after"].size-new_total))
     if not result["changes"]:lines.append("Нет изменений.")
     if ai:lines.append("AI: только Preview. Сохранение требует согласованного AI Evidence.")
     elif result["policyMode"]=="transfer":lines.append("Изменённые доноры теряют прежний Intent; требуется повторная квалификация.")
