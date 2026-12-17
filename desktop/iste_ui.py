@@ -92,6 +92,12 @@ def _preview(window,result,categories,ai,*,ai_commit=False):
     if ai_commit:lines.append("AI: подтверждение добавит геометрию и исходное AI Evidence в один черновик. До Save доступны Undo/Redo и совместимые AI Acceptance; прочие мутации заблокированы.")
     elif ai:lines.append("AI: только Preview для этого контекста.")
     elif result["policyMode"]=="transfer":lines.append("Изменённые доноры теряют прежний Intent; требуется повторная квалификация.")
+    if "binding" in result:
+        binding=result["binding"]
+        lines.append("Survivor ID: "+binding["survivorId"])
+        for item in binding["lineage"]:
+            lines.append("Lineage: "+", ".join(item["sourceIds"])+" → "+item["outputId"])
+        lines.append("Изменённые и новые объекты получают UNKNOWN Intent; исходные ревизии сохраняются.")
     lines.append("Фон не подтверждается автоматически. Это локальный черновик, не допуск к обучению.")
     details.setPlainText("\n".join(lines));layout.addWidget(details)
     buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close if (ai and not ai_commit) or not result["changes"] else
@@ -263,7 +269,7 @@ def enable_protect(window):
             claim=(copy.deepcopy(c.geometry_intent[identifier]) if tool=="POLYGON_EDIT"
                    else {"intent":"REGION_CONTOUR","sourceTool":tool})
             return out,{identifier:claim}
-        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","SAVE"):
+        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","ISTE_IDENTITY","SAVE"):
             # Other tools may remove a region but must not silently create or
             # reclassify a territory without the region-specific route.
             if any(old.get(o["id"])!=o for o in objects):
@@ -284,13 +290,17 @@ def enable_protect(window):
         raw=canonical(value)
         verify_iste_operation_chain(raw,digest(raw),identity,taxonomy_sha,sha,categories,
             base_objects,base_claims,set(c.hidden_objects|c.locked_objects),objects,claims)
-    def extend_chain(previous,event,objects,claims):
-        if previous.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+    def extend_chain(previous,event,objects,claims,*,kind="AI"):
+        if previous is None:
+            if c.objects!=base_objects or c.geometry_intent!=base_claims:
+                raise ValueError("ISTE_CHAIN_BASE_CHANGED")
+            operations=[]
+        elif previous.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
             verify_chain(previous,c.objects,c.geometry_intent)
             operations=[{"kind":entry["kind"],"evidence":entry["evidence"]} for entry in previous["operations"]]
         else:
             operations=[{"kind":"AI","evidence":previous}]
-        operations.append({"kind":"AI","evidence":event})
+        operations.append({"kind":kind,"evidence":event})
         raw,_,after,intent=build_iste_operation_chain(identity,taxonomy_sha,sha,categories,
             base_objects,base_claims,set(c.hidden_objects|c.locked_objects),operations)
         if after!=objects or intent!=claims:
@@ -404,4 +414,95 @@ def morphology_selected(window,operation_name):
         if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_EXPLICIT"):
             c.changed.emit();c.update()
             window.status.setText("ISTE · "+operation_name+" · локальный черновик; Undo доступен")
+    window.start_job("ISTE · "+operation_name+"…",operation,success)
+
+def can_identity(window,operation_name):
+    """Narrow native candidate scope; no implicit reference/attribute transfer."""
+    c=window.canvas
+    if (operation_name not in ("merge","split") or c.iste_guard is None
+            or not callable(getattr(c.iste_guard,"extend_chain",None))
+            or not window.asset or window._job is not None or c.edit_block_reason
+            or c.has_unfinished_geometry() or c.mask_operation is not None
+            or not 0<=c.selected_index<len(c.objects) or c.object_protected(c.selected_index)
+            or any(c.geometry_intent.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in c.objects)):
+        return False
+    if c.iste_pending_ai is None and (c.objects!=window.asset["objects"]
+                                     or c.geometry_intent!=c.saved_geometry_intent):
+        return False
+    selected=c.objects[c.selected_index]
+    return operation_name=="split" or any(o["id"]!=selected["id"] and o["categoryId"]==selected["categoryId"]
+        and o["id"] not in (c.hidden_objects|c.locked_objects)
+        and c.geometry_intent[o["id"]]==c.geometry_intent[selected["id"]] for o in c.objects)
+
+
+def identity_selected(window,operation_name):
+    """Use existing selection, preview, worker and atomic Canvas history."""
+    from backend.studio.cv2d_geometry import iste_identity_candidate,iste_identity_claims,semantic_mask
+    from backend.studio.geometry import coco_stats,mask_from_array
+    if not can_identity(window,operation_name):
+        raise ValueError("ISTE: требуется доступная территория и совместимый черновик")
+    c=window.canvas;guard=c.iste_guard;scope=policy_context(window)
+    sha,categories,has_attributes=scope
+    if has_attributes:raise ValueError("ISTE: типизированные атрибуты не поддержаны")
+    target=copy.deepcopy(window.asset);source=copy.deepcopy(c._history_payload())
+    index=c.selected_index;obj=source[0][index]
+    protected=frozenset(c.hidden_objects|c.locked_objects)
+    context=editor_context(window);image_key=c.image.cacheKey()
+    w,h=target["width"],target["height"]
+    with transaction(window.studio.db_path) as db:
+        if db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(target["id"],)).fetchone():
+            raise ValueError("ISTE_IDENTITY_DEPENDENT_MATERIAL")
+    def current():
+        return (can_identity(window,operation_name) and c.iste_guard is guard and c.selected_index==index
+                and window.asset==target and editor_context(window)==context
+                and c.image.cacheKey()==image_key and c._history_payload()==source
+                and frozenset(c.hidden_objects|c.locked_objects)==protected
+                and policy_context(window)==scope and window.studio.get_asset(target["id"])==target)
+    ids=[obj["id"]];new_id=new_category=selector=None
+    if operation_name=="merge":
+        choices=[o for o in source[0] if o["id"]!=obj["id"] and o["id"] not in protected
+                 and o["categoryId"]==obj["categoryId"] and source[2][o["id"]]==source[2][obj["id"]]]
+        other=_pick_region(window,choices,categories,"Объединить с объектом (выбранный ID сохраняется)")
+        if other is None or not current():return
+        ids.append(other["id"])
+    else:
+        axis,ok=QInputDialog.getItem(window,"ISTE · Split","Линия разделения:",["X","Y"],0,False)
+        if not ok or not current():return
+        if axis not in ("X","Y"):raise ValueError("ISTE_SPLIT_AXIS")
+        x,y,bw,bh=coco_stats(obj,w,h)["bbox"]
+        low,high=(int(x)+1,int(x+bw)-1) if axis=="X" else (int(y)+1,int(y+bh)-1)
+        if low>high:raise ValueError("ISTE_SPLIT_EMPTY")
+        cut,ok=QInputDialog.getInt(window,"ISTE · Split","Координата разделения (px); правая/нижняя часть получает новый ID",
+                                   (low+high)//2,low,high)
+        if not ok or not current():return
+        new_id=str(uuid.uuid4());new_category=obj["categoryId"]
+        mask=np.zeros((h,w),np.uint8)
+        if axis=="X":mask[:,cut:]=1
+        else:mask[cut:,:]=1
+        selector=mask_from_array(mask,w,h)
+    def operation(control):
+        result=iste_identity_candidate(source[0],w,h,categories,source[2],protected,
+              operation_name,ids,obj["id"],new_id=new_id,new_category=new_category,selector=selector,
+              checkpoint=control.checkpoint)
+        indices={k:i+1 for i,k in enumerate(sorted(categories))}
+        before,_=semantic_mask(source[0],w,h,indices,checkpoint=control.checkpoint)
+        after,_=semantic_mask(result["objects"],w,h,indices,checkpoint=control.checkpoint)
+        old={o["id"]:o for o in source[0]};new={o["id"]:o for o in result["objects"]}
+        changes=[]
+        for i in dict.fromkeys([*old,*new]):
+            if old.get(i)==new.get(i):continue
+            changes.append({"id":i,"categoryId":(new.get(i) or old[i])["categoryId"],
+                            "before":coco_stats(old[i],w,h)["area"] if i in old else 0,
+                            "after":coco_stats(new[i],w,h)["area"] if i in new else 0})
+        return dict(result,before=before,after=after,changes=changes,policyMode=operation_name,
+                    candidatePixels=sum(v["after"] for v in changes))
+    def success(result):
+        if not current():raise ValueError("ISTE: контекст изменился")
+        if not _preview(window,result,categories,False):return
+        if not current():raise ValueError("ISTE: контекст изменился после Preview")
+        updates=iste_identity_claims(source[0],result["objects"],source[2])
+        if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_IDENTITY",
+                           iste_pending=result["binding"]):
+            c.changed.emit();c.update()
+            window.status.setText("ISTE · "+operation_name+" · Lineage в черновике; Save или Undo")
     window.start_job("ISTE · "+operation_name+"…",operation,success)

@@ -736,18 +736,21 @@ class Canvas(QWidget):
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
-        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool!="ISTE_AI"
+        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY")
                 or not callable(getattr(self.iste_guard,"extend_chain",None))):
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if iste_pending is not None:
             from backend.studio.ai_provenance import encoded
             from backend.studio.images import digest
-            if (self.iste_guard is None or iste_tool!="ISTE_AI" or replace_mask
-                    or iste_pending["policySha256"]!=self.iste_guard.policy_sha
+            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY") or replace_mask
                     or digest(encoded(self.objects))!=iste_pending["beforeSha256"]
                     or digest(encoded(objects))!=iste_pending["afterSha256"]):
                 raise ValueError("ISTE_AI_HISTORY_CONTEXT")
-        elif iste_tool=="ISTE_AI":
+            if iste_tool=="ISTE_AI" and iste_pending.get("policySha256")!=self.iste_guard.policy_sha:
+                raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+            if iste_tool=="ISTE_IDENTITY" and not callable(getattr(self.iste_guard,"extend_chain",None)):
+                raise ValueError("ISTE_IDENTITY_HISTORY_CONTEXT")
+        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY"):
             raise ValueError("ISTE_AI_EVIDENCE_REQUIRED")
         if self.iste_guard is not None:
             if replace_mask or self.mask_operation is not None:
@@ -761,8 +764,9 @@ class Canvas(QWidget):
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
             claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
-        if iste_pending is not None and self.iste_pending_ai is not None:
-            iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims)
+        if iste_pending is not None and (self.iste_pending_ai is not None or iste_tool=="ISTE_IDENTITY"):
+            kind="AI" if iste_tool=="ISTE_AI" else iste_pending["operation"].upper()
+            iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
             return False
         # Keep existing 50-entry retention. Byte overflow rejects the new
@@ -3187,6 +3191,11 @@ class StudioWindow(QMainWindow):
             territory=menu.addMenu("ISTE · Территория")
             iste_ops[territory.addAction("Расширить (Protect)")] = "expand"
             iste_ops[territory.addAction("Сузить")] = "shrink"
+            from desktop.iste_ui import can_identity
+            for name,label in (("merge","Объединить с территорией…"),("split","Разделить территорию…")):
+                action=territory.addAction(label)
+                action.setEnabled(can_identity(self,name))
+                iste_ops[action]=name
         selected = menu.exec(self.object_list.viewport().mapToGlobal(position))
         if selected is None:
             return
@@ -3208,8 +3217,10 @@ class StudioWindow(QMainWindow):
         elif selected in levels:
             self.canvas.magnifier = levels[selected]
         elif selected in iste_ops:
-            from desktop.iste_ui import morphology_selected
-            try:morphology_selected(self,iste_ops[selected])
+            from desktop.iste_ui import morphology_selected,identity_selected
+            try:
+                name=iste_ops[selected]
+                (identity_selected if name in ("merge","split") else morphology_selected)(self,name)
             except Exception as exc:self.show_error(exc)
             return
         else:

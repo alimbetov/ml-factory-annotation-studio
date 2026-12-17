@@ -892,6 +892,14 @@ def iste_identity_candidate(objects,width,height,categories,claims,protected,ope
     return {"objects":copy.deepcopy(output),"binding":binding}
 
 
+def iste_identity_claims(before,after,claims):
+    """Preserve exact unchanged claims; changed/new identities have no inferred origin."""
+    import copy
+    old={o["id"]:o for o in before}
+    return {o["id"]:copy.deepcopy(claims[o["id"]]) if old.get(o["id"])==o
+            else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in after}
+
+
 def iste_replay_identity(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None):
     """Replay a transient identity candidate against a trusted current context."""
     from .training_class_mapping import canonical

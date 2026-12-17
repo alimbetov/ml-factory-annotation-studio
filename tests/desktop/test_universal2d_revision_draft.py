@@ -2551,7 +2551,7 @@ def test_iste_pending_canvas_history_is_atomic():
     c.deleteLater();app.processEvents()
 
 
-@pytest.mark.parametrize("multiple",[False,True])
+@pytest.mark.parametrize("multiple",[False,True,"merge","split"])
 def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,multiple):
     """Real Proposal fixture through existing ClientWindow action; not inference."""
     import copy,time
@@ -2631,6 +2631,23 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
                 c.undo();assert c._history_payload()==expected
                 c.redo();assert c._history_payload()==combined
                 expected=combined
+                if multiple in ("merge","split"):
+                    from desktop import iste_ui
+                    window.object_list.setCurrentRow(next(i for i,o in enumerate(c.objects) if o["id"]==proposal.proposal_id))
+                    assert iste_ui.can_identity(window,multiple)
+                    if multiple=="merge":
+                        monkeypatch.setattr(iste_ui,"_pick_region",lambda *args:next(o for o in c.objects if o["id"]==second.proposal_id))
+                    else:
+                        monkeypatch.setattr(QInputDialog,"getItem",lambda *args,**kwargs:("X",True))
+                        monkeypatch.setattr(QInputDialog,"getInt",lambda *args,**kwargs:(14,True))
+                    iste_ui.identity_selected(window,multiple);idle()
+                    assert c.iste_pending_ai["operations"][-1]["kind"]==multiple.upper()
+                    assert len(c.iste_pending_ai["operations"])==3
+                    identity_state=copy.deepcopy(c._history_payload())
+                    assert c.geometry_intent[proposal.proposal_id]["intent"]=="UNKNOWN"
+                    c.undo();assert c._history_payload()==combined
+                    c.redo();assert c._history_payload()==identity_state
+                    expected=identity_state
             assert window.save_btn.isEnabled()
             window.save_btn.click();idle()
             assert c.iste_pending_ai is None and window.asset["revision"]==saved["revision"]+1

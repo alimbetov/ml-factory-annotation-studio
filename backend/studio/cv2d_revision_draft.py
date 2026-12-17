@@ -439,7 +439,15 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                 identity=ImageIdentity(identifier,source["canonical_sha"],expected,source["width"],source["height"])
                 raw_chain,chain_sha=iste_chain
                 require(0<len(raw_chain)<=ISTE_CHAIN_MAX_BYTES and digest(raw_chain)==chain_sha,"ISTE_CHAIN_CHECKSUM")
-                protected=json_object(raw_chain).get("protectedIds")
+                chain_value=json_object(raw_chain)
+                # Conservative local candidate scope: existing derived materials
+                # may retain instance associations, so do not change identities
+                # until their reference lifecycle has been qualified.
+                if any(isinstance(entry,dict) and entry.get("kind") in ("MERGE","SPLIT")
+                       for entry in chain_value.get("operations",[])):
+                    require(not db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(identifier,)).fetchone(),
+                            "ISTE_IDENTITY_DEPENDENT_MATERIAL")
+                protected=chain_value.get("protectedIds")
                 require(isinstance(protected,list) and all(isinstance(i,str) for i in protected),
                         "ISTE_CHAIN_PROTECTION")
                 verify_iste_operation_chain(raw_chain,chain_sha,identity,descriptor.sha256,iste_policy_sha,
@@ -730,7 +738,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
     training admission, historical ID allocation or durable publication.
     """
     from .ai_provenance import rebuild_iste,iste_intent_claims
-    from .cv2d_geometry import iste_validate_draft,iste_replay_identity
+    from .cv2d_geometry import iste_validate_draft,iste_replay_identity,iste_identity_claims
     from .cv2d_task_policy import GEOMETRY_INTENT_KINDS,GEOMETRY_ORIGIN_TOOLS
     def sha(value):
         return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
@@ -768,9 +776,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
             require(evidence.get("operation")==kind.lower(),"ISTE_CHAIN_OPERATION")
             current=iste_replay_identity(before,identity.width,identity.height,categories,
                                        before_claims,protected,evidence,checkpoint=checkpoint)
-            old={o["id"]:o for o in before}
-            claims={o["id"]:copy.deepcopy(before_claims[o["id"]]) if old.get(o["id"])==o
-                    else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in current}
+            claims=iste_identity_claims(before,current,before_claims)
         else:raise ValueError("ISTE_CHAIN_OPERATION")
         old_ids={o["id"] for o in before};new_ids={o["id"] for o in current}
         created=new_ids-old_ids
