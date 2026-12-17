@@ -227,3 +227,30 @@ def test_eng_b3_semantic_ignore_union_and_conflict(many_classes):
     output,stats=semantic_draft_view(objects[:2],w,h,mapping,intent,background_confirmed=True)
     assert stats["backgroundConfirmed"] and stats["backgroundPixels"]>0
     assert not stats["trainingEligible"] and not stats["reviewVerified"]
+
+
+@pytest.mark.parametrize("bounds",[(2,3,28,21),(5.25,4.5,31.75,10.25),(10,10,11,11),(0,0,37,23),(14.2,2.3,15.8,22.7)])
+def test_eng_c1_ellipse_exact_analytic_raster(bounds):
+    from backend.studio.cv2d_geometry import ellipse_candidate
+    w,h=37,23
+    x,y,u,v=bounds
+    # Independent scalar reference, pixel centers in canonical coordinates.
+    expected=np.array([[int(((2*i+1-x-u)/(u-x))**2+((2*j+1-y-v)/(v-y))**2<=1)
+                        for i in range(w)] for j in range(h)],dtype=np.uint8)
+    result=ellipse_candidate(bounds,w,h,"ellipse","class-1",{"class-1":"Object"})
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(result["object"],w,h)["rle"]),expected)
+    assert result["xorPixels"]==0 and result["referenceArea"]==int(expected.sum())
+    if result["representation"]=="POLYGON":
+        assert result["boundaryUpperBound"]<=.5
+        assert 3<=len(result["object"]["points"])<=5000
+    else:assert result["object"]["geometryType"]=="MASK"
+
+
+def test_eng_c1_circle_reverse_drag_and_reject():
+    from backend.studio.cv2d_geometry import ellipse_bounds,ellipse_candidate
+    assert ellipse_bounds((20,20),(2,8),37,23,circle=True)==(8,8,20,20)
+    assert ellipse_bounds((2,3),(20,20),37,23,circle=True)==(2,3,19,20)
+    with pytest.raises(GeometryError):ellipse_bounds((2,3),(2,10),37,23)
+    with pytest.raises(GeometryError):ellipse_bounds((2,3),(38,10),37,23)
+    with pytest.raises(GeometryError,match="ELLIPSE_EMPTY_RASTER"):
+        ellipse_candidate((.01,.01,.1,.1),37,23,"empty","class-1",{"class-1":"Object"})

@@ -107,6 +107,7 @@ class Canvas(QWidget):
     editBlocked = Signal(str)
     polygonFinished = Signal()
     objectSelected = Signal(int)
+    ellipseRequested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -117,6 +118,7 @@ class Canvas(QWidget):
         self._paint_cache = {}
         self._derived_view = None
         self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
+        self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
         self._box_gesture=None
         self._box_preview=None
         self.objects: list[dict] = []
@@ -395,7 +397,8 @@ class Canvas(QWidget):
         self.update()
 
     def set_tool(self, mode):
-        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}:
+        if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
+                        | ({"ELLIPSE"} if self.ellipse_enabled else set())):
             raise ValueError("Неизвестный инструмент")
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
@@ -804,7 +807,11 @@ class Canvas(QWidget):
         if not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED"):
             raise ValueError("BOX: включите режим контуров.")
         raw=self.raw_image_point(point)
-        bounds=self.selected_box_bounds() if not self.pending else None
+        if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+            raise ValueError("Точка вне изображения.")
+        if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("Ellipse: требуется versioned Geometry Intent workspace.")
+        bounds=self.selected_box_bounds() if self.tool_mode=="BOX" and not self.pending else None
         handle=None;source=None
         if bounds is not None:
             hits=[]
@@ -821,22 +828,24 @@ class Canvas(QWidget):
         self._box_gesture={"screen":QPointF(point),"origin":raw,"anchor":copy.deepcopy(self.pending),
                            "handle":handle,"bounds":bounds,"source":source,
                            "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
-                           "category":self.category,"image":self.image.cacheKey()}
+                           "category":self.category,"image":self.image.cacheKey(),"tool":self.tool_mode}
         self._box_preview=None
         self.preview_error=""
         self.pendingChanged.emit()
         self.update()
 
-    def _box_candidate(self,gesture,point):
-        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit
+    def _box_candidate(self,gesture,point,*,circle=False):
+        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit,ellipse_bounds
         target=self.raw_image_point(point)
         w,h=self.image.width(),self.image.height()
+        if gesture["tool"]=="ELLIPSE":
+            return ellipse_bounds(gesture["origin"],target,w,h,circle=circle)
         if gesture["handle"]:
             return rectangle_edit(gesture["bounds"],gesture["handle"],gesture["origin"],target,w,h)
         origin=gesture["anchor"][0] if gesture["anchor"] else gesture["origin"]
         return rectangle_points(origin,target,w,h)
 
-    def _box_move(self,point):
+    def _box_move(self,point,*,circle=False):
         gesture=self._box_gesture
         try:
             if (not gesture["handle"] and not gesture["anchor"]
@@ -844,23 +853,30 @@ class Canvas(QWidget):
                 self._box_preview=None
                 self.preview_error=""
             else:
-                self._box_preview=self._box_candidate(gesture,point)
+                self._box_preview=self._box_candidate(gesture,point,circle=circle)
                 self.preview_error=""
         except ValueError as exc:
             self._box_preview=None
             self.preview_error=str(exc)
         self.update()
 
-    def _box_release(self,point):
+    def _box_release(self,point,*,circle=False):
         gesture=self._box_gesture
         self._box_gesture=self._box_preview=None
         self.preview_error=""
         try:
-            if (self.edit_block_reason or self.tool_mode!="BOX" or self.image.cacheKey()!=gesture["image"]
+            if (self.edit_block_reason or self.tool_mode!=gesture["tool"] or self.image.cacheKey()!=gesture["image"]
                     or self.pending!=gesture["anchor"] or self.category!=gesture["category"]
                     or not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED")):
                 raise ValueError("BOX: контекст жеста изменился.")
             dragged=(point-gesture["screen"]).manhattanLength()>=4
+            if gesture["tool"]=="ELLIPSE":
+                if not dragged:return
+                if not self.ellipse_enabled or not self.intent_enabled:
+                    raise ValueError("Ellipse: versioned Geometry Intent required.")
+                bounds=self._box_candidate(gesture,point,circle=circle)
+                self.ellipseRequested.emit(bounds)
+                return
             if gesture["handle"]:
                 source=gesture["source"]
                 if (not 0<=self.selected_index<len(self.objects) or self.objects[self.selected_index]!=source
@@ -1053,6 +1069,18 @@ class Canvas(QWidget):
                 for xy in self.box_handles(bounds).values():
                     center=map_point(xy)
                     painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+        if self.tool_mode=="ELLIPSE" and self._box_preview is not None:
+            x,y,u,v=self._box_preview
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QRectF(map_point((x,y)),map_point((u,v))))
+            center=map_point(((x+u)/2,(y+v)/2))
+            painter.drawLine(center-QPointF(5,0),center+QPointF(5,0))
+            painter.drawLine(center-QPointF(0,5),center+QPointF(0,5))
+            painter.drawText(map_point((x,y))+QPointF(4,-6),
+                f"C ({(x+u)/2:.1f}, {(y+v)/2:.1f}) · Rx {(u-x)/2:.1f} · Ry {(v-y)/2:.1f} px")
+            painter.restore()
         aabb=self._current_derived_aabb()
         if aabb is not None:
             x1,y1,x2,y2=aabb["torchvisionXYXY"]
@@ -1252,7 +1280,7 @@ class Canvas(QWidget):
     def mouseMoveEvent(self, event):
         self.cursor_point = event.position()
         if self._box_gesture is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self._box_move(event.position())
+            self._box_move(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
             return
         if self.translation is not None and event.buttons() & Qt.MouseButton.LeftButton:
@@ -1291,7 +1319,7 @@ class Canvas(QWidget):
 
     def mouseReleaseEvent(self, event):
         if self._box_gesture is not None and event.button()==Qt.MouseButton.LeftButton:
-            self._box_release(event.position())
+            self._box_release(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
             return
         if self.translation is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -1405,7 +1433,7 @@ class Canvas(QWidget):
         if self.edit_block_reason:
             self.editBlocked.emit(self.edit_block_reason)
             return
-        if self.tool_mode in {"DRAW", "BOX", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
+        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
@@ -1471,6 +1499,10 @@ class Canvas(QWidget):
                 self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
+            elif self.tool_mode == "ELLIPSE":
+                self._box_press(point)
+                event.accept()
+                return
             elif self.tool_mode == "BOX":
                 if self.professional_box:
                     self._box_press(point)
@@ -1720,6 +1752,7 @@ class StudioWindow(QMainWindow):
         center_l.addLayout(image_header)
         self.canvas = Canvas()
         self.canvas.changed.connect(self.on_canvas_changed)
+        self.canvas.ellipseRequested.connect(self._create_ellipse)
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
         self.canvas.pendingChanged.connect(self._queue_derived_overlay)
@@ -1852,16 +1885,20 @@ class StudioWindow(QMainWindow):
                             ("Прямоугольник (2 угла / drag)" if self.canvas.professional_box else "Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
+        if self.canvas.ellipse_enabled:
+            self.tool.addItem("Эллипс / окружность (Shift) · DEV","ELLIPSE")
         self.tool.currentIndexChanged.connect(self.change_tool)
         # The rail is the visible selector; retain the single underlying combo model.
         common.addWidget(self.tool)
         self.tool.hide()
         self.tool_buttons={}
         self.tool_labels={}
-        for code,label,key in (("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")):
+        tools=[("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")]
+        if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс",None))
+        for code,label,key in tools:
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
-            tooltip=self.tool.itemText(self.tool.findData(code))+" ("+key+")"
+            tooltip=self.tool.itemText(self.tool.findData(code))+(f" ({key})" if key else "")
             if code in {"AI_POS", "AI_NEG"}:
                 polarity="положительную" if code=="AI_POS" else "отрицательную"
                 tooltip+=f": кликните по объекту, чтобы поставить {polarity} AI-точку. Масштаб меняют нижние кнопки с лупой."
@@ -1871,7 +1908,7 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(lambda checked=False,c=code:self.select_tool(c))
             self.rail_layout.addWidget(button);self.tool_buttons[code]=button
             self.tool_labels[code]=(label,key)
-            self.editor_shortcut(key,lambda c=code:self.select_tool(c))
+            if key:self.editor_shortcut(key,lambda c=code:self.select_tool(c))
         self.midpoints_btn = QToolButton(self.tool_rail)
         self.midpoints_btn.setObjectName("insert_all_midpoints")
         self.midpoints_btn.setToolTip("Добавить вершины в середины всех рёбер выбранного полигона")
@@ -3115,6 +3152,66 @@ class StudioWindow(QMainWindow):
             self.tool.blockSignals(False)
             self.show_error(exc)
         self.sync_tools()
+
+    def _create_ellipse(self,bounds):
+        from backend.studio.cv2d_geometry import ellipse_candidate
+        canvas=self.canvas
+        if (self._job is not None or self.asset is None or not canvas.ellipse_enabled
+                or not canvas.intent_enabled or canvas.edit_block_reason or canvas.has_unfinished_geometry()
+                or canvas.tool_mode!="ELLIPSE" or canvas.category not in canvas.categories
+                or not canvas.overlays_visible or canvas.overlay_mode not in ("POLYGON","COMBINED")):
+            self.status.setText("Ellipse: требуется доступный versioned черновик.")
+            return
+        if len(canvas.objects)>=200:
+            self.status.setText("Максимум 200 объектов на изображении.")
+            return
+        w,h=canvas.image.width(),canvas.image.height()
+        retained=sum(getattr(canvas,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))
+        retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
+        if not 0<w*h<=60_000_000 or 8*w*h+32*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT:
+            self.status.setText("Ellipse: превышен бюджет 512 MiB.")
+            return
+        context=smart_contour_ui.editor_context(self)
+        image_key=canvas.image.cacheKey()
+        category=canvas.category
+        categories=dict(canvas.categories)
+        source=canvas._history_state()
+        target=copy.deepcopy(self.asset)
+        identifier=str(uuid.uuid4())
+        def current():
+            return (self._job is None and context==smart_contour_ui.editor_context(self)
+                    and self.asset==target and canvas.image.cacheKey()==image_key
+                    and canvas.tool_mode=="ELLIPSE" and canvas.category==category
+                    and canvas.categories==categories and canvas.intent_enabled
+                    and not canvas.edit_block_reason and not canvas.has_unfinished_geometry()
+                    and canvas.overlays_visible and canvas.overlay_mode in ("POLYGON","COMBINED")
+                    and all(a is b for a,b in zip(source,canvas._history_state()))
+                    and self.studio.get_asset(target["id"])==target)
+        def operation(control):
+            result=ellipse_candidate(bounds,w,h,identifier,category,categories,checkpoint=control.checkpoint)
+            control.checkpoint()
+            control.publish()
+            return result
+        def success(result):
+            if not current():
+                self.status.setText("Ellipse: контекст изменился; результат отброшен.")
+                return
+            if result["representation"]=="RLE":
+                answer=QMessageBox.question(self,"Ellipse · точный RLE",
+                    "Polygon не обеспечивает точное совпадение с эталонным растром. "
+                    "Сохранить точную растровую маску RLE вместо полигона?",
+                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+                if answer!=QMessageBox.StandardButton.Yes or not current():
+                    self.status.setText("Ellipse: операция отменена.")
+                    return
+            obj=result["object"]
+            if canvas._commit_draft(canvas.objects+[obj],intent_updates={
+                    identifier:{"intent":"APPROXIMATE_REGION","sourceTool":"ELLIPSE"}}):
+                canvas.changed.emit()
+                canvas.update()
+                self.status.setText("Ellipse · "+result["representation"]+" · черновик; требуется проверка.")
+        self.start_job("Universal2D · Ellipse…",operation,success)
 
     def _queue_derived_overlay(self,*_):
         if not hasattr(self,"overlay"):return

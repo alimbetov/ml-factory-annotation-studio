@@ -291,3 +291,67 @@ def rectangle_edit(bounds,handle,origin,target,width,height):
         if "N" in handle:y+=dy
         if "S" in handle:v+=dy
     return rectangle_points((x,y),(u,v),width,height,normalize=False)
+
+
+def ellipse_bounds(first,second,width,height,*,circle=False):
+    """Raw opposite bounding corners, Shift uses the smaller signed extent."""
+    x,y=first;u,v=second
+    if circle:
+        side=min(abs(u-x),abs(v-y))
+        u=x+math.copysign(side,u-x);v=y+math.copysign(side,v-y)
+    points=rectangle_points((x,y),(u,v),width,height)
+    return points[0][0],points[0][1],points[2][0],points[2][1]
+
+
+def ellipse_candidate(bounds,width,height,identifier,category,categories,*,checkpoint=lambda:None):
+    """Development exact-raster tier: analytic pixel centers, bounded chunks.
+
+    An inscribed regular-angle polygon has continuous chord error bounded by
+    max(rx,ry)*(1-cos(pi/n)). Admit only exact occupied-cell equality; otherwise
+    return a reference-preserving RLE candidate for explicit user confirmation.
+    No persisted parametric shape or assertion of reviewed pixel truth.
+    """
+    from .geometry import mask_from_array
+    x,y,u,v=bounds
+    rectangle_points((x,y),(u,v),width,height,normalize=False)
+    cx,cy=(x+u)/2,(y+v)/2
+    rx,ry=(u-x)/2,(v-y)/2
+    checkpoint()
+    reference=np.zeros((height,width),dtype=np.uint8)
+    flat=reference.ravel()
+    # Bound coordinate/square scratch even for extremely wide or tall images.
+    for start in range(0,flat.size,262144):
+        checkpoint()
+        i=np.arange(start,min(flat.size,start+262144),dtype=np.int64)
+        dx=(i%width+.5-cx)/rx
+        dy=(i//width+.5-cy)/ry
+        flat[start:start+len(i)]=(dx*dx+dy*dy<=1.)
+    del i,dx,dy
+    if not np.any(reference):raise GeometryError("ELLIPSE_EMPTY_RASTER")
+    ref=mask_from_array(reference,width,height)
+    area=int(np.count_nonzero(reference))
+    del flat,reference
+    checkpoint()
+    # Bound max continuous error to 0.25 px (stricter than proposed 0.5 px).
+    radius=max(rx,ry)
+    # sqrt bound follows 1-cos(t)<=t^2/2, avoiding acos cancellation.
+    n=max(12,math.ceil(math.pi*math.sqrt(radius/.5)))
+    base={"id":identifier,"categoryId":category}
+    if n<=5000:
+        points=[[cx+rx*math.cos(2*math.pi*i/n),cy+ry*math.sin(2*math.pi*i/n)]
+                for i in range(n)]
+        try:
+            polygon=validate_objects([dict(base,points=points)],width,height,categories)[0]
+            encoded=coco_stats(polygon,width,height)["rle"]
+            reference_rle={"size":[height,width],"counts":ref["counts"].encode("ascii")}
+            intersection=int(coco_mask.area(coco_mask.merge([encoded,reference_rle],intersect=True)))
+            xor=int(coco_mask.area(encoded))+area-2*intersection
+            if xor==0:
+                return {"object":polygon,"representation":"POLYGON","referenceArea":area,
+                        "xorPixels":0,"boundaryUpperBound":radius*(1-math.cos(math.pi/n))}
+        except GeometryError:
+            pass
+    checkpoint()
+    obj=validate_objects([dict(base,geometryType="MASK",maskRle=ref)],width,height,categories)[0]
+    return {"object":obj,"representation":"RLE","referenceArea":area,"xorPixels":0,
+            "boundaryUpperBound":None}
