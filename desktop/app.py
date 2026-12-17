@@ -746,9 +746,37 @@ class Canvas(QWidget):
         state=self._history_state()
         return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
 
+    @staticmethod
+    def _copy_geometry_state(state):
+        """Independent draft copy; accelerate canonical numeric vertex lists.
+
+        All other fields retain deepcopy semantics, including ISTE evidence.
+        A per-call memo preserves aliases inside the copied state, never
+        between live geometry and history.
+        """
+        memo={}
+        for obj in state[0]:
+            if type(obj) is not dict:
+                continue
+            points=obj.get("points")
+            if type(points) is not list or id(points) in memo:
+                continue
+            if not all(type(p) is list and len(p)==2 and
+                       type(p[0]) in (int,float) and type(p[1]) in (int,float)
+                       for p in points):
+                continue
+            copied=[]
+            for point in points:
+                key=id(point)
+                if key not in memo:
+                    memo[key]=point.copy()
+                copied.append(memo[key])
+            memo[id(points)]=copied
+        return copy.deepcopy(state,memo)
+
     def _history_snapshot(self,size):
         """Same stack, including the pending AI record when present."""
-        state=(*copy.deepcopy(self._history_state()),size)
+        state=(*self._copy_geometry_state(self._history_state()),size)
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
     def _history_preflight(self,sizes,live_size):
@@ -852,7 +880,7 @@ class Canvas(QWidget):
         next_size=self._history_size((objects,mask,claims) if iste_pending is None else (objects,mask,claims,iste_pending))
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
-        next_objects,next_mask,next_claims,next_pending=copy.deepcopy((objects,mask,claims,iste_pending))
+        next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
         snapshot=self._history_snapshot(before_size)
         self._undo.append(snapshot)
         if len(self._undo)>50:

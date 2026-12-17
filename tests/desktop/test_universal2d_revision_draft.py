@@ -2208,7 +2208,7 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
                 # Translate the clipped polygon into A, but not fully into A.
                 c.set_overlay("POLYGON",1)
                 c.edit_vertices([[x-2,y] for x,y in original["points"]])
-                assert c.objects[0]==changed[0]
+                assert c.objects[0]==changed[0][0]
                 assert coco_stats(c.objects[1],64,48)["area"]==30
                 c.undo();assert c._history_state()==changed
                 # Polygon -> Brush RLE -> explicit exact Polygon recovery.
@@ -2220,7 +2220,7 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
                 window.select_tool("BRUSH")
                 c.brush_radius=1
                 c.paint_stroke([[17,7]])
-                assert c.objects[0]==changed[0]
+                assert c.objects[0]==changed[0][0]
                 assert c.objects[1]["geometryType"]=="MASK"
                 mask_state=copy.deepcopy(c._history_state())
                 pixels=cm.decode(coco_stats(c.objects[1],64,48)["rle"])
@@ -2259,7 +2259,7 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
                 window.object_list.setCurrentRow(1);c.set_overlay("POLYGON",1)
                 monkeypatch.setattr(QInputDialog,"getInt",lambda *args,**kwargs:(1,True))
                 morphology_selected(window,"expand");idle()
-                assert previews==[2,2] and c.objects[0]==changed[0]
+                assert previews==[2,2] and c.objects[0]==changed[0][0]
                 source_mask=cm.decode(coco_stats(changed[0][1],64,48)["rle"]).astype(bool)
                 foreign=cm.decode(coco_stats(changed[0][0],64,48)["rle"]).astype(bool)
                 padded=np.pad(source_mask,1)
@@ -2524,6 +2524,30 @@ def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==published
         assert studio.ai_provenance(identifier,published["revision"])[0]["iste"]==pending
+
+
+def test_geometry_state_copy_isolation_and_fallback():
+    import copy
+    from desktop.app import Canvas
+    point=[1.25,2.0]
+    objects=[{"id":"a","points":[point,[3,4],point]},
+             {"id":"b","points":[(1,2),[3,4]]},
+             {"id":"c","maskRle":{"size":[10,10],"counts":"abc"}}]
+    state=(objects,{"outputs":[objects[0]]},{"a":{"intent":"REGION_CONTOUR"}},
+           {"pending":{"point":point}})
+    cloned=Canvas._copy_geometry_state(state)
+    assert cloned==copy.deepcopy(state)
+    assert cloned[0][0]["points"][0] is cloned[0][0]["points"][2]
+    assert cloned[1]["outputs"][0] is cloned[0][0]
+    assert cloned[3]["pending"]["point"] is cloned[0][0]["points"][0]
+    cloned[0][0]["points"][0][0]=99
+    cloned[0][1]["points"][1][0]=99
+    cloned[0][2]["maskRle"]["size"][0]=99
+    cloned[2]["a"]["intent"]="OTHER"
+    assert point==[1.25,2.0]
+    assert objects[1]["points"][1]==[3,4]
+    assert objects[2]["maskRle"]["size"]==[10,10]
+    assert state[2]["a"]["intent"]=="REGION_CONTOUR"
 
 
 def test_history_size_fast_path_exact_utf8_and_budget():
