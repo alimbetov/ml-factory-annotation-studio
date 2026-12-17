@@ -2203,6 +2203,28 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
                 assert c.objects[0]==changed[0]
                 assert coco_stats(c.objects[1],64,48)["area"]==30
                 c.undo();assert c._history_state()==changed
+                # Polygon -> Brush RLE -> explicit exact Polygon recovery.
+                import numpy as np
+                from pycocotools import mask as cm
+                from PySide6.QtWidgets import QMessageBox
+                window.object_list.setCurrentRow(1)
+                c.set_overlay("POLYGON",1)
+                window.select_tool("BRUSH")
+                c.brush_radius=1
+                c.paint_stroke([[17,7]])
+                assert c.objects[0]==changed[0]
+                assert c.objects[1]["geometryType"]=="MASK"
+                mask_state=copy.deepcopy(c._history_state())
+                pixels=cm.decode(coco_stats(c.objects[1],64,48)["rle"])
+                monkeypatch.setattr(QMessageBox,"question",lambda *args,**kwargs:QMessageBox.StandardButton.Yes)
+                window.update_state()
+                assert window.iste_btn.isEnabled()
+                window.iste_btn.click();idle()
+                assert c.objects[1].get("points") and "maskRle" not in c.objects[1]
+                assert np.array_equal(cm.decode(coco_stats(c.objects[1],64,48)["rle"]),pixels)
+                assert c.geometry_intent[c.objects[1]["id"]]==mask_state[2][c.objects[1]["id"]]
+                c.undo();assert c._history_state()==mask_state
+                c.undo();assert c._history_state()==changed
                 # Ordinary reclassification/geometry replacement cannot bypass
                 # the mode. Protected bytes and history remain unchanged.
                 stacks=copy.deepcopy((c._undo,c._redo))
