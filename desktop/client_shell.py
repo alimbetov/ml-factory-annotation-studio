@@ -1732,6 +1732,8 @@ class ClientWindow(StudioWindow):
         from backend.studio.cv2d_revision_draft import runtime_geometry_state
         version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
                                               asset["id"],asset["revision"],include_presence=True)
+        if version==9 and present:
+            raise ValueError("ISTE v9: Native Canvas evidence integration not admitted")
         enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
                  and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
                  and self._intent_source_eligible(asset))
@@ -1898,7 +1900,7 @@ class ClientWindow(StudioWindow):
             if option is not None:option.setVisible(version==7)
             if dialog.exec()!=QDialog.DialogCode.Accepted:return
             claims=dialog.claims()
-            use_intent=version==8 or (option is not None and option.isChecked())
+            use_intent=version in (8,9) or (option is not None and option.isChecked())
             if not current():return
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")

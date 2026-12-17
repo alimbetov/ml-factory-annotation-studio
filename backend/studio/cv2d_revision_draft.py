@@ -6,7 +6,7 @@ policy publication. SARA remains blocked until parent review and lineage contrac
 import copy
 from .db import (transaction, utc_now, protect_cv2d_drafts,
                  geometry_intent_schema_statements,verify_geometry_intent_schema,
-                 verify_geometry_intent_lifecycle)
+                 verify_geometry_intent_lifecycle,iste_revision_schema_statements,verify_iste_revision_schema)
 from .images import digest, import_image
 from .mock_catalog import workspace_for
 from .project_taxonomy import TaxonomyAuthority
@@ -229,7 +229,7 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
 # Revision-bound Geometry Intent storage. The same transaction kernel is
 # used by the explicit versioned runtime save and disposable-copy fixtures.
 def _intent_candidate_boundary(db, *, write=False):
-    require(db.execute("PRAGMA user_version").fetchone()[0]==8,
+    require(db.execute("PRAGMA user_version").fetchone()[0] in (8,9),
             "GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
     if write:
         require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
@@ -384,7 +384,7 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
                                     objects,task_claims,intent_claims,*,
                                     mask_operation=None,checkpoint=None,before_commit=lambda:None,
-                                    mutation=None,taxonomy_cache=None,iste_pending=None,iste_policy_sha=None):
+                                    mutation=None,taxonomy_cache=None,iste_pending=None,iste_policy_sha=None,iste_chain=None):
     """Candidate integration on an already fenced v8 transaction.
 
     One canonical DRAFT plus existing mask/task evidence and intent. The
@@ -402,6 +402,18 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     frozen_objects=copy.deepcopy(objects)
     frozen_mask=copy.deepcopy(mask_operation)
     frozen_iste=copy.deepcopy(iste_pending)
+    # Chain input is immutable canonical bytes + expected digest, not a UI object.
+    if iste_chain is not None:
+        require(isinstance(iste_chain,tuple) and len(iste_chain)==2
+                and isinstance(iste_chain[0],bytes) and isinstance(iste_chain[1],str)
+                and mutation is None and frozen_mask is None and frozen_iste is None
+                and iste_policy_sha is not None,"ISTE_CHAIN_SAVE_CONTEXT")
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version==9:
+        verify_iste_revision_schema(db)
+        if db.execute("SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(identifier,)).fetchone():
+            require(iste_chain is not None,"ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+            _verify_iste_revision_rows(db,identifier=identifier,checkpoint=checkpoint or (lambda:None))
     if frozen_iste is not None:
         require(mutation is None and frozen_mask is None and iste_policy_sha is not None,
                 "ISTE_AI_SAVE_CONTEXT")
@@ -412,6 +424,27 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         if checkpoint is not None:checkpoint()
         if mutation is None:
             accepted_ai=None
+            if iste_chain is not None:
+                from .segmentation import ImageIdentity
+                source,previous=_current_draft(studio,db,session,identifier,expected)
+                require(digest(source["canonical_blob"])==source["canonical_sha"],"ISTE_CHAIN_IMAGE")
+                before=json_object(b'{"objects":'+previous["objects_json"].encode("utf-8")+b'}')["objects"]
+                prior=_read_intent_candidate(studio,db,session,authority,identifier,expected,current=False)
+                prior_claims={key:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
+                              for key,v in prior["objects"].items()}
+                policy=json_object(frozen_claims[0][0])
+                codes={row["category_code"] for row in policy["classes"]}
+                categories={row["categoryId"]:row["name"] for row in json_object(taxonomy)["categories"]
+                            if row["code"] in codes}
+                identity=ImageIdentity(identifier,source["canonical_sha"],expected,source["width"],source["height"])
+                raw_chain,chain_sha=iste_chain
+                require(0<len(raw_chain)<=ISTE_CHAIN_MAX_BYTES and digest(raw_chain)==chain_sha,"ISTE_CHAIN_CHECKSUM")
+                protected=json_object(raw_chain).get("protectedIds")
+                require(isinstance(protected,list) and all(isinstance(i,str) for i in protected),
+                        "ISTE_CHAIN_PROTECTION")
+                verify_iste_operation_chain(raw_chain,chain_sha,identity,descriptor.sha256,iste_policy_sha,
+                    categories,before,prior_claims,set(protected),frozen_objects,frozen_intent,
+                    checkpoint=checkpoint or (lambda:None))
             if frozen_iste is not None:
                 from .ai_provenance import replay_iste,iste_intent_claims
                 from .segmentation import ImageIdentity
@@ -505,6 +538,12 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                                        checkpoint=checkpoint)
         _insert_task_evidence(db,identifier,number,raw,bundle,provenance)
         intent_sha=_write_intent_candidate(studio,db,session,authority,identifier,number,frozen_intent)
+        if iste_chain is not None:
+            if version==8:
+                for sql in iste_revision_schema_statements().values():db.execute(sql)
+                db.execute("PRAGMA user_version=9")
+            db.execute("INSERT INTO iste_revision_evidence VALUES (?,?,?,?)",
+                       (identifier,number,*iste_chain))
         # Capture the exact published operation sidecar, if present.
         mask_row=db.execute("SELECT evidence_json,evidence_sha FROM mask_operation_events WHERE asset_id=? AND revision=?",
                             (identifier,number)).fetchone()
@@ -555,6 +594,13 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
             _verify_iste_record(db,event,original,checkpoint=checkpoint or (lambda:None))
         verify_geometry_intent_schema(db)
         verify_geometry_intent_lifecycle(db,identifier)
+        if iste_chain is not None:
+            require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+            verify_iste_revision_schema(db)
+            stored=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
+                              (identifier,number)).fetchone()
+            require(stored is not None and tuple(stored)==iste_chain,"ISTE_CHAIN_PUBLICATION_MISMATCH")
+            _verify_iste_revision_rows(db,identifier=identifier,checkpoint=checkpoint or (lambda:None))
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
@@ -563,7 +609,8 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         raise
     return {"asset":asset,"evidenceSha256":digest(raw),"geometryIntentSha256":intent_sha,
             "results":results,"intentProfileChecks":intent_checks,
-            "reviewVerified":False,"trainingEligible":False}
+            "reviewVerified":False,"trainingEligible":False,
+            **({"isteEvidenceSha256":iste_chain[1]} if iste_chain is not None else {})}
 
 
 def runtime_geometry_state(studio,session,authority,identifier,expected,*,include_presence=False):
@@ -580,6 +627,8 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
             return (version,{},False) if include_presence else (version,{})
         _scope(studio,session,authority)
         verify_geometry_intent_lifecycle(db,identifier)
+        if version==9:
+            _verify_iste_revision_rows(db,identifier=identifier)
         row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()
         if row is None:
@@ -598,19 +647,19 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
 def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
                                 objects,task_claims,intent_claims,*,migrate=False,
                                 mask_operation=None,checkpoint=None,before_commit=lambda:None,
-                                iste_policy_sha=None,iste_pending=None):
+                                iste_policy_sha=None,iste_pending=None,iste_chain=None):
     """Actual workspace writer: migration and first revision commit together."""
     _scope(studio,session,authority)
     require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
     require(type(migrate) is bool,"GEOMETRY_INTENT_MIGRATION_FLAG")
-    require(iste_pending is None or iste_policy_sha is not None,"ISTE_AI_SAVE_POLICY")
+    require((iste_pending is None and iste_chain is None) or iste_policy_sha is not None,"ISTE_AI_SAVE_POLICY")
     with transaction(studio.db_path,write=True) as db:
         source,_=_current_draft(studio,db,session,identifier,expected)
         version=db.execute("PRAGMA user_version").fetchone()[0]
         if iste_policy_sha is not None:
             from .cv2d_policy_authority import list_current
             from .cv2d_geometry import iste_validate_draft
-            require(version==8 and not migrate and mask_operation is None,
+            require(version in (8,9) and not migrate and mask_operation is None,
                     "ISTE_SAVE_CONTEXT")
             _,task_claims=_policy_bundle(task_claims)
             require(len(task_claims)==1 and task_claims[0][1]==iste_policy_sha,
@@ -647,7 +696,7 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
         return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
             objects,task_claims,intent_claims,mask_operation=mask_operation,
             checkpoint=checkpoint,before_commit=before_commit,iste_pending=iste_pending,
-            iste_policy_sha=iste_policy_sha)
+            iste_policy_sha=iste_policy_sha,iste_chain=iste_chain)
 
 
 def save_runtime_semantic_draft(studio,session,authority,identifier,expected,task_claims,
@@ -767,4 +816,83 @@ def verify_iste_operation_chain(raw,expected_sha,identity,taxonomy_sha,policy_sh
     require(canonical(objects)==canonical(final_objects) and canonical(claims)==canonical(final_claims),
             "ISTE_CHAIN_FINAL_MISMATCH")
     return objects,claims
+
+def _verify_iste_revision_rows(db,*,identifier=None,checkpoint=lambda:None):
+    """Historical local replay. Caller owns the snapshot and backup trust anchor."""
+    from .segmentation import ImageIdentity
+    import sqlite3
+    require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+    verify_iste_revision_schema(db)
+    old_factory=db.row_factory
+    db.row_factory=sqlite3.Row
+    try:
+        scope="" if identifier is None else " WHERE asset_id=?"
+        params=() if identifier is None else (identifier,)
+        for row in db.execute("SELECT asset_id,revision,length(payload),typeof(payload),payload_sha FROM iste_revision_evidence"+scope+" ORDER BY asset_id,revision",params):
+            checkpoint()
+            aid,number,size,storage,sha=tuple(row)
+            require(type(number) is int and number>1 and storage=="blob" and 0<size<=ISTE_CHAIN_MAX_BYTES,
+                    "ISTE_CHAIN_DESCRIPTOR")
+            raw=db.execute("SELECT payload FROM iste_revision_evidence WHERE asset_id=? AND revision=?",(aid,number)).fetchone()[0]
+            require(digest(raw)==sha,"ISTE_CHAIN_CHECKSUM")
+            value=json_object(raw)
+            source=db.execute("SELECT canonical_sha,width,height FROM assets WHERE id=?",(aid,)).fetchone()
+            require(source is not None,"ISTE_CHAIN_IMAGE")
+            identity=ImageIdentity(aid,source["canonical_sha"],number-1,source["width"],source["height"])
+            pins=[revision_binding(db,aid,n) for n in (number-1,number)]
+            require(all(p is not None for p in pins) and pins[0]["sha"]==pins[1]["sha"],
+                    "ISTE_CHAIN_TAXONOMY")
+            snapshot=snapshot_for(db,pins[1])
+            require(not definitions(snapshot),"ISTE_CHAIN_ATTRIBUTES")
+            task=db.execute("SELECT policies,policies_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                            (aid,number)).fetchone()
+            require(task is not None and digest(task["policies"])==task["policies_sha"],"ISTE_CHAIN_POLICY")
+            policies=json_object(task["policies"]);policy_sha=value.get("policySha256")
+            require(len(policies)==1 and policy_sha in policies,"ISTE_CHAIN_POLICY")
+            policy=policies[policy_sha]
+            require(digest(canonical(policy))==policy_sha and policy.get("taskProfile")=="SEMANTIC_SEGMENTATION"
+                    and policy.get("semanticPolicy")=="UNION_REJECT_IGNORE_V1"
+                    and policy.get("taxonomySha256")==pins[1]["sha"],"ISTE_CHAIN_POLICY")
+            codes={r["category_code"] for r in policy["classes"]}
+            categories={r["categoryId"]:r["name"] for r in snapshot["categories"] if r["code"] in codes}
+            def state(n):
+                saved=db.execute("SELECT objects_json,status FROM annotation_revisions WHERE asset_id=? AND revision=?",(aid,n)).fetchone()
+                require(saved is not None and saved["status"]=="DRAFT","ISTE_CHAIN_REVISION")
+                objects=json_object(b'{"objects":'+saved["objects_json"].encode("utf-8")+b'}')["objects"]
+                intent=_intent_payload_row(db,aid,n) if db.in_transaction else db.execute(
+                    "SELECT payload,payload_sha FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",(aid,n)).fetchone()
+                require(intent is not None and isinstance(intent["payload"],bytes)
+                        and 0<len(intent["payload"])<=MAX_BYTES and digest(intent["payload"])==intent["payload_sha"],
+                        "ISTE_CHAIN_INTENT_CHECKSUM")
+                payload=json_object(intent["payload"])
+                entries=payload["objects"]
+                require(canonical(payload)==intent["payload"] and payload["annotationRevision"]==n
+                        and payload["imageId"]==aid and payload["imageSha256"]==identity.sha256
+                        and payload["taxonomySha256"]==pins[1]["sha"]
+                        and set(entries)=={o["id"] for o in objects}
+                        and all(entries[o["id"]]["canonicalObjectSha256"]==digest(canonical(o)) for o in objects),
+                        "ISTE_CHAIN_INTENT_CONTEXT")
+                return objects,{k:{"intent":v["intent"],"sourceTool":v["sourceTool"]} for k,v in entries.items()}
+            before,prior=state(number-1);after,final=state(number)
+            protected=value.get("protectedIds")
+            require(isinstance(protected,list) and all(isinstance(i,str) for i in protected),"ISTE_CHAIN_PROTECTION")
+            verify_iste_operation_chain(raw,sha,identity,pins[1]["sha"],policy_sha,categories,before,prior,
+                                        set(protected),after,final,checkpoint=checkpoint)
+            for table in ("ai_acceptance_events","mask_operation_events"):
+                require(not db.execute(f"SELECT 1 FROM {table} WHERE asset_id=? AND revision=?",(aid,number)).fetchone(),
+                        "ISTE_CHAIN_DUPLICATE_AUTHORITY")
+    finally:db.row_factory=old_factory
+
+
+def read_runtime_iste_chain(studio,session,authority,identifier,expected):
+    """Explicit versioned consumer; no projection into legacy AI events."""
+    _scope(studio,session,authority)
+    with transaction(studio.db_path) as db:
+        _current_draft(studio,db,session,identifier,expected)
+        require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+        _verify_iste_revision_rows(db,identifier=identifier)
+        row=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
+                       (identifier,expected)).fetchone()
+        require(row is not None,"ISTE_CHAIN_EVIDENCE_MISSING")
+        return bytes(row["payload"]),row["payload_sha"]
 

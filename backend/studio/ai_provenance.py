@@ -53,6 +53,12 @@ def record(db, proposal, revision, accepted, prompts=None, *, roi=None, prompt_s
 
 
 def read(db, identifier, revision):
+    # A chain can include accepted AI objects later merged/deleted before Save.
+    # The legacy one-row/one-final-object projection cannot represent it.
+    if db.execute("PRAGMA user_version").fetchone()[0]==9 and db.execute(
+            "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? AND revision<=? LIMIT 1",
+            (identifier,revision)).fetchone():
+        raise ValueError("ISTE_CHAIN_VERSIONED_READER_REQUIRED")
     row=db.execute("SELECT objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",
                    (identifier,revision)).fetchone()
     if row is None:

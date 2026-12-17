@@ -30,9 +30,9 @@ def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint
         png=asset["canonical_blob"]
         version=db.execute("PRAGMA user_version").fetchone()[0]
         intent_checks=None
-        if version==8 or preview_intent:
+        if version in (8,9) or preview_intent:
             saved={}
-            if version==8:
+            if version in (8,9):
                 row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                                (identifier,number)).fetchone()
                 if row:
@@ -143,7 +143,7 @@ def derived_background_confirmed(studio,session,authority,identifier,number,obje
     d,t=TaxonomyAuthority(authority).current(session)
     if parse_snapshot(d,t)!=snapshot:return False
     with transaction(studio.db_path) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0]!=8:return False
+        if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):return False
         if not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                           (identifier,number)).fetchone():return False
         _,rev,provenance=_context(studio,db,session,authority,identifier,number,d,t)

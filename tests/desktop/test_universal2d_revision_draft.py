@@ -2702,3 +2702,67 @@ def test_iste_ordered_chain_split_roundtrip_and_cancel():
         build_iste_operation_chain(*args,ops,checkpoint=cancel)
     assert len(base)==1 and claims["a"]["sourceTool"]=="DRAW"
 
+@pytest.mark.parametrize("failure",[False,True])
+def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,failure):
+    import numpy as np
+    from backend.studio.segmentation import Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+    from backend.studio.cv2d_geometry import iste_region_candidate
+    from backend.studio.cv2d_revision_draft import (save_runtime_geometry_draft,build_iste_operation_chain,
+        read_runtime_iste_chain,runtime_geometry_state)
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.workspace_restore import verify_database
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="iste-chain",
+                       guideline_version="1",guideline_text="Confirm territory support.")
+        policy=publish(authority,"taxonomy-admin-plants",p)
+        facts=[(p,policy,{"pixelCoverage":"FOREGROUND_ONLY"})]
+        base=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                        [],facts,{},migrate=True)["asset"]
+        identity,_=studio.segmentation_input(identifier)
+        categories={"PL-DAMAGE":"A","PL-HEALTHY":"B"}
+        objects=[];claims={};ops=[]
+        for x in (3,20):
+            mask=np.zeros((48,64),np.uint8);mask[3:10,x:x+7]=1
+            proposal=Proposal.from_mask(identity,"PL-DAMAGE",mask,"grabcut","fixture",.8)
+            prompts=Prompts(((float(x+1),5.,1),))
+            after=iste_region_candidate(objects,proposal.object(),64,48,categories,claims,set(),"protect",
+                       proposal=proposal,prompts=prompts,expected_image=identity)["objects"]
+            ops.append({"kind":"AI","evidence":prepare_iste(proposal,prompts,"protect",set(),policy,objects,after)})
+            claims=iste_intent_claims(objects,after,claims,proposal,prompts);objects=after
+        raw,sha,final,intent=build_iste_operation_chain(identity,d.sha256,policy,categories,[],{},set(),ops)
+        def gate():
+            if failure:raise RuntimeError("chain publication fault")
+        def save():
+            return save_runtime_geometry_draft(studio,session,authority,identifier,base["revision"],final,
+                         facts,intent,iste_policy_sha=policy,iste_chain=(raw,sha),before_commit=gate)
+        if failure:
+            with pytest.raises(RuntimeError,match="chain publication fault"):save()
+            assert studio.get_asset(identifier)==base
+            with transaction(studio.db_path) as db:
+                assert db.execute("PRAGMA user_version").fetchone()[0]==8
+                assert db.execute("SELECT 1 FROM sqlite_master WHERE name='iste_revision_evidence'").fetchone() is None
+            return
+        result=save();saved=result["asset"]
+        assert saved["revision"]==base["revision"]+1 and saved["objects"]==final
+        assert result["isteEvidenceSha256"]==sha and not result["trainingEligible"]
+        assert read_runtime_iste_chain(studio,session,authority,identifier,saved["revision"])==(raw,sha)
+        with pytest.raises(ValueError,match="ISTE_CHAIN_VERSIONED_READER_REQUIRED"):
+            studio.ai_provenance(identifier,saved["revision"])
+        with pytest.raises(ValueError,match="ISTE_CHAIN_VERSIONED_SAVE_REQUIRED"):
+            save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],final,facts,intent)
+        with transaction(studio.db_path) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0]==9
+            with pytest.raises(ValueError,match="Restore requires schema v7"):
+                verify_database(db,allow_candidate_v8=True)
+            verify_database(db,allow_candidate_v9=True)
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==saved
+        assert runtime_geometry_state(studio,session,authority,identifier,saved["revision"])==(9,intent)
+        assert read_runtime_iste_chain(studio,session,authority,identifier,saved["revision"])==(raw,sha)
+
