@@ -34,10 +34,9 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False):
             WHERE typeof(payload)!='blob' OR length(payload)<=0 OR length(payload)>?
             LIMIT 1""",(MAX_BYTES,)).fetchone():
             raise ValueError("Invalid Geometry Intent BLOB descriptor")
-        triggers={r[0] for r in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='geometry_intent_evidence'")}
-        if not {"geometry_intent_no_update","geometry_intent_no_delete","geometry_intent_no_replace"}<=triggers:
-            raise ValueError("Geometry Intent immutability triggers missing")
+        from .db import verify_geometry_intent_schema,require_geometry_intent_anchor
+        verify_geometry_intent_schema(db)
+        require_geometry_intent_anchor(db)
         if db.execute("SELECT 1 FROM geometry_intent_evidence LIMIT 1").fetchone():
             if "cv2d_revision_drafts" not in tables or db.execute("""SELECT 1
                 FROM geometry_intent_evidence i LEFT JOIN cv2d_revision_drafts d

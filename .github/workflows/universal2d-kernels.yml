@@ -1,7 +1,7 @@
 name: Universal2D candidate kernels
 on:
   push:
-    branches: [main]
+    branches: [main, feature/geometry-portfolio-r1-r7]
     paths:
       - 'backend/studio/**'
       - 'desktop/cv2d_task_dialog.py'

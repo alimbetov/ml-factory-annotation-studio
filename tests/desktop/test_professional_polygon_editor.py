@@ -686,3 +686,12 @@ def test_eng_c3_actual_qt_manual_obb_create_rotate_resize_undo(canvas):
     QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=start)
     assert errors and not canvas.pointer_capture_active()
     assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+
+
+@pytest.mark.parametrize("mode",["ELLIPSE","FREEHAND","OBB"])
+def test_rq_versioned_tool_denies_legacy_canvas(canvas,mode):
+    canvas.ellipse_enabled=canvas.freehand_enabled=canvas.obb_enabled=True
+    canvas.intent_enabled=False
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    with pytest.raises(ValueError,match="versioned"):canvas.set_tool(mode)
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before

@@ -4,7 +4,8 @@ Explicit developer integration entry point only. No approval, submission or
 policy publication. SARA remains blocked until parent review and lineage contracts are integrated.
 """
 import copy
-from .db import transaction, utc_now, protect_cv2d_drafts
+from .db import (transaction, utc_now, protect_cv2d_drafts,
+                 geometry_intent_schema_statements,verify_geometry_intent_schema)
 from .images import digest, import_image
 from .mock_catalog import workspace_for
 from .project_taxonomy import TaxonomyAuthority
@@ -237,21 +238,9 @@ def _intent_candidate_boundary(db, *, write=False):
 def _ensure_intent_candidate_table(db):
     """Only an already fenced candidate v8 transaction may create this table."""
     _intent_candidate_boundary(db,write=True)
-    db.execute("""CREATE TABLE IF NOT EXISTS geometry_intent_evidence (
-        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
-        payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
-        payload_sha TEXT NOT NULL,
-        PRIMARY KEY(asset_id,revision),
-        FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""")
-    for action in ("UPDATE","DELETE"):
-        db.execute(f"""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_{action.lower()}
-            BEFORE {action} ON geometry_intent_evidence
-            BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_replace
-        BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
-            SELECT 1 FROM geometry_intent_evidence
-            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
-        BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""")
+    for sql in geometry_intent_schema_statements().values():
+        db.execute(sql)
+    verify_geometry_intent_schema(db)
 
 
 def _migrate_intent_candidate_copy(db,*,checkpoint=lambda:None):
@@ -504,6 +493,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         require((tuple(final_mask) if final_mask is not None else None)==mask_record,
                 "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         require(ai_rows()==ai_record,"GEOMETRY_INTENT_AI_EVIDENCE_MISMATCH")
+        verify_geometry_intent_schema(db)
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:

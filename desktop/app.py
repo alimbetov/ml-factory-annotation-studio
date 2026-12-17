@@ -35,6 +35,7 @@ import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 DERIVED_OVERLAYS=frozenset(("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
+VERSIONED_TOOLS=frozenset(("ELLIPSE","FREEHAND","OBB"))
 
 RADIAL_DIRECTIONS = (
     ("INWARD", "К центру (сжать)", "radial-inward"),
@@ -295,7 +296,7 @@ class Canvas(QWidget):
         # Existing display images share one budget. Include a replaced
         # buffer if it is still alive while the next one is allocated.
         retained=sum(getattr(self,name).sizeInBytes() for name in
-                     ("mask_preview","ai_preview","sara_new_area"))
+                     ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
         if planned+retained>self.OVERLAY_BYTE_LIMIT:
             if replace=="mask_preview":
                 self.overlay_mode="POLYGON"
@@ -411,6 +412,8 @@ class Canvas(QWidget):
                         | ({"FREEHAND"} if self.freehand_enabled else set())
                         | ({"OBB"} if self.obb_enabled else set())):
             raise ValueError("Неизвестный инструмент")
+        if mode in VERSIONED_TOOLS and not self.intent_enabled:
+            raise ValueError("Инструмент требует versioned Geometry Intent workspace.")
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
         if self.tool_mode != mode:
@@ -1046,7 +1049,7 @@ class Canvas(QWidget):
             cached=None
             used=sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
             retained=sum(getattr(self,name).sizeInBytes() for name in
-                         ("mask_preview","ai_preview","sara_new_area"))
+                         ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
             required=4*w*h
             if (required<=0 or required+used>self.PAINT_CACHE_BYTES or
                     required+used+retained>self.OVERLAY_BYTE_LIMIT):
@@ -1082,12 +1085,17 @@ class Canvas(QWidget):
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
         self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
 
+    def _derived_buffer_bytes(self):
+        if self._derived_view is None:return 0
+        return sum(tile.sizeInBytes() for _,_,tile in self._derived_view[-1].get("tiles",()))
+
     def _current_derived_view(self):
         if (self._derived_view is None or self.image.isNull() or not self.overlays_visible
                 or self.edit_block_reason or self.has_unfinished_geometry()):
             return None
         mode,image_key,source,claims,result=self._derived_view
         if image_key!=self.image.cacheKey():return None
+        if mode!=self.overlay_mode:return None
         if mode=="SEMANTIC_MAP":
             if source!=self.objects or claims!=self.geometry_intent:return None
         elif (not 0<=self.selected_index<len(self.objects)
@@ -1128,11 +1136,17 @@ class Canvas(QWidget):
         else:
             self._paint_cache.pop("mask",None)
         derived=self._current_derived_view()
-        if derived is not None and derived.get("image") is not None:
+        if derived is not None and derived.get("tiles"):
+            # Exact source-pixel tiles; only visible tiles are painted.
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,False)
-            painter.drawImage(rect,derived["image"])
+            viewport=QRectF(self.rect())
+            for x,y,tile in derived["tiles"]:
+                target=QRectF(left+x*scale_x,top+y*scale_y,
+                              tile.width()*scale_x,tile.height()*scale_y)
+                if target.intersects(viewport):
+                    painter.drawImage(target,tile)
             painter.restore()
         vertices_drawn=False
         for index, obj in enumerate(self.objects):
@@ -1669,7 +1683,7 @@ class Canvas(QWidget):
                 event.accept()
                 return
             elif self.tool_mode == "BOX":
-                if self.professional_box:
+                if self.professional_box and self.intent_enabled:
                     self._box_press(point)
                     event.accept()
                     return
@@ -2375,6 +2389,9 @@ class StudioWindow(QMainWindow):
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():
             index = self.tool.findData(code)
+            if index<0 or (code in VERSIONED_TOOLS and not self.canvas.intent_enabled):
+                self.status.setText("Инструмент недоступен в текущем workspace.")
+                return
             if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
                 self.change_tool()
             else:
@@ -2385,7 +2402,8 @@ class StudioWindow(QMainWindow):
     def sync_tools(self):
         for code,button in self.tool_buttons.items():
             button.setChecked(code==self.tool.currentData())
-            button.setEnabled(self.tool.isEnabled() and self._job is None)
+            allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
+            button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)
 
     def set_materials_visible(self,enabled):
         if not self.focus_btn.isChecked():
@@ -2634,6 +2652,11 @@ class StudioWindow(QMainWindow):
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
                 self.canvas.intent_enabled=intent_enabled
+                if not intent_enabled and self.canvas.tool_mode in VERSIONED_TOOLS:
+                    self.canvas.set_tool("DRAW")
+                    tool_blocked=self.tool.blockSignals(True)
+                    try:self.tool.setCurrentIndex(self.tool.findData("DRAW"))
+                    finally:self.tool.blockSignals(tool_blocked)
                 self.canvas.saved_intent_present=intent_present
                 self.canvas.saved_geometry_intent=copy.deepcopy(intent)
                 self.canvas.geometry_intent=copy.deepcopy(intent)
@@ -2906,6 +2929,7 @@ class StudioWindow(QMainWindow):
         self._apply_category_state(self._read_category_state(self.asset["id"] if self.asset else None))
 
     def _apply_category_state(self,state):
+        self.canvas._derived_view=None
         rows,self._pinned_taxonomy,labels,self.category_display,colors=state
         previous=self.category.currentData()
         self.canvas.categories=labels
@@ -3323,8 +3347,8 @@ class StudioWindow(QMainWindow):
             self.canvas.set_tool(self.tool.currentData())
             if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
                 self.overlay.setCurrentIndex(self.overlay.findData("MASK"))
-            if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF", "ALL_MASKS"}:
-                self.overlay.setCurrentIndex(0)
+            if self.canvas.tool_mode in {"MOVE","INSERT","DELETE","BOX"}|VERSIONED_TOOLS and self.overlay.currentData() in {"MASK","DIFF","ALL_MASKS"}|DERIVED_OVERLAYS:
+                self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
         except Exception as exc:
             self.tool.blockSignals(True)
             self.tool.setCurrentIndex(self.tool.findData(self.canvas.tool_mode))
@@ -3356,6 +3380,7 @@ class StudioWindow(QMainWindow):
         retained=sum(getattr(canvas,name).sizeInBytes() for name in
                      ("mask_preview","ai_preview","sara_new_area"))
         retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
+        retained+=canvas._derived_buffer_bytes()
         if not 0<w*h<=60_000_000 or 8*w*h+32*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT:
             self.status.setText(label+": превышен бюджет 512 MiB.")
             return
@@ -3411,6 +3436,7 @@ class StudioWindow(QMainWindow):
         if not hasattr(self,"overlay"):return
         mode=self.overlay.currentData()
         if mode not in DERIVED_OVERLAYS:
+            self.overlay.setToolTip("Режим отображения разметки.")
             self._derived_refresh_pending=False
             self._derived_timer.stop()
             return
@@ -3429,6 +3455,12 @@ class StudioWindow(QMainWindow):
             self._preview_derived(mode)
 
     def _preview_derived_aabb(self):
+        if self.overlay.findData("AABB")<0:
+            self.status.setText("AABB: требуется developer opt-in.")
+            return
+        if self.overlay.currentData()!="AABB":
+            self.overlay.setCurrentIndex(self.overlay.findData("AABB"))
+            return
         return self._preview_derived("AABB")
 
     def _preview_derived(self,mode):
@@ -3437,8 +3469,10 @@ class StudioWindow(QMainWindow):
         from backend.studio.cv2d_preview import derived_background_confirmed
         if mode not in DERIVED_OVERLAYS:raise ValueError("Unknown derived view")
         canvas=self.canvas
-        if self._job is not None:return
+        if (self._job is not None or self.overlay.findData(mode)<0
+                or self.overlay.currentData()!=mode or canvas.overlay_mode!=mode):return
         canvas._derived_view=None
+        self.overlay.setToolTip("Расчёт производного представления.")
         canvas.update()
         index=self.object_list.currentRow()
         semantic=mode=="SEMANTIC_MAP"
@@ -3457,7 +3491,11 @@ class StudioWindow(QMainWindow):
                      ("mask_preview","ai_preview","sara_new_area"))
         retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
         # Conservative explicit buffer preflight, not proof of native scratch.
-        planned=(8 if semantic else 4)*w*h+2*encoded+16*1024*1024+retained
+        # Indexed source plus exact RGBA tiles, bounded conversion scratch.
+        planned=(8 if semantic else 4)*w*h+2*encoded+32*1024*1024+retained
+        if semantic and math.ceil(w/512)*math.ceil(h/512)>4096:
+            self.status.setText("Semantic Map: превышен лимит числа tiles.")
+            return
         if not 0<w*h<=60_000_000 or planned>canvas.OVERLAY_BYTE_LIMIT:
             self.status.setText(f"{mode}: превышен бюджет 512 MiB.")
             return
@@ -3487,9 +3525,11 @@ class StudioWindow(QMainWindow):
                             and c["scope"] in ("INSTANCE","BOTH")),key=lambda c:c["code"])
                 indices={c["categoryId"]:i+1 for i,c in enumerate(rows)}
                 background=False
+                proof=None
                 if saved:
-                    background=derived_background_confirmed(studio,session,authority,identifier,
-                                                            revision,source,claims,indices,snapshot)
+                    proof=derived_background_confirmed(studio,session,authority,identifier,
+                                    revision,source,claims,indices,snapshot,return_proof=True)
+                    background=bool(proof)
                 control.checkpoint()
                 try:
                     mask,stats=semantic_draft_view(source,w,h,indices,claims,
@@ -3497,13 +3537,6 @@ class StudioWindow(QMainWindow):
                 except SemanticConflictError as exc:
                     result["conflict"]={k:v for k,v in exc.report.items() if k!="maskRle"}
                 else:
-                    # Only the display is downsampled; exact full-resolution
-                    # indexed stats are retained. No full-size RGBA expansion.
-                    scale=min(1.,1024/w,768/h)
-                    dw,dh=max(1,round(w*scale)),max(1,round(h*scale))
-                    xx=np.minimum(w-1,((np.arange(dw)+.5)*w/dw).astype(np.int64))
-                    yy=np.minimum(h-1,((np.arange(dh)+.5)*h/dh).astype(np.int64))
-                    small=mask[np.ix_(yy,xx)]
                     palette=np.zeros(stats["ignoreIndex"]+1,dtype=np.uint32)
                     palette[0]=QColor(50,50,50,130).rgba()
                     palette[stats["ignoreIndex"]]=QColor(150,150,150,90).rgba()
@@ -3511,14 +3544,24 @@ class StudioWindow(QMainWindow):
                     for c in rows:
                         control.checkpoint()
                         k=c["categoryId"];idx=indices[k]
-                        color=QColor.fromRgba(colors[k])
+                        color=QColor.fromRgba(colors[k]) if k in colors else QColor.fromHsv((c["cocoId"]*137)%360,180,225)
                         color.setAlpha(150);palette[idx]=color.rgba()
                         legend.append({"index":idx,"categoryCode":c["code"],"title":c["name"],
                                        "pixels":stats["classPixels"][k]})
-                    pixels=np.ascontiguousarray(palette[small])
-                    image=QImage(pixels.data,dw,dh,pixels.strides[0],QImage.Format.Format_ARGB32).copy()
-                    if image.isNull():raise ValueError("Semantic Map: недостаточно памяти для просмотра.")
-                    result.update(image=image,stats=stats,legend=legend,displaySize=[dw,dh])
+                    tiles=[]
+                    for y in range(0,h,512):
+                        for x in range(0,w,512):
+                            control.checkpoint()
+                            pixels=np.ascontiguousarray(palette[mask[y:y+512,x:x+512]])
+                            th,tw=pixels.shape
+                            tile=QImage(pixels.data,tw,th,pixels.strides[0],QImage.Format.Format_ARGB32).copy()
+                            if tile.isNull():raise ValueError("Semantic Map: недостаточно памяти для tile.")
+                            tiles.append((x,y,tile))
+                    if proof:
+                        from backend.studio.cv2d_preview import verify_derived_background_proof
+                        verify_derived_background_proof(session,authority,proof)
+                    result.update(tiles=tiles,stats=stats,legend=legend,displaySize=[w,h],
+                                  backgroundProof=proof)
             control.checkpoint()
             control.publish()
             return result
@@ -3534,6 +3577,9 @@ class StudioWindow(QMainWindow):
                            or source[0]["id"] in canvas.hidden_objects))):
                 self.status.setText("Устаревшее представление отброшено.")
                 return
+            if result.get("backgroundProof"):
+                from backend.studio.cv2d_preview import verify_derived_background_proof
+                verify_derived_background_proof(session,authority,result["backgroundProof"])
             canvas._derived_view=(mode,image_key,source,claims,result)
             canvas.update()
             messages=[mode+" · только просмотр"]
@@ -3550,12 +3596,13 @@ class StudioWindow(QMainWindow):
             if "stats" in result:
                 stats=result["stats"]
                 messages.append(f"IGNORE {stats['ignorePixels']} · BG {stats['backgroundPixels']}")
+                if stats["backgroundConfirmed"]:messages.append("BG: snapshot; не допуск")
                 if stats["excludedObjectIds"]:messages.append("Исключено по Intent: "+", ".join(stats["excludedObjectIds"]))
                 legend=[f"{c['index']} · {c['categoryCode']} · {c['title']}: {c['pixels']} px"
                         for c in result["legend"] if c["pixels"]]
                 self.overlay.setToolTip("\n".join(messages+legend[:30]+
                     ([f"Ещё классов: {len(legend)-30}"] if len(legend)>30 else [])+
-                    ["Цветной preview уменьшен; статистика по исходному растру."]))
+                    ["Точные tiles исходного растра. BG — проверенный snapshot, не текущий допуск."]))
             self.status.setText(" · ".join(messages))
         self.start_job("Universal2D · derived "+mode+"…",operation,success)
 
@@ -3566,6 +3613,7 @@ class StudioWindow(QMainWindow):
                 self._queue_derived_overlay()
             except Exception as exc:
                 self.canvas.overlay_mode="POLYGON"
+                self.canvas._derived_view=None
                 self.canvas.mask_preview=QImage()
                 blocked=self.overlay.blockSignals(True)
                 try:self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))

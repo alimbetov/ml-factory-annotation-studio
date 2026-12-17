@@ -1246,6 +1246,7 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
     from PySide6.QtTest import QTest
     from desktop.client_shell import ClientWindow
     from backend.studio.geometry import mask_from_array
+    monkeypatch.setenv("MLF_DEV_DERIVED_VIEWS","1")
     app=QApplication.instance() or QApplication([])
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
@@ -1264,7 +1265,7 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
         monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
         def idle():
             deadline=time.monotonic()+30
-            while window._job is not None and time.monotonic()<deadline:
+            while (window._job is not None or window._derived_timer.isActive() or window._derived_refresh_pending) and time.monotonic()<deadline:
                 app.processEvents()
                 QTest.qWait(10)
             assert window._job is None and not errors,errors
@@ -1274,11 +1275,11 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
             window.load_asset(identifier)
             window.object_list.setCurrentRow(0)
             app.processEvents()
-            assert window.overlay.findData("AABB")==-1  # no premature exposure
+            assert window.overlay.findData("AABB")>=0
             before=copy.deepcopy((window.canvas._history_state(),window.canvas._undo,
                                   window.canvas._redo,window.dirty))
             window.canvas.locked_objects.add("selected")
-            window._preview_derived_aabb()
+            window.overlay.setCurrentIndex(window.overlay.findData("AABB"))
             idle()
             view=window.canvas._current_derived_aabb()
             assert view["cocoXYWH"]==[5,3,17,9]
@@ -1295,7 +1296,7 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
             window.canvas.locked_objects.clear()
             window._preview_derived_aabb();idle()
             assert window.canvas._current_derived_aabb() is not None
-            window.canvas.set_overlay("POLYGON",-1)
+            window.overlay.setCurrentIndex(window.overlay.findData("POLYGON"))
             assert window.canvas._current_derived_aabb() is None
             assert studio.get_asset(identifier)==saved
         finally:
@@ -1346,6 +1347,9 @@ def test_eng_r3_development_selector_actual_worker(tmp_path,monkeypatch,mode):
             if mode=="SEMANTIC_MAP":
                 assert result["stats"]["classPixels"]["PL-DAMAGE"]==153
                 assert result["stats"]["ignorePixels"]==64*48-153
+                assert result["displaySize"]==[64,48]
+                assert sum(tile.width()*tile.height() for _,_,tile in result["tiles"])==64*48
+                assert result["tiles"][0][2].pixelColor(5,3)!=result["tiles"][0][2].pixelColor(0,0)
                 window.canvas.hidden_objects.add("region")
                 assert window.canvas._current_derived_view()["stats"]==result["stats"]
                 window.canvas.hidden_objects.clear()

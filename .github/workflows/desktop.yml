@@ -57,6 +57,7 @@ jobs:
       - run: python -c "import cv2; print(cv2.__version__)"
       - name: ENG.R2 versioned lifecycle and independent fidelity exact-SHA
         if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7'
+        timeout-minutes: 30
         run: >-
           python -m pytest -vv -rs --junitxml=eng-r2-junit.xml
           tests/desktop/test_universal2d_revision_draft.py
@@ -68,6 +69,7 @@ jobs:
         if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' && !cancelled()
         run: python -c "import json,os,subprocess,xml.etree.ElementTree as E; from pathlib import Path; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); Path('eng-r2-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=sha,run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert sha==os.environ['GITHUB_SHA']; root=E.parse('eng-r2-junit.xml'); cases=root.findall('.//testcase'); assert cases and not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)"
       - name: Mandatory actual project editor controls
+        timeout-minutes: 30
         run: python -m pytest -vv -rs tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
       - name: Mandatory professional polygon editor exact-SHA qualification
         run: python -m pytest -vv -rs -o junit_family=xunit1 --junitxml=polygon-editor-junit.xml tests/desktop/test_professional_polygon_editor.py tests/desktop/test_polygon_controls_regression.py

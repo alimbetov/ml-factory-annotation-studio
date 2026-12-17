@@ -195,3 +195,29 @@ def test_v8_schema_guard_denies_missing_intent_contract_before_mutable_open(tmp_
         with transaction(path,write=True):
             pytest.fail("Malformed v8 reached mutable runtime")
     assert modes==[True] and path.read_bytes()==before
+
+
+@pytest.mark.parametrize("damage",["noop_trigger","wrong_table","empty"])
+def test_v8_exact_schema_and_anchor_read_only_fence(tmp_path,monkeypatch,damage):
+    from backend.studio.db import geometry_intent_schema_statements
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as db:
+        db.execute("CREATE TABLE annotation_revisions(asset_id TEXT,revision INTEGER,PRIMARY KEY(asset_id,revision))")
+        for sql in geometry_intent_schema_statements().values():
+            if damage=="wrong_table" and sql.startswith("CREATE TABLE"):
+                sql=sql.replace("payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0)","payload BLOB NOT NULL")
+            if damage=="noop_trigger" and "geometry_intent_no_update" in sql:
+                sql=sql.replace("SELECT RAISE(ABORT,'Immutable intent')","SELECT 1")
+            db.execute(sql)
+        if damage!="empty":
+            db.execute("INSERT INTO geometry_intent_evidence VALUES ('a',1,?,?)",(b"x","0"*64))
+        db.execute("PRAGMA user_version=8");db.commit()
+    before=path.read_bytes();modes=[]
+    def traced(*args,**kwargs):
+        modes.append(kwargs.get("uri",False))
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT_(SCHEMA_MISMATCH|EVIDENCE_EMPTY)"):
+        with transaction(path,write=True):pytest.fail("Malformed workspace reached writer")
+    assert modes==[True] and path.read_bytes()==before

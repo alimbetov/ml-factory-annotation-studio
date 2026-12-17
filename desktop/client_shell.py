@@ -1550,6 +1550,13 @@ class ClientWindow(StudioWindow):
             asset = studio.get_asset(identifier)
             bound = studio.material_binding(identifier)
             migration = bool(bound and bound["sha"] != descriptor.sha256)
+            from backend.studio.db import transaction,has_geometry_intent
+            with transaction(studio.db_path) as db:
+                intent_present=has_geometry_intent(db,identifier)
+            if intent_present:
+                self.status.setText("Geometry Intent: изменение классификации и версии таксономии "
+                                    "недоступно до допуска versioned workflow. Сохранённые данные не изменены.")
+                return
             existing = set(json.loads(bound["material_json"])) if bound and not migration else set()
             dialog = QDialog(self)
             dialog.setWindowTitle("Классификация материала")
@@ -1661,8 +1668,17 @@ class ClientWindow(StudioWindow):
         version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
                                               asset["id"],asset["revision"],include_presence=True)
         enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
-                 and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE"))
+                 and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
+                 and self._intent_source_eligible(asset))
         return enabled,claims,present
+
+    def _intent_source_eligible(self,asset):
+        from backend.studio.db import transaction
+        with transaction(self.studio.db_path) as db:
+            source=self.studio._asset(db,asset["id"])
+            self.studio._expect(db,source,asset["revision"])
+            return (source["parent_revision"] is None and
+                    source["source_format"] in ("PNG","JPEG","VIDEO_FRAME"))
 
     @staticmethod
     def _complete_intent_claims(objects,claims):

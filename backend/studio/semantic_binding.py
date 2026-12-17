@@ -156,6 +156,9 @@ def classify_material(studio, cache, identifier, expected, categories):
         encoded = json.dumps(material, ensure_ascii=False)
         if encoded == bound["material_json"]:
             return studio._current(db, asset)
+        from .db import has_geometry_intent
+        if has_geometry_intent(db,identifier):
+            raise ValueError("GEOMETRY_INTENT_VERSIONED_CLASSIFICATION_REQUIRED")
         db.execute("UPDATE material_taxonomy_bindings SET material_json=? WHERE asset_id=?",
                    (encoded, identifier))
         if rev is not None:
@@ -185,6 +188,9 @@ def rebind_material(studio, cache, descriptor, identifier, expected, categories,
             raise PermissionError("Foreign taxonomy family")
         if old["sha"] == descriptor.sha256:
             raise ValueError("Already bound to current taxonomy")
+        from .db import has_geometry_intent
+        if has_geometry_intent(db,identifier):
+            raise ValueError("GEOMETRY_INTENT_VERSIONED_REBIND_REQUIRED")
         if digest(asset["canonical_blob"]) != asset["canonical_sha"]:
             raise ValueError("Canonical checksum mismatch")
         if rev:

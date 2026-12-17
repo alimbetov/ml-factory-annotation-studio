@@ -1,7 +1,7 @@
 name: Storage design inventory and BLOB baseline
 on:
   push:
-    branches: [main]
+    branches: [main, feature/geometry-portfolio-r1-r7]
   workflow_dispatch:
 permissions:
   contents: read

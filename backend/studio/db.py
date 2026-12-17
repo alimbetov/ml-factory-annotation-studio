@@ -30,16 +30,66 @@ def _require_schema_version(db, supported, message):
     return version
 
 
+def geometry_intent_schema_statements():
+    """Existing v8 physical contract, shared by creation and attestation."""
+    return {
+        "geometry_intent_evidence": """CREATE TABLE IF NOT EXISTS geometry_intent_evidence (
+        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
+        payload_sha TEXT NOT NULL,
+        PRIMARY KEY(asset_id,revision),
+        FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""",
+        **{f"geometry_intent_no_{action.lower()}":f"""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_{action.lower()}
+            BEFORE {action} ON geometry_intent_evidence
+            BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""" for action in ("UPDATE","DELETE")},
+        "geometry_intent_no_replace": """CREATE TRIGGER IF NOT EXISTS geometry_intent_no_replace
+        BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
+            SELECT 1 FROM geometry_intent_evidence
+            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+        BEGIN SELECT RAISE(ABORT,'Immutable intent'); END"""
+    }
+
+
+def verify_geometry_intent_schema(db):
+    """Compare actual SQLite DDL, not names alone; no mutation of the DB.
+
+    SQLite strips IF NOT EXISTS from sqlite_master.sql. Ignore whitespace
+    only; do not accept a same-named no-op trigger or altered constraints.
+    """
+    def normalized(sql):
+        return " ".join(sql.replace(" IF NOT EXISTS ", " ").strip().rstrip(";").split())
+    expected=geometry_intent_schema_statements()
+    rows={name:(kind,table,sql) for name,kind,table,sql in db.execute("""SELECT name,type,tbl_name,sql
+        FROM sqlite_master WHERE name='geometry_intent_evidence'
+        OR (type='trigger' AND tbl_name='geometry_intent_evidence')""")}
+    if set(rows)!=set(expected):
+        raise ValueError("GEOMETRY_INTENT_SCHEMA_INCOMPLETE")
+    for name,sql in expected.items():
+        kind,table,actual=rows[name]
+        if (kind!=("table" if name=="geometry_intent_evidence" else "trigger")
+                or table!="geometry_intent_evidence" or not actual
+                or normalized(actual)!=normalized(sql)):
+            raise ValueError("GEOMETRY_INTENT_SCHEMA_MISMATCH: "+name)
+
+
+def require_geometry_intent_anchor(db):
+    """A committed runtime migration always publishes at least one claim set."""
+    if not db.execute("SELECT 1 FROM geometry_intent_evidence LIMIT 1").fetchone():
+        raise ValueError("GEOMETRY_INTENT_EVIDENCE_EMPTY")
+
+
+def has_geometry_intent(db,identifier):
+    return (db.execute("PRAGMA user_version").fetchone()[0]==8
+            and db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
+                           (identifier,)).fetchone() is not None)
+
+
 def _check_runtime_schema(db, name):
     if name == "studio.sqlite3":
         version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
         if version==8:
-            names={row[0] for row in db.execute("""SELECT name FROM sqlite_master
-                WHERE (type='table' AND name='geometry_intent_evidence')
-                OR (type='trigger' AND tbl_name='geometry_intent_evidence')""")}
-            if not {"geometry_intent_evidence","geometry_intent_no_update",
-                    "geometry_intent_no_delete","geometry_intent_no_replace"}<=names:
-                raise ValueError("GEOMETRY_INTENT_SCHEMA_INCOMPLETE")
+            verify_geometry_intent_schema(db)
+            require_geometry_intent_anchor(db)
     elif name == "mock-authority.sqlite3":
         _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
 

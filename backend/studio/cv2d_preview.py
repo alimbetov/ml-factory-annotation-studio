@@ -129,7 +129,7 @@ def _render(identifier,number,d,t,rev,png,policy,sha,facts,result,checkpoint):
             "domain":policy["domain"],"result":result,"boxes":boxes,"image":out.getvalue()}
 
 
-def derived_background_confirmed(studio,session,authority,identifier,number,objects,intent,indices,snapshot):
+def derived_background_confirmed(studio,session,authority,identifier,number,objects,intent,indices,snapshot,*,return_proof=False):
     """Reuse exact saved task evidence only for an unambiguous full-class domain.
 
     Dirty drafts, historical/unpublished policies, partial/ambiguous coverage
@@ -166,4 +166,12 @@ def derived_background_confirmed(studio,session,authority,identifier,number,obje
         claims={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
                 for key,entry in value["objects"].items()}
         if claims!=intent:return False
-        return results[sha]["status"]=="CANDIDATE_READY"
+        if results[sha]["status"]!="CANDIDATE_READY":return False
+        return (d.sha256,row["policies"]) if return_proof else True
+
+def verify_derived_background_proof(session,authority,proof):
+    """Recheck authority pins at publication; snapshot, not ongoing approval."""
+    taxonomy_sha,bundle=proof
+    with transaction(authority.db) as db:
+        authority.check_member(session,db)
+        verify_pins(db,session.project_id,taxonomy_sha,bundle,current=True)
