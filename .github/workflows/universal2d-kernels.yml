@@ -2,21 +2,7 @@ name: Universal2D candidate kernels
 on:
   push:
     branches: [main, feature/geometry-portfolio-r1-r7]
-    paths:
-      - 'backend/studio/**'
-      - 'desktop/cv2d_task_dialog.py'
-      - 'desktop/client_shell.py'
-      - 'tests/desktop/test_universal2d*.py'
-      - 'tests/contracts/test_universal2d*.py'
-      - 'tests/contracts/test_training_class_mapping.py'
-      - 'tests/desktop/test_geometry_tools_r14.py'
-      - 'tests/desktop/test_mock_dataset.py'
-      - 'tests/desktop/test_cross_origin_dataset.py'
-      - 'tests/desktop/test_mock_review*.py'
-      - 'backend/requirements*.txt'
-      - 'docs/contracts/cv2d-*.schema.json'
-      - 'scripts/qualify_cv2d_resources.py'
-      - '.github/workflows/universal2d-kernels.yml'
+    # Exact-SHA kernel evidence must include GUI-only and documentation candidate commits.
   workflow_dispatch:
 permissions:
   contents: read
