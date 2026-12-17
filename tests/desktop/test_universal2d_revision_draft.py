@@ -1118,7 +1118,7 @@ def test_v8_outgoing_stage_denied_in_ui_and_backend(tmp_path):
 def test_cv2d_stage_rechecks_schema_at_archive_freeze(tmp_path,monkeypatch):
     from backend.studio import cv2d_submission
     from backend.studio.mock_outbox import MockOutbox
-    from backend.studio.cv2d_revision_draft import _migrate_intent_candidate_copy
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
     from backend.studio.cv2d_policy_authority import publish
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
@@ -1127,20 +1127,32 @@ def test_cv2d_stage_rechecks_schema_at_archive_freeze(tmp_path,monkeypatch):
         p,_,facts=claim
         sha=publish(authority,"taxonomy-admin-plants",p)
         saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[(p,sha,facts)])["asset"]
+        # Use a distinct material so a real atomic migration publishes the
+        # mandatory intent anchor without changing the staged material revision.
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority)
+        cache.store(d,t)
+        path=tmp_path/"migration-root.png"
+        Image.new("RGB",(64,48),(40,50,60)).save(path)
+        other=studio.import_file(path)
+        studio.bind_project_taxonomy(cache,d,other["id"],["PL-LEAF"])
+        register(studio,session,authority,other["id"],confirmed=True)
+        other_draft=studio.save(other["id"],0,[])
         outbox=MockOutbox(studio,session,authority)
         original=cv2d_submission.build
         def build_then_migrate(*args,**kwargs):
             raw=original(*args,**kwargs)
-            # Simulate schema supersession between build and freeze, without
-            # changing this material's revision. No supported migration-only UI.
-            with transaction(studio.db_path,write=True) as db:
-                _migrate_intent_candidate_copy(db)
+            save_runtime_geometry_draft(studio,session,authority,other["id"],
+                other_draft["revision"],[],[(p,sha,facts)],{},migrate=True)
             return raw
         monkeypatch.setattr(cv2d_submission,"build",build_then_migrate)
         with pytest.raises(ValueError,match="GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED"):
             outbox.stage_cv2d(identifier,saved["revision"])
         assert studio.get_asset(identifier)==saved
         assert outbox.jobs()==[]
+        with transaction(studio.db_path) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0]==8
+            assert db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=?",(other["id"],)).fetchone() is not None
 
 
 def test_v8_new_local_source_registration_is_not_submission(tmp_path,monkeypatch):
