@@ -161,7 +161,7 @@ def snap(point, edges, enter=6, exit=9, cap=8, previous=None):
 def brush(regions,target,points,radius,mode,budget):
     """Exact integer capsule sweep over pixel centers, full bounded lab canvas."""
     h,w=target.mask.height,target.mask.width
-    if not 1<=radius<=16:raise ValueError('ISTE_BRUSH_LIMIT')
+    if type(radius) is not int or not 1<=radius<=16:raise ValueError('ISTE_BRUSH_LIMIT')
     a=capsule_stroke(h,w,points,radius,budget)
     old=tuple(regions)
     current=next((r for r in old if r.id==target.id),None)
