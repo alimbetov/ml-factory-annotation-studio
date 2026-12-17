@@ -1,7 +1,7 @@
 """Explicit ISTE candidate action in the existing MOCK Canvas.
 
 No persistent exclusive-policy flag, no alternate history or writer.
-AI is preview-only until multi-object evidence is approved.
+One bounded pending AI acceptance can be saved atomically in active Protect.
 """
 import copy
 import uuid
@@ -47,7 +47,7 @@ def policy_context(window):
     return sha,categories,bool(definitions(snapshot))
 
 
-def _preview(window,result,categories,ai):
+def _preview(window,result,categories,ai,*,ai_commit=False):
     dialog=QDialog(window);dialog.setObjectName("iste_exact_preview")
     dialog.setWindowTitle("ISTE · "+result["policyMode"].upper())
     layout=QVBoxLayout(dialog);row=QHBoxLayout();layout.addLayout(row)
@@ -89,13 +89,14 @@ def _preview(window,result,categories,ai):
     lines.append("Неразмечено (не подтверждённый фон): %d → %d px"%
                  (result["before"].size-old_total,result["after"].size-new_total))
     if not result["changes"]:lines.append("Нет изменений.")
-    if ai:lines.append("AI: только Preview. Сохранение требует согласованного AI Evidence.")
+    if ai_commit:lines.append("AI: подтверждение добавит геометрию и исходное AI Evidence в один черновик. До Save доступны Undo/Redo, другие мутации заблокированы.")
+    elif ai:lines.append("AI: только Preview для этого контекста.")
     elif result["policyMode"]=="transfer":lines.append("Изменённые доноры теряют прежний Intent; требуется повторная квалификация.")
     lines.append("Фон не подтверждается автоматически. Это локальный черновик, не допуск к обучению.")
     details.setPlainText("\n".join(lines));layout.addWidget(details)
-    buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close if ai or not result["changes"] else
+    buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close if (ai and not ai_commit) or not result["changes"] else
                               QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
-    if not ai and result["changes"]:
+    if (not ai or ai_commit) and result["changes"]:
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Применить в черновик")
     buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
     try:return dialog.exec()==QDialog.DialogCode.Accepted
@@ -106,6 +107,8 @@ def run(window):
     c=window.canvas
     if window._job is not None or not window.asset or c.edit_block_reason or not c.intent_enabled:return
     try:
+        if c.iste_pending_ai is not None:
+            raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if c.pointer_capture_active() or c.mask_operation is not None:
             raise ValueError("ISTE: завершите жест или сохраните операцию маски")
         manual=c.tool_mode=="DRAW" and len(c.pending)>=3
@@ -132,13 +135,15 @@ def run(window):
         prompts=Prompts(tuple(c.ai_points),c.ai_box) if ai else None
         if ai and window.ai_roi_evidence is not None:
             raise ValueError("ISTE: AI ROI требует отдельной проверки восстановления координат")
+        ai_commit=bool(ai and guard is not None and c.saved_intent_present and window.sc_source is None
+                       and source[0]==target["objects"] and source[2]==c.saved_geometry_intent)
         def current():
             return (window._job is None and window.asset==target and editor_context(window)==context
                     and c.image.cacheKey()==image_key and c.category==category and c.intent_enabled
                     and not c.edit_block_reason and not c.pointer_capture_active()
                     and c._history_state()==source and c.pending==pending
                     and frozenset(c.locked_objects|c.hidden_objects)==protected
-                    and c.iste_guard is guard
+                    and c.iste_guard is guard and c.iste_pending_ai is None
                     and (not (manual or shared_ready) or c.tool_mode=="DRAW")
                     and (not ai or (window.can_accept_ai() and window.ai_request_context()==request
                                    and window.ai_proposal==proposal))
@@ -177,9 +182,17 @@ def run(window):
             return result
         def success(result):
             if not current():raise ValueError("ISTE: контекст изменился; результат отброшен")
-            confirmed=_preview(window,result,categories,ai)
-            if ai or not confirmed or not result["changes"]:return
+            confirmed=_preview(window,result,categories,ai,ai_commit=ai_commit)
+            if (ai and not ai_commit) or not confirmed or not result["changes"]:return
             if not current():raise ValueError("ISTE: контекст изменился после Preview")
+            if ai_commit:
+                from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+                event=prepare_iste(proposal,prompts,mode,protected,sha,source[0],result["objects"])
+                updates=iste_intent_claims(source[0],result["objects"],source[2],proposal,prompts)
+                if c._commit_draft(result["objects"],intent_updates=updates,iste_tool="ISTE_AI",iste_pending=event):
+                    c.changed.emit();c.update()
+                    window.status.setText("ISTE AI: геометрия и Evidence в черновике. Save или Undo.")
+                return
             # Existing history invalidates changed donor claims. DRAW is the actual
             # origin of the newly drawn region, not a new persisted ISTE operation code.
             updates=({change["id"]:source[2][change["id"]] for change in result["changes"]}
@@ -245,7 +258,7 @@ def enable_protect(window):
             claim=(copy.deepcopy(c.geometry_intent[identifier]) if tool=="POLYGON_EDIT"
                    else {"intent":"REGION_CONTOUR","sourceTool":tool})
             return out,{identifier:claim}
-        if tool not in ("HISTORY","ISTE_EXPLICIT","SAVE"):
+        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","SAVE"):
             # Other tools may remove a region but must not silently create or
             # reclassify a territory without the region-specific route.
             if any(old.get(o["id"])!=o for o in objects):
@@ -260,7 +273,7 @@ def enable_protect(window):
 
 def can_recover(window):
     c=window.canvas
-    return bool(c.iste_guard is not None and window.asset and window._job is None
+    return bool(c.iste_guard is not None and c.iste_pending_ai is None and window.asset and window._job is None
                 and not c.edit_block_reason and not c.has_unfinished_geometry()
                 and c.mask_operation is None and 0<=c.selected_index<len(c.objects)
                 and not c.object_protected(c.selected_index)
@@ -309,7 +322,7 @@ def recover_selected(window):
 
 def can_shared(window):
     c=window.canvas
-    if (c.iste_guard is None or not window.asset or window._job is not None
+    if (c.iste_guard is None or c.iste_pending_ai is not None or not window.asset or window._job is not None
             or c.edit_block_reason or c.pointer_capture_active()
             or c.tool_mode!="DRAW" or len(c.pending)<2 or c.mask_operation is not None):
         return False
@@ -328,7 +341,7 @@ def _pick_region(window,objects,categories,title):
 def morphology_selected(window,operation_name):
     """Existing object-menu action: compute, exact preview, one atomic draft edit."""
     c=window.canvas
-    if (c.iste_guard is None or not window.asset or window._job is not None
+    if (c.iste_guard is None or c.iste_pending_ai is not None or not window.asset or window._job is not None
             or c.edit_block_reason or c.has_unfinished_geometry() or c.mask_operation is not None
             or not 0<=c.selected_index<len(c.objects) or c.object_protected(c.selected_index)):
         raise ValueError("ISTE: выберите доступную территорию")
