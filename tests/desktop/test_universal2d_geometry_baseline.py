@@ -465,3 +465,42 @@ def test_iste_closed_fill_spatial_chain_replay():
     assert intent==claims and final==result["objects"]
     assert verify_iste_operation_chain(raw,sha,*args,final,intent)==(final,intent)
     assert objects==[obj]
+
+def test_iste_gap_spatial_replay_leaves_equal_distance_pixels_unowned():
+    from collections import deque
+    from backend.studio.cv2d_geometry import iste_spatial_candidate,iste_replay_spatial
+    w=h=12
+    categories={"a":"A","b":"B"}
+    yy,xx=np.indices((h,w))
+    support=(xx>=2)&(xx<9)&(yy>=2)&(yy<9)
+    gap=(xx>=4)&(xx<7)&(yy>=4)&(yy<7)
+    left=(support&~gap&(xx+yy<10)).astype(np.uint8)
+    right=(support&~gap&(xx+yy>=10)).astype(np.uint8)
+    def obj(i,m):
+        return {"id":i,"categoryId":i,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
+    objects=[obj("a",left),obj("b",right)]
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for o in objects}
+    result=iste_spatial_candidate(objects,w,h,categories,claims,set(),"gap","a",other_id="b",seed=[5,5])
+    # Independent shortest-distance oracle from the fixed territory boundary.
+    def distances(mask):
+        dist=np.full((h,w),999,dtype=int)
+        q=deque()
+        for y,x in zip(*np.where(gap)):
+            if any(mask[v,u] for v,u in ((y-1,x),(y+1,x),(y,x-1),(y,x+1))):
+                dist[y,x]=1;q.append((y,x))
+        while q:
+            y,x=q.popleft()
+            for v,u in ((y-1,x),(y+1,x),(y,x-1),(y,x+1)):
+                if gap[v,u] and dist[v,u]>dist[y,x]+1:
+                    dist[v,u]=dist[y,x]+1;q.append((v,u))
+        return dist
+    a,b=distances(left),distances(right)
+    assert np.any(gap&(a==b)) and np.any(gap&(a!=b))
+    out={o["id"]:coco_mask.decode(coco_stats(o,w,h)["rle"]).astype(bool) for o in result["objects"]}
+    np.testing.assert_array_equal(out["a"],left.astype(bool)|(gap&(a<b)))
+    np.testing.assert_array_equal(out["b"],right.astype(bool)|(gap&(b<a)))
+    assert not np.any(out["a"]&out["b"])
+    assert not np.any((out["a"]|out["b"])&gap&(a==b))
+    assert iste_replay_spatial(objects,w,h,categories,claims,set(),result["binding"])==result["objects"]
+    with pytest.raises(ValueError,match="ISTE_TARGET"):
+        iste_spatial_candidate(objects,w,h,categories,claims,{"b"},"gap","a",other_id="b",seed=[5,5])
