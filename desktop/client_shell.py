@@ -504,7 +504,7 @@ class ClientWindow(StudioWindow):
         if hasattr(self,"iste_protect_btn"):
             active=self.canvas.iste_guard is not None
             self.iste_protect_btn.setChecked(active)
-            label="ISTE · AI Preview (без сохранения)" if active else "Принять AI-маску в черновик"
+            label="ISTE · AI Preview / подтверждение в черновик (без ROI)" if active else "Принять AI-маску в черновик"
             self.ai_accept.setToolTip(label)
             self.ai_accept.setAccessibleName(label)
             self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self.canvas.saved_intent_present
@@ -1834,6 +1834,7 @@ class ClientWindow(StudioWindow):
             target=copy.deepcopy(self.asset)
             context=editor_context(self)
             objects,mask,intent=copy.deepcopy(self.canvas._history_state())
+            pending_ai=copy.deepcopy(self.canvas.iste_pending_ai)
             iste_guard=self.canvas.iste_guard
             iste_sha=None
             if iste_guard is not None:
@@ -1849,9 +1850,10 @@ class ClientWindow(StudioWindow):
             if (self._job is not None or self.asset!=target or editor_context(self)!=context
                     or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
                     or self.canvas._history_state()!=(objects,mask,intent)
+                    or self.canvas.iste_pending_ai!=pending_ai
                     or studio.get_asset(target["id"])!=target):
                 raise ValueError("Контекст черновика изменился; сохранение отменено")
-            if self.canvas.iste_guard is not iste_guard:
+            if self.canvas.iste_guard is not iste_guard or (pending_ai is not None and iste_guard is None):
                 raise ValueError("ISTE: изменился режим сохранения")
             if iste_guard is not None:
                 iste_guard(objects,None,"SAVE")
@@ -1862,7 +1864,7 @@ class ClientWindow(StudioWindow):
                 return save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
                     objects,claims,intent,mask_operation=mask,
                     checkpoint=control.checkpoint,before_commit=control.publish,
-                    **({"iste_policy_sha":iste_sha} if iste_sha is not None else {}))
+                    **({"iste_policy_sha":iste_sha,"iste_pending":pending_ai} if iste_sha is not None else {}))
             def saved(result):
                 if self.reload_published_asset(result["asset"]):
                     self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
