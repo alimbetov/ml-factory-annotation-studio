@@ -331,7 +331,7 @@ def test_task_evidence_publication_failure_rolls_back_revision_and_evidence(tmp_
             assert [tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]==rows
 
 @pytest.mark.parametrize("failpoint",["after_revision","after_task_evidence","after_intent",
-                                      "before_commit","invalid_intent","commit"])
+                                      "before_commit","superseded","invalid_intent","commit"])
 def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint):
     """Test-only v8 design on a disposable SQLite backup, never a live workspace.
 
@@ -381,6 +381,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
         inject_after(module,"_write_intent_candidate","after_intent")
         def before_commit():
             if failpoint=="before_commit":raise RuntimeError(failpoint)
+            if failpoint=="superseded":
+                studio._insert_revision(db,identifier,expected+1,"DRAFT",[obj],"local-annotator")
 
         with closing(sqlite3.connect(copy_path)) as db:
             db.row_factory=sqlite3.Row
@@ -391,12 +393,19 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             changed=[dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])]
             intent={} if failpoint=="invalid_intent" else {
                 "object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+            def checkpoint():
+                # Mutation of caller-owned geometry after entry must not change
+                # the committed snapshot or its bound evidence.
+                if failpoint=="commit":
+                    changed[0]["points"][0][0]=99
+                    intent["object1"]["intent"]="UNKNOWN"
             def append_candidate():
                 return _save_geometry_intent_candidate(studio,db,session,authority,identifier,
-                    original["revision"],changed,claims,intent,before_commit=before_commit)
+                    original["revision"],changed,claims,intent,checkpoint=checkpoint,
+                    before_commit=before_commit)
             if failpoint!="commit":
-                error=ValueError if failpoint=="invalid_intent" else RuntimeError
-                match="GEOMETRY_INTENT_OBJECT_MEMBERSHIP" if failpoint=="invalid_intent" else failpoint
+                error=ValueError if failpoint=="invalid_intent" else ConflictError if failpoint=="superseded" else RuntimeError
+                match="GEOMETRY_INTENT_OBJECT_MEMBERSHIP" if failpoint=="invalid_intent" else None if failpoint=="superseded" else failpoint
                 with pytest.raises(error,match=match):append_candidate()
                 # Check rollback of the append BEFORE rolling back outer migration.
                 assert db.in_transaction
@@ -409,6 +418,8 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             else:
                 result=append_candidate()
                 assert result["asset"]["revision"]==expected
+                assert result["asset"]["objects"][0]["points"]==[[2,2],[13,2],[13,13],[2,13]]
+                assert changed[0]["points"][0][0]==99 and intent["object1"]["intent"]=="UNKNOWN"
                 assert result["results"][sha]["status"]=="CANDIDATE_READY"
                 assert result["intentProfileChecks"][sha]["status"]=="REVIEW_REQUIRED"
                 assert not result["reviewVerified"] and not result["trainingEligible"]

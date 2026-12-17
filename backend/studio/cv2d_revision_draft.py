@@ -3,6 +3,7 @@
 Explicit developer integration entry point only. No approval, submission or
 policy publication. SARA remains blocked until parent review and lineage contracts are integrated.
 """
+import copy
 from .db import transaction, utc_now, protect_cv2d_drafts
 from .images import digest, import_image
 from .mock_catalog import workspace_for
@@ -353,12 +354,14 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     # Snapshot input before any publication. Canonicalization rejects NaN and
     # duplicate/unknown structure is checked by the existing intent builder.
     frozen_intent=json_object(canonical(intent_claims))
+    frozen_objects=copy.deepcopy(objects)
+    frozen_mask=copy.deepcopy(mask_operation)
     db.execute("SAVEPOINT geometry_intent_candidate_save")
     try:
         _current_draft(studio,db,session,identifier,expected)
         if checkpoint is not None:checkpoint()
-        asset=studio._save_draft_in_transaction(db,identifier,expected,objects,
-                                               mask_operation=mask_operation)
+        asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
+                                               mask_operation=frozen_mask)
         number=asset["revision"]
         _,revision,provenance=_context(studio,db,session,authority,identifier,number,
                                        descriptor,taxonomy)
@@ -377,6 +380,11 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         with transaction(authority.db) as remote:
             authority.check_member(session,remote)
             pins=verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=True)
+        # A trusted publication callback is not a second mutation owner.
+        # Reject a superseded revision or a changed version fence before
+        # releasing the caller-owned savepoint.
+        _intent_candidate_boundary(db,write=True)
+        _current_draft(studio,db,session,identifier,number)
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
