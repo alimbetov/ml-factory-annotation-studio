@@ -83,15 +83,20 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
 
 
 def verify(db,tables,checkpoint):
+    from .ai_provenance import ISTE_AI_MAX_BYTES,_verify_iste_record
+    import sqlite3
     for table in ("ai_acceptance_events","mask_operation_events"):
         # v7 predates these additive sidecars. Missing legacy table is not evidence.
         if table not in tables:continue
         ai=table=="ai_acceptance_events"
         extra=",proposal_id" if ai else ""
+        limit=ISTE_AI_MAX_BYTES+65536 if ai else 1_000_000
+        if db.execute(f"SELECT 1 FROM {table} WHERE length(CAST(evidence_json AS BLOB))>? LIMIT 1",(limit,)).fetchone():
+            raise ValueError("Restore provenance size limit: "+table)
         for row in db.execute(f"SELECT asset_id,revision,evidence_json,evidence_sha{extra} FROM {table} ORDER BY asset_id,revision"):
             checkpoint()
             asset,revision,raw,expected=row[:4]
-            if not isinstance(raw,str) or len(raw)>1_000_000 or sha(raw.encode("utf-8"))!=expected:
+            if not isinstance(raw,str) or len(raw.encode("utf-8"))>limit or sha(raw.encode("utf-8"))!=expected:
                 raise ValueError("Restore provenance checksum mismatch: "+table)
             try:
                 event=json.loads(raw)
@@ -101,9 +106,20 @@ def verify(db,tables,checkpoint):
                     event["inputRevision"]!=revision-1 or type(revision)is not int or revision<1):
                     raise ValueError("Restore provenance identity mismatch")
                 if ai:
-                    if (event["schemaVersion"]!="LOCAL_AI_ACCEPTANCE_1" or event["acceptedRevision"]!=revision
+                    version=event["schemaVersion"]
+                    if (version not in ("LOCAL_AI_ACCEPTANCE_1","LOCAL_AI_ACCEPTANCE_ISTE_1") or event["acceptedRevision"]!=revision
                             or event["proposalId"]!=row[4] or event["humanAccepted"] is not True):
                         raise ValueError("Restore AI provenance identity mismatch")
+                    if version=="LOCAL_AI_ACCEPTANCE_ISTE_1":
+                        old_factory=db.row_factory
+                        db.row_factory=sqlite3.Row
+                        try:
+                            original=db.execute("SELECT objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",(asset,revision)).fetchone()
+                            if original is None:raise ValueError("Restore ISTE AI revision missing")
+                            _verify_iste_record(db,event,original,checkpoint=checkpoint)
+                        finally:db.row_factory=old_factory
+                    elif "iste" in event or len(raw)>1_000_000:
+                        raise ValueError("Restore legacy AI evidence contract")
                     refs=[(revision,event["proposalId"],event["acceptedObjectSha256"])]
                 else:
                     if (event["schemaVersion"]!="LOCAL_MASK_OPERATION_1" or event["savedRevision"]!=revision
