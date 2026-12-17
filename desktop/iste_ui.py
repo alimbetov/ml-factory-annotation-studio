@@ -10,9 +10,9 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QDialog,QDialogButtonBox,QHBoxLayout,QLabel,QVBoxLayout,
-                               QInputDialog,QPlainTextEdit)
+                               QInputDialog,QPlainTextEdit,QMessageBox)
 
-from backend.studio.cv2d_geometry import iste_region_candidate, iste_validate_draft
+from backend.studio.cv2d_geometry import iste_region_candidate, iste_validate_draft, iste_recover_polygon
 from backend.studio.cv2d_policy_authority import list_current
 from backend.studio.db import transaction
 from backend.studio.semantic_binding import revision_binding
@@ -92,7 +92,8 @@ def run(window):
             raise ValueError("ISTE: завершите жест или сохраните операцию маски")
         manual=c.tool_mode=="DRAW" and len(c.pending)>=3
         ai=not manual and window.can_accept_ai()
-        if not (manual or ai):return
+        if not (manual or ai):
+            return recover_selected(window)
         authority=policy_context(window)
         sha,categories,has_attributes=authority
         if has_attributes:
@@ -183,25 +184,29 @@ def enable_protect(window):
         protected=c.hidden_objects|c.locked_objects
         if any(old.get(i)!=new.get(i) for i in protected):
             raise ValueError("ISTE: защищённый объект изменён")
-        if tool in ("DRAW","FREEHAND","BRUSH","ERASER"):
+        if tool in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT"):
             changed=[o for o in objects if old.get(o["id"])!=o]
             if len(changed)!=1 or set(old)-set(new):
                 raise ValueError("ISTE: требуется одна редактируемая территория")
             candidate=changed[0]; identifier=candidate["id"]
             if identifier in old:
-                if tool not in ("BRUSH","ERASER"):
+                if tool not in ("BRUSH","ERASER","POLYGON_EDIT"):
                     raise ValueError("ISTE: выбранный инструмент не поддерживает замену")
                 if c.geometry_intent.get(identifier,{}).get("intent")!="REGION_CONTOUR":
                     raise ValueError("ISTE: сначала подтвердите исходный region intent")
-            elif tool=="ERASER" or (updates or {}).get(identifier,{}).get("intent")!="REGION_CONTOUR":
+            elif tool in ("ERASER","POLYGON_EDIT") or (updates or {}).get(identifier,{}).get("intent")!="REGION_CONTOUR":
                 raise ValueError("ISTE: требуется явный region intent")
             result=iste_region_candidate(c.objects,candidate,w,h,categories,c.geometry_intent,
-                                        protected,"protect",replace_existing=identifier in old,preview=False)
+                                        protected,"protect",replace_existing=identifier in old,preview=False,
+                                        polygon_edit=tool=="POLYGON_EDIT")
             out=result["objects"]
             if out==c.objects:
                 return c.objects,None
-            # BRUSH/ERASER is the actual source operation, not an inferred origin.
-            return out,{identifier:{"intent":"REGION_CONTOUR","sourceTool":tool}}
+            # Vertex editing is an explicit region operation, not a new origin.
+            # Retain the existing known origin; do not invent MOVE/INSERT codes.
+            claim=(copy.deepcopy(c.geometry_intent[identifier]) if tool=="POLYGON_EDIT"
+                   else {"intent":"REGION_CONTOUR","sourceTool":tool})
+            return out,{identifier:claim}
         if tool not in ("HISTORY","ISTE_EXPLICIT","SAVE"):
             # Other tools may remove a region but must not silently create or
             # reclassify a territory without the region-specific route.
@@ -213,3 +218,52 @@ def enable_protect(window):
     guard.policy_sha=sha
     c.iste_guard=guard
     return sha
+
+
+def can_recover(window):
+    c=window.canvas
+    return bool(c.iste_guard is not None and window.asset and window._job is None
+                and not c.edit_block_reason and not c.has_unfinished_geometry()
+                and c.mask_operation is None and 0<=c.selected_index<len(c.objects)
+                and not c.object_protected(c.selected_index)
+                and c.objects[c.selected_index].get("geometryType")=="MASK"
+                and c.geometry_intent.get(c.objects[c.selected_index]["id"],{}).get("intent")=="REGION_CONTOUR")
+
+
+def recover_selected(window):
+    """Explicit representation-only conversion using the existing ISTE action."""
+    if not can_recover(window):return
+    c=window.canvas
+    guard=c.iste_guard;scope=policy_context(window)
+    sha,categories,has_attributes=scope
+    if has_attributes:raise ValueError("ISTE: типизированные атрибуты не поддержаны")
+    target=copy.deepcopy(window.asset);source=copy.deepcopy(c._history_state())
+    index=c.selected_index;obj=source[0][index]
+    protected=frozenset(c.hidden_objects|c.locked_objects)
+    context=editor_context(window);image_key=c.image.cacheKey()
+    def current():
+        return (can_recover(window) and c.iste_guard is guard
+                and c.selected_index==index and window.asset==target
+                and editor_context(window)==context and c.image.cacheKey()==image_key
+                and c._history_state()==source
+                and frozenset(c.hidden_objects|c.locked_objects)==protected
+                and policy_context(window)==scope
+                and window.studio.get_asset(target["id"])==target)
+    def operation(control):
+        return iste_recover_polygon(obj,target["width"],target["height"],categories,
+                                    checkpoint=control.checkpoint)
+    def success(result):
+        if not current():raise ValueError("ISTE: контекст изменился")
+        if result==obj:
+            window.status.setText("ISTE: точный простой полигон не найден; RLE сохранён")
+            return
+        if QMessageBox.question(window,"ISTE · Polygon",
+            "Найден точный контур (XOR = 0). Перейти к редактируемому полигону?")==QMessageBox.StandardButton.Yes:
+            if not current():raise ValueError("ISTE: контекст изменился после подтверждения")
+            objects=copy.deepcopy(source[0]);objects[index]=result
+            if c._commit_draft(objects,intent_updates={obj["id"]:source[2][obj["id"]]},
+                               iste_tool="ISTE_EXPLICIT"):
+                c.changed.emit();c.update()
+                window.select_tool("MOVE")
+                window.status.setText("ISTE: точный Polygon восстановлен; Undo доступен")
+    window.start_job("ISTE · Exact Polygon…",operation,success)
