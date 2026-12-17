@@ -5,6 +5,7 @@ import copy
 import math
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -108,6 +109,7 @@ class Canvas(QWidget):
     polygonFinished = Signal()
     objectSelected = Signal(int)
     ellipseRequested = Signal(object)
+    freehandRequested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -119,6 +121,10 @@ class Canvas(QWidget):
         self._derived_view = None
         self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
         self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
+        self.freehand_enabled=os.environ.get("MLF_DEV_FREEHAND")=="1"
+        self._lasso_timer=QTimer(self)
+        self._lasso_timer.setSingleShot(True)
+        self._lasso_timer.timeout.connect(self._lasso_expired)
         self._box_gesture=None
         self._box_preview=None
         self.objects: list[dict] = []
@@ -182,6 +188,7 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
+        self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
         self._derived_view=None
         self._paint_cache.clear()
@@ -235,6 +242,7 @@ class Canvas(QWidget):
 
     def cancel_geometry_gesture(self):
         active = self.pointer_capture_active()
+        self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
         self.stroke = []
         self._vertex_drag = self._drag_preview = None
@@ -398,7 +406,8 @@ class Canvas(QWidget):
 
     def set_tool(self, mode):
         if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
-                        | ({"ELLIPSE"} if self.ellipse_enabled else set())):
+                        | ({"ELLIPSE"} if self.ellipse_enabled else set())
+                        | ({"FREEHAND"} if self.freehand_enabled else set())):
             raise ValueError("Неизвестный инструмент")
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
@@ -811,6 +820,8 @@ class Canvas(QWidget):
             raise ValueError("Точка вне изображения.")
         if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.intent_enabled or self.pending):
             raise ValueError("Ellipse: требуется versioned Geometry Intent workspace.")
+        if self.tool_mode=="FREEHAND" and (not self.freehand_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("Lasso: требуется versioned Geometry Intent workspace.")
         bounds=self.selected_box_bounds() if self.tool_mode=="BOX" and not self.pending else None
         handle=None;source=None
         if bounds is not None:
@@ -829,6 +840,10 @@ class Canvas(QWidget):
                            "handle":handle,"bounds":bounds,"source":source,
                            "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
                            "category":self.category,"image":self.image.cacheKey(),"tool":self.tool_mode}
+        if self.tool_mode=="FREEHAND":
+            from backend.studio.cv2d_geometry import LASSO_DURATION_SECONDS
+            self._box_gesture.update(trace=[raw],samples=1,started=time.monotonic())
+            self._lasso_timer.start(int(LASSO_DURATION_SECONDS*1000))
         self._box_preview=None
         self.preview_error=""
         self.pendingChanged.emit()
@@ -845,8 +860,35 @@ class Canvas(QWidget):
         origin=gesture["anchor"][0] if gesture["anchor"] else gesture["origin"]
         return rectangle_points(origin,target,w,h)
 
+    def _lasso_expired(self):
+        if self._box_gesture is not None and self._box_gesture["tool"]=="FREEHAND":
+            self.cancel_geometry_gesture()
+            self.editBlocked.emit("Lasso: превышено время жеста (60 секунд).")
+
+    def _lasso_sample(self,point):
+        from backend.studio.cv2d_geometry import LASSO_RAW_LIMIT,LASSO_DURATION_SECONDS
+        gesture=self._box_gesture
+        try:
+            if time.monotonic()-gesture["started"]>=LASSO_DURATION_SECONDS:
+                raise ValueError("Lasso: превышено время жеста (60 секунд).")
+            raw=self.raw_image_point(point)
+            if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+                raise ValueError("Lasso: траектория вышла за границы изображения.")
+            gesture["samples"]+=1
+            if gesture["samples"]>LASSO_RAW_LIMIT:
+                raise ValueError("Lasso: превышено 10 000 исходных точек; жест отменён.")
+            if gesture["trace"][-1]!=raw:gesture["trace"].append(raw)
+            return True
+        except ValueError as exc:
+            self.cancel_geometry_gesture()
+            self.editBlocked.emit(str(exc))
+            return False
+
     def _box_move(self,point,*,circle=False):
         gesture=self._box_gesture
+        if gesture["tool"]=="FREEHAND":
+            if self._lasso_sample(point):self.update()
+            return
         try:
             if (not gesture["handle"] and not gesture["anchor"]
                     and (point-gesture["screen"]).manhattanLength()<4):
@@ -862,6 +904,8 @@ class Canvas(QWidget):
 
     def _box_release(self,point,*,circle=False):
         gesture=self._box_gesture
+        if gesture["tool"]=="FREEHAND" and not self._lasso_sample(point):return
+        self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
         self.preview_error=""
         try:
@@ -870,6 +914,11 @@ class Canvas(QWidget):
                     or not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED")):
                 raise ValueError("BOX: контекст жеста изменился.")
             dragged=(point-gesture["screen"]).manhattanLength()>=4
+            if gesture["tool"]=="FREEHAND":
+                if not self.freehand_enabled or not self.intent_enabled:
+                    raise ValueError("Lasso: versioned Geometry Intent required.")
+                self.freehandRequested.emit(gesture["trace"])
+                return
             if gesture["tool"]=="ELLIPSE":
                 if not dragged:return
                 if not self.ellipse_enabled or not self.intent_enabled:
@@ -1069,6 +1118,20 @@ class Canvas(QWidget):
                 for xy in self.box_handles(bounds).values():
                     center=map_point(xy)
                     painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+        if (self._box_gesture is not None and self._box_gesture["tool"]=="FREEHAND"
+                and self.overlays_visible and not self.edit_block_reason):
+            trace=self._box_gesture["trace"]
+            # Decimate the paint path only, not the captured reference.
+            stride=max(1,math.ceil(len(trace)/1000))
+            visible=trace[::stride]
+            if visible[-1]!=trace[-1]:visible.append(trace[-1])
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolyline(QPolygonF([map_point(p) for p in visible]))
+            painter.setPen(QPen(QColor("#70b7ff"),1,Qt.PenStyle.DashLine))
+            painter.drawLine(map_point(trace[-1]),map_point(trace[0]))
+            painter.restore()
         if self.tool_mode=="ELLIPSE" and self._box_preview is not None:
             x,y,u,v=self._box_preview
             painter.save()
@@ -1433,7 +1496,7 @@ class Canvas(QWidget):
         if self.edit_block_reason:
             self.editBlocked.emit(self.edit_block_reason)
             return
-        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
+        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
@@ -1499,7 +1562,7 @@ class Canvas(QWidget):
                 self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
-            elif self.tool_mode == "ELLIPSE":
+            elif self.tool_mode in ("ELLIPSE","FREEHAND"):
                 self._box_press(point)
                 event.accept()
                 return
@@ -1569,6 +1632,7 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
@@ -1753,6 +1817,7 @@ class StudioWindow(QMainWindow):
         self.canvas = Canvas()
         self.canvas.changed.connect(self.on_canvas_changed)
         self.canvas.ellipseRequested.connect(self._create_ellipse)
+        self.canvas.freehandRequested.connect(self._create_freehand)
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
         self.canvas.pendingChanged.connect(self._queue_derived_overlay)
@@ -1887,6 +1952,8 @@ class StudioWindow(QMainWindow):
             self.tool.addItem(label, mode)
         if self.canvas.ellipse_enabled:
             self.tool.addItem("Эллипс / окружность (Shift) · DEV","ELLIPSE")
+        if self.canvas.freehand_enabled:
+            self.tool.addItem("Свободный контур / Lasso · DEV","FREEHAND")
         self.tool.currentIndexChanged.connect(self.change_tool)
         # The rail is the visible selector; retain the single underlying combo model.
         common.addWidget(self.tool)
@@ -1895,6 +1962,7 @@ class StudioWindow(QMainWindow):
         self.tool_labels={}
         tools=[("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")]
         if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс",None))
+        if self.canvas.freehand_enabled:tools.insert(3 if self.canvas.ellipse_enabled else 2,("FREEHAND","Лассо",None))
         for code,label,key in tools:
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
@@ -3154,13 +3222,21 @@ class StudioWindow(QMainWindow):
         self.sync_tools()
 
     def _create_ellipse(self,bounds):
-        from backend.studio.cv2d_geometry import ellipse_candidate
+        return self._create_region("ELLIPSE",bounds)
+
+    def _create_freehand(self,trace):
+        return self._create_region("FREEHAND",trace)
+
+    def _create_region(self,tool,geometry):
+        from backend.studio.cv2d_geometry import ellipse_candidate,lasso_candidate
         canvas=self.canvas
-        if (self._job is not None or self.asset is None or not canvas.ellipse_enabled
+        enabled={"ELLIPSE":canvas.ellipse_enabled,"FREEHAND":canvas.freehand_enabled}.get(tool,False)
+        label="Ellipse" if tool=="ELLIPSE" else "Lasso"
+        if (self._job is not None or self.asset is None or not enabled
                 or not canvas.intent_enabled or canvas.edit_block_reason or canvas.has_unfinished_geometry()
-                or canvas.tool_mode!="ELLIPSE" or canvas.category not in canvas.categories
+                or canvas.tool_mode!=tool or canvas.category not in canvas.categories
                 or not canvas.overlays_visible or canvas.overlay_mode not in ("POLYGON","COMBINED")):
-            self.status.setText("Ellipse: требуется доступный versioned черновик.")
+            self.status.setText(label+": требуется доступный versioned черновик.")
             return
         if len(canvas.objects)>=200:
             self.status.setText("Максимум 200 объектов на изображении.")
@@ -3170,7 +3246,7 @@ class StudioWindow(QMainWindow):
                      ("mask_preview","ai_preview","sara_new_area"))
         retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
         if not 0<w*h<=60_000_000 or 8*w*h+32*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT:
-            self.status.setText("Ellipse: превышен бюджет 512 MiB.")
+            self.status.setText(label+": превышен бюджет 512 MiB.")
             return
         context=smart_contour_ui.editor_context(self)
         image_key=canvas.image.cacheKey()
@@ -3182,36 +3258,43 @@ class StudioWindow(QMainWindow):
         def current():
             return (self._job is None and context==smart_contour_ui.editor_context(self)
                     and self.asset==target and canvas.image.cacheKey()==image_key
-                    and canvas.tool_mode=="ELLIPSE" and canvas.category==category
+                    and canvas.tool_mode==tool and canvas.category==category
                     and canvas.categories==categories and canvas.intent_enabled
                     and not canvas.edit_block_reason and not canvas.has_unfinished_geometry()
                     and canvas.overlays_visible and canvas.overlay_mode in ("POLYGON","COMBINED")
                     and all(a is b for a,b in zip(source,canvas._history_state()))
                     and self.studio.get_asset(target["id"])==target)
+        geometry=copy.deepcopy(geometry)
+        budget=canvas.OVERLAY_BYTE_LIMIT-retained
         def operation(control):
-            result=ellipse_candidate(bounds,w,h,identifier,category,categories,checkpoint=control.checkpoint)
+            if tool=="ELLIPSE":
+                result=ellipse_candidate(geometry,w,h,identifier,category,categories,checkpoint=control.checkpoint)
+            else:
+                result=lasso_candidate(geometry,w,h,identifier,category,categories,
+                                       budget_bytes=budget,checkpoint=control.checkpoint)
             control.checkpoint()
             control.publish()
             return result
         def success(result):
             if not current():
-                self.status.setText("Ellipse: контекст изменился; результат отброшен.")
+                self.status.setText(label+": контекст изменился; результат отброшен.")
                 return
             if result["representation"]=="RLE":
-                answer=QMessageBox.question(self,"Ellipse · точный RLE",
+                answer=QMessageBox.question(self,label+" · точный RLE",
                     "Polygon не обеспечивает точное совпадение с эталонным растром. "
                     "Сохранить точную растровую маску RLE вместо полигона?",
                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
                 if answer!=QMessageBox.StandardButton.Yes or not current():
-                    self.status.setText("Ellipse: операция отменена.")
+                    self.status.setText(label+": операция отменена.")
                     return
             obj=result["object"]
             if canvas._commit_draft(canvas.objects+[obj],intent_updates={
-                    identifier:{"intent":"APPROXIMATE_REGION","sourceTool":"ELLIPSE"}}):
+                    identifier:{"intent":"APPROXIMATE_REGION" if tool=="ELLIPSE" else "REGION_CONTOUR",
+                                "sourceTool":tool}}):
                 canvas.changed.emit()
                 canvas.update()
-                self.status.setText("Ellipse · "+result["representation"]+" · черновик; требуется проверка.")
-        self.start_job("Universal2D · Ellipse…",operation,success)
+                self.status.setText(label+" · "+result["representation"]+" · черновик; требуется проверка.")
+        self.start_job("Universal2D · "+label+"…",operation,success)
 
     def _queue_derived_overlay(self,*_):
         if not hasattr(self,"overlay"):return

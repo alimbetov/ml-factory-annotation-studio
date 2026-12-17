@@ -254,3 +254,49 @@ def test_eng_c1_circle_reverse_drag_and_reject():
     with pytest.raises(GeometryError):ellipse_bounds((2,3),(38,10),37,23)
     with pytest.raises(GeometryError,match="ELLIPSE_EMPTY_RASTER"):
         ellipse_candidate((.01,.01,.1,.1),37,23,"empty","class-1",{"class-1":"Object"})
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_eng_c2_lasso_dense_trace_exact_rectangle(reverse):
+    from backend.studio.cv2d_geometry import lasso_candidate
+    w,h=64,48
+    trace=[[x,5] for x in range(5,40)]+[[40,y] for y in range(5,30)]+[
+        [x,30] for x in range(40,5,-1)]+[[5,y] for y in range(30,5,-1)]
+    if reverse:trace.reverse()
+    trace=trace+[trace[0],trace[0]]
+    expected=np.zeros((h,w),np.uint8);expected[5:30,5:40]=1
+    result=lasso_candidate(trace,w,h,"lasso","class-1",{"class-1":"Object"})
+    assert result["representation"]=="POLYGON"
+    assert len(result["object"]["points"])==4
+    assert result["xorPixels"]==0 and result["boundaryUpperBound"]==0.
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(result["object"],w,h)["rle"]),expected)
+
+
+@pytest.mark.parametrize("trace",[
+    [[1,1],[15,15],[1,15],[15,1]],
+    [[1,1],[2,2],[3,3]],
+    [[1,1],[65,1],[2,3]],
+    [[1,1],[5,1],[1,1],[5,5],[1,5]],
+    [[1,1]]*10001,
+])
+def test_eng_c2_lasso_reject_invalid_original_trace(trace):
+    from backend.studio.cv2d_geometry import lasso_candidate
+    with pytest.raises(GeometryError):
+        lasso_candidate(trace,64,48,"bad","class-1",{"class-1":"Object"})
+
+
+def test_eng_c2_lasso_exact_fallback_and_candidate_budget(monkeypatch):
+    from backend.studio import cv2d_geometry as g
+    trace=[[2,2],[20,2],[20,20],[2,20]]
+    # Force rejection of simplified and original polygon by the boundary
+    # gate to exercise exact RLE fallback, without changing reference raster.
+    monkeypatch.setattr(g,"_lasso_boundary_bound",lambda *a:float("inf"))
+    result=g.lasso_candidate(trace,32,32,"rle","class-1",{"class-1":"Object"})
+    expected=np.zeros((32,32),np.uint8);expected[2:20,2:20]=1
+    assert result["representation"]=="RLE"
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(result["object"],32,32)["rle"]),expected)
+    monkeypatch.setattr(g,"LASSO_CANDIDATE_BYTES",1)
+    with pytest.raises(GeometryError,match="LASSO_CANDIDATE_BUDGET"):
+        g.lasso_candidate(trace,32,32,"rle","class-1",{"class-1":"Object"})
+    with pytest.raises(GeometryError,match="LASSO_RESOURCE_BUDGET"):
+        g.lasso_candidate(trace,32,32,"rle","class-1",{"class-1":"Object"},budget_bytes=1)

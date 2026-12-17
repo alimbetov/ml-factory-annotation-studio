@@ -1450,3 +1450,58 @@ def test_eng_c1_ellipse_actual_worker_versioned_draft(tmp_path,monkeypatch):
             if w._job is not None:
                 w._job.control.cancel();w._job.wait(10000);app.processEvents()
             w.dirty=False;w.canvas.cancel_pending();w.close();w.deleteLater();app.processEvents()
+
+
+def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch):
+    import time
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    monkeypatch.setenv("MLF_DEV_FREEHAND","1")
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        claims=[(p,sha,facts)]
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                         [],claims,{},migrate=True)["asset"]
+        w=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(w,"show_error",lambda exc:errors.append(str(exc)))
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        try:
+            w.show();w.open_page(w.editor_page);w.load_asset(identifier)
+            w.category.setCurrentIndex(w.category.findData("PL-DAMAGE"))
+            w.select_tool("FREEHAND");app.processEvents()
+            points=[w.canvas.map_point(p).toPoint() for p in ((5,5),(40,5),(40,30),(5,30),(5,5))]
+            QTest.mousePress(w.canvas,Qt.MouseButton.LeftButton,pos=points[0])
+            assert w.canvas.pointer_capture_active() and not w.canvas.can_undo()
+            for pos in points[1:-1]:QTest.mouseMove(w.canvas,pos)
+            assert not w.canvas.objects
+            QTest.mouseRelease(w.canvas,Qt.MouseButton.LeftButton,pos=points[-1])
+            deadline=time.monotonic()+30
+            while w._job is not None and time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+            assert w._job is None and not errors,errors
+            assert len(w.canvas.objects)==1 and len(w.canvas._undo)==1
+            obj=w.canvas.objects[0]
+            intent={obj["id"]:{"intent":"REGION_CONTOUR","sourceTool":"FREEHAND"}}
+            assert w.canvas.geometry_intent==intent and w.dirty
+            assert studio.get_asset(identifier)==saved
+            w.canvas.undo();assert not w.canvas.objects
+            w.canvas.redo();assert w.canvas.geometry_intent==intent
+            revised=save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                       w.canvas.objects,claims,intent)["asset"]
+            w.load_asset(identifier)
+            assert w.canvas.objects==revised["objects"] and w.canvas.geometry_intent==intent and not w.dirty
+            assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                     include_presence=True)==(8,intent,True)
+        finally:
+            if w._job is not None:
+                w._job.control.cancel();w._job.wait(10000);app.processEvents()
+            w.dirty=False;w.canvas.cancel_pending();w.close();w.deleteLater();app.processEvents()

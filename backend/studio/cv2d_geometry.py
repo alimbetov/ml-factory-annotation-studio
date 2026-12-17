@@ -355,3 +355,117 @@ def ellipse_candidate(bounds,width,height,identifier,category,categories,*,check
     obj=validate_objects([dict(base,geometryType="MASK",maskRle=ref)],width,height,categories)[0]
     return {"object":obj,"representation":"RLE","referenceArea":area,"xorPixels":0,
             "boundaryUpperBound":None}
+
+
+# TZ.05 development candidates; final protocol/admission remains separate.
+LASSO_RAW_LIMIT=10_000
+LASSO_DURATION_SECONDS=60
+LASSO_CANDIDATE_BYTES=256*1024
+
+
+def _lasso_boundary_bound(original,candidate,checkpoint):
+    """Sufficient symmetric bound using corresponding original subchains.
+
+    Each simplified edge connects two retained original vertices. Distance
+    from a straight original segment to the simplified segment is convex;
+    bounding its endpoints bounds the entire subchain. Continuity of the
+    subchain projection between the retained endpoints bounds the reverse
+    distance too. Reject reordered/non-original vertices, not a sampled
+    discrete Hausdorff estimate.
+    """
+    index={tuple(p):i for i,p in enumerate(original)}
+    try:positions=[index[tuple(p)] for p in candidate]
+    except KeyError:return math.inf
+    n=len(original)
+    steps=[(b-a)%n for a,b in zip(positions,positions[1:]+positions[:1])]
+    if not all(steps) or sum(steps)!=n:return math.inf
+    coords=np.asarray(original,dtype=np.float64)
+    bound=0.
+    for i,(start,count) in enumerate(zip(positions,steps)):
+        if i%64==0:checkpoint()
+        chain=coords[(start+np.arange(count+1))%n]
+        a,b=chain[0],chain[-1]
+        delta=b-a
+        denom=float(delta@delta)
+        if not denom:return math.inf
+        t=np.clip((chain-a)@delta/denom,0.,1.)
+        distance=np.linalg.norm(chain-a-t[:,None]*delta,axis=1)
+        bound=max(bound,float(distance.max()))
+    return bound
+
+
+def lasso_candidate(trace,width,height,identifier,category,categories,*,
+                    budget_bytes=512*1024*1024,checkpoint=lambda:None):
+    """Close a validated unsimplified trace; exact COCO raster or explicit RLE.
+
+    Original trace may exceed the canonical polygon vertex limit, but is
+    never truncated or repaired. Only exact raster-preserving simplification
+    with a continuous boundary bound is admitted as Polygon.
+    """
+    import json
+    from shapely.geometry import Polygon
+    _dimensions(width,height)
+    if not isinstance(trace,(tuple,list)) or not 3<=len(trace)<=LASSO_RAW_LIMIT:
+        raise GeometryError("LASSO_RAW_LIMIT")
+    points=[]
+    for i,p in enumerate(trace):
+        if i%256==0:checkpoint()
+        if (not isinstance(p,(tuple,list)) or len(p)!=2
+                or any(type(v) not in (int,float) or not math.isfinite(v) for v in p)):
+            raise GeometryError("LASSO_INVALID_POINT")
+        x,y=map(float,p)
+        if not (0<=x<=width and 0<=y<=height):raise GeometryError("LASSO_OUTSIDE_IMAGE")
+        if not points or points[-1]!=[x,y]:points.append([x,y])
+    if len(points)>1 and points[-1]==points[0]:points.pop()
+    if len(points)<3 or len(set(map(tuple,points)))!=len(points):
+        raise GeometryError("LASSO_INVALID_TRACE")
+    polygon=Polygon(points)
+    if not polygon.is_valid or polygon.is_empty or polygon.area<=0:
+        raise GeometryError("LASSO_INVALID_TOPOLOGY")
+    # Native COCO polygon conversion samples edges at 5x resolution.
+    # Conservative explicit edge-work and raster-buffer preflight; actual
+    # allocator high-water and native scratch still require qualification.
+    steps=sum(math.ceil(5*max(abs(a[0]-b[0]),abs(a[1]-b[1])))+2
+              for a,b in zip(points,points[1:]+points[:1]))
+    if 8*width*height+32*1024*1024+64*steps>budget_bytes:
+        raise GeometryError("LASSO_RESOURCE_BUDGET")
+    checkpoint()
+    def encode(points):
+        return coco_mask.merge(coco_mask.frPyObjects(
+            [[v for p in points for v in p]],height,width))
+    reference=encode(points)
+    area=int(coco_mask.area(reference))
+    if area<=0:raise GeometryError("LASSO_EMPTY_RASTER")
+    base={"id":identifier,"categoryId":category}
+    def fits(obj):
+        value={"object":obj,"intent":{"intent":"REGION_CONTOUR","sourceTool":"FREEHAND"}}
+        return len(json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8"))<=LASSO_CANDIDATE_BYTES
+    # Deterministic topology-preserving simplification. The result must also
+    # pass the stronger subchain bound and exact occupied-pixel comparison.
+    simplified=polygon.simplify(.25,preserve_topology=True)
+    variants=[]
+    if simplified.geom_type=="Polygon" and not simplified.interiors:
+        candidate=[list(p) for p in list(simplified.exterior.coords)[:-1]]
+        variants.append(candidate)
+    if not variants or variants[0]!=points:variants.append(points)
+    for candidate in variants:
+        checkpoint()
+        if not 3<=len(candidate)<=5000:continue
+        bound=_lasso_boundary_bound(points,candidate,checkpoint)
+        if bound>.25:continue
+        try:
+            obj=validate_objects([dict(base,points=candidate)],width,height,categories)[0]
+        except GeometryError:continue
+        if not fits(obj):continue
+        encoded=coco_stats(obj,width,height)["rle"]
+        intersection=int(coco_mask.area(coco_mask.merge([encoded,reference],intersect=True)))
+        if int(coco_mask.area(encoded))+area-2*intersection==0:
+            return {"object":obj,"representation":"POLYGON","rawVertices":len(points),
+                    "referenceArea":area,"xorPixels":0,"boundaryUpperBound":bound}
+    checkpoint()
+    counts=reference["counts"].decode("ascii")
+    obj=dict(base,geometryType="MASK",maskRle={"size":[height,width],"counts":counts})
+    if not fits(obj):raise GeometryError("LASSO_CANDIDATE_BUDGET")
+    obj=validate_objects([obj],width,height,categories)[0]
+    return {"object":obj,"representation":"RLE","rawVertices":len(points),
+            "referenceArea":area,"xorPixels":0,"boundaryUpperBound":None}

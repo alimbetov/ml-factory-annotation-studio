@@ -607,3 +607,29 @@ def test_eng_c0_actual_qt_rectangle_creation_edit_history(canvas,creation):
     QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=start)
     assert not canvas.pointer_capture_active() and errors
     assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+
+
+@pytest.mark.parametrize("failure",["cancel","overflow","timeout","outside"])
+def test_eng_c2_freehand_capture_abort_preserves_history(canvas,monkeypatch,failure):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from backend.studio import cv2d_geometry
+    canvas.freehand_enabled=True;canvas.intent_enabled=True
+    canvas.set_tool("FREEHAND")
+    canvas.show();QApplication.processEvents()
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    requests=[];errors=[]
+    canvas.freehandRequested.connect(requests.append);canvas.editBlocked.connect(errors.append)
+    a=canvas.map_point((100,100)).toPoint();b=canvas.map_point((300,250)).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=a)
+    assert canvas.pointer_capture_active() and canvas._lasso_timer.isActive()
+    if failure=="cancel":canvas.cancel_geometry_gesture()
+    elif failure=="overflow":
+        monkeypatch.setattr(cv2d_geometry,"LASSO_RAW_LIMIT",1)
+        canvas._box_move(b)
+    elif failure=="timeout":canvas._lasso_expired()
+    else:canvas._box_move(canvas.map_point((-1,50)))
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=b)
+    assert not requests and not canvas.pointer_capture_active() and not canvas._lasso_timer.isActive()
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+    assert bool(errors)==(failure!="cancel")
