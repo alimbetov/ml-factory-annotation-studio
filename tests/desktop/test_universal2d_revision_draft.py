@@ -330,22 +330,21 @@ def test_task_evidence_publication_failure_rolls_back_revision_and_evidence(tmp_
             assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=?",(identifier,)).fetchone()[0]==revisions
             assert [tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]==rows
 
-@pytest.mark.parametrize("failpoint",["after_revision","after_task_evidence","after_intent","commit"])
-def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
+@pytest.mark.parametrize("failpoint",["after_revision","after_task_evidence","after_intent",
+                                      "before_commit","invalid_intent","commit"])
+def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint):
     """Test-only v8 design on a disposable SQLite backup, never a live workspace.
 
     Reuse actual revision, taxonomy, source, task evidence and intent kernels.
     No application migration, writer registration or admission is introduced.
     """
     from contextlib import closing
-    from backend.studio.cv2d_revision_draft import (_context,_ensure_table,_policy_bundle,
-        _write_intent_candidate,_read_intent_candidate)
-    from backend.studio.cv2d_task_policy import (verify_geometry_intent,
-                                               build_evidence_set,verify_evidence_set)
+    from backend.studio import cv2d_revision_draft as module
+    from backend.studio.cv2d_revision_draft import (_context,_policy_bundle,
+        _save_geometry_intent_candidate,_read_intent_candidate)
+    from backend.studio.cv2d_task_policy import verify_geometry_intent,verify_evidence_set
     from backend.studio.cv2d_policy_authority import publish,verify_pins
     from backend.studio.project_taxonomy import TAXONOMY_ADMINS
-    from backend.studio.db import utc_now
-    from backend.studio.geometry import validate_objects
     from backend.studio.workspace_restore import verify_database
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
@@ -369,41 +368,50 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,failpoint):
             target.execute("PRAGMA journal_mode=DELETE")
             original_rows=[tuple(row) for row in source.execute(
                 "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]
-        def fault(stage):
-            if failpoint==stage:raise RuntimeError(stage)
+        def inject_after(owner,name,stage):
+            if failpoint!=stage:return
+            original_call=getattr(owner,name)
+            def fail(*args,**kwargs):
+                original_call(*args,**kwargs)
+                raise RuntimeError(stage)
+            monkeypatch.setattr(owner,name,fail)
 
-        def append_candidate(db):
-            # Transactional DDL on the COPY only. executescript would
-            # implicitly commit, so use individual statements.
-            db.execute("BEGIN IMMEDIATE")
-            assert db.execute("PRAGMA user_version").fetchone()[0]==7
-            db.execute("PRAGMA user_version=8")
-            changed=validate_objects([dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])],
-                                     64,48,{"PL-DAMAGE":True})
-            studio._insert_revision(db,identifier,expected,"DRAFT",changed,"local-annotator")
-            fault("after_revision")
-            _,rev,provenance=_context(studio,db,session,authority,identifier,expected,d,t)
-            evidence,results=build_evidence_set(d,t,rev,claims)
-            assert results[sha]["status"]=="CANDIDATE_READY"
-            _ensure_table(db)
-            db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
-                       (identifier,expected,evidence,digest(evidence),bundle,digest(bundle),
-                        provenance,digest(provenance),utc_now()))
-            fault("after_task_evidence")
-            _write_intent_candidate(studio,db,session,authority,identifier,expected,
-                {"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}})
-            fault("after_intent")
-            db.commit()
+        inject_after(studio,"_save_draft_in_transaction","after_revision")
+        inject_after(module,"_insert_task_evidence","after_task_evidence")
+        inject_after(module,"_write_intent_candidate","after_intent")
+        def before_commit():
+            if failpoint=="before_commit":raise RuntimeError(failpoint)
 
         with closing(sqlite3.connect(copy_path)) as db:
             db.row_factory=sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            assert db.execute("PRAGMA user_version").fetchone()[0]==7
+            db.execute("PRAGMA user_version=8")
+            changed=[dict(obj,points=[[2,2],[13,2],[13,13],[2,13]])]
+            intent={} if failpoint=="invalid_intent" else {
+                "object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+            def append_candidate():
+                return _save_geometry_intent_candidate(studio,db,session,authority,identifier,
+                    original["revision"],changed,claims,intent,before_commit=before_commit)
             if failpoint!="commit":
-                with pytest.raises(RuntimeError,match=failpoint):
-                    try:append_candidate(db)
-                    finally:db.rollback()
+                error=ValueError if failpoint=="invalid_intent" else RuntimeError
+                match="GEOMETRY_INTENT_OBJECT_MEMBERSHIP" if failpoint=="invalid_intent" else failpoint
+                with pytest.raises(error,match=match):append_candidate()
+                # Check rollback of the append BEFORE rolling back outer migration.
+                assert db.in_transaction
+                assert db.execute("PRAGMA user_version").fetchone()[0]==8
+                assert [tuple(row) for row in db.execute(
+                    "SELECT * FROM annotation_revisions ORDER BY asset_id,revision")]==original_rows
+                for table in ("geometry_intent_evidence","cv2d_revision_drafts"):
+                    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(table,)).fetchone()
+                db.rollback()
             else:
-                append_candidate(db)
+                result=append_candidate()
+                assert result["asset"]["revision"]==expected
+                assert result["results"][sha]["status"]=="CANDIDATE_READY"
+                assert not result["reviewVerified"] and not result["trainingEligible"]
+                db.commit()
         # Source v7 and its revisions were never changed by the candidate.
         assert studio.get_asset(identifier)==original
         with transaction(studio.db_path) as source:

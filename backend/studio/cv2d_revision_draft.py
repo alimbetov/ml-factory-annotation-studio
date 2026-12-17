@@ -134,6 +134,13 @@ def _ensure_table(db):
     protect_cv2d_drafts(db)
 
 
+def _insert_task_evidence(db,identifier,number,raw,bundle,provenance):
+    _ensure_table(db)
+    db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
+        (identifier,number,raw,digest(raw),bundle,digest(bundle),
+         provenance,digest(provenance),utc_now()))
+
+
 def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkpoint=None,before_commit=lambda:None):
     """Append a new DRAFT revision and immutable evidence atomically.
 
@@ -157,9 +164,7 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
         require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
                 "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         before_commit()
-        db.execute("INSERT INTO cv2d_revision_drafts VALUES (?,?,?,?,?,?,?,?,?)",
-            (identifier,expected+1,raw,digest(raw),bundle,digest(bundle),
-             provenance,digest(provenance),utc_now()))
+        _insert_task_evidence(db,identifier,expected+1,raw,bundle,provenance)
         return {"asset":studio._current(db,asset),"evidenceSha256":digest(raw),
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
                 "reviewVerified":False,"trainingEligible":False}
@@ -277,3 +282,52 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number):
             "GEOMETRY_INTENT_SIZE")
     return verify_geometry_intent(row["payload"],row["payload_sha"],
                                   descriptor,taxonomy,revision,pins)
+
+def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
+                                    objects,task_claims,intent_claims,*,
+                                    mask_operation=None,checkpoint=None,before_commit=lambda:None):
+    """Candidate integration on an already fenced v8 transaction.
+
+    One canonical DRAFT plus existing mask/task evidence and intent. The
+    savepoint prevents a caller that handles an exception from committing a
+    partial append. The caller still owns the outer transaction and migration.
+    Not exposed to the active v7 application or wire/admission paths.
+    """
+    _intent_candidate_boundary(db,write=True)
+    _scope(studio,session,authority)
+    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+    bundle,frozen_claims=_policy_bundle(task_claims)
+    # Snapshot input before any publication. Canonicalization rejects NaN and
+    # duplicate/unknown structure is checked by the existing intent builder.
+    frozen_intent=json_object(canonical(intent_claims))
+    db.execute("SAVEPOINT geometry_intent_candidate_save")
+    try:
+        _current_draft(studio,db,session,identifier,expected)
+        if checkpoint is not None:checkpoint()
+        asset=studio._save_draft_in_transaction(db,identifier,expected,objects,
+                                               mask_operation=mask_operation)
+        number=asset["revision"]
+        _,revision,provenance=_context(studio,db,session,authority,identifier,number,
+                                       descriptor,taxonomy)
+        raw,results=build_evidence_set(descriptor,taxonomy,revision,frozen_claims,
+                                       checkpoint=checkpoint)
+        _insert_task_evidence(db,identifier,number,raw,bundle,provenance)
+        intent_sha=_write_intent_candidate(studio,db,session,authority,identifier,number,frozen_intent)
+        if checkpoint is not None:checkpoint()
+        before_commit()
+        _scope(studio,session,authority)
+        require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
+                "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
+        # Recheck current pins at the candidate publication boundary. Separate
+        # SQLite authority cannot guarantee a distributed atomic commit.
+        from .cv2d_policy_authority import verify_pins
+        with transaction(authority.db) as remote:
+            authority.check_member(session,remote)
+            verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=True)
+        db.execute("RELEASE geometry_intent_candidate_save")
+    except BaseException:
+        db.execute("ROLLBACK TO geometry_intent_candidate_save")
+        db.execute("RELEASE geometry_intent_candidate_save")
+        raise
+    return {"asset":asset,"evidenceSha256":digest(raw),"geometryIntentSha256":intent_sha,
+            "results":results,"reviewVerified":False,"trainingEligible":False}

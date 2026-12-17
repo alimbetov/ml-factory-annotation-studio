@@ -435,26 +435,32 @@ class Studio:
 
     def save(self, identifier, expected, objects, *, mask_operation=None):
         with transaction(self.db_path, write=True) as db:
-            asset = self._asset(db, identifier)
-            self.require_project_binding(db, identifier)
-            previous = self._expect(db, asset, expected)
-            # RLE is transformer-owned: without a mask editor, reject geometry edits that
-            # would leave an old mask attached to a new polygon.
-            old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
-            for item in objects:
-                prior = old.get(item.get("id"))
-                if item.get("geometryType") == "MASK":
-                    # Explicit conversion to canonical raster geometry; validated below.
-                    continue
-                if "maskRle" in item or (prior and "maskRle" in prior):
-                    if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
-                        raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
-            checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
-            self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
-            if mask_operation is not None:
-                from .mask_operation_evidence import record
-                record(db,asset,expected+1,old,checked,mask_operation)
-            return self._current(db, asset)
+            return self._save_draft_in_transaction(db,identifier,expected,objects,mask_operation=mask_operation)
+
+    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None):
+        """Existing DRAFT mutation; caller owns the transaction and rollback."""
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        asset = self._asset(db, identifier)
+        self.require_project_binding(db, identifier)
+        previous = self._expect(db, asset, expected)
+        # RLE is transformer-owned: without a mask editor, reject geometry edits that
+        # would leave an old mask attached to a new polygon.
+        old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
+        for item in objects:
+            prior = old.get(item.get("id"))
+            if item.get("geometryType") == "MASK":
+                # Explicit conversion to canonical raster geometry; validated below.
+                continue
+            if "maskRle" in item or (prior and "maskRle" in prior):
+                if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
+                    raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
+        checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
+        self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
+        if mask_operation is not None:
+            from .mask_operation_evidence import record
+            record(db,asset,expected+1,old,checked,mask_operation)
+        return self._current(db, asset)
 
     def mask_operation_evidence(self,identifier,revision):
         from .mask_operation_evidence import read
