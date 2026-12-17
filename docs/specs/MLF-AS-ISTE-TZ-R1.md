@@ -1,14 +1,15 @@
 # MLF-AS-ISTE-TZ-R1 — Intelligent Semantic Territory Editing
-## Техническое задание v1.1 — Existing AI Portfolio Integration & Semantic Boundary Intelligence
+## Техническое задание v1.2 — Consolidated Specification & Architecture Review
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
 | Документ | MLF-AS-ISTE-TZ-R1 |
-| Версия / дата | 1.1 / 17.12.2026 |
-| Предыдущая редакция | v1.0, b21f896ce7b42f90242e8c166b94d8936a0a8b8f |
+| Версия / дата | 1.2 / 17.12.2026 |
+| Предыдущая редакция | v1.1, 0af0391ba0fa8e5755383b20e83d50b6515fda78; v1.0 b21f896ce7b42f90242e8c166b94d8936a0a8b8f |
 | Изменения v1.1 | §6.1–6.6: действующий AI portfolio, 12 подчинённых integration requirements, модель-neutral proposal/acceptance, fidelity, provenance, capability/resource gates; 16 функциональных IDs и порядок §11 неизменны |
-| Статус | PROPOSED — концепция поддержана владельцем; детальные правила и гейты требуют утверждения |
+| Изменения v1.2 | §2.1, уточнённые §3, §6.5/6.7, §7–12 и §15: формальная семантика, закрытие противоречий проекта, acceptance matrix, границы нерешённых контрактов |
+| Статус | REVIEWED DRAFT / FREEZE CANDIDATE — DEC.01–06 OPEN; не implementation admission |
 | Базовый контракт | [MLF-AS-GEO-PORTFOLIO-TZ-R1.md](MLF-AS-GEO-PORTFOLIO-TZ-R1.md), v1.6, main 450a2a14c6652be97528a99d82155ea946bf05a7 |
 | Инженерный baseline | a672c22ec9af02913bf8ff84c23f639688a94c92; [ENG.R1–R2](MLF-AS-GEO-PORTFOLIO-ENG-R1-R2.md) |
 | Область | 2D Semantic Segmentation, явная применимая exclusive policy |
@@ -47,20 +48,44 @@ ISTE — специализированное поведение существ�
 | Anomaly Detection | Не включается в R1; отдельное решение |
 | Oriented Bounding Box | Без запрета пересечения рамок |
 
+### 2.1. Scope, authorization and semantic truth
+
+Source review 0af0391ba0fa8e5755383b20e83d50b6515fda78: build_policy/verify_policy в backend/studio/cv2d_task_policy.py формируют и сверяют canonical policy, semanticPolicy=UNION_REJECT_IGNORE_V1; это правила вычисления карты, НЕ разрешение ISTE на перераспределение геометрии. Semantic facts принимают строго единственный pixelCoverage (FOREGROUND_ONLY/WHOLE_DOMAIN/UNKNOWN), не per-pixel IGNORE mask. Нельзя дописать произвольное поле к текущему canonical policy или интерпретировать текущий semanticPolicy как разрешение Transfer.
+
+Рекомендуемый минимальный scope для DEC.01: ровно одна опубликованная current SEMANTIC_SEGMENTATION policy для редактируемой области, DRAFT, точная идентичность материала/таксономии/политики и все canonical objects в допустимом class scope. При одновременной другой geometry-dependent policy, нескольких semantic domains, out-of-scope object, unknown/approximate/bound-only object или непроверенной revision binding — отказ в обычной ISTE мутации; допускается read-only диагностика и существующее явно разрешённое уточнение исходных claims вне ISTE до достижения eligibility. Не превращать bounding geometry в region ради разрешения конфликта. Scope не определяется видимостью объектов, цветом, текущим выбранным классом или overlay. Материальная classification может сосуществовать только если её инварианты и evidence revalidation доказаны; иначе deny. Ни один существующий writer не получает исключения из этого правила.
+
+Политика операции и её версия требуют решения владельца: переиспользование текущего контракта только после доказательства выразимости и авторизации; иначе предложить минимальную версионную модификацию с compatibility/fence. Пользовательский переключатель Protect/Transfer управляет поведением, но не является authority. Отзыв/смена policy, taxonomy, role или revision инвалидирует pending proposal. Не использовать глобальный запрет пересечений для других профилей.
+
 ## 3. Математические инварианты (нормативные кандидаты)
 
 Координаты и растеризация наследуют согласованный Universal2D pixel-edge convention, размеры и порядок RLE. Независимый oracle фиксируется до измерений. Для каждой принятой операции:
 
 1. A_c ⊆ D; для любых разных c,d в exclusive domain: A_c ∩ A_d = ∅. Проверка выполняется на каноническом растре, а не по bbox или экранному overlay.
 2. Protect: кандидат N класса k становится N' = N ∖ union(A_c, c ≠ k); при редактировании исключить из препятствий собственный старый объект, но не другие объекты разных классов. Protected/locked geometry сохраняет bytes; для locked same-class объекта допустимо только добавление отдельной геометрии без изменения защищённого объекта, если policy допускает.
-3. Transfer: T — явно подтверждённая область кандидата; P — union всех protected/locked и недоступных пикселей. T' = T ∖ P. Для каждого затронутого unlocked объекта чужого класса его поддержка M_i' = M_i ∖ T'. Новый/выбранный объект получает разрешённую часть T'. Для полностью поглощённого объекта требуется явно показанное удаление и подтверждение; иначе отклонить всю операцию. Same-class объекты не объединять без Merge.
-4. Shared Boundary: выбрать пару или набор допустимых областей и локальный corridor R. Внутри ранее подтверждённого union S сохраняется S' = S; изменяется только назначение пикселей, пересечение 0; вне R bytes неизменны. Нельзя присваивать пиксели за пределами S без отдельного явного расширения. Triple junction — либо доказанная атомарная многоклассовая операция, либо deny.
+3. Transfer: T — явно подтверждённая добавляемая поддержка класса k; P — union защищённых/недоступных пикселей; T' = T ∖ P. Для каждого unlocked объекта чужого класса M_i' = M_i ∖ T'. При создании нового объекта его support T'; при передаче в существующий объект target support M_t' = M_t ∪ T' (target не заменяется T'). Все прочие объекты того же класса неизменны. Union после Transfer равен U' = U ∪ T'; чистое перераспределение требует T' ⊆ U, тогда U'=U. При уменьшении target использовать явный Shrink/Erase/Shared, не скрытую замену. Полностью поглощённый объект: Preview deletion, отдельное подтверждение и проверка ссылок/attributes; иначе deny всю операцию. Если T' пусто — no-op без изменения истории. Protected target всегда deny; protected donor bytes неизменны. Same-class объекты не объединять без Merge.
+4. Shared Boundary: R2 — ровно два выбранных редактируемых объекта разных классов, локальный corridor R внутри подтверждённого union S. A'∪B'=S=A∪B, A'∩B'=∅, supports вне R неизменны (сериализация затронутого RLE может измениться); защищённые/незатронутые объекты byte-identical. Если в R есть третий класс или support невыбранного объекта, включая same-class, и нельзя доказать отсутствие воздействия на него, отказ; triple junction не входит в R2. Нельзя присваивать пиксели вне S, опустошать выбранный объект или создавать новую identity через Shared; отдельная явная операция.
 5. Nested: внутренний регион передаёт только подтверждённые пиксели из внешнего; результат внешнего имеет hole или отдельные components; не сохранять перекрывающиеся полигоны как доказательство отверстия.
-6. Для каждой semantic map A_c, B, I попарно не пересекаются; union покрывает D. B только с действующей exact-revision WHOLE_DOMAIN authority; FOREGROUND_ONLY/UNKNOWN — неподтверждённое остаётся IGNORE. При неполном/устаревшем evidence нельзя выводить BG из отсутствия объекта. Все IGNORE не допускается к training.
+6. Для каждой успешно построенной conflict-free semantic map A_c, B, I попарно не пересекаются; union покрывает D. Если valid WHOLE_DOMAIN evidence и нет локальной неопределённости: B=D∖U, I=∅; FOREGROUND_ONLY: B=∅, I=D∖U; UNKNOWN/stale: B=∅, outside U=IGNORE, допустим только diagnostic preview, обучение блокируется. Для R1–R4 любая эффективная мутация снимает старое WHOLE_DOMAIN/negative/review подтверждение; сохраняем conservative draft, не переносим подтверждённый фон автоматически на новую ревизию. Новый WHOLE_DOMAIN только отдельным человеческим подтверждением после изменения и актуальной policy. Локальный IGNORE одновременно с WHOLE_DOMAIN не выражается текущими facts; R5 либо доказанная совместимая representation, либо минимальный versioned contract, либо HOLD. Не подменять локальный IGNORE фиктивным классом или скрытым маскированным полем. Все IGNORE и unresolved conflict не допускаются к training.
 7. Shared/Transfer сохраняют union внутри соответствующей ранее размеченной области; Protect не обещает заполнение неизвестной территории. Искусственные щели запрещены только на подтверждённой общей границе; реальные gaps и IGNORE разрешены. Gap Repair не заполняет фон или неопределённость автоматически.
 8. Для точных set operations обязательны XOR=0, area/count equality и отсутствие потерянных components/holes относительно независимого ожидаемого растра. Polygon разрешён только если обратная растеризация даёт тот же результат; иначе lossless RLE или reject. Не ослаблять fidelity ради скорости.
 9. Не создавать пустой объект, не обрезать молча выход за D, не менять ID/category/attributes/provenance незатронутых объектов. Удаление и замена identity явно отображаются и соответствуют существующим правилам.
-10. Conflict на входе (historical/imported): обычный ISTE commit блокируется, если затронутая exclusive область не удовлетворяет инвариантам. Разрешается только явный repair с Preview, который устраняет конфликт в рамках утверждённого scope; оставшиеся конфликты блокируют admission. Legacy detection сохранён.
+10. Conflict на входе (historical/imported): обычный ISTE commit блокируется, если весь exclusive domain не удовлетворяет инвариантам. R1 разрешает explicit repair через Protect/Transfer только если итоговый полный domain становится conflict-free; никаких промежуточных частично исправленных ISTE commits. Если конфликтов несколько и одна допустимая атомарная операция не может устранить их все, оставить диагностику и существующий отдельный согласованный legacy correction route, не активировать ISTE. Вход/открытие/экспорт никогда не чинят данные автоматически. FIRST_CONFLICTING_PAIR pixelCount — размер конкретной пары, не глобальный conflict count; для полной статистики нужен независимо квалифицированный bounded computation, иначе UI показывает только first pair.
+
+### 3.1. Operation truth table (proposed for DEC.02/.04)
+
+| Операция | Результат на pixel support | Identity / deny |
+|---|---|---|
+| Protect create / replace | N' = N ∖ foreign ownership; для replace также освобождается old target support вне N' | Create new ID; replace сохраняет ID; пустой результат no-op, не delete; freed pixels unknown |
+| Transfer create / add | Donors subtract T', target create T' или add union T'; U'=U∪T' | Donor IDs unchanged, empty donor deletion only with explicit consent and reference check |
+| Nested | Transfer inside selected donor; outside donor support deny in nested-only operation | Exact RLE for holes/disconnected; no implicit merge |
+| Shared | Partition fixed S inside R; exact union and exclusivity | Two nonempty targets, no other object modifications |
+| Magnetic | Candidate snap in approved corridor; then same Protect/Transfer rules | Snap alone never commits; no auto transfer |
+| Merge | Union of selected same-class supports | Explicit survivor ID; attributes must be identical or existing approved resolution; references verified; else deny |
+| Split | Nonempty pairwise disjoint parts covering old support; class assignments explicit | Existing approved identity/attributes rule; no ID remapping implicitly; otherwise deny |
+| Expand / Shrink | Expand via bounded candidate then Protect/Transfer; Shrink support subset | Released pixels unknown; pure class reassignment via explicit Transfer |
+| Gap repair / Fill / Partition | Explicit finite ROI and proposed target labels; no unexplained loss/growth of fixed support | Confirm; unresolved pixels follow supported IGNORE or deny; no background inference |
+
+Exact zero-op is equality of geometry + intent + pending evidence + coverage state (not only equal area). For unchanged object preserve canonical bytes/ID/attributes; changing a class never preserves stale evidence by default. No automatic deletion on full clipping, no artificial gap on confirmed shared boundary, and no obligation to fill unknown areas. Candidate formulas use discrete canonical raster; numerical thresholds for snapping/edge matching remain DEC.04, not invented during implementation.
 
 ## 4. Функциональный реестр (16/16; единственные идентификаторы объёма)
 
@@ -91,9 +116,13 @@ P0 — минимальный функциональный допуск R1; P1 �
 
 До Commit показать candidate, clipped/transfer pixels, исходную и итоговую поддержку, affected objects/classes и reason при отказе; для multi-object transfer/split/merge — явное подтверждение. Прозрачность overlay/hidden не изменяет семантику. Locked или Approved не обходятся через кисть, AI, скрытие, shortcut, прямой handler. Cancel/Esc, смена материала/класса/таксономии/zoom context и потеря focus/capture не публикуют stale результат; pan/zoom не изменяют канон.
 
-Territory Inspector: точные counts/percent для каждого класса, union, confirmed BG, IGNORE, conflict count/first pair, coverage denominator W×H, supervised=(union+BG)/|D|. Пустая или invalid map показывает статус недоступности, не фальшивые 0 conflicts. Показывать 100% coverage только при фактическом подтверждённом покрытии. Proposed/committed статистика разделена. Проверка authority до отображения чувствительного результата и до принятия действия.
+Territory Inspector: точные counts/percent для каждого класса, union, confirmed BG, IGNORE, conflict first pair (global count только при независимом полном вычислении), coverage denominator W×H, supervised=(union+BG)/|D| только при валидной conflict-free map; при UNKNOWN отмечать diagnostic, не training-admitted coverage. Пустая или invalid map показывает статус недоступности, не фальшивые 0 conflicts. Показывать 100% coverage только при фактическом подтверждённом покрытии. Proposed/committed статистика разделена. Проверка authority до отображения чувствительного результата и до принятия действия.
 
 Основные user journeys: U01 рисование B поверх A → clip без изменения A; U02 явная передача → атомарное изменение A/B; U03 вложение → hole; U04 общая граница → union без gap; U05 magnetic snap → точный preview; U06 кисть/AI → те же guards; U07 legacy conflict → explicit repair/отказ; U08 отмена/locked/stale → no mutation; U09 Save→Close→Reopen→Re-edit; U10 export/review → exact revision и отказ при неподходящей policy; U11 unknown gap → сохранить IGNORE; U12 multi-class seed → предложить, подтвердить или отменить.
+
+### 5.1. R1 closed mutation surface
+
+Для R1 применить общую policy guard на уровне существующей mutation authority и durable writer, не только кнопок. Existing DRAW/AI creation routes, edit/replace, reclassify, erase/delete, Brush, vertex, morphology, separation, import/rebind, augmentation, undo/redo, direct API/handler: каждый маршрут получает disposition SUPPORTED (exact contract + tests), READ_ONLY, или DENIED (UI + direct + persistence). Неподдерживаемые в R1 функции, включая обычный Brush/vertex route, если не доказан безопасный Protect, блокируются внутри активного ISTE scope до своего этапа; вне ISTE поведение прежнее. R1 не обещает новые режимы R2–R5. Disable ISTE не может позволить обход активной exclusive policy; выход из режима просмотра не меняет authority. Legacy non-ISTE workflows не получают новый глобальный запрет. Reopen/restore повторно валидируют policy и eligibility. Save не принимает незаявленные обходные изменения. C01–C44 + indirect inventory должен покрыть эту поверхность перед A0 exit.
 
 ## 6. Инженерная архитектура и контракты
 
@@ -159,7 +188,7 @@ Raw mask must pass actual adapter identity, dimensions, canonical pixel mapping,
 | Protect | Compute exact difference from other exclusive classes, include hidden; never change existing object; empty output deny/no-op with reason |
 | Transfer | User explicitly selects Transfer and confirms exact affected objects/pixels, protected pixels untouched; no silently enabled transfer by AI |
 | Post-constraint prompt conflict | If clip removes a positive point, or final result violates negative point, reject candidate; show reason and offer new prompts/manual/explicit permitted transfer; never silently drop point or promote score |
-| Unsupported capabilities | Disable/refuse before worker, preserve draft; no sixth-plus point accepted for EfficientSAM; no fake native refinement for unsupported engine |
+| Unsupported capabilities | Disable/refuse before worker, preserve draft; no seventh or later point accepted for EfficientSAM; no fake native refinement for unsupported engine |
 | Model/worker failure | No mutation or revision; retain valid prior draft, manual route remains available where otherwise allowed; engine fallback only explicit, recompute and identify new proposal |
 
 Geometry Intent: human-selected applicable region operation may create a candidate REGION_CONTOUR claim only through the existing approved intent vocabulary and review contract. A bound/approximate/unknown object is not promoted by clipping, model confidence, RLE conversion or automatic refinement. Existing accepted region truth is not certified by SAM.
@@ -185,6 +214,14 @@ R1: four product engine IDs × actual supported point/box routes × Protect/Tran
 Independent oracle separates raw adapter output/fidelity (existing model qualification, pinned artifacts) from exact ISTE set-operation result. Given the actual returned mask as input, independent boolean reference must match constrained canonical raster with XOR=0, zero cross-class overlap, exact affected/unaffected pixel counts, hole/components retained and no unexpected mutation. This is postprocessing fidelity, not inference accuracy. Human quality/time pilot compares ordinary AI-assisted versus AI+ISTE in paired equivalent tasks with blind reference/adjudication under DEC.05 and §10; no quality claims from synthetic masks or overlap metric alone.
 
 Reuse existing serialized cancellable subprocess, Model Manager, current weight validation and lifecycle. One active heavy job overall; no simultaneous loaded model ensemble. Preflight counts raw/restored/constrained masks, original proposals, protected masks/tiles, display/cache, retained history and native temporary allocations; avoid materializing multiple 60MP full-frame arrays by default. Keep existing §9 ceilings and separate AI-native process/child RSS, combined host memory peak, cold load/embedding, warm prediction, postprocessing, preview and event-to-visible latency. Geometry-only 768 MiB and UI p95 targets are not inference deadlines; freeze applicable existing model timeouts and end-to-end AI protocol before measurement. Do not invent new numerical inference thresholds or equate offscreen Qt event-to-paint with physical input-to-display. If budget unavailable or mask too large, reject/cancel safely or use approved bounded ROI/tile algorithm with parity, not lossy downsampling. Cancel/supersession clears stale proposals and prevents late publication; no silent fallback. Manual route remains usable, not an excuse to claim failed engine PASS.
+
+### 6.7. State machine and evidence architecture — review disposition
+
+Фактические блокеры исходного контракта: Canvas._history_state() содержит только objects/mask_operation/geometry_intent; _commit_draft переносит claims лишь byte-equivalent объектов и ограничивает историю. _save_geometry_intent_candidate в cv2d_revision_draft.py требует 0 AI events для ordinary save и ровно 1 при mutation AI. LOCAL_AI_ACCEPTANCE_1 read проверяет один proposal_id и acceptedObjectSha256 в точной ревизии. Следовательно существующие History/Save/AI Evidence НЕ доказаны совместимыми с несколькими принятыми AI/ISTE операциями до одного Save. Нельзя хранить raw evidence только в Qt widget, подменять proposal.counts, использовать mask_operation как generic envelope без доказательства, записывать события после commit или создавать фиктивный AI event для manual operation.
+
+Предлагаемый logical lifecycle (не утверждение физического формата): IDLE → CAPTURED_CONTEXT → RAW_PROPOSAL (AI only) → CONSTRAINED_CANDIDATE → PREVIEW_READY → HUMAN_CONFIRMED → LOCAL_DRAFT_COMMITTED → DURABLE_SAVE → RELOADED. Cancel/stale/failure before local commit: previous draft/history untouched. Human confirmation binds exact constrained bytes and exact affected IDs, not a mutable preview; after context drift require new confirmation. No-op never appends AI evidence/history/revision. At local commit snapshot contains pending operation evidence and coverage as well as geometry, mask and intent; reuse one history owner. Undo/Redo transfers coherent pending state; multiple operations before save, branch-after-undo and delete of newly created object require explicit evidence disposition. Do not publish orphan accepted events or claim a removed draft object was saved. Durable Save verifies expected revision and current policy under transaction, applies all affected geometry/evidence/intent once; compare-and-swap or authority mechanism must close TOCTOU, not just UI polling. If external authority cannot be proven current at publication, deny/retry under approved existing consistency protocol. Post-commit reload failure follows §7.
+
+Decision required in A0 (DEC.02/.03/.06): choose existing compatible format/transaction only with actual roundtrip and consumer proof, or propose smallest versioned extension of existing authority with exact serialization and domain-separated digest, size/count bounds, ordered operations, before/after object/geometry digests, raw/constrained/accepted identities, original sourceTool claim and explicit subsequent operation provenance, identity lineage, invalidation, pending state rollback, Save/Restore/review, old-reader and writer denial. Hash-only raw mask evidence proves identity if raw bytes are available, not independent replay; specify whether existing immutable artifact can be recovered, or versioned bounded retention is required. For exact replay qualification retain raw and constrained fixture artifacts under approved resource/storage limits. Multiple AI events per revision, modified/deleted candidate before Save, and multi-object acceptance are explicit contract questions. No new schema, event stream, generic journal or API approved by v1.2. If evidence cannot be represented, affected operations remain HOLD; do not claim design freeze.
 
 ## 7. History, Persistence, Recovery и provenance
 
@@ -220,6 +257,10 @@ COCO Instances не является универсальной indexed semantic
 
 На 60MP один uint8 buffer ~57.22 MiB, uint16 ~114.44 MiB, RGBA ~228.88 MiB. Несколько input/output/temporary arrays и retained history могут превысить бюджет. Preflight измеряет план и учитывает нативные allocator peaks; не считать сумму размеров массива заменой RSS. Heavy operations не выполнять в paintEvent/mouseMove; для preview использовать bounded display proposal, явно отмеченный pending; Commit только exact candidate. SLA нельзя обеспечить понижением точности. Измерить cold/warm, press/move/release, cancel, repeated overlays/worker/Undo, 200 объектов/5000 vertices/dense masks, full 60MP с many classes и ROI/tiling. Если лимиты не выдержаны — отклонить или оптимизировать, не снижать пороги.
 
+### 9.1. Allocation and admission boundary
+
+At 60MP, uint16 owner map + uint8 raw + uint8 constrained + uint8 scratch + RGBA display already ≈514.98 MiB, above 512 MiB before retained buffers. A naïve full-image multi-mask pipeline is not admissible. Prefer existing encoded RLE intersection/difference primitives only after exact oracle parity and native memory measurements; bounded ROI/tile if available and proven. For unsupported decode/temporary allocation, preflight deny; no claim that every 60MP multi-object operation must succeed with all buffers retained. Distinguish supported workload success (required representative legal maximum fixture under approved protocol) from deterministic safe refusal of over-budget combinations (required adversarial test). Do not count resource-denied required supported fixture as PASS. Owner approves operation-specific capacity plan in DEC.05: max simultaneous buffers, encoded input/output/evidence bytes, retained history/live state, subprocess model native RSS + geometry RSS + host combined peak, cancellation checkpoints/timeout, viewport preview vs exact candidate. No unbounded retry or copy; reject before mutation. Model runtime and geometry quotas measured separately; no unsupported hard inference deadline inferred from UI SLA.
+
 ## 10. Qualification и независимые oracle
 
 | Gate ID | Acceptance / evidence | Статус |
@@ -237,13 +278,47 @@ Oracle: independent small-grid boolean reference (not production mask difference
 
 Minimal fixture families: 1-px touch vs overlap; full containment; complete clipping; holes/disconnected; border pixels; same-class double ownership; locked/hidden cross-class; partial transfer with 3 objects; class/policy supersession during worker; cancellation before publish; stale/foreign material; historical conflict; mixed-profile denial; exact RLE fallback; allocation pressure; reopened revision; corrupted backup; IGNORE/confirmed BG; no-op; all IGNORE; deterministic ties and uncertain seeds. Each case records IDs, exact SHA, source/dataset hashes, OS, versions, expected/actual, outcome, artifacts; no skip substitutes for required PASS.
 
+### 10.1. Complete acceptance traceability (design matrix, not executed RTM)
+
+Each row includes common Q.02 pixel oracle, Q.03 actual Qt, Q.04 persistence/history/recovery, Q.05 profile and authority, Q.06 resource, Q.08 exact-SHA; Q.07 human evidence across all admitted user journeys before full RQ. The table adds discriminating operation cases; no new functional IDs.
+
+| Functional ID | Positive oracle / actual user journey | Mandatory adversarial / negative | Stage |
+|---|---|---|---|
+| .01 | Distinct-class raster intersection=0; same-class union | All direct writer bypasses, mixed policy, historical conflict, hidden | R1 |
+| .02 | Exact N difference; unchanged donors | Full clip/no-op, locked, stale, post-clip prompt conflict | R1 |
+| .03 | Multi-donor subtract + target union, one undo/save | Empty donor consent/refusal, protected donor, partial failure | R1 |
+| .04 | Interior hole, disconnected exact RLE | Border escape, lossy polygon, empty donor | R1 |
+| .05 | Two-object union equality, no gap | Third object, triple junction, outside corridor, protected | R2 |
+| .06 | Snap threshold boundary and exact raster commit | Outside threshold, tie, cancel, zoom/DPR, no implicit transfer | R2 |
+| .07 | Brush/erase stroke one mutation and valid coverage | Cross-class, lost capture, overflow, stale | R2 |
+| .08 | Approved gap proposal, selected ROI | True IGNORE/background, open gap, reject unapproved fill | R3 |
+| .09 | Local refined shared boundary and fixed union | Stale worker, protected, third class, prompt inconsistency | R4 |
+| .10 | Supported unknown/IGNORE and exact coverage evidence | WHOLE_DOMAIN stale, fake BG, unsupported local mask, all IGNORE | R5 |
+| .11 | Seed partition, deterministic tie/explicit uncertainty | Conflicting seeds, missing class, outside ROI, unsupported IGNORE | R4 |
+| .12 | Bounded closed fill exact support | Open boundary, escape ROI, unconfirmed pixels | R4 |
+| .13 | Same-class union and explicit survivor | Differing class/attrs, locked/reference conflict | R3 |
+| .14 | Exact disjoint partition, explicit lineage | Empty part, lost pixels, invalid IDs/attributes | R3 |
+| .15 | Bounded expand with exact Protect/Transfer | Overflow, cross-class, locked, limit exceeded | R3 |
+| .16 | Subset shrink and conservative released pixels | Empty target, false BG, outside support | R3 |
+
+| AI integration group | Discriminating proof |
+|---|---|
+| AI.01/.10 | Actual 4/4 allowlist × 3 OS; pinned bytes; capability-specific point/box/ROI cases |
+| AI.02/.03/.04 | Immutable raw identity; exact constraints and post-clip prompts; Protect/Transfer deny and multi-object confirmation |
+| AI.05/.06/.07 | Shared corridor conservation, seed partition/ties, uncertainty diagnostic vs semantic truth |
+| AI.08 | Multiple proposals before Save; undo/redo, branch-after-undo, raw vs final hash mismatch, deleted target, atomic commit/restore and old reader |
+| AI.09 | Raw model parity separately; independent exact constrained raster, no quality claim |
+| AI.11/.12 | Explicit manual fallback, canceled/dead subprocess, stale context, budget failure, combined RSS/latency and no fake model PASS |
+
+Before implementation freeze executable acceptance case IDs and applicability per row with expected fixture outcomes, test route and evidence destination in one RTM at A0; actual test execution belongs to R1–RQ, not specification freeze. Each row OPEN. N/A requires explicit rationale and owner approval; skip/queued/green syntax scan cannot substitute for applicable runtime evidence. Resource/human protocols freeze before their measurements; no post-hoc threshold changes.
+
 ## 11. Порядок реализации и admission
 
 Единственная дорожная карта (не параллельные проекты):
 
 | Этап | Объём | Exit / dependency |
 |---|---|---|
-| ISTE.A0 | Design/contract, existing C01–C44 impact, decisions DEC.01–06 | Owner approvals + Geometry ENG.RQ/D1 PASS + applicable foundation P0; scope exception explicit |
+| ISTE.A0 | Design/contract, existing C01–C44 impact, decisions DEC.01–06, executable acceptance mapping | Specification Freeze per §12.1 + Geometry ENG.RQ/D1 PASS + applicable foundation P0; physical evidence/policy contract approved, scope exception explicit |
 | ISTE.R1 | .01–.04 | A0 exit; Q.01 4/4, exact pixel, actual GUI, atomicity, resources/profile negatives for R1; P0 AI subrequirements .01–.04/.08–.12 incl. actual 4-engine admission, no legacy bypass; independent review |
 | ISTE.R2 | .05–.07 | R1 accepted; shared/snap/brush union and context qualification |
 | ISTE.R3 | .08, .13–.16 | R2 accepted; gap/merge/split/morphology exactness, identity and attributes |
@@ -266,13 +341,25 @@ First release candidate: only accepted R1 capabilities, if owner explicitly appr
 
 Owner agreement with the ISTE concept is not approval of each decision. No change to Geometry TZ v1.6. Changes to this document after approval use versioned change control; no new functional IDs without owner approval. One implementation RTM may be created only when execution is authorized; it must map all ISTE.01–16 to Q gates and evidence without duplication of the existing Geometry RTM.
 
+### 12.1. Specification Freeze checklist (design decision, separate from runtime acceptance)
+
+Freeze only when DEC.01–06 each contain actual owner-approved choice, exact contract/protocol references, rationale, approver/date and disposition of all §15 P0 design blockers. Required:
+- DEC.01: exclusive policy authority, single-domain eligibility, mixed-profile deny and mutation route matrix;
+- DEC.02: exact operation semantics, survivor/split IDs, references/attributes/locks, empty/deletion/no-op behavior and common draft state/atomic history contract;
+- DEC.03: coverage truth table, local IGNORE decision, actual raw/constrained/accepted evidence format or approved versioned extension, provenance lineage and reader/writer/fence/restore impact;
+- DEC.04: raster connectivity (recommend foreground 8/background 4, consistent with Geometry TZ.03 candidate), snap distances and units, deterministic ties, corridor/gap/seed fixture semantics, boundary limits; define numerical values before approval, not infer from screenshots or choose post hoc;
+- DEC.05: supported workload vs refusal matrix, memory/latency/timeouts and reference host, oracle protocol, paired human evaluation and domain floors;
+- DEC.06: baseline dependencies, explicit Feature Freeze scope authorization, semantic consumer closure plan and release sequencing; distinguish contract approval from actual Geometry D1/runtime evidence.
+
+A freeze candidate is not a frozen specification. Publication does not authorize any new persisted schema, sourceTool, policy field, release gate bypass, or runtime implementation. Implementation A0 exit additionally requires actual Geometry ENG.RQ/D1 and applicable Foundation P0 evidence. Owner can approve design decisions separately without starting code. No extra phase beyond §11; §15 findings are review IDs, not feature IDs or separate development tracks.
+
 ## 13. Definition of Done
 
 - All agreed scope implemented, accessible in штатный GUI without developer flags for admitted workspace, under correct profile/policy; unrelated profiles unchanged.
 - Every committed exclusive region mutation satisfies exact pixel ownership and applicable conservation; no false BG, hidden overwrite, stale worker or loss of geometry/evidence.
 - Independent oracle, actual Qt, persistence/recovery, consumer/export, resource and human pilot evidence admitted at exact SHA; no applicable P0 or unexplained skip.
 - Review/approved/export/training gates remain independent. User documentation covers operation modes, restrictions, undo, uncertainty, failure reasons and legacy conflicts.
-- Owner sign-off and actual release qualification required. This v1.1 document is design, not a claim of implementation, certification or achieved SLA. All applicable §6 AI subrequirements must pass without increasing the 16 functional IDs.
+- Owner sign-off and actual release qualification required. This v1.2 document is design, not a claim of implementation, certification or achieved SLA. All applicable §6 AI subrequirements must pass without increasing the 16 functional IDs.
 
 ## 14. Traceability to existing baseline
 
@@ -280,4 +367,23 @@ Geometry TZ v1.6: GEO.R4/B (read-only Semantic Map), TZ.01/.02 (intent and mutat
 
 Candidate source review anchors: backend/studio/cv2d_geometry.py (semantic_mask, semantic_draft_view, existing raster operations); backend/studio/cv2d_task_policy.py (pixelCoverage, intent evidence); backend/studio/cv2d_revision_draft.py (runtime versioned saves); desktop/app.py (Canvas/History/derived worker), desktop/client_shell.py (workspace scope), scripts/qualify_cv2d_resources.py (current workload), scripts/qualify_storage_design.py (exact-tree syntactic inventory). Actual SHA qualification is separate.
 
-**Publication disposition v1.1:** documentation only. No code/schema/CI changes; no development authorization, no runtime PASS. Reviewed parent b21f896ce7b42f90242e8c166b94d8936a0a8b8f has four expected workflow families queued at review. Existing candidate results must not be transferred automatically to a documentation successor SHA. DEC.01–06 remain OPEN; owner direction authorizes specification refinement, not gate closure. Geometry TZ v1.6 and main unchanged.
+## 15. Consolidated review register (v1.1 → v1.2)
+
+Static review baseline 0af0391ba0fa8e5755383b20e83d50b6515fda78. Findings below are design gaps and confirmed source-contract limitations, not runtime failure counts. All P0 for applicable design/admission. REMEDIATED IN SPEC means ambiguity resolved in proposed text, not owner approval or implementation.
+
+| Review ID | Finding | Disposition / trace |
+|---|---|---|
+| SR.01 | UNION_REJECT_IGNORE_V1 computes semantics but does not authorize ISTE edits | §2.1 proposed eligibility; actual policy version/authority OPEN DEC.01 |
+| SR.02 | Transfer existing-target replacement could lose old support; union conservation ambiguous | §3/3.1 target union, U'=U∪T'; fixed-domain equality; REMEDIATED IN SPEC |
+| SR.03 | Shared boundary outside-corridor byte wording and same-class hidden neighbors ambiguous | §3 pair-only, support invariant, other objects byte-identical; REMEDIATED IN SPEC |
+| SR.04 | Local IGNORE not representable with existing pixelCoverage-only facts | §3 conservative invalidation, local representation HOLD DEC.03 |
+| SR.05 | Legacy partial repair contradicts global overlap invariant; first pair not global count | §3/5 fail closed and exact diagnostics; REMEDIATED IN SPEC |
+| SR.06 | Existing non-ISTE tools/direct handlers could bypass active scope before R2–R5 | §5.1 closed mutation surface; actual consumer dispositions OPEN DEC.01/.06 |
+| SR.07 | AI current single-object immediate durable acceptance, ordinary save requires zero AI events | §6.5/6.7 unified pending evidence lifecycle; versioned contract OPEN DEC.02/.03/.06 |
+| SR.08 | History snapshot lacks generic pending AI evidence/coverage; raw hash alone cannot replay | §6.7 logical state/evidence mapping, no physical authorization; OPEN DEC.02/.03 |
+| SR.09 | Mutable policy/role between worker, modal and commit; prompt capability wording | §2.1/6.3/6.7 confirmation exactness, seventh point deny, atomic currentness proof; contract OPEN DEC.03/.06 |
+| SR.10 | Full-frame raw/constrained/owner/display can exceed overlay budget | §9.1 bounded preflight and supported-vs-denied distinction; numerical capacity plan OPEN DEC.05 |
+| SR.11 | Merge/Split identity, attributes, reference survival and snap/topology thresholds not fixed | §3.1 deny defaults; concrete identity and threshold protocol OPEN DEC.02/.04 |
+| SR.12 | Acceptance lacked per-function discriminating positive/negative map and freeze criteria | §10.1/12.1 16 functional + 12 AI integration mapping; executable case inventory and protocols OPEN |
+
+**Publication disposition v1.2:** documentation only. No source/schema/CI changes; no runtime PASS, no development authorization. Reviewed parent 0af0391ba0fa8e5755383b20e83d50b6515fda78 has all four expected workflow families queued at review. Existing exact-SHA evidence cannot transfer automatically. DEC.01–06 OPEN; Specification Freeze HOLD; ISTE implementation HOLD; Geometry ENG.RQ/D1 HOLD pending actual results. Main and Geometry TZ v1.6 unchanged.
