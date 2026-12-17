@@ -2416,3 +2416,104 @@ def test_iste_native_magnetic_logical_scale_and_hidden():
     assert iste_magnetic_vertex(objects,64,48,"b",point,2,set())==[12,10.5]
     assert iste_magnetic_vertex(objects,64,48,"b",point,3,set())==point
     assert iste_magnetic_vertex(objects,64,48,"b",point,2,{"a"})==point
+
+
+@pytest.mark.parametrize("mode",["protect","transfer"])
+@pytest.mark.parametrize("failure",["none","preview_tamper","publication"])
+def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
+    import copy
+    import numpy as np
+    from backend.studio.segmentation import Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+    from backend.studio.cv2d_geometry import iste_region_candidate
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.restore_provenance import verify
+    from backend.studio.geometry import coco_stats
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="iste-ai",
+                       guideline_version="1",guideline_text="Confirm territory support.")
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        facts=[(p,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+        prior_claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+             [{"id":"a","categoryId":"PL-DAMAGE","points":[[2,2],[12,2],[12,12],[2,12]]}],
+             facts,prior_claims,migrate=True)["asset"]
+        before=saved["objects"]
+        identity,_=studio.segmentation_input(identifier)
+        raw=np.zeros((48,64),np.uint8);raw[2:12,7:17]=1
+        proposal=Proposal.from_mask(identity,"PL-HEALTHY",raw,"grabcut","fixture-fingerprint",.8)
+        prompts=Prompts(((14.,7.,1),))
+        categories={"PL-DAMAGE":"A","PL-HEALTHY":"B"}
+        after=iste_region_candidate(before,proposal.object(),64,48,categories,prior_claims,set(),
+                 mode,proposal=proposal,prompts=prompts,expected_image=identity)["objects"]
+        assert [coco_stats(o,64,48)["area"] for o in after]==([100,50] if mode=="protect" else [50,100])
+        pending=prepare_iste(proposal,prompts,mode,set(),sha,before,after)
+        claims=iste_intent_claims(before,after,prior_claims,proposal,prompts)
+        if failure=="preview_tamper":
+            pending=copy.deepcopy(pending);pending["afterSha256"]="0"*64
+        def gate():
+            if failure=="publication":raise RuntimeError("ISTE injected")
+        def commit():
+            return save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                    after,facts,claims,iste_policy_sha=sha,iste_pending=pending,before_commit=gate)
+        if failure!="none":
+            with pytest.raises((ValueError,RuntimeError)):commit()
+            assert studio.get_asset(identifier)==saved
+            with transaction(studio.db_path) as db:
+                assert not db.execute("SELECT 1 FROM ai_acceptance_events WHERE asset_id=?",(identifier,)).fetchone()
+                for table in ("geometry_intent_evidence","cv2d_revision_drafts"):
+                    assert db.execute(f"SELECT count(*) FROM {table} WHERE asset_id=?",(identifier,)).fetchone()[0]==1
+            return
+        result=commit();published=result["asset"]
+        assert published["revision"]==saved["revision"]+1 and published["objects"]==after
+        assert not result["reviewVerified"] and not result["trainingEligible"]
+        assert runtime_geometry_state(studio,session,authority,identifier,published["revision"])==(8,claims)
+        record=studio.ai_provenance(identifier,published["revision"])[0]
+        assert record["schemaVersion"]=="LOCAL_AI_ACCEPTANCE_ISTE_1"
+        assert record["iste"]==pending and record["matchesAcceptedObject"]
+        assert record["iste"]["rawObject"]==proposal.object()
+        with transaction(studio.db_path) as db:
+            tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            verify(db,tables,lambda:None)
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==published
+        assert studio.ai_provenance(identifier,published["revision"])[0]["iste"]==pending
+
+
+def test_iste_pending_canvas_history_is_atomic():
+    import copy
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    from backend.studio.segmentation import ImageIdentity,Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+    app=QApplication.instance() or QApplication([])
+    c=Canvas();c.intent_enabled=True
+    before=[]
+    identity=ImageIdentity("fixture","a"*64,1,12,12)
+    raw=np.zeros((12,12),np.uint8);raw[2:8,2:8]=1
+    proposal=Proposal.from_mask(identity,"class-1",raw,"grabcut","fixture",.8)
+    prompts=Prompts(((4.,4.,1),))
+    after=[proposal.object()]
+    def guard(objects,updates,tool):return objects,updates
+    guard.policy_sha="b"*64;c.iste_guard=guard
+    pending=prepare_iste(proposal,prompts,"protect",set(),guard.policy_sha,before,after)
+    claims=iste_intent_claims(before,after,{},proposal,prompts)
+    assert c._commit_draft(after,intent_updates=claims,iste_tool="ISTE_AI",iste_pending=pending)
+    expected=copy.deepcopy(c._history_payload())
+    assert len(c._undo)==1
+    with pytest.raises(ValueError,match="AI Evidence"):c._commit_draft([])
+    assert c._history_payload()==expected and len(c._undo)==1
+    c.undo();assert c.objects==before and c.iste_pending_ai is None
+    assert len(c._redo)==1 and c._redo[-1][3]==c._history_size(expected)
+    c.redo();assert c._history_payload()==expected
+    c.undo()
+    assert c._commit_draft(after,intent_updates=claims,iste_tool="ISTE_EXPLICIT")
+    assert c.iste_pending_ai is None and not c._redo
+    c.deleteLater();app.processEvents()
