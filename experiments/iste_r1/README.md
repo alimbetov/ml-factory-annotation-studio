@@ -135,3 +135,37 @@ Repeated baseline from parent 85fb99f source and changed kernel, one fresh-proce
 | Combined 60MP / 199 sparse + one 256x256 fragmented ROI with 32768 intervals | n/a | 653.475 | 93.766 / 94.141 |
 
 Combined case validates the 200-object Protect no-op and separately extracts, patches and verifies the fragmented mask ROI; not a multi-object Transfer and not 200 dense overlapping masks. The dense case uses more high-water memory after optimization (~44.23 MiB difference); it still cannot be treated as UI event-time work. No actual RSS ceiling, input/paint SLA, or 60MP dense success claim. Work/character quotas are experimental and cumulative, not allocation guarantees. Sparse no-op sweep improvement is data dependent. CI now requires 54 executed tests without skips on Linux/macOS/Windows; combined benchmark on Linux/macOS. Parent CI was queued at review. Main/Geometry feature and normative TZ unchanged, no product imports or persisted changes.
+
+
+## Runtime Stabilization & Native Integration Qualification — increment 5
+
+Feature scope frozen: existing ISTE.01–16 and AI.01–12 only. Lab changes do not import into the product or alter policy, persisted formats, history, model portfolio, release flags, main or Geometry Portfolio.
+
+Actual local Linux / Python 3.13.5 / NumPy 2.3.5 / OpenCV 4.13.0: **60 passed, 2 skipped in 14.25s** (62 collected). Seven added local passes: four independent halo morphology combinations, 60MP ROI and locked neighbor / budget denial, dense dispatch fallback, 200-object overlapping-span ownership and actual cross-class conflict denial. Native COCO and actual GrabCut integration tests skipped due to unavailable pycocotools. CI requires all 62, zero skips, across Linux/macOS/Windows. Actual three ONNX engines remain unexecuted by this lab.
+
+### Runtime changes
+
+- Global interval endpoint sweep replaces repeated pairwise exact intersection in ownership validation. One streaming decoder per region, heap of at most 200 next endpoints; equal positions processed together, so half-open touching ranges are not falsely overlapping. Active category multiplicity preserves same-class overlaps. Conflict-free input is fully consumed/validated; on conflict fail closed. Complexity O(E log n) time and O(n + active categories) cursor/heap memory for E endpoints and n regions, excluding encoded inputs, output and other operations. Planner may still scan donors repeatedly; no full planner worst-case complexity claim. No caching stale authority.
+- Dense dispatch now checks an experimental conservative allocation estimate of 128 bytes per operated pixel plus eight times input encoded character lengths against a caller-supplied allocation_bytes (default 256 MiB). If not eligible, exact streaming path; existing work/encoded quotas still apply. This is a heuristic for selected array operations, not a global RSS or allocator bound. No proof of optimal dispatch.
+- Tiled morphology uses an immutable canonical source, rectangular writable ROI, tile size 1..512, max 4096 tiles, clipped read-only halo equal to radius (1..16), zero outside image border, exact patch only in interior. All tiles computed before returning pure result; no partial draft mutation. Independent NumPy shift oracle tests tiles 3 and 7, expand/shrink, edge and hole; 60MP fixture uses a small 3x3 ROI, not a full 60MP dense workload. Repeated crop/patch can rescan entire RLE, work quota denial is valid; no universal tiling performance or other spatial-tool tiling claim. Tile allocation estimate checked before dense crop; no global native allocator tracking.
+- Actual GrabCut test imports repository studio.opencv_cpu.GrabCutCpu, ImageIdentity, Prompts and Proposal, generates deterministic 64x64 RGB PNG, runs real predict, checks raw prompt consistency and exact constrained Protect/Transfer against independent dense oracle, model fingerprint. Test authored but not locally executed because native COCO import missing; no actual inference PASS claimed. CI adds only lab dependency pins Pillow/Shapely matching existing backend requirements. SAM Tiny/Small and EfficientSAM actual inference, model weight admission and ROI restoration remain open.
+- Existing Shared Boundary winding, disconnected corridor, third object and invalid chain tests regress. Full adversarial topology matrix remains open (closed arcs, multiple components, diagonal junctions, ambiguous anchors, barrier redundancy, and general arc extraction). No new feature.
+
+### Repeated local compute benchmark
+
+One warmup then 20 sequential timed samples in a fresh process for each case. Inputs created before timing; nearest-rank p95 (19th of 20); elapsed includes validation within operation. RSS is process high-water sampled after warmup and after last run, not instantaneous or incremental allocation. No GUI/physical input, inference, or SLA claim.
+
+| Case | p95 ms | High-water before / after MiB | Scope |
+|---|---:|---|---|
+| overlap | 7.871 | 93.891 / 93.891 | 60MP, 200 objects, each two disjoint pixels with overlapping linear envelopes, Protect no-op and full validation |
+| dense | 52.380 | 137.867 / 137.871 | 1MP complementary masks, 500000 intervals each, three operations + area checks |
+
+Raw overlap ms: 6.708,6.965,6.691,6.774,6.824,6.941,6.760,6.964,6.800,6.673,6.661,6.663,6.977,8.676,6.984,7.871,6.845,6.728,6.869,7.014.
+Raw dense ms: 51.529,49.435,50.405,49.652,49.837,50.218,49.623,49.983,52.013,49.954,51.514,52.380,50.812,49.903,52.864,48.853,52.248,51.215,49.359,51.207.
+A pre-sweep measurement under concurrent local processes was 748.527 ms for overlap p95; not directly comparable with the sequential final measurement. Do not infer a controlled speedup from these different conditions.
+
+### Integration contract / remaining admission
+
+Existing Canvas mutation authority, unified History, exact-revision Save, AI provenance and Task Policy remain authoritative. Lab functions return immutable proposal only, not a saved revision. To integrate: capture validated canonical context; compute outside GUI event thread; revalidate exact proposal/affected IDs before confirmation; atomically commit all modified objects and pending evidence with one history entry; durable transaction validates expected revision and policy; reload exact persisted bytes. Current history lacks pending AI/coverage state and current ai_acceptance_events has one event per (asset_id, revision), requiring DEC.02/.03 approved evidence/lifecycle contract before multi-operation save. Local IGNORE remains blocked by coverage representation. No schema or runtime activation authorized. No forced release admission.
+
+Exact locally executed candidate Git blobs: iste_geometry.py 9e7fed515c20fb686075539a82c34b266018118e; iste_runtime.py ef8f31e01c17dcfe68e94d98248e68393e72a00b; test_iste_stabilization.py 97bfb01bd2992029f10b7e2a820738b44d9790b6; qualify_stabilization.py 1a2e7b461539d0731964fa1673ebe0426c17ec79. Parent workflow 50063723027 all three jobs queued at initial review. Final CI must be checked at its own SHA. Specification Freeze and product integration HOLD.
