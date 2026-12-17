@@ -539,18 +539,26 @@ class Canvas(QWidget):
         if not self.can_insert_midpoints():
             return None
         points = self.editable_object()["points"]
+        if self.image.isNull():return None
+        rect=self.image_rect()
+        left,top,w,h=rect.left(),rect.top(),rect.width(),rect.height()
+        iw,ih=self.image.width(),self.image.height()
+        px,py=point.x(),point.y()
+        # Map each vertex once; avoid constructing QRectF/QPointF per edge.
+        mapped=[(left+x*w/iw,top+y*h/ih) for x,y in points]
         best = None
         for i, a in enumerate(points):
-            b = points[(i + 1) % len(points)]
-            u, v = self.map_point(a), self.map_point(b)
-            dx, dy = v.x()-u.x(), v.y()-u.y()
+            j=(i+1)%len(points)
+            b=points[j]
+            ux,uy=mapped[i];vx,vy=mapped[j]
+            dx,dy=vx-ux,vy-uy
             length = dx*dx+dy*dy
             if not length:
                 continue
-            t = ((point.x()-u.x())*dx+(point.y()-u.y())*dy)/length
+            t=((px-ux)*dx+(py-uy)*dy)/length
             if not 0 < t < 1 or min(t, 1-t)*math.sqrt(length) < 12:
                 continue
-            distance = (point.x()-u.x()-t*dx)**2+(point.y()-u.y()-t*dy)**2
+            distance=(px-ux-t*dx)**2+(py-uy-t*dy)**2
             if distance <= 8**2 and (best is None or distance < best[0]):
                 best = (distance, i, [a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])])
         return None if best is None else best[1:]
@@ -1561,9 +1569,15 @@ class Canvas(QWidget):
 
     def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
-        candidates = []
-        if self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
+        best = None
+        if self.image.isNull() or self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
             return False
+        # Freeze the viewport transform once for this hit test. Keep the
+        # existing screen-space distance, selected-object tie break and order.
+        rect=self.image_rect()
+        left,top,w,h=rect.left(),rect.top(),rect.width(),rect.height()
+        iw,ih=self.image.width(),self.image.height()
+        px,py=point.x(),point.y()
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
                 continue
@@ -1571,13 +1585,15 @@ class Canvas(QWidget):
                     or "maskRle" in obj or obj.get("geometryType") == "MASK"):
                 continue
             for vertex, p in enumerate(obj["points"]):
-                delta = self.map_point(p) - point
-                distance = delta.x()**2 + delta.y()**2
-                if distance <= 12**2:
-                    candidates.append((distance, index != self.selected_index, index, vertex))
-        if not candidates:
+                dx=left+p[0]*w/iw-px
+                dy=top+p[1]*h/ih-py
+                distance=dx**2+dy**2
+                if distance<=12**2:
+                    candidate=(distance,index!=self.selected_index,index,vertex)
+                    if best is None or candidate<best:best=candidate
+        if best is None:
             return False
-        _, _, index, vertex = min(candidates)
+        _,_,index,vertex=best
         self.objectSelected.emit(index)
         if self.selected_index != index:
             self.set_overlay(self.overlay_mode, index)
@@ -3486,6 +3502,8 @@ class StudioWindow(QMainWindow):
         if not hasattr(self,"overlay"):return
         mode=self.overlay.currentData()
         if mode not in DERIVED_OVERLAYS:
+            if self._job is not None and self._job.label.startswith("Universal2D · derived "):
+                self._job.control.cancel()
             self._derived_authority_timer.stop()
             self.overlay.setToolTip("Режим отображения разметки.")
             self._derived_refresh_pending=False
@@ -3700,6 +3718,8 @@ class StudioWindow(QMainWindow):
 
     def _show_derived_details(self):
         if self._job is not None:return
+        # A user action must not rely on an authority poll that has not fired.
+        self._check_derived_authority()
         result=self.canvas._current_derived_view()
         if not result:return
         dialog=QDialog(self)
@@ -3730,7 +3750,9 @@ class StudioWindow(QMainWindow):
         layout.addWidget(close)
         dialog.resize(560,420)
         if dialog.exec()!=QDialog.DialogCode.Accepted or not conflict:return
-        if self._job is not None or self.canvas._current_derived_view() is not result:return
+        if self._job is not None:return
+        self._check_derived_authority()
+        if self.canvas._current_derived_view() is not result:return
         item=rows.currentItem()
         if item is None:return
         identifier=item.data(Qt.ItemDataRole.UserRole)
