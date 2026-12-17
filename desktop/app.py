@@ -190,16 +190,21 @@ class Canvas(QWidget):
     def geometry_gesture_active(self):
         return self._vertex_drag is not None or self.translation is not None
 
+    def pointer_capture_active(self):
+        """Existing one-button vertex, translation or raster stroke capture."""
+        return bool(self.stroke or self.geometry_gesture_active())
+
     def has_unfinished_geometry(self):
-        """Existing incomplete contour, brush stroke or active geometry drag.
+        """Existing pending contour or active pointer capture.
 
         AI prompts, pan, dirty saved-state comparison and background jobs
         are separate concerns. Pending-vertex undo remains legal.
         """
-        return bool(self.pending or self.stroke or self.geometry_gesture_active())
+        return bool(self.pending or self.pointer_capture_active())
 
     def cancel_geometry_gesture(self):
-        active = self.geometry_gesture_active()
+        active = self.pointer_capture_active()
+        self.stroke = []
         self._vertex_drag = self._drag_preview = None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
@@ -208,12 +213,12 @@ class Canvas(QWidget):
         self.update()
 
     def resizeEvent(self, event):
-        if self.geometry_gesture_active():
+        if self.pointer_capture_active():
             self.cancel_geometry_gesture()
         super().resizeEvent(event)
 
     def reset_view(self):
-        if self.geometry_gesture_active():
+        if self.pointer_capture_active():
             self.editBlocked.emit("Завершите или отмените перемещение объекта (Esc), затем измените масштаб.")
             return
         self.zoom = 1.0
@@ -226,7 +231,7 @@ class Canvas(QWidget):
         previous_mode = self.overlay_mode
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
-        if self.geometry_gesture_active() and (previous_mode != mode or self.selected_object_id != identifier):
+        if self.pointer_capture_active() and (previous_mode != mode or self.selected_object_id != identifier):
             self.cancel_geometry_gesture()
         if self.selected_index != selected_index or self.selected_object_id != identifier:
             if self.list_polygon_edit is not None:
@@ -459,7 +464,7 @@ class Canvas(QWidget):
         return [[x+dx, y+dy] for x,y in points]
 
     def focus_object(self):
-        if self.geometry_gesture_active() or not 0 <= self.selected_index < len(self.objects) or self.image.isNull():
+        if self.pointer_capture_active() or not 0 <= self.selected_index < len(self.objects) or self.image.isNull():
             return
         x,y,w,h = coco_stats(self.objects[self.selected_index], self.image.width(), self.image.height())["bbox"]
         self.reset_view()
@@ -749,7 +754,7 @@ class Canvas(QWidget):
 
     def zoom_by(self, factor, anchor=None):
         """View-only zoom; preserve the anchor and the existing fit-to-16x bounds."""
-        if self.geometry_gesture_active():
+        if self.pointer_capture_active():
             self.editBlocked.emit("Завершите или отмените перемещение объекта (Esc), затем измените масштаб.")
             return
         if self.image.isNull():
@@ -820,13 +825,7 @@ class Canvas(QWidget):
         self._space_down=False
         self._pan_start=None
         self._pan_button=None
-        dragging = self._vertex_drag is not None or self.translation is not None
-        self.translation = self.translation_preview = self.edge_hint = None
-        self.preview_error = ""
-        self._vertex_drag = self._drag_preview = None
-        if dragging:
-            self.pendingChanged.emit()
-        self.update()
+        self.cancel_geometry_gesture()
         self.unsetCursor()
         super().focusOutEvent(event)
 
@@ -941,7 +940,7 @@ class Canvas(QWidget):
         return True
 
     def mousePressEvent(self, event):
-        if self._vertex_drag is not None or self.translation is not None:
+        if self.pointer_capture_active():
             return
         if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
             if (not self.edit_block_reason and not self.pending and not self.stroke
@@ -1071,6 +1070,8 @@ class Canvas(QWidget):
     def finish_polygon(self):
         if self.edit_block_reason:
             raise ValueError(self.edit_block_reason)
+        if self.pointer_capture_active() or self.tool_mode not in {"DRAW", "BOX"}:
+            raise ValueError("Завершите текущий жест и выберите инструмент создания полигона.")
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:

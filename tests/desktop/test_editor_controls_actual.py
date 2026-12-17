@@ -641,3 +641,67 @@ def test_mask_operation_save_boundary_and_rollback(editor,monkeypatch):
     window.load_asset(saved["id"])
     assert canvas.objects==output and not canvas._undo and not canvas._redo
     assert window.studio.mask_operation_evidence(saved["id"],window.asset["revision"])==evidence
+
+@pytest.mark.parametrize("mode",["BRUSH","ERASER"])
+@pytest.mark.parametrize("cancel",["focus","resize","overlay"])
+def test_raster_capture_cancel_preserves_saved_draft(editor,mode,cancel):
+    """Actual Qt raster press/move, cancellation event, and late release."""
+    from PySide6.QtCore import QEvent,QSize
+    from PySide6.QtGui import QFocusEvent,QResizeEvent
+    window,errors=editor
+    rectangle(window)
+    press(window.save_btn)
+    tool(window,mode)
+    canvas=window.canvas
+    saved=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    signals=[]
+    canvas.changed.connect(lambda:signals.append(True))
+    start=point(window,(140,140) if mode=="BRUSH" else (240,240))
+    end=point(window,(160,160) if mode=="BRUSH" else (280,260))
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(canvas,end,20)
+    try:
+        assert canvas.stroke and canvas.pointer_capture_active()
+        assert canvas.has_unfinished_geometry() and not canvas.geometry_gesture_active()
+        assert not window.save_btn.isEnabled()
+        zoom=canvas.zoom
+        canvas.zoom_by(2)
+        assert canvas.zoom==zoom and canvas.stroke
+        if cancel=="focus":
+            QApplication.sendEvent(canvas,QFocusEvent(QEvent.Type.FocusOut))
+        elif cancel=="resize":
+            QApplication.sendEvent(canvas,QResizeEvent(canvas.size(),QSize(canvas.width()+1,canvas.height())))
+        else:
+            mode_before=canvas.overlay_mode
+            canvas.set_overlay("MASK" if mode_before!="MASK" else "POLYGON",canvas.selected_index)
+        assert not canvas.pointer_capture_active() and not canvas.has_unfinished_geometry()
+    finally:
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert not canvas.has_unfinished_geometry()
+    assert not window.dirty and window.asset==saved and window.studio.get_asset(saved["id"])==saved
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    assert not signals and not errors
+
+
+@pytest.mark.parametrize("invalid",["unknown","move","stroke"])
+def test_direct_finish_polygon_denies_wrong_context(editor,invalid):
+    window,errors=editor
+    canvas=window.canvas
+    tool(window,"DRAW")
+    canvas.pending=[[180.,180.],[420.,180.],[420.,380.]]
+    if invalid=="stroke":
+        canvas.stroke=[[240.,240.]]
+    else:
+        canvas.tool_mode="UNKNOWN" if invalid=="unknown" else "MOVE"
+    before=copy.deepcopy((canvas.objects,canvas.pending,canvas.stroke,canvas.mask_operation,
+                          canvas._undo,canvas._redo,canvas._pending_redo))
+    try:
+        with pytest.raises(ValueError,match="Завершите текущий жест"):
+            canvas.finish_polygon()
+        assert (canvas.objects,canvas.pending,canvas.stroke,canvas.mask_operation,
+                canvas._undo,canvas._redo,canvas._pending_redo)==before
+        assert not window.dirty and not errors
+    finally:
+        canvas.cancel_pending()
+        canvas.set_tool("DRAW")
