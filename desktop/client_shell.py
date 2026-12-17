@@ -178,9 +178,9 @@ class ClientWindow(StudioWindow):
 
     def _build_ui(self):
         super()._build_ui()
-        # Canvas-first normal workspace: inspector opens explicitly from header.
-        # Materials and all common editing actions remain available.
-        self.inspector_btn.setChecked(False)
+        # Keep native object properties and semantic conflict navigation visible.
+        # The header toggle and Focus Mode still allow explicit canvas-first editing.
+        self.inspector_btn.setChecked(True)
         self.family_editor_btn=QPushButton("На отправку · группа")
         self.family_editor_btn.setObjectName("source_family_editor")
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")

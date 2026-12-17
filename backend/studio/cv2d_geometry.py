@@ -388,8 +388,15 @@ def _lasso_boundary_bound(original,candidate,checkpoint):
         delta=b-a
         denom=float(delta@delta)
         if not denom:return math.inf
-        t=np.clip((chain-a)@delta/denom,0.,1.)
-        distance=np.linalg.norm(chain-a-t[:,None]*delta,axis=1)
+        offsets=chain-a
+        projection=offsets@delta
+        # Interior distance via cross product avoids subtracting a rounded
+        # projected point (notably for exactly horizontal/vertical traces).
+        distance=np.abs(offsets[:,0]*delta[1]-offsets[:,1]*delta[0])/math.sqrt(denom)
+        before=projection<0.
+        after=projection>denom
+        distance[before]=np.linalg.norm(offsets[before],axis=1)
+        distance[after]=np.linalg.norm(chain[after]-b,axis=1)
         bound=max(bound,float(distance.max()))
     return bound
 
