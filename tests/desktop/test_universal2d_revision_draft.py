@@ -1711,6 +1711,7 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             window.load_asset(identifier)
             app.processEvents()
             assert window.canvas.intent_enabled
+            assert "drag" in window.tool_buttons["BOX"].toolTip()
             assert set(window.tool_buttons)=={"DRAW","BOX","ELLIPSE","FREEHAND","OBB","MOVE",
                 "INSERT","DELETE","BRUSH","ERASER","AI_POS","AI_NEG","AI_BOX"}
             assert all(window.overlay.findData(v)>=0 for v in ("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
@@ -1725,6 +1726,8 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             rail_buttons=(*window.tool_buttons.values(),window.midpoints_btn,
                           window.contour_ai_btn,window.contour_contrast_btn)
             assert len(rail_buttons)==16
+            if __import__("os").environ.get("QT_SCALE_FACTOR")=="2":
+                assert window.canvas.devicePixelRatioF()>=2
             for width,height in ((1280,800),(1440,900)):
                 window.resize(width,height)
                 app.processEvents()
@@ -1786,6 +1789,45 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             assert window.canvas.objects==expected_objects
             assert window.canvas.geometry_intent==window.canvas.saved_geometry_intent==intent
             assert not window.draft_changed()
+            # Re-edit a proven manual figure after reload using the same rail.
+            # Ellipse/Lasso are canonical Polygon/RLE, not reconstructed primitives.
+            if mode in ("BOX","OBB"):
+                window.object_list.setCurrentRow(0)
+                window.select_tool(mode)
+                if mode=="BOX":
+                    bounds=window.canvas.selected_box_bounds()
+                    assert bounds is not None
+                    x,y,u,v=bounds
+                    start=window.canvas.map_point((u,(y+v)/2)).toPoint()
+                    target=window.canvas.map_point((u+5,(y+v)/2)).toPoint()
+                    assert window.box_info.isVisible()
+                else:
+                    frame=window.canvas.selected_obb_frame()
+                    assert frame is not None
+                    start=window.canvas.obb_screen_handles(frame)["E"].toPoint()
+                    target=window.canvas.map_point((frame[0]+frame[2]/2+5,frame[1])).toPoint()
+                    assert window.obb_info.isVisible()
+                QTest.mousePress(window.canvas,Qt.MouseButton.LeftButton,pos=start)
+                assert window.canvas._box_gesture["handle"]=="E"
+                QTest.mouseMove(window.canvas,target)
+                assert window.canvas.objects==expected_objects
+                QTest.mouseRelease(window.canvas,Qt.MouseButton.LeftButton,pos=target)
+                idle()
+                assert window.canvas.objects!=expected_objects and window.canvas.geometry_intent==intent
+                edited=copy.deepcopy(window.canvas.objects)
+                QTest.mouseClick(window.undo_btn,Qt.MouseButton.LeftButton)
+                assert window.canvas.objects==expected_objects and not window.dirty
+                QTest.mouseClick(window.redo_btn,Qt.MouseButton.LeftButton)
+                assert window.canvas.objects==edited and window.dirty
+                QTest.mouseClick(window.save_btn,Qt.MouseButton.LeftButton)
+                idle()
+                assert len(dialogs)==2
+                previous=revised
+                revised=studio.get_asset(identifier)
+                assert revised["revision"]==previous["revision"]+1
+                assert revised["objects"]==edited and not window.dirty
+                assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                            include_presence=True)==(8,intent,True)
         finally:
             if window._job is not None:
                 window._job.control.cancel()
@@ -1800,3 +1842,78 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
         assert studio.get_asset(identifier)==revised
         assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
                     include_presence=True)==(8,intent,True)
+
+
+def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch):
+    import copy,time
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    for flag in ("RECTANGLE","ELLIPSE","FREEHAND","OBB","DERIVED_VIEWS"):
+        monkeypatch.setenv("MLF_DEV_"+flag,"1")
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        window=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        def idle():
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+                if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:
+                    break
+            assert window._job is None and not window._derived_timer.isActive()
+            assert not window._derived_refresh_pending and not errors,errors
+        try:
+            window.resize(1440,900);window.show();window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            app.processEvents()
+            assert not window.canvas.intent_enabled
+            assert "drag" not in window.tool_buttons["BOX"].toolTip()
+            assert all(not window.tool_buttons[m].isEnabled() for m in ("ELLIPSE","FREEHAND","OBB"))
+            window.select_tool("ELLIPSE")
+            assert window.canvas.tool_mode!="ELLIPSE"
+            p,_,facts=claim
+            sha=publish(authority,"taxonomy-admin-plants",p)
+            obj={"id":"region","categoryId":"PL-DAMAGE","points":[[5,3],[22,3],[22,12],[5,12]]}
+            saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                        [obj],[(p,sha,facts)],{"region":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},migrate=True)["asset"]
+            window.load_asset(identifier)
+            window.category.setCurrentIndex(window.category.findData("PL-DAMAGE"))
+            window.object_list.setCurrentRow(0)
+            window.select_tool("DRAW")
+            assert window.canvas.intent_enabled and "drag" in window.tool_buttons["BOX"].toolTip()
+            before=copy.deepcopy((window.canvas._history_state(),window.canvas._undo,
+                                  window.canvas._redo,window.dirty))
+            for mode in ("AABB","OBB","AABB_OBB","SEMANTIC_MAP"):
+                window.overlay.setCurrentIndex(window.overlay.findData(mode))
+                idle()
+                result=window.canvas._current_derived_view()
+                assert result is not None and window.canvas.overlay_mode==mode
+                if mode in ("AABB","AABB_OBB"):assert result["aabb"]["cocoXYWH"]==[5,3,17,9]
+                if mode in ("OBB","AABB_OBB"):assert result["obb"]["area"]==pytest.approx(153)
+                if mode=="SEMANTIC_MAP":assert result["stats"]["classPixels"]["PL-DAMAGE"]==153
+                window.canvas.grab()
+                QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point((30,30)).toPoint())
+                assert not window.canvas.has_unfinished_geometry()
+                assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+                assert studio.get_asset(identifier)==saved
+            # Selecting the already-active DRAW must leave the read-only mode.
+            QTest.mouseClick(window.tool_buttons["DRAW"],Qt.MouseButton.LeftButton)
+            idle()
+            assert window.overlay.currentData()=="POLYGON" and window.canvas.overlay_mode=="POLYGON"
+            assert window.canvas._current_derived_view() is None and not window.derived_details.isVisible()
+            assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+        finally:
+            window._derived_timer.stop()
+            window._derived_refresh_pending=False
+            if window._job is not None:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
