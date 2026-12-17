@@ -278,3 +278,21 @@ Scope: existing TZ v1.5, not new requirements. Candidate accountable implementat
 | ENG.R2.1–.4 | Dependent implementation BLOCKED pending A1 exit |
 | ENG.R2.RQ | OPEN |
 Independent A1 review/owner decision still required for intent persistence, atomic boundary, coverage and RTM. A2 requires agreed fidelity, benchmark protocol, hard resource budgets and proof per TZ.02–.05. No runtime, schema, wire, CI or application change in this document commit. Existing Foundation Track retains all open gates. Next runnable scope after A1: common guard and explicit DRAW dispatch, then history/gesture proof, no new tool controls. Verify new exact SHA on relevant workflow evidence before dependent implementation.
+
+## 7. A1 follow-up — direct guard audit and executable baseline cases
+Reviewed exact source `7db69533550f003ba851929f2a93abbef7a42803`, app.py blob 5171e60bf577fac280a7df11b125bbd4d13c5d20; client_shell.py 18949bb6f4a8b75b1f8a61190ac28975458fd9db. Existing safe Canvas guards are not replaced yet. Runtime work is dependent on A0-G/A1. The following is the focused semantic review of guard callers, not whole-project AST closure.
+
+| Current boundary | Actual static behavior | Required regression / later action |
+|---|---|---|
+| app.py:190–215,306–348 | vertex/translation query and cancel; tool switch rejects pending/stroke/gesture | preserve both captures, cancellation, history and mode denial |
+| app.py:510–569 | history blocks active capture and protected object changes | preserve legal pending undo and independent completed history |
+| app.py:799–811,845–895 | focus loss cancels vertex/translation; release commits after identity check | late release after cancellation must not commit; one mutation and changed signal on valid release |
+| app.py:923–1070 | implicit final else draws; finish_polygon lacks general capture check | explicit DRAW and direct-call guard at A2 |
+| app.py:1908,1941,1959,1988 | derivative/preparation/tile/import guards omit some capture state | unify precondition without widening business permissions |
+| app.py:2394,2431,2445 | AI start/callback/accept check pending/stroke but do not consistently use gesture query | guard direct actions and publication, preserve epoch/revision checks |
+| app.py:2690,2717,2929,2960–2984 | postprocess/separate/negative/approve have incomplete direct-handler guards; approve relies on UI enablement | deny competing mutation before modal/service calls; retain SARA checks |
+| client_shell.py:342–358,483,891,1296,1590,1773 | shell switch/evidence/submit paths use different pending predicates | consistent handler and UI deny/cancel policy; no implicit loss of draft |
+| smart_contour_ui.py:77–80; video_preview_ui.py:23–25 | check vertex drag but omit translation | reject active capture; concept_ui.py:53 delegates to Smart Contour, no separate mechanism |
+| app.py:3040–3095 | export/submit/backup operate on saved data and have different semantics | do not indiscriminately block all read-only/saved-data jobs; classify each actual business action |
+
+Tests authored in existing test_professional_polygon_editor.py: test_geometry_capture_cancel_preserves_history (2 capture types × 3 cancellation paths = 6 cases), test_geometry_capture_commit_one_history_one_signal (2 capture types = 2 cases). Real Qt mouse press/move/release, explicit cancellation, delivered focus-out and overlay switch; compare objects, mask-operation state, both history stacks and pending redo, assert no changed signal after rejection, exactly one entry/signal on commit, late/duplicate release no mutation. Existing behavior characterization only; focus event is synthetic, not physical UAT. No tests that intentionally fail on known gaps are added to required baseline before the implementation is admitted. No new runtime code or contract. Actual execution on the fresh SHA OPEN; independent design approval and A0-G remain OPEN.

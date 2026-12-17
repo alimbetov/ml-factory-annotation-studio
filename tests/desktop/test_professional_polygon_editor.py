@@ -249,3 +249,89 @@ def test_5000_vertex_kernel_benchmark(canvas,record_property):
     record_property("vertices",5000)
     record_property("kernel_p95_ms",round(p95,3))
     assert p95<500, f"5000-vertex kernel p95 {p95:.1f} ms exceeds provisional CI budget"
+
+@pytest.mark.parametrize("gesture",["vertex","translation"])
+@pytest.mark.parametrize("cancel",["explicit","focus","overlay"])
+def test_geometry_capture_cancel_preserves_history(canvas,gesture,cancel):
+    """Characterize existing cancellation, including a late mouse release."""
+    from PySide6.QtCore import QEvent,Qt
+    from PySide6.QtGui import QFocusEvent
+    from PySide6.QtTest import QTest
+
+    canvas.show()
+    QApplication.processEvents()
+    canvas.set_overlay("POLYGON",0)
+    canvas.set_tool("MOVE")
+    canvas.list_polygon_edit=True
+    # Keep both a completed history entry and a redo entry. Cancellation must
+    # not merely leave the objects intact while destroying either history.
+    canvas.move_vertex(0,[90,90])
+    canvas.move_vertex(0,[80,80])
+    canvas.undo()
+    assert canvas.can_undo() and canvas.can_redo()
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo))
+    changed=[]
+    canvas.changed.connect(lambda:changed.append(True))
+    start=canvas.map_point(canvas.objects[0]["points"][0] if gesture=="vertex" else [200,175]).toPoint()
+    end=canvas.map_point([70,80] if gesture=="vertex" else [240,195]).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(canvas,end,20)
+    assert canvas.geometry_gesture_active()
+    assert (canvas._vertex_drag is not None)==(gesture=="vertex")
+    assert (canvas.translation is not None)==(gesture=="translation")
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    assert not changed
+    assert not canvas.can_undo() and not canvas.can_redo()
+    with pytest.raises(ValueError):
+        canvas.set_tool("BOX")
+    canvas.undo()
+    canvas.redo()
+    canvas.remove_object(0)
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    if cancel=="explicit":
+        canvas.cancel_geometry_gesture()
+    elif cancel=="focus":
+        QApplication.sendEvent(canvas,QFocusEvent(QEvent.Type.FocusOut))
+    else:
+        canvas.set_overlay("MASK",0)
+    assert not canvas.geometry_gesture_active()
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert not canvas.geometry_gesture_active()
+    assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo,canvas._pending_redo)==before
+    assert not changed
+
+
+@pytest.mark.parametrize("gesture",["vertex","translation"])
+def test_geometry_capture_commit_one_history_one_signal(canvas,gesture):
+    """Real pointer capture must not publish geometry until release."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    canvas.show()
+    QApplication.processEvents()
+    canvas.set_overlay("POLYGON",0)
+    canvas.set_tool("MOVE")
+    canvas.list_polygon_edit=True
+    original=copy.deepcopy(canvas.objects)
+    before_mask=copy.deepcopy(canvas.mask_operation)
+    changed=[]
+    canvas.changed.connect(lambda:changed.append(True))
+    start=canvas.map_point(original[0]["points"][0] if gesture=="vertex" else [200,175]).toPoint()
+    end=canvas.map_point([80,90] if gesture=="vertex" else [240,195]).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(canvas,end,20)
+    assert canvas.geometry_gesture_active()
+    assert canvas.objects==original and not canvas._undo and not changed
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert not canvas.geometry_gesture_active()
+    committed=copy.deepcopy(canvas.objects)
+    assert committed!=original and len(canvas._undo)==1 and not canvas._redo
+    assert canvas.mask_operation==before_mask and changed==[True]
+    # A duplicate release must not create a second commit.
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+    assert canvas.objects==committed and len(canvas._undo)==1 and changed==[True]
+    canvas.undo()
+    assert canvas.objects==original and canvas.mask_operation==before_mask
+    canvas.redo()
+    assert canvas.objects==committed and canvas.mask_operation==before_mask
+    assert len(canvas._undo)==1 and changed==[True,True,True]
