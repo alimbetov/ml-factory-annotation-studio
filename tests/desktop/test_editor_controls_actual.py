@@ -1020,3 +1020,85 @@ def test_saved_target_context_rejects_changed_revision(editor,monkeypatch):
     monkeypatch.setattr(window.studio,"get_asset",lambda identifier:changed)
     assert not window.saved_target_current(context,target)
     assert not window.dirty and not errors
+
+@pytest.mark.parametrize("boundary",["epoch","selection","binding"])
+def test_classification_modal_rejects_changed_context(editor,monkeypatch,boundary):
+    from PySide6.QtWidgets import QDialog
+    window,errors=editor
+    window.open_page(window.workspace_page)
+    window.workspace_items.setCurrentRow(0)
+    identifier=window.workspace_items.currentItem().data(Qt.ItemDataRole.UserRole)
+    before=window.studio.get_asset(identifier)
+    bound=window.studio.material_binding(identifier)
+    writes=[]
+    monkeypatch.setattr(window.studio,"set_material_categories",lambda *args:writes.append(args))
+    def accept(dialog):
+        if boundary=="epoch":window._ai_epoch+=1
+        elif boundary=="selection":window.workspace_items.setCurrentRow(-1)
+        else:
+            changed=dict(bound,material_json="[]")
+            monkeypatch.setattr(window.studio,"material_binding",lambda *args:changed)
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(QDialog,"exec",accept)
+    window.bind_workspace_material()
+    assert not writes and not errors
+    assert window.studio.get_asset(identifier)==before
+
+
+def test_classification_commit_reload_failure_requires_reopen(editor,monkeypatch):
+    from PySide6.QtWidgets import QDialog,QListWidget
+    window,errors=editor
+    rectangle(window)
+    window.save()
+    before=window.studio.get_asset(window.asset["id"])
+    window.open_page(window.workspace_page)
+    window.workspace_items.setCurrentRow(0)
+    assert window.workspace_items.currentItem().data(Qt.ItemDataRole.UserRole)==before["id"]
+    def accept(dialog):
+        choices=dialog.findChild(QListWidget)
+        for index in range(choices.count()):
+            choices.item(index).setCheckState(Qt.CheckState.Unchecked)
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(QDialog,"exec",accept)
+    with monkeypatch.context() as patch:
+        def fail(*args):raise ValueError("injected classification reload failure")
+        patch.setattr(window,"load_asset",fail)
+        window.bind_workspace_material()
+    after=window.studio.get_asset(before["id"])
+    assert after["revision"]==before["revision"]+1
+    assert after["objects"]==before["objects"]
+    assert window.studio.material_binding(before["id"])["material_json"]=="[]"
+    assert window.asset is None and not window.canvas.isEnabled()
+    assert len(errors)==1 and "Запись завершена" in errors[0]
+    window.load_asset(before["id"])
+    assert window.asset==after
+
+
+@pytest.mark.parametrize("route",["image-picker","video-picker","video-interval","image-confirm","video-confirm"])
+def test_import_modal_changed_context_cannot_schedule(editor,monkeypatch,route):
+    from pathlib import Path
+    from desktop import app as desktop_app
+    window,errors=editor
+    jobs=[]
+    monkeypatch.setattr(window,"start_job",lambda *args,**kwargs:jobs.append(args))
+    def pick(*args,**kwargs):
+        window._ai_epoch+=1
+        return "fixture.png",""
+    def interval(*args,**kwargs):
+        window._ai_epoch+=1
+        return 2,True
+    def confirm():
+        window._ai_epoch+=1
+        return True
+    if route.endswith("picker"):
+        monkeypatch.setattr(desktop_app.QFileDialog,"getOpenFileName",pick)
+        (window.import_dialog if route=="image-picker" else window.video_dialog)()
+    elif route=="video-interval":
+        monkeypatch.setattr(desktop_app.QInputDialog,"getInt",interval)
+        window.video_options(Path("fixture.mp4"))
+    else:
+        monkeypatch.setattr(window,"confirm_discard",confirm)
+        if route=="image-confirm":window.import_path(Path("fixture.png"))
+        else:window.import_video_path(Path("fixture.mp4"),2)
+    assert not jobs and not errors
+    assert window.asset["revision"]==0

@@ -2150,40 +2150,53 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def import_dialog(self):
+        context=smart_contour_ui.editor_context(self)
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт изображения", "", "Изображения (*.png *.jpg *.jpeg)")
-        if filename:
+        if filename and self.import_context_current(context):
             self.import_path(Path(filename))
 
+    def import_context_current(self,context):
+        if self._job is not None or smart_contour_ui.editor_context(self)!=context:
+            self.status.setText("Контекст импорта изменился. Операция отменена.")
+            return False
+        return True
+
     def import_path(self, path):
-        if self._job is not None or not self.confirm_discard():
+        context=smart_contour_ui.editor_context(self)
+        if self._job is not None or not self.confirm_discard() or not self.import_context_current(context):
             return
+        studio=self.studio
         def operation(control):
             control.progress("Чтение и нормализация изображения…")
-            return self.studio.import_file(path, before_commit=control.publish)
+            return studio.import_file(path, before_commit=control.publish)
         def success(asset):
             if self.reload_published_asset(asset):
                 self.status.setText("Изображение импортировано. Исходный файл сохранён отдельно.")
         self.start_job("Импорт…", operation, success)
 
     def video_dialog(self):
+        context=smart_contour_ui.editor_context(self)
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт видео", "", "Видео (*.mp4 *.mov *.avi)")
-        if filename:
+        if filename and self.import_context_current(context):
             self.video_options(Path(filename))
 
     def video_options(self, path):
         if self._job is not None:
             return
+        context=smart_contour_ui.editor_context(self)
         interval, accepted = QInputDialog.getInt(
             self, "Интервал кадров", "Извлекать первый кадр не раньше каждой границы, секунд:",
             2, 1, 600, 1)
-        if accepted:
+        if accepted and self.import_context_current(context):
             self.import_video_path(path, interval)
 
     def import_video_path(self, path, interval):
-        if self._job is not None or not self.confirm_discard():
+        context=smart_contour_ui.editor_context(self)
+        if self._job is not None or not self.confirm_discard() or not self.import_context_current(context):
             return
+        studio=self.studio
         def operation(control):
-            return self.studio.import_video(path, interval, checkpoint=control.checkpoint,
+            return studio.import_video(path, interval, checkpoint=control.checkpoint,
                                             progress=control.progress, before_commit=control.publish)
         def success(assets):
             if assets and self.reload_published_asset(assets[0]):

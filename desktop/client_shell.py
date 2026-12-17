@@ -1518,19 +1518,24 @@ class ClientWindow(StudioWindow):
 
     def bind_workspace_material(self):
         item = self.workspace_items.currentItem()
-        if item is None or self._job is not None or not self.confirm_discard():
+        if item is None or self._job is not None:
+            return
+        if self.dirty or self.canvas.has_unfinished_geometry():
+            QMessageBox.warning(self,"Классификатор","Сохраните или отмените изменения в редакторе.")
             return
         if self.project_taxonomy is None or self.taxonomy_descriptor is None:
             QMessageBox.warning(self, "Классификатор", "Сначала загрузите проверенный классификатор проекта.")
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
+            studio,cache,descriptor=self.studio,self.taxonomy_cache,self.taxonomy_descriptor
+            context=self.saved_modal_context()
             current, _ = self.taxonomy_repository.current()
-            if self.taxonomy_descriptor != current:
+            if descriptor != current:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: обновите классификатор проекта")
-            asset = self.studio.get_asset(identifier)
-            bound = self.studio.material_binding(identifier)
-            migration = bool(bound and bound["sha"] != self.taxonomy_descriptor.sha256)
+            asset = studio.get_asset(identifier)
+            bound = studio.material_binding(identifier)
+            migration = bool(bound and bound["sha"] != descriptor.sha256)
             existing = set(json.loads(bound["material_json"])) if bound and not migration else set()
             dialog = QDialog(self)
             dialog.setWindowTitle("Классификация материала")
@@ -1575,18 +1580,31 @@ class ClientWindow(StudioWindow):
             layout.addWidget(cancel)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
+            if not self.saved_target_current(context,asset):return
+            selected=self.workspace_items.currentItem()
+            if (selected is None or selected.data(Qt.ItemDataRole.UserRole)!=identifier
+                    or self.taxonomy_cache is not cache or self.taxonomy_repository.current()[0]!=descriptor
+                    or studio.material_binding(identifier)!=bound):
+                self.status.setText("Контекст классификации изменился. Операция отменена.")
+                return
             labels = [choices.item(i).data(Qt.ItemDataRole.UserRole) for i in range(choices.count())
                       if choices.item(i).checkState() == Qt.CheckState.Checked]
             if migration:
                 mapping = {key: selector.currentData() for key, selector in selectors.items()}
-                self.studio.rebind_project_taxonomy(self.taxonomy_cache, self.taxonomy_descriptor,
-                    identifier, asset["revision"], labels, mapping)
+                studio.rebind_project_taxonomy(cache,descriptor,identifier,asset["revision"],labels,mapping)
             elif bound:
-                self.studio.set_material_categories(self.taxonomy_cache, identifier, asset["revision"], labels)
+                studio.set_material_categories(cache,identifier,asset["revision"],labels)
             else:
-                self.studio.bind_project_taxonomy(self.taxonomy_cache, self.taxonomy_descriptor, identifier, labels)
+                studio.bind_project_taxonomy(cache,descriptor,identifier,labels)
+            # The initial binding returns a binding record, not an asset/revision.
+            # All three branches have committed when control reaches this point.
+            try:
+                self.load_asset(identifier)
+            except Exception as exc:
+                self.recover_published_asset("классификация материала",exc)
+                return
             self.open_page(self.editor_page)
-            self.load_asset(identifier)
+            self.status.setText("Классификация материала сохранена.")
         except Exception as exc:
             self.show_error(exc)
 
