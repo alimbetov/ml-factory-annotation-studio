@@ -1235,3 +1235,74 @@ def test_v8_new_local_source_registration_is_not_submission(tmp_path,monkeypatch
             w.close()
             w.deleteLater()
             app.processEvents()
+
+
+@pytest.mark.parametrize("kind",["polygon","rle"])
+def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
+    import copy
+    import time
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from backend.studio.geometry import mask_from_array
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        obj={"id":"selected","categoryId":"PL-DAMAGE"}
+        if kind=="polygon":obj["points"]=[[5,3],[22,3],[22,12],[5,12]]
+        else:
+            mask=np.zeros((48,64),np.uint8)
+            mask[3:12,5:22]=1
+            mask[5:8,7:11]=0
+            obj.update(geometryType="MASK",maskRle=mask_from_array(mask,64,48))
+        saved=studio.save(identifier,draft["revision"],[obj])
+        window=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        def idle():
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents()
+                QTest.qWait(10)
+            assert window._job is None and not errors,errors
+        try:
+            window.show()
+            window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            window.object_list.setCurrentRow(0)
+            app.processEvents()
+            assert window.overlay.findData("AABB")==-1  # no premature exposure
+            before=copy.deepcopy((window.canvas._history_state(),window.canvas._undo,
+                                  window.canvas._redo,window.dirty))
+            window.canvas.locked_objects.add("selected")
+            window._preview_derived_aabb()
+            idle()
+            view=window.canvas._current_derived_aabb()
+            assert view["cocoXYWH"]==[5,3,17,9]
+            assert view["pixelArea"]==(153 if kind=="polygon" else 141)
+            window.canvas.grab()  # actual Qt paint, including read-only rectangle
+            assert (window.canvas._history_state(),window.canvas._undo,
+                    window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+            window.canvas.hidden_objects.add("selected")
+            assert window.canvas._current_derived_aabb() is None
+            window._preview_derived_aabb()
+            assert window._job is None and window.canvas._derived_aabb is None
+            window.canvas.hidden_objects.clear()
+            window.canvas.locked_objects.clear()
+            window._preview_derived_aabb();idle()
+            assert window.canvas._current_derived_aabb() is not None
+            window.canvas.set_overlay("POLYGON",-1)
+            assert window.canvas._current_derived_aabb() is None
+            assert studio.get_asset(identifier)==saved
+        finally:
+            if window._job is not None:
+                window._job.control.cancel()
+                window._job.wait(10000)
+                app.processEvents()
+            window.close()
+            window.deleteLater()
+            app.processEvents()

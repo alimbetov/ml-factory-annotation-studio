@@ -135,3 +135,37 @@ def test_existing_smart_contour_exact_raster_oracle(kind):
     # topology, hence symmetric boundary Hausdorff distance exactly zero.
     if kind in {"hole","multipart","diagonal_touch"}:
         assert actual.get("geometryType")=="MASK"
+
+
+@pytest.mark.parametrize("kind",["polygon","single_pixel","hole_multipart","rle_precedence"])
+def test_eng_b1_aabb_independent_occupied_cell_views(kind):
+    import copy
+    from backend.studio.cv2d_geometry import aabb_views
+    w,h=37,23
+    mask=np.zeros((h,w),np.uint8)
+    obj={"id":"aabb","categoryId":"class-1"}
+    if kind=="polygon":
+        mask[3:12,5:22]=1
+        obj["points"]=[[5,3],[22,3],[22,12],[5,12]]
+    elif kind=="single_pixel":
+        mask[-1,-1]=1
+    elif kind=="hole_multipart":
+        mask[2:12,4:17]=1
+        mask[5:8,7:11]=0
+        mask[-2:,-3:]=1
+    else:
+        mask[7:10,19:25]=1
+        obj["points"]=[[1,1],[4,1],[4,4],[1,4]]
+    if kind!="polygon":
+        obj["maskRle"]=mask_from_array(mask,w,h)
+        if "points" not in obj:obj["geometryType"]="MASK"
+    before=copy.deepcopy(obj)
+    box,area=independent_stats(mask)
+    x,y,bw,bh=box
+    value=aabb_views(obj,w,h)
+    assert value["cocoXYWH"]==box
+    assert value["torchvisionXYXY"]==[x,y,x+bw,y+bh]
+    assert value["yoloCXCYWH"]==pytest.approx([(2*x+bw)/(2*w),(2*y+bh)/(2*h),bw/w,bh/h])
+    assert value["pixelArea"]==area
+    assert obj==before
+    if kind=="rle_precedence":assert value["polygonExtremaXYXY"]==[1.,1.,4.,4.]

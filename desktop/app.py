@@ -114,6 +114,7 @@ class Canvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image = QImage()
         self._paint_cache = {}
+        self._derived_aabb = None
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self._pending_redo: list[list[float]] = []
@@ -175,6 +176,7 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
+        self._derived_aabb=None
         self._paint_cache.clear()
         self.image = image
         self.sara_new_area=QImage()
@@ -289,6 +291,8 @@ class Canvas(QWidget):
         previous_mode = self.overlay_mode
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
+        if previous_mode != mode or self.selected_object_id != identifier:
+            self._derived_aabb=None
         if self.pointer_capture_active() and (previous_mode != mode or self.selected_object_id != identifier):
             self.cancel_geometry_gesture()
         if self.selected_index != selected_index or self.selected_object_id != identifier:
@@ -821,6 +825,20 @@ class Canvas(QWidget):
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
         self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
 
+    def _current_derived_aabb(self):
+        # Read-only development preview. Never use it as an editing target,
+        # geometry claim or exporter input. The source snapshot is immutable
+        # for the job and compared to the live selection at display time.
+        if (self._derived_aabb is None or self.image.isNull() or not self.overlays_visible
+                or self.edit_block_reason or self.has_unfinished_geometry()
+                or not 0<=self.selected_index<len(self.objects)):
+            return None
+        image_key,source,view=self._derived_aabb
+        if (image_key!=self.image.cacheKey() or source!=self.objects[self.selected_index]
+                or source["id"] in self.hidden_objects):
+            return None
+        return view
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#172732"))
@@ -890,6 +908,14 @@ class Canvas(QWidget):
                     draw_vertices(painter)
         if not vertices_drawn:
             self._paint_cache.pop("vertices",None)
+        aabb=self._current_derived_aabb()
+        if aabb is not None:
+            x1,y1,x2,y2=aabb["torchvisionXYXY"]
+            painter.save()
+            painter.setPen(QPen(QColor("#ffcf55"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(map_point((x1,y1)),map_point((x2,y2))))
+            painter.restore()
         if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible and not self.edit_block_reason and not self.object_protected(self.selected_index):
             painter.setPen(QPen(QColor("#ffcf55"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -2564,6 +2590,7 @@ class StudioWindow(QMainWindow):
                                           or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
 
     def on_canvas_changed(self):
+        self.canvas._derived_aabb=None
         # clear_ai itself refreshes action availability. Publish dirty state first.
         self.dirty = self.draft_changed()
         self.clear_ai()
@@ -2900,6 +2927,67 @@ class StudioWindow(QMainWindow):
             self.tool.blockSignals(False)
             self.show_error(exc)
         self.sync_tools()
+
+    def _preview_derived_aabb(self):
+        """ENG.B1 development route; no selector/action exposure before A2.
+
+        Derive the selected current draft object's occupied-pixel envelope in
+        the existing single Qt worker. No canonical write or history mutation.
+        """
+        from backend.studio.cv2d_geometry import aabb_views
+        canvas=self.canvas
+        if self._job is not None:return
+        canvas._derived_aabb=None
+        canvas.update()
+        index=self.object_list.currentRow()
+        if (self.asset is None or canvas.image.isNull() or canvas.edit_block_reason
+                or canvas.has_unfinished_geometry() or not canvas.overlays_visible
+                or index!=canvas.selected_index or not 0<=index<len(canvas.objects)):
+            self.status.setText("AABB: выберите доступный объект без незавершённого жеста.")
+            return
+        obj=canvas.objects[index]
+        if obj["id"] in canvas.hidden_objects:
+            self.status.setText("AABB: выбранный объект скрыт.")
+            return
+        w,h=canvas.image.width(),canvas.image.height()
+        encoded=len(obj.get("maskRle",{}).get("counts",""))
+        retained=sum(getattr(canvas,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))
+        retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
+        # Conservative explicit-buffer preflight for existing COCO validation
+        # and statistics, not an attestation of native scratch or peak RSS.
+        if (not 0<w*h<=60_000_000 or
+                4*w*h+2*encoded+16*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT):
+            self.status.setText("AABB: превышен бюджет 512 MiB.")
+            return
+        source=copy.deepcopy(obj)
+        categories=dict(canvas.categories)
+        context=smart_contour_ui.editor_context(self)
+        image_key=canvas.image.cacheKey()
+        mode=canvas.overlay_mode
+        studio=self.studio
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        def operation(control):
+            control.checkpoint()
+            view=aabb_views(source,w,h,categories)
+            control.checkpoint()
+            control.publish()
+            return view
+        def success(view):
+            if (context!=smart_contour_ui.editor_context(self) or canvas is not self.canvas
+                    or canvas.image.cacheKey()!=image_key or canvas.overlay_mode!=mode
+                    or canvas.edit_block_reason or canvas.has_unfinished_geometry()
+                    or not canvas.overlays_visible or self.object_list.currentRow()!=index
+                    or canvas.selected_index!=index or not 0<=index<len(canvas.objects)
+                    or canvas.objects[index]!=source or source["id"] in canvas.hidden_objects
+                    or studio.get_asset(identifier)["revision"]!=revision):
+                self.status.setText("AABB: устаревшее представление отброшено.")
+                return
+            canvas._derived_aabb=(image_key,source,view)
+            canvas.update()
+            x,y,bw,bh=view["cocoXYWH"]
+            self.status.setText(f"AABB · XYWH ({x:g}, {y:g}, {bw:g}, {bh:g}) · только просмотр")
+        self.start_job("Universal2D · AABB preview…",operation,success)
 
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
