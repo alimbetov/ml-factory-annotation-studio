@@ -971,21 +971,95 @@ def test_versioned_ai_acceptance_atomic_evidence(tmp_path,fail):
 
 
 def test_versioned_attributes_preserves_verified_intent(tmp_path):
+    import json
     from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,save_runtime_semantic_draft,runtime_geometry_state
     from backend.studio.cv2d_policy_authority import publish
-    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    from backend.studio.project_taxonomy import snapshot_bytes
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
+    admin="taxonomy-admin-plants"
+    registry=TaxonomyAuthority(authority)
+    row,(_,raw)=registry.admin_current(admin)
+    snapshot=json.loads(raw)
+    snapshot["taxonomyVersion"]="2.0.0"
+    snapshot["attributeDefinitions"]=[dict(attributeId="stage",name="stage",scope="MATERIAL",
+        categoryIds=["PL-LEAF"],type="ENUM",required=False,constraints={"options":["YOUNG","MATURE"]})]
+    registry.activate(admin,row["generation"],snapshot_bytes(snapshot))
     with Studio(workspace_for(authority.root,session)) as studio:
         identifier,draft,claim=setup(tmp_path,studio,session,authority)
         p,_,facts=claim
-        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
         sha=publish(authority,admin,p)
         claims=[(p,sha,facts)]
+        objects=[{"id":"object1","categoryId":"PL-DAMAGE","points":[[2,2],[13,2],[13,13],[2,13]]}]
+        intent={"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
         result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
-                                           [],claims,{},migrate=True)
+                                           objects,claims,intent,migrate=True)
         rev=result["asset"]["revision"]
+        values={"material":{"stage":"MATURE"},"instances":{}}
+        bad={"material":{"stage":"INVALID"},"instances":{}}
+        with pytest.raises(ValueError,match="INVALID_ATTRIBUTE"):
+            save_runtime_semantic_draft(studio,session,authority,identifier,rev,claims,
+                                       mutation=("ATTRIBUTES",bad))
+        assert studio.get_asset(identifier)==result["asset"]
         saved=save_runtime_semantic_draft(studio,session,authority,identifier,rev,claims,
-            mutation=("ATTRIBUTES",{"material":{},"instances":{}}))["asset"]
+            mutation=("ATTRIBUTES",values))["asset"]
         assert saved["revision"]==rev+1
+        assert studio.semantic_attributes(identifier)["values"]==values
+        assert saved["objects"]==result["asset"]["objects"]
+        assert runtime_geometry_state(studio,session,authority,identifier,rev+1)==(8,intent)
+
+
+@pytest.mark.parametrize("allowed",[False,True])
+def test_versioned_negative_policy_and_backup_restore(tmp_path,allowed):
+    import json
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,save_runtime_semantic_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import snapshot_bytes
+    from backend.studio.workspace_restore import restore_workspace
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin="taxonomy-admin-plants"
+    registry=TaxonomyAuthority(authority)
+    row,(_,raw)=registry.admin_current(admin)
+    snapshot=json.loads(raw)
+    snapshot["taxonomyVersion"]="2.0.0"
+    snapshot["materialRules"]={"minCategories":1,"maxCategories":1,"negativeAllowed":allowed}
+    registry.activate(admin,row["generation"],snapshot_bytes(snapshot))
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=registry.current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="negative-runtime",
+                       guideline_version="1",guideline_text="Verify all target objects.")
+        sha=publish(authority,admin,p)
+        old_facts=[(p,sha,{"objectCoverage":"UNKNOWN","negativeConfirmed":False})]
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                           [],old_facts,{},migrate=True)
+        rev=result["asset"]["revision"]
+        facts=[(p,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":True})]
+        def mutate(gate=lambda:None):
+            return save_runtime_semantic_draft(studio,session,authority,identifier,rev,facts,
+                                               mutation=("NEGATIVE",None),before_commit=gate)
+        if not allowed:
+            with pytest.raises(ValueError,match="IMAGE_DISPOSITION_BLOCKED"):mutate()
+            assert studio.get_asset(identifier)==result["asset"]
+            return
+        def fail():raise RuntimeError("injected negative publication failure")
+        with pytest.raises(RuntimeError,match="injected"):mutate(fail)
+        assert studio.get_asset(identifier)==result["asset"]
+        saved=mutate()["asset"]
+        assert saved["imageDisposition"]=="NEGATIVE" and saved["revision"]==rev+1
         assert runtime_geometry_state(studio,session,authority,identifier,rev+1,include_presence=True)==(8,{},True)
+        with transaction(studio.db_path) as db:
+            original=tuple(tuple(r) for r in db.execute("SELECT * FROM geometry_intent_evidence ORDER BY asset_id,revision"))
+            tasks=tuple(tuple(r) for r in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision"))
+        backup=tmp_path/"runtime-v8.sqlite3"
+        studio.backup_workspace(backup)
+        target=tmp_path/"restored-v8"
+        restored=restore_workspace(backup,target,digest(backup.read_bytes()),allow_candidate_v8=True)
+        assert restored["status"]=="SQLITE_V8_RESTORED_LOCAL_ONLY"
+        with Studio(target) as reopened:
+            assert reopened.get_asset(identifier)==saved
+            with transaction(reopened.db_path) as db:
+                assert db.execute("PRAGMA user_version").fetchone()[0]==8
+                assert tuple(tuple(r) for r in db.execute("SELECT * FROM geometry_intent_evidence ORDER BY asset_id,revision"))==original
+                assert tuple(tuple(r) for r in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision"))==tasks

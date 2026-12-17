@@ -524,3 +524,24 @@ Reviewed `c831ba17026bf3db7270ab8567443f80cc720cc8`. Empty object membership is 
 ## 44. ENG.R2 versioned existing AI and semantic mutations
 
 Reviewed `5b7e8bf4c7712db6e213248fd14270e758244619`. Existing AI acceptance, typed attributes and negative validators extracted to transaction-owned helpers; v7 public methods retain behavior. The existing Geometry Intent savepoint now invokes these same helpers for explicit versioned mutation, obtains unchanged claims from verified prior evidence, derives only observable single-source AI prompt provenance (mixed prompt kinds UNKNOWN), and compares AI event bytes before publication. The MOCK editor routes AI Acceptance, Attributes and Negative through the existing task-facts dialog and worker, with exact revision and modal checks; approval/submission and experimental Concept remain denied. New task facts are explicit, not automatically inherited. Added AI atomic rollback/stale-revision and empty-attribute mutation regression fixtures. Actual Qt workflow, nonempty typed attributes, negative, mixed prompts and complete consumer qualification still need execution/coverage. No new entity, model, wire contract or stage. Tests authored, not executed here.
+
+
+## 45. ENG.R2 consolidated qualification preparation, consumer reconciliation
+
+Reviewed `14cc3ab3f7059d772459c8cfcad2650c8010a245`. Existing runtime negative policy tests now cover both allowed/denied versioned paths, fault rollback and actual Studio backup/restore with exact Intent and Task Evidence bytes; attributes test uses real typed taxonomy values, invalid-value denial and unchanged-object claims. Added actual offscreen geometry resource probe to existing scripts/qualify_cv2d_resources.py (--editor output.json), using 60 MP, 200 objects, 5000-vertex polygon, dense RLE, 50 history mutations, Undo/Redo and selected overlay/oversized-all-mask denial. Captures native process high-water minus pre-geometry current RSS, sampled RSS, actual paintEvent p95, direct mutation-to-synchronous-paint p95, SHA/host/CPU/DPR; native memory includes other process initialization (conservative), direct mutation timing is NOT physical event-to-visible, and host/protocol acceptance is not yet proven. Existing Linux kernel cases unchanged. No PASS until execution and review.
+
+Current disposition against existing C01–C44 inventory (no new registry):
+
+| Existing IDs | Current source/semantic disposition | Remaining predicate |
+|---|---|---|
+| C01–C10 | Canvas install, tools/gestures, history, overlay, baseline; explicit budgets and origin for known creation | Full actual operation/gesture/pressure matrix |
+| C11–C13 | Existing source transformations, dirty and object list; unchanged-object claim retention | Transitive transformation and UI regression |
+| C14–C18 | AI versioned acceptance, mask/contour/refine, canonical save/reopen; edits invalidate | Actual AI/ROI/contour/mixed prompts, all operation provenance |
+| C19–C24 | Negative/attributes versioned, approval and v8 submission denied; scope/navigation/task preview | UI direct/modal/failure parity, taxonomy rebind/rework disposition |
+| C25–C27 | Smart Contour existing provenance; experimental Concept remains denied on intent-bearing revisions; video candidate unchanged | Actual indirect routes, no portfolio expansion |
+| C28–C33 | Canonical validation, shared revision writer, explicit unknown imports, exact intent and policy checks | Full call graph and independent numeric evidence |
+| C34–C38 | v8 submission guard, existing wire/export/review; immutable mask/AI events | Existing staged archive send/reconciliation and all export/training consumers |
+| C39–C40 | Existing SARA policy; backup/restore verifies versioned revision chain | Actual restore/old binary/remote scope and CAS recovery |
+| C41–C44 | Recipe/review/dataset, wire parsing, separation and Dataset Manager retain existing authority | Indirect consumer semantic inventory and admission |
+
+All 44 IDs accounted for at group level; this is not complete independently verified call-site closure. Full RSS/latency/fidelity/GUI/restore/CI results OPEN. No new stage/entity/tool.
