@@ -156,3 +156,21 @@ def test_large_sparse_capsule_and_topology_match_local_oracle():
     assert topology(out,q())==topology(encoded(expected,q()),q())
     with pytest.raises(ValueError,match="ISTE_BRUSH_ROI_LIMIT"):
         sparse_capsule_stroke(h,w,[(0,0),(w-1,h-1)],3,q())
+
+@pytest.mark.parametrize("diagonal",[False,True])
+def test_large_shared_trace_exact_local_halo(diagonal):
+    from backend.studio.iste_geometry import Mask,area
+    from backend.studio.iste_runtime import lift,crop
+    from backend.studio.iste_spatial import shared_trace
+    a,b,_,_=fixture()
+    h,w=6000,10000;x,y=8000,4000
+    H,W=a.shape
+    trace=[(4,1),(4,2),(5,3),(5,4),(4,4),(4,5)] if diagonal else [(4,1),(4,2),(5,2),(5,4),(4,4),(4,5)]
+    small=(region("a","A",a),region("b","B",b))
+    expected=shared_trace(small,"a","b",trace,budget(),diagonal=diagonal)
+    full=Mask(h,w,"")
+    old=tuple(Region(r.id,r.category,lift(r.mask,full,(x,y,W,H),budget())) for r in small)
+    out=shared_trace(old,"a","b",[(u+x,v+y) for u,v in trace],budget(),diagonal=diagonal)
+    for local,result in zip(expected,out):
+        assert crop(result.mask,(x,y,W,H),budget())==local.mask
+        assert area(result.mask,budget())==area(local.mask,budget())

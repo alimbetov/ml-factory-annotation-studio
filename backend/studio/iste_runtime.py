@@ -34,6 +34,19 @@ def crop(mask,box,budget):
     return encode(h,w,_coalesce(spans()),budget)
 
 
+def crop_regions(regions,box,budget):
+    """Retain exact local support and identity, omit empty intersections."""
+    _,_,w,h=box
+    if 128*w*h>budget.allocation_bytes:
+        raise ValueError("ISTE_ALLOCATION")
+    local=[]
+    for r in regions:
+        m=crop(r.mask,box,budget)
+        if area(m,budget):
+            local.append(Region(r.id,r.category,m,r.locked))
+    return tuple(local)
+
+
 def lift(local,full,box,budget):
     x,y,w,h=_window(full,box); H=full.height
     if (local.height,local.width)!=(h,w): raise ValueError('ISTE_ROI_SHAPE')

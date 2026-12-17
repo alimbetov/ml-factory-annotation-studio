@@ -676,3 +676,65 @@ def test_iste_large_sparse_identity_and_morphology(monkeypatch):
     assert out["changes"][0]["after"]==260
     assert out["changes"][0]["afterTopology"]==[1,0]
     assert iste_replay_spatial([objects[0]],w,h,cats,{"a":claims["a"]},set(),out["binding"])==out["objects"]
+
+@pytest.mark.parametrize("operation",["fill","gap"])
+def test_iste_large_closed_component_exact_and_replay(operation,monkeypatch):
+    from backend.studio.cv2d_geometry import iste_spatial_candidate,iste_replay_spatial
+    from backend.studio.iste_geometry import Mask,Budget
+    from backend.studio.iste_runtime import lift,crop
+    from backend.studio.iste_spatial import encoded,dense
+    h,w=6000,10000;x,y=8000,4000;cats={"a":"A","b":"B"}
+    def q():return Budget(50_000_000,50_000_000)
+    yy,xx=np.indices((12,12))
+    support=(xx>=2)&(xx<9)&(yy>=2)&(yy<9)
+    gap=(xx>=4)&(xx<7)&(yy>=4)&(yy<7)
+    local=[("a",support&~gap)] if operation=="fill" else [
+        ("a",support&~gap&(xx+yy<10)),("b",support&~gap&(xx+yy>=10))]
+    def obj(i,m):
+        return {"id":i,"categoryId":i,"geometryType":"MASK",
+                "maskRle":{"size":[m.height,m.width],"counts":m.counts}}
+    small=[obj(i,encoded(m.astype(np.uint8),q())) for i,m in local]
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for o in small}
+    args={"other_id":"b"} if operation=="gap" else {}
+    expected=iste_spatial_candidate(small,12,12,cats,claims,set(),operation,"a",seed=[5,5],**args)
+    objects=[obj(i,lift(encoded(m.astype(np.uint8),q()),Mask(h,w,""),(x,y,12,12),q())) for i,m in local]
+    decode=coco_mask.decode
+    def bounded(rle,*args,**kwargs):
+        assert rle["size"][0]*rle["size"][1]<=2_000_000
+        return decode(rle,*args,**kwargs)
+    monkeypatch.setattr(coco_mask,"decode",bounded)
+    out=iste_spatial_candidate(objects,w,h,cats,claims,set(),operation,"a",seed=[x+5,y+5],**args)
+    for a,b in zip(expected["objects"],out["objects"]):
+        m=Mask(h,w,b["maskRle"]["counts"])
+        np.testing.assert_array_equal(dense(crop(m,(x,y,12,12),q()),q()),
+                                      decode(coco_stats(a,12,12)["rle"]))
+    assert iste_replay_spatial(objects,w,h,cats,claims,set(),out["binding"])==out["objects"]
+    with pytest.raises(ValueError,match="ISTE_FILL_OPEN"):
+        iste_spatial_candidate(objects,w,h,cats,claims,set(),operation,"a",seed=[x,y],**args)
+
+
+def test_iste_large_sparse_ai_evidence_replay(monkeypatch):
+    from backend.studio.cv2d_geometry import iste_region_candidate,iste_local_preview
+    from backend.studio.segmentation import ImageIdentity,Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,rebuild_iste
+    from backend.studio.iste_geometry import Budget,encode
+    w,h=10000,6000;x,y=8000,4000;cats={"a":"A"}
+    m=encode(h,w,((col*h+y,col*h+y+20) for col in range(x,x+20)),Budget(100000,100000))
+    image=ImageIdentity("large-ai","a"*64,2,w,h)
+    proposal=Proposal(image,"new","a",m.counts,"grabcut","fixture",.8)
+    prompts=Prompts(((x+5.,y+5.,1),))
+    decode=coco_mask.decode
+    def bounded(rle,*args,**kwargs):
+        assert rle["size"][0]*rle["size"][1]<=2_000_000
+        return decode(rle,*args,**kwargs)
+    monkeypatch.setattr(coco_mask,"decode",bounded)
+    out=iste_region_candidate([],proposal.object(),w,h,cats,{},set(),"protect",
+                               proposal=proposal,prompts=prompts,expected_image=image,preview=False)
+    assert out["objects"]==[proposal.object()]
+    preview=iste_local_preview([],out["objects"],w,h,cats,out["changes"])
+    assert np.all(preview["after"]==1)
+    event=prepare_iste(proposal,prompts,"protect",set(),"b"*64,[],out["objects"])
+    assert rebuild_iste(event,[],image,cats,{},"b"*64)[2]==out["objects"]
+    with pytest.raises(ValueError,match="ISTE_PROMPT_CONFLICT"):
+        iste_region_candidate([],proposal.object(),w,h,cats,{},set(),"protect",proposal=proposal,
+            prompts=Prompts(((0.,0.,1),)),expected_image=image,preview=False)

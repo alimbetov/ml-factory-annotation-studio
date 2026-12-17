@@ -140,8 +140,8 @@ def run(window):
         protected=frozenset(c.locked_objects|c.hidden_objects)
         if category not in categories:raise ValueError("ISTE: класс вне Semantic Policy")
         large=target["width"]*target["height"]>2_000_000
-        if large and (not manual or guard is None):
-            raise ValueError("ISTE: для большого изображения требуется Protect и локальный Polygon Preview")
+        if large and guard is None:
+            raise ValueError("ISTE: для большого изображения требуется Protect и локальный Preview")
         request=window.ai_request_context() if ai else None
         proposal=window.ai_proposal if ai else None
         prompts=Prompts(tuple(c.ai_points),c.ai_box) if ai else None
@@ -421,7 +421,6 @@ def recover_selected(window):
 def can_shared(window):
     c=window.canvas
     if (c.iste_guard is None or not window.asset or window._job is not None
-            or window.asset["width"]*window.asset["height"]>2_000_000
             or c.edit_block_reason or c.pointer_capture_active()
             or c.tool_mode!="DRAW" or len(c.pending)<2 or c.mask_operation is not None):
         return False

@@ -815,7 +815,7 @@ class Canvas(QWidget):
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
             claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
-        if iste_pending is not None and (self.iste_chain_required or self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")):
+        if iste_pending is not None and (self.iste_chain_required or getattr(self.iste_guard,"large_image",False) or self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")):
             kind="AI" if iste_tool=="ISTE_AI" else iste_pending["operation"].upper()
             iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):

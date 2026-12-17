@@ -528,7 +528,8 @@ class ClientWindow(StudioWindow):
                 and ((self.canvas.tool_mode=="DRAW" and len(self.canvas.pending)>=3
                       and not self.canvas.pointer_capture_active()
                       and (self.asset["width"]*self.asset["height"]<=2_000_000 or active))
-                     or (self.asset["width"]*self.asset["height"]<=2_000_000 and (self.can_accept_ai() or shared))
+                     or ((self.asset["width"]*self.asset["height"]<=2_000_000 or active)
+                         and (self.can_accept_ai() or shared))
                      or recover)))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui

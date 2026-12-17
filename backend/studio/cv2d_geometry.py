@@ -662,9 +662,9 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     from .iste_proposal import constrain_proposal
     _dimensions(width,height)
     large=width*height>2_000_000
-    # Sparse non-preview region planning does not need a full semantic raster.
-    # Keep the existing full-frame preview and AI proposal fences intact.
-    if large and (preview or proposal is not None):
+    # Sparse non-preview planning does not need a full semantic raster.
+    # Large AI prompts are checked directly against exact RLE by constrain_proposal.
+    if large and preview:
         raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
     if mode not in ("protect","transfer"):
         raise GeometryError("ISTE_OPERATION")
@@ -695,7 +695,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
         from .segmentation import require_consistent_proposal
         if proposal.object()!=checked or expected_image is None or prompts is None:
             raise GeometryError("ISTE_PROPOSAL_IDENTITY")
-        require_consistent_proposal(proposal,prompts)
+        if not large:require_consistent_proposal(proposal,prompts)
         result=constrain_proposal(old,proposal,prompts,expected_image,new.id,new.category,mode,budget)
     source={o["id"]:o for o in objects}
     previous={r.id:r for r in old}
@@ -887,15 +887,13 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     """Bounded spatial proposal and exact replay binding, no mutation."""
     from .iste_geometry import Mask,Region,Budget,_check
     from .iste_spatial import shared_trace,topology,dense,encoded
-    from .iste_runtime import tiled_morphology
+    from .iste_runtime import tiled_morphology,crop_regions,lift
     from .iste_advanced import closed_fill,gap_proposal
     from .iste_geometry import combine,area
     from .training_class_mapping import canonical,digest
     import copy
     _dimensions(width,height)
     large=width*height>2_000_000
-    if large and operation not in ("expand","shrink"):
-        raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
     if validate_objects(objects,width,height,categories,decode_mask=not large)!=objects:
         raise GeometryError("ISTE_CANONICAL_INPUT")
     if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
@@ -929,19 +927,37 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
         if operation=="fill" and other_id is not None:raise GeometryError("ISTE_SPATIAL_FIELDS")
         if operation=="gap" and (other_id not in by_id or other_id==target_id or other_id in protected):
             raise GeometryError("ISTE_TARGET")
-        allowed=np.ones((height,width),np.uint8)
-        for r in old:
+        local=old;x=y=0;rw=width;rh=height
+        if large:
+            # A valid enclosure bounded only by the selected territory/ies
+            # must close within their union bbox plus one exterior pixel.
+            # All other intersecting territories participate in the proof.
+            bb=[bounds[target_id]]+([bounds[other_id]] if operation=="gap" else [])
+            x=max(0,math.floor(min(b[0] for b in bb))-1)
+            y=max(0,math.floor(min(b[1] for b in bb))-1)
+            rw=min(width,math.ceil(max(b[0]+b[2] for b in bb))+1)-x
+            rh=min(height,math.ceil(max(b[1]+b[3] for b in bb))+1)-y
+            if not (x<=seed[0]<x+rw and y<=seed[1]<y+rh):
+                raise GeometryError("ISTE_FILL_OPEN")
+            if rw*rh>2_000_000:raise GeometryError("ISTE_FILL_ROI_LIMIT")
+            local=crop_regions(old,(x,y,rw,rh),budget)
+        allowed=np.ones((rh,rw),np.uint8)
+        for r in local:
             checkpoint();allowed &= 1-dense(r.mask,budget)
-        component=closed_fill(encoded(allowed,budget),tuple(seed),budget)
+        # A component touching any ROI edge is rejected, including artificial
+        # edges; therefore no unseen continuation across tiles can be filled.
+        component=closed_fill(encoded(allowed,budget),(seed[0]-x,seed[1]-y),budget)
         if operation=="gap":
-            a,b,unresolved=gap_proposal(old,target_id,other_id,component,budget)
+            a,b,unresolved=gap_proposal(local,target_id,other_id,component,budget)
             additions={target_id:a,other_id:b}
         else:
             import cv2
             boundary=cv2.dilate(dense(component,budget),np.array([[0,1,0],[1,1,1],[0,1,0]],np.uint8))
-            contacts={r.id for r in old if np.any(boundary & dense(r.mask,budget))}
+            contacts={r.id for r in local if np.any(boundary & dense(r.mask,budget))}
             if contacts!={target_id}:raise GeometryError("ISTE_FILL_AMBIGUOUS")
             additions={target_id:component}
+        if large:
+            additions={i:lift(m,by_id[i].mask,(x,y,rw,rh),budget) for i,m in additions.items()}
         result=tuple(Region(r.id,r.category,combine(r.mask,additions[r.id],"union",budget),r.locked)
                      if r.id in additions and area(additions[r.id],budget) else r for r in old)
         _check(result,budget)

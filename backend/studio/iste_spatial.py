@@ -197,7 +197,7 @@ def shared_trace(regions,a_id,b_id,points,budget,margin=2,*,diagonal=False):
     if a_id not in by_id or b_id not in by_id or a_id==b_id:
         raise ValueError("ISTE_SHARED_TARGET")
     h,w=by_id[a_id].mask.height,by_id[a_id].mask.width
-    if not 0<h*w<=MAX_PIXELS or not 2<=len(points)<=10000 or type(margin) is not int or not 1<=margin<=8:
+    if not 0<h*w<=60_000_000 or not 2<=len(points)<=10000 or type(margin) is not int or not 1<=margin<=8:
         raise ValueError("ISTE_SHARED_TRACE")
     trace=[]
     for point in points:
@@ -233,10 +233,32 @@ def shared_trace(regions,a_id,b_id,points,budget,margin=2,*,diagonal=False):
                 ix+=1
             else:iy+=1
             chain.append((x+ix*dx,y+iy*dy))
-    budget.charge(work=h*w)
-    corridor=np.zeros((h,w),np.uint8)
-    corridor[top:bottom,left:right]=1
-    return shared(old,a_id,b_id,encoded(corridor,budget),chain,budget)
+    if h*w<=MAX_PIXELS:
+        budget.charge(work=h*w)
+        corridor=np.zeros((h,w),np.uint8)
+        corridor[top:bottom,left:right]=1
+        return shared(old,a_id,b_id,encoded(corridor,budget),chain,budget)
+    # One fixed pixel of context contains all anchors and all side/neighbor
+    # queries of the existing writable-corridor algorithm. No writable pixel
+    # is truncated at an artificial edge.
+    from .iste_runtime import crop_regions,patch
+    _check(old,budget)
+    if left>=right or top>=bottom:raise ValueError("ISTE_CORRIDOR")
+    x=max(0,left-1);y=max(0,top-1)
+    rw=min(w,right+1)-x;rh=min(h,bottom+1)-y
+    box=(x,y,rw,rh)
+    if rw*rh>MAX_PIXELS:raise ValueError("ISTE_SHARED_ROI_LIMIT")
+    local=crop_regions(old,box,budget)
+    budget.charge(work=rw*rh)
+    corridor=np.zeros((rh,rw),np.uint8)
+    corridor[top-y:bottom-y,left-x:right-x]=1
+    changed={r.id:r for r in shared(local,a_id,b_id,encoded(corridor,budget),
+                                    [(u-x,v-y) for u,v in chain],budget)}
+    prior={r.id:r for r in local}
+    output=tuple(Region(r.id,r.category,patch(r.mask,box,changed[r.id].mask,budget),r.locked)
+                 if r.id in (a_id,b_id) and changed[r.id]!=prior[r.id] else r for r in old)
+    _check(output,budget)
+    return output
 
 
 def magnetic_edges(mask,point,budget,cap=8):
