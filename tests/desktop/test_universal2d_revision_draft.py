@@ -2551,7 +2551,8 @@ def test_iste_pending_canvas_history_is_atomic():
     c.deleteLater();app.processEvents()
 
 
-def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch):
+@pytest.mark.parametrize("multiple",[False,True])
+def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,multiple):
     """Real Proposal fixture through existing ClientWindow action; not inference."""
     import copy,time
     import numpy as np
@@ -2616,11 +2617,32 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch):
             assert window.dirty and studio.get_asset(identifier)==saved
             c.undo();assert c.iste_pending_ai is None and c.objects==saved["objects"]
             c.redo();assert c._history_payload()==expected
+            if multiple:
+                c.ai_points=[(30.,7.,1)]
+                raw=np.zeros((48,64),np.uint8);raw[2:12,25:35]=1
+                second=Proposal.from_mask(identity,"PL-HEALTHY",raw,"grabcut","fixture-fingerprint",.8)
+                window.ai_proposal=second;window.ai_roi_evidence=None
+                window._ai_proposal_context=window.ai_request_context()
+                c.show_proposal(second);window.update_state()
+                assert window.can_accept_ai() and window.ai_accept.isEnabled()
+                window.ai_accept.click();idle()
+                assert len(c.iste_pending_ai["operations"])==2
+                combined=copy.deepcopy(c._history_payload())
+                c.undo();assert c._history_payload()==expected
+                c.redo();assert c._history_payload()==combined
+                expected=combined
             assert window.save_btn.isEnabled()
             window.save_btn.click();idle()
             assert c.iste_pending_ai is None and window.asset["revision"]==saved["revision"]+1
             assert window.asset["objects"]==expected[0]
-            assert studio.ai_provenance(identifier,window.asset["revision"])[0]["iste"]==expected[3]
+            if multiple:
+                from backend.studio.cv2d_revision_draft import read_runtime_iste_chain
+                from backend.studio.training_class_mapping import canonical,digest
+                raw=canonical(expected[3])
+                assert read_runtime_iste_chain(studio,session,authority,identifier,window.asset["revision"])==(raw,digest(raw))
+                assert c.edit_block_reason and not c.intent_enabled
+            else:
+                assert studio.ai_provenance(identifier,window.asset["revision"])[0]["iste"]==expected[3]
         finally:
             window._derived_timer.stop();window._derived_authority_timer.stop()
             window._derived_refresh_pending=False

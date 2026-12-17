@@ -1,7 +1,7 @@
 """Explicit ISTE candidate action in the existing MOCK Canvas.
 
 No persistent exclusive-policy flag, no alternate history or writer.
-One bounded pending AI acceptance can be saved atomically in active Protect.
+Ordered AI acceptance uses the existing Canvas history and revision writer.
 """
 import copy
 import uuid
@@ -89,7 +89,7 @@ def _preview(window,result,categories,ai,*,ai_commit=False):
     lines.append("Неразмечено (не подтверждённый фон): %d → %d px"%
                  (result["before"].size-old_total,result["after"].size-new_total))
     if not result["changes"]:lines.append("Нет изменений.")
-    if ai_commit:lines.append("AI: подтверждение добавит геометрию и исходное AI Evidence в один черновик. До Save доступны Undo/Redo, другие мутации заблокированы.")
+    if ai_commit:lines.append("AI: подтверждение добавит геометрию и исходное AI Evidence в один черновик. До Save доступны Undo/Redo и совместимые AI Acceptance; прочие мутации заблокированы.")
     elif ai:lines.append("AI: только Preview для этого контекста.")
     elif result["policyMode"]=="transfer":lines.append("Изменённые доноры теряют прежний Intent; требуется повторная квалификация.")
     lines.append("Фон не подтверждается автоматически. Это локальный черновик, не допуск к обучению.")
@@ -107,13 +107,15 @@ def run(window):
     c=window.canvas
     if window._job is not None or not window.asset or c.edit_block_reason or not c.intent_enabled:return
     try:
-        if c.iste_pending_ai is not None:
+        if c.iste_pending_ai is not None and not window._ai_draft_eligible():
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if c.pointer_capture_active() or c.mask_operation is not None:
             raise ValueError("ISTE: завершите жест или сохраните операцию маски")
         manual=c.tool_mode=="DRAW" and len(c.pending)>=3
         shared_ready=can_shared(window)
         ai=not (manual or shared_ready) and window.can_accept_ai()
+        if c.iste_pending_ai is not None and not ai:
+            raise ValueError("ISTE: pending chain permits AI Acceptance only")
         if not (manual or shared_ready or ai):
             return recover_selected(window)
         authority=policy_context(window)
@@ -121,6 +123,7 @@ def run(window):
         if has_attributes:
             raise ValueError("ISTE: проект с типизированными атрибутами требует отдельного контракта переноса")
         source=copy.deepcopy(c._history_state())
+        pending_evidence=copy.deepcopy(c.iste_pending_ai)
         guard=c.iste_guard
         pending=copy.deepcopy(c.pending)
         target=copy.deepcopy(window.asset)
@@ -136,14 +139,16 @@ def run(window):
         if ai and window.ai_roi_evidence is not None:
             raise ValueError("ISTE: AI ROI требует отдельной проверки восстановления координат")
         ai_commit=bool(ai and guard is not None and c.saved_intent_present and window.sc_source is None
-                       and source[0]==target["objects"] and source[2]==c.saved_geometry_intent)
+                       and ((source[0]==target["objects"] and source[2]==c.saved_geometry_intent
+                             and pending_evidence is None)
+                            or (pending_evidence is not None and window._ai_draft_eligible())))
         def current():
             return (window._job is None and window.asset==target and editor_context(window)==context
                     and c.image.cacheKey()==image_key and c.category==category and c.intent_enabled
                     and not c.edit_block_reason and not c.pointer_capture_active()
                     and c._history_state()==source and c.pending==pending
                     and frozenset(c.locked_objects|c.hidden_objects)==protected
-                    and c.iste_guard is guard and c.iste_pending_ai is None
+                    and c.iste_guard is guard and c.iste_pending_ai==pending_evidence
                     and (not (manual or shared_ready) or c.tool_mode=="DRAW")
                     and (not ai or (window.can_accept_ai() and window.ai_request_context()==request
                                    and window.ai_proposal==proposal))
@@ -266,7 +271,34 @@ def enable_protect(window):
         iste_validate_draft(objects,w,h,categories)
         return objects,updates
 
+    # The same existing history slot can hold a single legacy event or a
+    # canonical ordered chain. Rebuild from saved state on every extension.
+    from backend.studio.cv2d_revision_draft import build_iste_operation_chain,verify_iste_operation_chain
+    from backend.studio.training_class_mapping import canonical,digest,json_object
+    identity,_=window.studio.segmentation_input(target["id"])
+    with transaction(window.studio.db_path) as db:
+        taxonomy_sha=revision_binding(db,target["id"],target["revision"])["sha"]
+    base_objects=copy.deepcopy(target["objects"])
+    base_claims=copy.deepcopy(c.saved_geometry_intent)
+    def verify_chain(value,objects,claims):
+        raw=canonical(value)
+        verify_iste_operation_chain(raw,digest(raw),identity,taxonomy_sha,sha,categories,
+            base_objects,base_claims,set(c.hidden_objects|c.locked_objects),objects,claims)
+    def extend_chain(previous,event,objects,claims):
+        if previous.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+            verify_chain(previous,c.objects,c.geometry_intent)
+            operations=[{"kind":entry["kind"],"evidence":entry["evidence"]} for entry in previous["operations"]]
+        else:
+            operations=[{"kind":"AI","evidence":previous}]
+        operations.append({"kind":"AI","evidence":event})
+        raw,_,after,intent=build_iste_operation_chain(identity,taxonomy_sha,sha,categories,
+            base_objects,base_claims,set(c.hidden_objects|c.locked_objects),operations)
+        if after!=objects or intent!=claims:
+            raise ValueError("ISTE_CHAIN_HISTORY_MISMATCH")
+        return json_object(raw)
     guard.policy_sha=sha
+    guard.extend_chain=extend_chain
+    guard.verify_chain=verify_chain
     c.iste_guard=guard
     return sha
 

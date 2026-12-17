@@ -493,6 +493,8 @@ class ClientWindow(StudioWindow):
         unbound = self.asset is not None and self.studio.material_binding(self.asset["id"]) is None
         reason = ("Материал не привязан к классификатору проекта. "
                   "В рабочем пространстве выполните классификацию материала." if unbound else "")
+        if self.canvas.saved_intent_present and not self.canvas.intent_enabled:
+            reason=reason or "ISTE: сохранённая ревизия доступна для просмотра; дальнейшее редактирование требует допуска."
         self.canvas.edit_block_reason = reason
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
@@ -1732,8 +1734,10 @@ class ClientWindow(StudioWindow):
         from backend.studio.cv2d_revision_draft import runtime_geometry_state
         version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
                                               asset["id"],asset["revision"],include_presence=True)
+        # Verified v9 revisions can reopen for inspection. Until every
+        # mutation is chain-aware they remain read-only in the native editor.
         if version==9 and present:
-            raise ValueError("ISTE v9: Native Canvas evidence integration not admitted")
+            return False,claims,present
         enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
                  and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
                  and self._intent_source_eligible(asset))
@@ -1862,11 +1866,20 @@ class ClientWindow(StudioWindow):
                 if len(claims)!=1 or claims[0][1]!=iste_sha:
                     raise ValueError("ISTE: сохранение требует текущую Semantic Policy")
             intent=self._complete_intent_claims(objects,intent)
+            iste_kwargs={}
+            if iste_sha is not None:
+                iste_kwargs["iste_policy_sha"]=iste_sha
+                if pending_ai is not None and pending_ai.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    from backend.studio.training_class_mapping import canonical,digest
+                    iste_guard.verify_chain(pending_ai,objects,intent)
+                    raw=canonical(pending_ai)
+                    iste_kwargs["iste_chain"]=(raw,digest(raw))
+                else:
+                    iste_kwargs["iste_pending"]=pending_ai
             def persist(control):
                 return save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
                     objects,claims,intent,mask_operation=mask,
-                    checkpoint=control.checkpoint,before_commit=control.publish,
-                    **({"iste_policy_sha":iste_sha,"iste_pending":pending_ai} if iste_sha is not None else {}))
+                    checkpoint=control.checkpoint,before_commit=control.publish,**iste_kwargs)
             def saved(result):
                 if self.reload_published_asset(result["asset"]):
                     self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")

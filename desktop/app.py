@@ -710,8 +710,11 @@ class Canvas(QWidget):
             if target_pending is not None:
                 from backend.studio.ai_provenance import encoded
                 from backend.studio.images import digest
-                if (self.iste_guard is None or target_pending["policySha256"]!=self.iste_guard.policy_sha
-                        or digest(encoded(source[-1][0]))!=target_pending["afterSha256"]):
+                if self.iste_guard is None or target_pending["policySha256"]!=self.iste_guard.policy_sha:
+                    raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+                if target_pending.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    self.iste_guard.verify_chain(target_pending,source[-1][0],source[-1][2])
+                elif digest(encoded(source[-1][0]))!=target_pending["afterSha256"]:
                     raise ValueError("ISTE_AI_HISTORY_CONTEXT")
             size=self._history_size(self._history_payload())
             sizes=[entry[3] for entry in self._undo+self._redo]
@@ -733,7 +736,8 @@ class Canvas(QWidget):
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
-        if self.iste_pending_ai is not None:
+        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool!="ISTE_AI"
+                or not callable(getattr(self.iste_guard,"extend_chain",None))):
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if iste_pending is not None:
             from backend.studio.ai_provenance import encoded
@@ -757,6 +761,8 @@ class Canvas(QWidget):
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
             claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
+        if iste_pending is not None and self.iste_pending_ai is not None:
+            iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
             return False
         # Keep existing 50-entry retention. Byte overflow rejects the new
@@ -3393,9 +3399,18 @@ class StudioWindow(QMainWindow):
     def _versioned_semantic_available(self):
         return False
 
+    def _ai_draft_eligible(self):
+        if not self.dirty:return True
+        c=self.canvas
+        return bool(c.iste_pending_ai is not None and c.iste_guard is not None
+                    and callable(getattr(c.iste_guard,"extend_chain",None))
+                    and not self.ai_roi.isChecked() and self.sc_source is None
+                    and all(c.geometry_intent.get(o["id"],{}).get("intent")=="REGION_CONTOUR"
+                            for o in c.objects))
+
     def can_accept_ai(self):
         proposal=self.ai_proposal
-        return bool(self.asset is not None and self._job is None and not self.dirty
+        return bool(self.asset is not None and self._job is None and self._ai_draft_eligible()
                     and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                     and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
                     and self.canvas.ai_corner is None and proposal is not None
@@ -3405,7 +3420,7 @@ class StudioWindow(QMainWindow):
 
     def run_ai(self):
         self._ai_timer.stop()
-        if self._job is not None or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
+        if self._job is not None or self.asset is None or not self._ai_draft_eligible() or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
             return
         self.update_state()
         if not self.ai_run.isEnabled() or not self.ai_prompt_ready():return
@@ -3424,6 +3439,7 @@ class StudioWindow(QMainWindow):
         self._ai_proposal_context=None
         self.canvas.ai_preview=QImage()
         context=self.ai_request_context();studio,sam=self.studio,self.sam
+        draft=copy.deepcopy(self.canvas._history_payload())
         def operation(control):
             identity,png=studio.segmentation_input(identifier)
             if identity.revision!=revision:
@@ -3441,7 +3457,8 @@ class StudioWindow(QMainWindow):
             proposal,evidence=result
             if (self.asset is None or self.ai_request_context()!=context or epoch!=self._ai_epoch
                     or self.canvas.edit_block_reason or self.asset["id"]!=proposal.image.asset_id
-                    or self.asset["revision"]!=proposal.image.revision or self.dirty
+                    or self.asset["revision"]!=proposal.image.revision or not self._ai_draft_eligible()
+                    or self.canvas._history_payload()!=draft
                     or self.ai_roi.isChecked()!=use_roi or self.ai_model.currentData()!=model or self.category.currentData()!=category
                     or proposal.category!=category or proposal.model!=model
                     or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
@@ -4270,7 +4287,7 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.has_unfinished_geometry())
-        self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
+        self.ai_run.setEnabled(active and self._job is None and self._ai_draft_eligible() and not pending
                                and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
