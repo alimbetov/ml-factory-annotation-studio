@@ -572,6 +572,7 @@ def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
     from shapely.geometry import box
     from shapely.geometry.polygon import orient
     from shapely.ops import unary_union
+    from shapely.errors import GEOSException
     _dimensions(width,height)
     if width*height>2_000_000:
         raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
@@ -600,11 +601,14 @@ def iste_recover_polygon(obj,width,height,categories,*,checkpoint=lambda:None):
         rectangles.append(box(y,lo,y+1,hi) if transpose else box(lo,y,hi,y+1))
     checkpoint()
     if not rectangles:return checked
-    region=unary_union(rectangles)
-    checkpoint()
-    if region.geom_type!="Polygon" or region.interiors or not region.is_valid:
+    try:
+        region=unary_union(rectangles)
+        checkpoint()
+        if region.geom_type!="Polygon" or region.interiors or not region.is_valid:
+            return checked
+        ring=orient(region.simplify(0,preserve_topology=True),sign=1.)
+    except GEOSException:
         return checked
-    ring=orient(region.simplify(0,preserve_topology=True),sign=1.)
     if ring.geom_type!="Polygon" or ring.interiors or not ring.is_valid:
         return checked
     points=[list(p) for p in list(ring.exterior.coords)[:-1]]
@@ -676,6 +680,7 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
     previous={r.id:r for r in old}
     output=[]; changes=[]
     recovery_pixels=8_000_000
+    recovery_attempts=8
     for r in result:
         checkpoint()
         prior=previous.get(r.id)
@@ -695,7 +700,8 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
             # Preserve editability for polygon-origin candidates and donors.
             original=checked if r.id==new.id else source[r.id]
             if (original.get("points") and "maskRle" not in original
-                    and recovery_pixels>=width*height):
+                    and recovery_attempts>0 and recovery_pixels>=width*height):
+                recovery_attempts-=1
                 recovery_pixels-=width*height
                 obj=iste_recover_polygon(obj,width,height,categories,checkpoint=checkpoint)
         output.append(obj)
