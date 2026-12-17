@@ -155,10 +155,10 @@ def iste_intent_claims(before,after,claims,proposal,prompts):
     return out
 
 
-def _verify_iste_record(db,evidence,original):
+def _verify_iste_record(db,evidence,original,*,checkpoint=lambda:None):
     """Historical replay is integrity verification, not current policy approval."""
     from .segmentation import ImageIdentity
-    from .semantic_binding import revision_binding
+    from .semantic_binding import revision_binding,snapshot_for
     value=evidence.get("iste")
     if not isinstance(value,dict):raise ValueError("ISTE_AI_EVIDENCE_FIELDS")
     identifier=evidence["assetId"];revision=evidence["acceptedRevision"]
@@ -176,7 +176,13 @@ def _verify_iste_record(db,evidence,original):
     if digest(intent["payload"])!=intent["payload_sha"] or digest(task["policies"])!=task["policies_sha"]:
         raise ValueError("ISTE_AI_HISTORICAL_CHECKSUM")
     before=json.loads(prior["objects_json"]);after=json.loads(original["objects_json"])
-    claims=json.loads(intent["payload"])["objects"]
+    prior_intent=json.loads(intent["payload"])
+    claims=prior_intent["objects"]
+    if (prior_intent["annotationRevision"]!=revision-1 or prior_intent["imageId"]!=identifier
+            or prior_intent["imageSha256"]!=asset["canonical_sha"]
+            or set(claims)!={o["id"] for o in before}
+            or any(claims[o["id"]]["canonicalObjectSha256"]!=digest(encoded(o)) for o in before)):
+        raise ValueError("ISTE_AI_HISTORICAL_INTENT")
     policies=json.loads(task["policies"])
     sha=value["policySha256"]
     policy=policies.get(sha)
@@ -186,8 +192,12 @@ def _verify_iste_record(db,evidence,original):
             or policy.get("taxonomySha256")!=pin["sha"]):
         raise ValueError("ISTE_AI_HISTORICAL_POLICY")
     identity=ImageIdentity(identifier,asset["canonical_sha"],revision-1,asset["width"],asset["height"])
-    categories={o["categoryId"]:o["categoryId"] for o in before+after}
-    proposal,prompts=replay_iste(value,before,after,identity,categories,claims,sha)
+    if prior_intent["taxonomySha256"]!=pin["sha"]:
+        raise ValueError("ISTE_AI_HISTORICAL_TAXONOMY")
+    codes={row["category_code"] for row in policy["classes"]}
+    categories={row["categoryId"]:row["name"] for row in snapshot_for(db,pin)["categories"]
+                if row["code"] in codes}
+    proposal,prompts=replay_iste(value,before,after,identity,categories,claims,sha,checkpoint=checkpoint)
     if (proposal.proposal_id!=evidence["proposalId"] or proposal.image.sha256!=evidence["canonicalSha256"]
             or proposal.model!=evidence["engine"] or proposal.model_sha256!=evidence["modelFingerprint"]
             or proposal.score!=evidence["proposalScore"] or value["prompts"]!=evidence["prompts"]
