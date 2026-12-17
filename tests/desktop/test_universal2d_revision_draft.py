@@ -331,7 +331,8 @@ def test_task_evidence_publication_failure_rolls_back_revision_and_evidence(tmp_
             assert [tuple(row) for row in db.execute("SELECT * FROM cv2d_revision_drafts ORDER BY asset_id,revision")]==rows
 
 @pytest.mark.parametrize("failpoint",["after_revision","after_task_evidence","after_intent",
-                                      "before_commit","superseded","invalid_intent","commit"])
+                                      "before_commit","superseded","changed_geometry","changed_intent",
+                                      "invalid_intent","commit"])
 def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint):
     """Test-only v8 design on a disposable SQLite backup, never a live workspace.
 
@@ -383,6 +384,14 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
             if failpoint=="before_commit":raise RuntimeError(failpoint)
             if failpoint=="superseded":
                 studio._insert_revision(db,identifier,expected+1,"DRAFT",[obj],"local-annotator")
+            if failpoint=="changed_geometry":
+                import json
+                db.execute("UPDATE annotation_revisions SET objects_json=? WHERE asset_id=? AND revision=?",
+                           (json.dumps([obj]),identifier,expected))
+            if failpoint=="changed_intent":
+                db.execute("DROP TRIGGER geometry_intent_no_update")
+                db.execute("UPDATE geometry_intent_evidence SET payload_sha=? WHERE asset_id=? AND revision=?",
+                           ("0"*64,identifier,expected))
 
         with closing(sqlite3.connect(copy_path)) as db:
             db.row_factory=sqlite3.Row
@@ -404,8 +413,11 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                     original["revision"],changed,claims,intent,checkpoint=checkpoint,
                     before_commit=before_commit)
             if failpoint!="commit":
-                error=ValueError if failpoint=="invalid_intent" else ConflictError if failpoint=="superseded" else RuntimeError
-                match="GEOMETRY_INTENT_OBJECT_MEMBERSHIP" if failpoint=="invalid_intent" else None if failpoint=="superseded" else failpoint
+                reasons={"invalid_intent":"GEOMETRY_INTENT_OBJECT_MEMBERSHIP",
+                         "changed_geometry":"GEOMETRY_INTENT_PUBLICATION_REVISION_MISMATCH",
+                         "changed_intent":"GEOMETRY_INTENT_PUBLICATION_INTENT_MISMATCH"}
+                error=ValueError if failpoint in reasons else ConflictError if failpoint=="superseded" else RuntimeError
+                match=reasons.get(failpoint,None if failpoint=="superseded" else failpoint)
                 with pytest.raises(error,match=match):append_candidate()
                 # Check rollback of the append BEFORE rolling back outer migration.
                 assert db.in_transaction
@@ -605,3 +617,34 @@ def test_task_evidence_descriptor_guard_precedes_payload_fetch(tmp_path,column):
                 _task_evidence_row(db,identifier,rev,original)
             assert not any("SELECT * FROM cv2d_revision_drafts" in sql for sql in statements)
             db.set_trace_callback(None)
+
+@pytest.mark.parametrize("mutation",["geometry","source_identity","revision_digest"])
+def test_restore_rejects_semantically_stale_cv2d_with_valid_blob_hashes(tmp_path,mutation):
+    from contextlib import closing
+    from backend.studio.workspace_restore import restore_workspace
+    from backend.studio.training_class_mapping import canonical,json_object
+    backup,record=_backup_cv2d_draft(tmp_path,superseded=True)
+    identifier,number=record[:2]
+    with closing(sqlite3.connect(backup)) as db:
+        db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+        if mutation=="geometry":
+            obj={"id":"new","categoryId":"PL-DAMAGE","points":[[1.,1.],[12.,1.],[12.,12.],[1.,12.]]}
+            db.execute("UPDATE annotation_revisions SET objects_json=? WHERE asset_id=? AND revision=?",
+                       (canonical([obj]).decode("utf-8"),identifier,number))
+        elif mutation=="source_identity":
+            source=json_object(record[6]);source["imageId"]="different"
+            raw=canonical(source)
+            db.execute("UPDATE cv2d_revision_drafts SET provenance=?,provenance_sha=?",(raw,digest(raw)))
+        else:
+            value=json_object(record[2]);value["revisionContentSha256"]="0"*64
+            for entry in value["entries"].values():
+                entry["evidence"]["revisionContentSha256"]="0"*64
+                entry["evidenceSha256"]=digest(canonical(entry["evidence"]))
+            raw=canonical(value)
+            db.execute("UPDATE cv2d_revision_drafts SET evidence=?,evidence_sha=?",(raw,digest(raw)))
+        db.commit()
+    before=digest(backup.read_bytes())
+    dest=tmp_path/"restored"
+    with pytest.raises(ValueError,match="Restore CV2D revision evidence mismatch"):
+        restore_workspace(backup,dest,before)
+    assert not dest.exists() and digest(backup.read_bytes())==before

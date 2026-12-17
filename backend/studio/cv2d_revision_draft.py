@@ -294,6 +294,19 @@ def _write_intent_candidate(studio,db,session,authority,identifier,number,claims
     return digest(raw)
 
 
+def _intent_payload_row(db,identifier,number):
+    require(db.in_transaction,"GEOMETRY_INTENT_READ_SNAPSHOT_REQUIRED")
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
+            is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+    info=db.execute("""SELECT typeof(payload),length(payload) FROM geometry_intent_evidence
+        WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+    require(info is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
+    require(info[0]=="blob" and 0<info[1]<=MAX_BYTES,"GEOMETRY_INTENT_SIZE")
+    row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+        WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+    return row
+
+
 def _read_intent_candidate(studio,db,session,authority,identifier,number,*,current=True):
     """Read one coherent SQLite snapshot without committing the caller's work.
 
@@ -311,14 +324,7 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
         _intent_candidate_boundary(db)
         descriptor,taxonomy,revision,pins=_intent_candidate_context(
             studio,db,session,authority,identifier,number,current=current)
-        require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='geometry_intent_evidence'").fetchone()
-                is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
-        info=db.execute("""SELECT typeof(payload),length(payload) FROM geometry_intent_evidence
-            WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
-        require(info is not None,"GEOMETRY_INTENT_EVIDENCE_MISSING")
-        require(info[0]=="blob" and 0<info[1]<=MAX_BYTES,"GEOMETRY_INTENT_SIZE")
-        row=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
-            WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+        row=_intent_payload_row(db,identifier,number)
         value=verify_geometry_intent(row["payload"],row["payload_sha"],
                                      descriptor,taxonomy,revision,pins)
         # Currentness is a separate check, not part of immutable record bytes.
@@ -369,6 +375,12 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                                        checkpoint=checkpoint)
         _insert_task_evidence(db,identifier,number,raw,bundle,provenance)
         intent_sha=_write_intent_candidate(studio,db,session,authority,identifier,number,frozen_intent)
+        # Capture the exact published operation sidecar, if present.
+        mask_row=db.execute("SELECT evidence_json,evidence_sha FROM mask_operation_events WHERE asset_id=? AND revision=?",
+                            (identifier,number)).fetchone()
+        mask_record=tuple(mask_row) if mask_row is not None else None
+        require((mask_record is not None)==(frozen_mask is not None),
+                "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         if checkpoint is not None:checkpoint()
         before_commit()
         _scope(studio,session,authority)
@@ -384,7 +396,20 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         # Reject a superseded revision or a changed version fence before
         # releasing the caller-owned savepoint.
         _intent_candidate_boundary(db,write=True)
-        _current_draft(studio,db,session,identifier,number)
+        _,final_revision,final_provenance=_context(studio,db,session,authority,identifier,number,
+                                                   descriptor,taxonomy)
+        require(canonical(final_revision)==canonical(revision) and final_provenance==provenance,
+                "GEOMETRY_INTENT_PUBLICATION_REVISION_MISMATCH")
+        final_task=_task_evidence_row(db,identifier,number,final_provenance)
+        require(final_task["evidence"]==raw and final_task["policies"]==bundle,
+                "GEOMETRY_INTENT_PUBLICATION_TASK_MISMATCH")
+        final_intent=_intent_payload_row(db,identifier,number)
+        require(final_intent["payload_sha"]==intent_sha and digest(final_intent["payload"])==intent_sha,
+                "GEOMETRY_INTENT_PUBLICATION_INTENT_MISMATCH")
+        final_mask=db.execute("SELECT evidence_json,evidence_sha FROM mask_operation_events WHERE asset_id=? AND revision=?",
+                              (identifier,number)).fetchone()
+        require((tuple(final_mask) if final_mask is not None else None)==mask_record,
+                "GEOMETRY_INTENT_MASK_EVIDENCE_MISMATCH")
         intent_checks=_intent_profile_checks(pins,frozen_intent)
         db.execute("RELEASE geometry_intent_candidate_save")
     except BaseException:
