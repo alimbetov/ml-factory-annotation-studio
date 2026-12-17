@@ -435,3 +435,16 @@ def test_overlay_byte_preflight_before_decode(canvas,monkeypatch,mode):
     assert canvas.overlay_mode=="POLYGON" and canvas.mask_preview.isNull()
     assert (canvas.objects,canvas.mask_operation,canvas.geometry_intent,
             canvas._undo,canvas._redo)==original
+
+
+def test_actual_canvas_draw_intent_and_unified_history(canvas):
+    canvas.intent_enabled=True
+    canvas.set_tool("DRAW")
+    canvas.pending=[[10.,10.],[40.,10.],[40.,40.],[10.,40.]]
+    canvas.finish_polygon()
+    identifier=canvas.objects[-1]["id"]
+    assert canvas.geometry_intent=={identifier:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+    canvas.undo()
+    assert identifier not in canvas.geometry_intent
+    canvas.redo()
+    assert canvas.geometry_intent[identifier]["sourceTool"]=="DRAW"

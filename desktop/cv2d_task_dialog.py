@@ -13,6 +13,11 @@ class TaskFactsDialog(QDialog):
         self.policies=policies
         self._facts={};self._selected={policies[0][0]};self._active=None
         layout=QVBoxLayout(self)
+        self.geometry_intent_option=QCheckBox("Geometry Intent · явно перейти на SQLite v8 (локальный черновик)")
+        self.geometry_intent_option.setObjectName("cv2d_geometry_intent_v8")
+        self.geometry_intent_option.setToolTip("Старые версии с Version Fence не откроют v8. Исторический Intent не угадывается; публикация v3/v3.1 запрещена.")
+        self.geometry_intent_option.hide()
+        layout.addWidget(self.geometry_intent_option)
         note=QLabel("Выберите опубликованную политику. Подтвердите факты вручную. "
                     "Включайте только проверенные политики. Preview не является независимым одобрением. Новый набор Evidence заменяет предыдущий целиком.")
         note.setWordWrap(True);layout.addWidget(note)

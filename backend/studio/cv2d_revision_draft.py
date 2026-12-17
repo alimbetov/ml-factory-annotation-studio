@@ -153,6 +153,7 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
     descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     bundle,frozen_claims=_policy_bundle(claims)
     with transaction(studio.db_path,write=True) as db:
+        require(db.execute("PRAGMA user_version").fetchone()[0]==7,"GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
         asset,old=_current_draft(studio,db,session,identifier,expected)
         _,objects,_,attributes,disposition=_saved_fields(db,identifier,old)
         # Re-read actual inserted bytes; only one source decode. All failures
@@ -223,8 +224,8 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
         _current_draft(studio,db,session,identifier,expected)
     return value
 
-# Future-version integration candidate. Current Studio.connect/initialize and
-# restore intentionally reject schema 8. No caller in the active v7 runtime.
+# Revision-bound Geometry Intent storage. The same transaction kernel is
+# used by the explicit versioned runtime save and disposable-copy fixtures.
 def _intent_candidate_boundary(db, *, write=False):
     require(db.execute("PRAGMA user_version").fetchone()[0]==8,
             "GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
@@ -254,11 +255,10 @@ def _ensure_intent_candidate_table(db):
 
 
 def _migrate_intent_candidate_copy(db,*,checkpoint=lambda:None):
-    """Prepare a disposable v7 copy in the caller's exclusive transaction.
+    """Upgrade v7 in the caller's fenced write transaction.
 
-    This is not an application workspace upgrade. The caller owns the copy,
-    exclusive writer fence and final commit. Never backfill intent for legacy
-    geometry. An older runtime must continue to reject the resulting v8 copy.
+    The caller owns the workspace/copy and final commit. Never backfill
+    legacy intent; older runtimes with a version fence must refuse v8.
     """
     require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
             "GEOMETRY_INTENT_TRANSACTION_REQUIRED")
@@ -415,7 +415,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         _current_draft(studio,db,session,identifier,expected)
         if checkpoint is not None:checkpoint()
         asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
-                                               mask_operation=frozen_mask)
+                                               mask_operation=frozen_mask,intent_write=True)
         number=asset["revision"]
         _,revision,provenance=_context(studio,db,session,authority,identifier,number,
                                        descriptor,taxonomy)
@@ -469,3 +469,50 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     return {"asset":asset,"evidenceSha256":digest(raw),"geometryIntentSha256":intent_sha,
             "results":results,"intentProfileChecks":intent_checks,
             "reviewVerified":False,"trainingEligible":False}
+
+
+def runtime_geometry_state(studio,session,authority,identifier,expected):
+    """Return (version, verified historical claims) for one current revision.
+
+    Historical claims are not current policy approval. Legacy rows have no
+    inferred origin; absence is allowed only before an asset enters v8 intent.
+    """
+    _scope(studio,session,authority)
+    with transaction(studio.db_path) as db:
+        version=db.execute("PRAGMA user_version").fetchone()[0]
+        asset=studio._asset(db,identifier)
+        studio._expect(db,asset,expected)
+        if version==7:
+            return version,{}
+        row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                       (identifier,expected)).fetchone()
+        if row is None:
+            require(not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
+                                   (identifier,)).fetchone(),"GEOMETRY_INTENT_EVIDENCE_MISSING")
+            return version,{}
+        value=_read_intent_candidate(studio,db,session,authority,identifier,expected,current=False)
+        claims={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
+                for key,entry in value["objects"].items()}
+    with transaction(studio.db_path) as db:
+        _current_draft(studio,db,session,identifier,expected)
+    return version,claims
+
+
+def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
+                                objects,task_claims,intent_claims,*,migrate=False,
+                                mask_operation=None,checkpoint=None,before_commit=lambda:None):
+    """Actual workspace writer: migration and first revision commit together."""
+    _scope(studio,session,authority)
+    require(studio.lock.is_locked,"GEOMETRY_INTENT_WORKSPACE_LOCK_REQUIRED")
+    require(type(migrate) is bool,"GEOMETRY_INTENT_MIGRATION_FLAG")
+    with transaction(studio.db_path,write=True) as db:
+        _current_draft(studio,db,session,identifier,expected)
+        version=db.execute("PRAGMA user_version").fetchone()[0]
+        if version==7:
+            require(migrate,"GEOMETRY_INTENT_EXPLICIT_MIGRATION_REQUIRED")
+            _migrate_intent_candidate_copy(db,checkpoint=checkpoint or (lambda:None))
+        elif migrate:
+            raise ValueError("GEOMETRY_INTENT_SCHEMA_CHANGED")
+        return _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
+            objects,task_claims,intent_claims,mask_operation=mask_operation,
+            checkpoint=checkpoint,before_commit=before_commit)

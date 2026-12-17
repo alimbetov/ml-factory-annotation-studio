@@ -384,7 +384,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
         def before_commit():
             if failpoint=="before_commit":raise RuntimeError(failpoint)
             if failpoint=="superseded":
-                studio._insert_revision(db,identifier,expected+1,"DRAFT",[obj],"local-annotator")
+                studio._insert_revision(db,identifier,expected+1,"DRAFT",[obj],"local-annotator",intent_write=True)
             if failpoint=="changed_geometry":
                 import json
                 db.execute("UPDATE annotation_revisions SET objects_json=? WHERE asset_id=? AND revision=?",
@@ -483,7 +483,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                 db.rollback()
             # A subsequent revision is not automatically granted prior intent.
             db.execute("BEGIN IMMEDIATE")
-            studio._insert_revision(db,identifier,expected+1,"DRAFT",rev["objects"],"local-annotator")
+            studio._insert_revision(db,identifier,expected+1,"DRAFT",rev["objects"],"local-annotator",intent_write=True)
             _,newer,_=_context(studio,db,session,authority,identifier,expected+1,d,t)
             with pytest.raises(ValueError,match="GEOMETRY_INTENT_CONTEXT_MISMATCH"):
                 verify_geometry_intent(row["payload"],row["payload_sha"],d,t,newer,pins)
@@ -571,7 +571,7 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                         writer.execute("PRAGMA foreign_keys=ON")
                         writer.execute("BEGIN IMMEDIATE")
                         studio._insert_revision(writer,identifier,expected+1,"DRAFT",
-                                                rev["objects"],"local-annotator")
+                                                rev["objects"],"local-annotator",intent_write=True)
                         writer.commit()
                     return value
                 monkeypatch.setattr(module,"verify_geometry_intent",verify_then_supersede)
@@ -579,11 +579,14 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                     _read_intent_candidate(studio,restored,session,authority,
                                            identifier,expected,current=False)
                 assert not restored.in_transaction
-        # Current supported runtime must reject the future format.
+        # Emulate a version-fenced v7 runtime; the new runtime supports v8.
+        from backend.studio import db as schema
         before=copy_path.read_bytes()
-        with pytest.raises(ValueError,match="новее"):
-            with transaction(copy_path,write=True):
-                pytest.fail("v8 reached v7 transaction")
+        with monkeypatch.context() as legacy:
+            legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(8)))
+            with pytest.raises(ValueError,match="новее"):
+                with transaction(copy_path,write=True):
+                    pytest.fail("v8 reached v7 transaction")
         assert copy_path.read_bytes()==before
 
 def test_task_draft_rechecks_taxonomy_after_publication_callback(tmp_path,monkeypatch):
@@ -725,3 +728,55 @@ def test_candidate_migration_rollback_after_ddl(tmp_path):
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
         db.rollback()
     assert digest(backup.read_bytes())==before
+
+
+@pytest.mark.parametrize("fail", [False,True])
+def test_runtime_geometry_intent_migration_save_reopen(tmp_path,fail,monkeypatch):
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="runtime-intent",
+                       guideline_version="1",guideline_text="Review object bounds.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        facts=[(p,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})]
+        objects=[{"id":"object1","categoryId":"PL-DAMAGE","points":[[2,2],[13,2],[13,13],[2,13]]}]
+        intent={"object1":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+        def publish_gate():
+            if fail:raise RuntimeError("injected final publication failure")
+        if fail:
+            with pytest.raises(RuntimeError,match="injected"):
+                save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                    objects,facts,intent,migrate=True,before_commit=publish_gate)
+            assert studio.get_asset(identifier)==draft
+            with transaction(studio.db_path) as db:
+                assert db.execute("PRAGMA user_version").fetchone()[0]==7
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
+            return
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                    objects,facts,intent,migrate=True)
+        rev=result["asset"]["revision"]
+        assert rev==draft["revision"]+1
+        assert runtime_geometry_state(studio,session,authority,identifier,rev)==(8,intent)
+        with pytest.raises(ValueError,match="GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED"):
+            studio.save(identifier,rev,objects)
+        assert studio.get_asset(identifier)==result["asset"]
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==result["asset"]
+        assert runtime_geometry_state(studio,session,authority,identifier,rev)==(8,intent)
+        newer=save_runtime_geometry_draft(studio,session,authority,identifier,rev,objects,facts,intent)
+        assert newer["asset"]["revision"]==rev+1
+        with transaction(studio.db_path) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0]==8
+            assert db.execute("SELECT COUNT(*) FROM geometry_intent_evidence WHERE asset_id=?",(identifier,)).fetchone()[0]==2
+        from backend.studio import db as schema
+        with monkeypatch.context() as legacy:
+            legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(8)))
+            with pytest.raises(ValueError,match="новее"):
+                with transaction(studio.db_path):pass

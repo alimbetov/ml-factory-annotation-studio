@@ -1,6 +1,7 @@
 """Opt-in native client shell R1A. MOCK only; no HTTP or authentication claims."""
 from __future__ import annotations
 
+import copy
 import json
 import io
 import zipfile
@@ -1644,6 +1645,57 @@ class ClientWindow(StudioWindow):
         if item is None or self._job is not None:return
         self.open_task_evidence(*item.data(Qt.ItemDataRole.UserRole))
 
+    def _read_geometry_state(self,asset):
+        from backend.studio.cv2d_revision_draft import runtime_geometry_state
+        version,claims=runtime_geometry_state(self.studio,self.session,self.authority,
+                                              asset["id"],asset["revision"])
+        enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
+                 and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE"))
+        return enabled,claims
+
+    @staticmethod
+    def _complete_intent_claims(objects,claims):
+        # Unknown is explicit absence of a known origin, not shape inference.
+        return {o["id"]:copy.deepcopy(claims.get(o["id"],
+                {"intent":"UNKNOWN","sourceTool":"UNKNOWN"})) for o in objects}
+
+    def save(self):
+        if not self.canvas.intent_enabled:
+            return super().save()
+        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
+            return
+        try:
+            from backend.studio.cv2d_policy_authority import list_current
+            from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+            from desktop.cv2d_task_dialog import TaskFactsDialog
+            studio,session,authority=self.studio,self.session,self.authority
+            target=copy.deepcopy(self.asset)
+            context=editor_context(self)
+            objects,mask,intent=copy.deepcopy(self.canvas._history_state())
+            policies=list_current(authority,session)
+            if not policies:raise ValueError("Нет опубликованных Task Policies: Geometry Intent не сохранён")
+            dialog=TaskFactsDialog(policies,self)
+            dialog.geometry_intent_option.hide()
+            dialog.ok.setText("Сохранить Geometry + Intent")
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            claims=dialog.claims()
+            if (self._job is not None or self.asset!=target or editor_context(self)!=context
+                    or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
+                    or self.canvas._history_state()!=(objects,mask,intent)
+                    or studio.get_asset(target["id"])!=target):
+                raise ValueError("Контекст черновика изменился; сохранение отменено")
+            intent=self._complete_intent_claims(objects,intent)
+            def persist(control):
+                return save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
+                    objects,claims,intent,mask_operation=mask,
+                    checkpoint=control.checkpoint,before_commit=control.publish)
+            def saved(result):
+                if self.reload_published_asset(result["asset"]):
+                    self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
+            self.start_job("Universal2D · Geometry Intent Save…",persist,saved)
+        except Exception as exc:
+            self.show_error(exc)
+
     def open_task_evidence(self,identifier,revision):
         if self._job is not None:return
         if self.dirty or self.canvas.has_unfinished_geometry():
@@ -1652,7 +1704,7 @@ class ClientWindow(StudioWindow):
         try:
             from backend.studio.cv2d_policy_authority import list_current
             from backend.studio.cv2d_preview import preview_tasks
-            from backend.studio.cv2d_revision_draft import save_task_draft
+            from backend.studio.cv2d_revision_draft import save_task_draft,save_runtime_geometry_draft,runtime_geometry_state
             from desktop.cv2d_task_dialog import TaskFactsDialog
             studio,session,authority=self.studio,self.session,self.authority
             context=self.saved_modal_context()
@@ -1664,9 +1716,13 @@ class ClientWindow(StudioWindow):
             if not policies:
                 QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")
                 return
+            version,prior_intent=runtime_geometry_state(studio,session,authority,identifier,revision)
             dialog=TaskFactsDialog(policies,self)
+            option=getattr(dialog,"geometry_intent_option",None)
+            if option is not None:option.setVisible(version==7)
             if dialog.exec()!=QDialog.DialogCode.Accepted:return
             claims=dialog.claims()
+            use_intent=version==8 or (option is not None and option.isChecked())
             if not current():return
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")
@@ -1698,14 +1754,24 @@ class ClientWindow(StudioWindow):
                 close.clicked.connect(preview.reject);layout.addWidget(close)
                 preview.resize(820,650)
                 if preview.exec()!=QDialog.DialogCode.Accepted:return
+                warning=(" Переход workspace на v8 необратим для v7-бинарников; "
+                         "используйте предварительную резервную копию. Отправка v3/v3.1 из v8 не допущена."
+                         if use_intent and version==7 else "")
                 if QMessageBox.question(self,"Universal2D",f"Создать новую ревизию с {len(reports)} выбранными политиками? "
-                    "Предыдущий набор Evidence не переносится.")!=QMessageBox.StandardButton.Yes:return
+                    "Предыдущий набор Evidence не переносится."+warning)!=QMessageBox.StandardButton.Yes:return
                 if not current():return
                 def persist(control):
+                    if use_intent:
+                        return save_runtime_geometry_draft(studio,session,authority,identifier,revision,
+                            target["objects"],claims,self._complete_intent_claims(target["objects"],prior_intent),
+                            migrate=version==7,checkpoint=control.checkpoint,before_commit=control.publish)
                     return save_task_draft(studio,session,authority,identifier,revision,claims,
                                            checkpoint=control.checkpoint,before_commit=control.publish)
                 def saved(result):
                     if not self.reload_published_asset(result["asset"]):return
+                    if use_intent:
+                        self.status.setText("Geometry Intent v8 сохранён. Не допущено к отправке.")
+                        return
                     self.outgoing_mode.setCurrentIndex(self.outgoing_mode.findData("CV2D"))
                     self.open_page(self.outgoing)
                     for index in range(self.outgoing_items.count()):

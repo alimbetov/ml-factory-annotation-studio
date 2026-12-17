@@ -400,7 +400,12 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False):
+        # All existing revision writers share this boundary. An intent-bearing
+        # asset cannot escape the versioned workflow by appending a legacy row.
+        if db.execute("PRAGMA user_version").fetchone()[0]==8 and not intent_write:
+            if db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
+                raise ValueError("GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
@@ -437,7 +442,7 @@ class Studio:
         with transaction(self.db_path, write=True) as db:
             return self._save_draft_in_transaction(db,identifier,expected,objects,mask_operation=mask_operation)
 
-    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None):
+    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None,intent_write=False):
         """Existing DRAFT mutation; caller owns the transaction and rollback."""
         if not db.in_transaction:
             raise ValueError("DRAFT_TRANSACTION_REQUIRED")
@@ -456,7 +461,11 @@ class Studio:
                 if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
                     raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
         checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
-        self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
+        # Task Evidence refresh of identical geometry preserves an explicit
+        # negative decision. Changed geometry follows the existing invalidation.
+        disposition=image_disposition(db,identifier,expected,checked) if intent_write and previous and checked==list(old.values()) else None
+        self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator",
+                              disposition=disposition,intent_write=intent_write)
         if mask_operation is not None:
             from .mask_operation_evidence import record
             record(db,asset,expected+1,old,checked,mask_operation)
@@ -1123,10 +1132,11 @@ class DesktopStudio(Studio):
         require_candidate(db,identifier,w,h,params,creation=True)
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False):
         from .standardization import require_prepared
         require_prepared(db,Studio._asset(db,asset_id))
-        return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,attributes=attributes)
+        return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,
+                                       attributes=attributes,intent_write=intent_write)
 
     def _require_prepared_export(self, db):
         from .standardization import require_prepared

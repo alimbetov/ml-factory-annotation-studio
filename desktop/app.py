@@ -158,6 +158,8 @@ class Canvas(QWidget):
         self._redo = []
         self.mask_operation=None
         self.geometry_intent={}
+        self.saved_geometry_intent={}
+        self.intent_enabled=False
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -184,6 +186,8 @@ class Canvas(QWidget):
         self._redo.clear()
         self.mask_operation=None
         self.geometry_intent={}
+        self.saved_geometry_intent={}
+        self.intent_enabled=False
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -587,7 +591,10 @@ class Canvas(QWidget):
             objects[self.selected_index]=updated
         else:
             objects.append(updated)
-        self._commit_draft(objects)
+        # Only the actual creation gesture supplies a new origin claim.
+        # Editing existing geometry invalidates previous claims.
+        intent={updated["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}} if self.intent_enabled and not selected else None
+        self._commit_draft(objects,intent_updates=intent)
         self.changed.emit()
         self.update()
 
@@ -630,7 +637,7 @@ class Canvas(QWidget):
         self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
         return True
 
-    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False):
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
@@ -640,6 +647,10 @@ class Canvas(QWidget):
         before={o["id"]:o for o in self.objects}
         claims={o["id"]:self.geometry_intent[o["id"]] for o in objects
                 if o["id"] in self.geometry_intent and before.get(o["id"])==o}
+        if intent_updates:
+            if not self.intent_enabled or not set(intent_updates)<={o["id"] for o in objects}:
+                raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
+            claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
             return False
@@ -1216,7 +1227,11 @@ class Canvas(QWidget):
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
             raise ValueError("Максимум 200 объектов на изображении")
-        self._commit_draft(self.objects+checked)
+        intent=None
+        if self.intent_enabled:
+            intent={checked[0]["id"]:{"intent":"REGION_CONTOUR" if self.tool_mode=="DRAW"
+                                      else "AXIS_ALIGNED_BOUND","sourceTool":self.tool_mode}}
+        self._commit_draft(self.objects+checked,intent_updates=intent)
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
@@ -2047,6 +2062,15 @@ class StudioWindow(QMainWindow):
                 self._switching=False
             self.show_error(exc)
 
+    def _read_geometry_state(self,asset):
+        # Standalone editor has no project authority to verify saved intent.
+        from backend.studio.db import transaction
+        with transaction(self.studio.db_path) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0]==8 and db.execute(
+                "SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset["id"],)).fetchone():
+                raise ValueError("Geometry Intent требует проектного редактора MOCK")
+        return False,{}
+
     def load_asset(self, identifier):
         # Read and validate the new material before changing any editor authority.
         asset=self.studio.get_asset(identifier)
@@ -2055,6 +2079,7 @@ class StudioWindow(QMainWindow):
             raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
         category_state=self._read_category_state(identifier)
         objects=copy.deepcopy(asset["objects"])
+        intent_enabled,intent=self._read_geometry_state(asset)
         if any(o["categoryId"] not in category_state[2] for o in objects):
             raise ValueError("Категория объекта отсутствует в классификаторе материала")
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
@@ -2076,6 +2101,9 @@ class StudioWindow(QMainWindow):
             try:
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
+                self.canvas.intent_enabled=intent_enabled
+                self.canvas.saved_geometry_intent=copy.deepcopy(intent)
+                self.canvas.geometry_intent=copy.deepcopy(intent)
                 self.asset=asset
                 self.dirty=False
                 self.canvas.edit_block_reason=""
@@ -2429,7 +2457,7 @@ class StudioWindow(QMainWindow):
         """Compare the current editor state with its durable revision."""
         return self.asset is not None and (self.canvas.objects != self.asset["objects"]
                                           or self.canvas.mask_operation is not None
-                                          or bool(self.canvas.geometry_intent))
+                                          or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
 
     def on_canvas_changed(self):
         # clear_ai itself refreshes action availability. Publish dirty state first.

@@ -19,7 +19,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-WORKSPACE_SCHEMA_VERSIONS = tuple(range(8))
+WORKSPACE_SCHEMA_VERSIONS = tuple(range(9))
 AUTHORITY_SCHEMA_VERSIONS = (0,)
 
 
@@ -27,11 +27,19 @@ def _require_schema_version(db, supported, message):
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version not in supported:
         raise ValueError(message)
+    return version
 
 
 def _check_runtime_schema(db, name):
     if name == "studio.sqlite3":
-        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        if version==8:
+            names={row[0] for row in db.execute("""SELECT name FROM sqlite_master
+                WHERE (type='table' AND name='geometry_intent_evidence')
+                OR (type='trigger' AND tbl_name='geometry_intent_evidence')""")}
+            if not {"geometry_intent_evidence","geometry_intent_no_update",
+                    "geometry_intent_no_delete","geometry_intent_no_replace"}<=names:
+                raise ValueError("GEOMETRY_INTENT_SCHEMA_INCOMPLETE")
     elif name == "mock-authority.sqlite3":
         _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
 
@@ -71,6 +79,7 @@ def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connecti
     db = connect(path)
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        _check_runtime_schema(db,Path(path).name)
         yield db
         db.commit()
     except Exception:
@@ -114,7 +123,16 @@ def initialize(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = connect(path)
     try:
-        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        if version==8:
+            # Never run the legacy bootstrap (which sets user_version=7).
+            db.execute("BEGIN IMMEDIATE")
+            _check_runtime_schema(db,path.name)
+            if db.execute("PRAGMA user_version").fetchone()[0]!=8:
+                raise ValueError("GEOMETRY_INTENT_SCHEMA_CHANGED")
+            db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'",(utc_now(),))
+            db.commit()
+            return
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
             BEGIN IMMEDIATE;
