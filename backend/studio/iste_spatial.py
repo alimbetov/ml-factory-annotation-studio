@@ -161,23 +161,112 @@ def snap(point, edges, enter=6, exit=9, cap=8, previous=None):
 def brush(regions,target,points,radius,mode,budget):
     """Exact integer capsule sweep over pixel centers, full bounded lab canvas."""
     h,w=target.mask.height,target.mask.width
-    if not 0<h*w<=MAX_PIXELS or type(radius) is not int or not 1<=radius<=16 or not 1<=len(points)<=10000:
-        raise ValueError('ISTE_BRUSH_LIMIT')
-    for x,y in points:
-        if type(x) is not int or type(y) is not int or not (0<=x<w and 0<=y<h): raise ValueError('ISTE_BRUSH_POINT')
-    budget.charge(work=h*w); a=np.zeros((h,w),np.uint8)
-    for (x0,y0),(x1,y1) in zip(points,points[1:] or points):
-        dx,dy=x1-x0,y1-y0; length=dx*dx+dy*dy
-        for y in range(max(0,min(y0,y1)-radius),min(h,max(y0,y1)+radius+1)):
-            for x in range(max(0,min(x0,x1)-radius),min(w,max(x0,x1)+radius+1)):
-                budget.charge(work=1)
-                u,v=x-x0,y-y0; dot=u*dx+v*dy
-                if dot<=0: hit=u*u+v*v<=radius*radius
-                elif dot>=length: hit=(x-x1)**2+(y-y1)**2<=radius*radius
-                else: hit=(u*dy-v*dx)**2<=radius*radius*length
-                if hit: a[y,x]=1
+    if not 1<=radius<=16:raise ValueError('ISTE_BRUSH_LIMIT')
+    a=capsule_stroke(h,w,points,radius,budget)
     old=tuple(regions)
     current=next((r for r in old if r.id==target.id),None)
     if mode=='protect' and current is not None:
         a |= dense(current.mask,budget)
     return plan(old,Region(target.id,target.category,encoded(a,budget),target.locked),mode,budget)
+
+
+def shared_trace(regions,a_id,b_id,points,budget,margin=2):
+    """Bounded editor route: explicitly orthogonal grid trace, two fixed anchors.
+
+    No implicit diagonal staircase or inferred closed-loop repair. The writable
+    rectangle is derived from the trace and must be fully supported by A/B.
+    """
+    old=tuple(regions)
+    by_id={r.id:r for r in old}
+    if a_id not in by_id or b_id not in by_id or a_id==b_id:
+        raise ValueError("ISTE_SHARED_TARGET")
+    h,w=by_id[a_id].mask.height,by_id[a_id].mask.width
+    if not 0<h*w<=MAX_PIXELS or not 2<=len(points)<=10000 or type(margin) is not int or not 1<=margin<=8:
+        raise ValueError("ISTE_SHARED_TRACE")
+    trace=[]
+    for point in points:
+        if len(point)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in point):
+            raise ValueError("ISTE_SHARED_TRACE")
+        x,y=point
+        if not (0<=x<=w and 0<=y<=h):raise ValueError("ISTE_SHARED_TRACE")
+        q=(math.floor(x+.5),math.floor(y+.5))
+        if not trace or q!=trace[-1]:trace.append(q)
+    if len(trace)<2:raise ValueError("ISTE_SHARED_TRACE")
+    x0,y0=trace[0];x1,y1=trace[-1]
+    xs=[p[0] for p in trace];ys=[p[1] for p in trace]
+    if x0==x1 and y0!=y1 and {y0,y1}=={min(ys),max(ys)}:
+        left,right=max(0,min(xs)-margin),min(w,max(xs)+margin)
+        top,bottom=min(ys),max(ys)
+    elif y0==y1 and x0!=x1 and {x0,x1}=={min(xs),max(xs)}:
+        left,right=min(xs),max(xs)
+        top,bottom=max(0,min(ys)-margin),min(h,max(ys)+margin)
+    else:raise ValueError("ISTE_SHARED_TRACE_ANCHORS")
+    chain=[trace[0]]
+    for (x,y),(u,v) in zip(trace,trace[1:]):
+        if x!=u and y!=v:raise ValueError("ISTE_SHARED_TRACE_ORTHOGONAL")
+        steps=abs(u-x)+abs(v-y)
+        if len(chain)+steps>10000:raise ValueError("ISTE_CHAIN")
+        budget.charge(work=steps)
+        dx=(u>x)-(u<x);dy=(v>y)-(v<y)
+        chain.extend((x+i*dx,y+i*dy) for i in range(1,steps+1))
+    budget.charge(work=h*w)
+    corridor=np.zeros((h,w),np.uint8)
+    corridor[top:bottom,left:right]=1
+    return shared(old,a_id,b_id,encoded(corridor,budget),chain,budget)
+
+
+def magnetic_edges(mask,point,budget,cap=8):
+    """Read-only local grid edges of a foreign mask, no full-frame decode."""
+    from .iste_runtime import crop
+    x,y=point;h,w=mask.height,mask.width
+    if not all(math.isfinite(v) for v in (x,y,cap)) or not 0<cap<=8:
+        raise ValueError("ISTE_SNAP_INPUT")
+    left=max(0,math.floor(x-cap)-1);right=min(w,math.ceil(x+cap)+1)
+    top=max(0,math.floor(y-cap)-1);bottom=min(h,math.ceil(y+cap)+1)
+    if left>=right or top>=bottom:return ()
+    a=dense(crop(mask,(left,top,right-left,bottom-top),budget),budget)
+    edges=[]
+    # Internal pixel interfaces only. The crop border is not a true contour.
+    for yy,xx in np.argwhere(a[:,1:]!=a[:,:-1]):
+        u,v=int(xx)+left+1,int(yy)+top
+        edges.append(((u,v),(u,v+1)))
+    for yy,xx in np.argwhere(a[1:,:]!=a[:-1,:]):
+        u,v=int(xx)+left,int(yy)+top+1
+        edges.append(((u,v),(u+1,v)))
+    budget.charge(work=a.size+len(edges))
+    return tuple(edges)
+
+
+def capsule_stroke(height,width,points,radius,budget):
+    """Exact integer-center swept disk; original editor integer quantization.
+
+    Rows are chunked so a long diagonal never allocates a full distance tensor.
+    """
+    if not 0<height*width<=MAX_PIXELS or type(radius) is not int or not 1<=radius<=100 or not 1<=len(points)<=10000:
+        raise ValueError("ISTE_BRUSH_LIMIT")
+    for x,y in points:
+        if type(x) is not int or type(y) is not int or not (0<=x<width and 0<=y<height):
+            raise ValueError("ISTE_BRUSH_POINT")
+    budget.charge(work=height*width)
+    a=np.zeros((height,width),np.uint8)
+    for (x0,y0),(x1,y1) in zip(points,points[1:] or points):
+        dx,dy=x1-x0,y1-y0;length=dx*dx+dy*dy
+        left,right=max(0,min(x0,x1)-radius),min(width,max(x0,x1)+radius+1)
+        top,bottom=max(0,min(y0,y1)-radius),min(height,max(y0,y1)+radius+1)
+        # int64 cross-product square needs an explicit bound for extreme shapes.
+        # For an admitted bounding box the cross product is <=2*width*height.
+        budget.charge(work=(right-left)*(bottom-top))
+        if 128*min(65536,(right-left)*(bottom-top))>budget.allocation_bytes:
+            raise ValueError("ISTE_ALLOCATION")
+        for yy in range(top,bottom):
+            for lo in range(left,right,65536):
+                hi=min(right,lo+65536)
+                budget.checkpoint()
+                u=np.arange(lo,hi,dtype=np.int64)-x0;v=yy-y0
+                dot=u*dx+v*dy
+                cross=u*dy-v*dx
+                hit=np.where(dot<=0,u*u+v*v<=radius*radius,
+                    np.where(dot>=length,(u-dx)**2+(v-dy)**2<=radius*radius,
+                             cross*cross<=radius*radius*length))
+                a[yy,lo:hi]|=hit
+    return a
