@@ -240,12 +240,14 @@ class Canvas(QWidget):
         self.pan = QPointF()
         self.update()
 
-    def _overlay_preflight(self,mode,w,h,objects):
+    def _overlay_preflight(self,mode,w,h,objects,*,replace="mask_preview"):
         """Bound explicit raster/display buffers before decoding.
 
         This does not measure native COCO/Qt allocator scratch or total RSS.
         Existing pixel/work limits remain authoritative.
         """
+        if w<=0 or h<=0 or w*h>60_000_000:
+            raise ValueError("Overlay: недопустимый размер изображения")
         pixels=w*h
         # Indexed8 QImage copy may pad each row to a four-byte boundary.
         indexed=((w+3)//4)*4*h
@@ -261,8 +263,13 @@ class Canvas(QWidget):
             planned=8*pixels+indexed+encoded
         else:
             planned=3*pixels+indexed+encoded
-        if planned>self.OVERLAY_BYTE_LIMIT:
-            self.overlay_mode="POLYGON"
+        # Existing display images share one budget. Include a replaced
+        # buffer if it is still alive while the next one is allocated.
+        retained=sum(getattr(self,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))
+        if planned+retained>self.OVERLAY_BYTE_LIMIT:
+            if replace=="mask_preview":
+                self.overlay_mode="POLYGON"
             self.update()
             raise ValueError("Overlay: превышен бюджет 512 MiB")
 
@@ -354,9 +361,13 @@ class Canvas(QWidget):
         w,h=self.image.width(),self.image.height()
         if (w,h)!=(proposal.image.width,proposal.image.height):
             raise ValueError("Wrong AI preview dimensions")
-        pixels=np.ascontiguousarray(coco_mask.decode(coco_stats(proposal.object(),w,h)["rle"]),dtype=np.uint8)
+        obj=proposal.object()
+        self._overlay_preflight("MASK",w,h,[obj],replace="ai_preview")
+        pixels=np.ascontiguousarray(coco_mask.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
         preview=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
         preview.setColorTable([QColor(0,0,0,0).rgba(),QColor(80,160,255,145).rgba()])
+        if preview.isNull():
+            raise ValueError("Недостаточно памяти для AI overlay")
         self.ai_preview=preview
         self.update()
 
@@ -2699,6 +2710,7 @@ class StudioWindow(QMainWindow):
     def can_accept_ai(self):
         proposal=self.ai_proposal
         return bool(self.asset is not None and self._job is None and not self.dirty
+                    and not self.canvas.saved_geometry_intent
                     and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
                     and self.canvas.ai_corner is None and proposal is not None
                     and self._ai_proposal_context==self.ai_request_context()
@@ -3367,7 +3379,10 @@ class StudioWindow(QMainWindow):
 
     def display_sara_area(self,mask):
         h,w=mask.shape
+        self.canvas._overlay_preflight("MASK",w,h,[],replace="sara_new_area")
         layer=QImage(mask.data,w,h,mask.strides[0],QImage.Format.Format_Indexed8).copy()
+        if layer.isNull():
+            raise ValueError("Недостаточно памяти для SARA overlay")
         layer.setColorTable([QColor(0,0,0,0).rgba(),QColor(255,165,0,100).rgba()])
         self.canvas.sara_new_area=layer
         self.canvas.sara_area_visible=True
@@ -3388,6 +3403,7 @@ class StudioWindow(QMainWindow):
     def can_approve_current(self):
         """Local confirmation is only valid for a completed, saved draft."""
         return bool(self.asset is not None and self._job is None
+                    and not self.canvas.saved_geometry_intent
                     and not self.canvas.edit_block_reason and not self.dirty
                     and not self.draft_changed()
                     and not self.canvas.has_unfinished_geometry()

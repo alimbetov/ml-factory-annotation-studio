@@ -8,30 +8,52 @@ import numpy as np
 from PIL import Image,ImageDraw
 from .db import transaction
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
-from .cv2d_revision_draft import _scope,_context,_policy_bundle,_current_draft
+from .cv2d_revision_draft import _scope,_context,_policy_bundle,_current_draft,_read_intent_candidate
 from .cv2d_policy_authority import verify_pins
-from .cv2d_task_policy import build_evidence_set
+from .cv2d_task_policy import build_evidence_set,_intent_profile_checks
 from .cv2d_geometry import aabb_views,oriented_box,semantic_mask
 from .training_class_mapping import json_object,require
 
 
-def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint=lambda:None):
+def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint=lambda:None,
+                  preview_intent=False):
     _scope(studio,session,authority)
     checkpoint()
     d,t=TaxonomyAuthority(authority).current(session)
     bundle,frozen=_policy_bundle(claims)
     with transaction(authority.db) as db:
-        verify_pins(db,session.project_id,d.sha256,bundle,current=True)
+        pins=verify_pins(db,session.project_id,d.sha256,bundle,current=True)
     with transaction(studio.db_path) as db:
         asset,rev,_=_context(studio,db,session,authority,identifier,number,d,t)
         checkpoint()
         _,results=build_evidence_set(d,t,rev,frozen,checkpoint=checkpoint)
         png=asset["canonical_blob"]
+        version=db.execute("PRAGMA user_version").fetchone()[0]
+        intent_checks=None
+        if version==8 or preview_intent:
+            saved={}
+            if version==8:
+                row=db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                               (identifier,number)).fetchone()
+                if row:
+                    saved=_read_intent_candidate(studio,db,session,authority,identifier,number,
+                                                 current=False)["objects"]
+                else:
+                    require(not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
+                                           (identifier,)).fetchone(),"GEOMETRY_INTENT_EVIDENCE_MISSING")
+            # New task facts do not establish origin or pixel truth.
+            intent={o["id"]:saved.get(o["id"],{"intent":"UNKNOWN","sourceTool":"UNKNOWN"})
+                    for o in rev["objects"]}
+            intent_checks=_intent_profile_checks(pins,intent)
     reports=[]
     # All previews derive from one exact read snapshot and one evidence set.
     for raw,sha,facts in frozen:
         checkpoint()
-        reports.append(_render(identifier,number,d,t,rev,png,json_object(raw),sha,facts,results[sha],checkpoint))
+        report=_render(identifier,number,d,t,rev,png,json_object(raw),sha,facts,results[sha],checkpoint)
+        if intent_checks is not None:
+            report["geometryIntentCheck"]=intent_checks[sha]
+            report["submissionAdmitted"]=False
+        reports.append(report)
     checkpoint()
     with transaction(authority.db) as db:
         verify_pins(db,session.project_id,d.sha256,bundle,current=True)
@@ -51,9 +73,15 @@ def preview_task(studio,session,authority,identifier,number,claims,*,checkpoint=
 
 def _render(identifier,number,d,t,rev,png,policy,sha,facts,result,checkpoint):
     checkpoint()
+    # Bound explicit full-frame decode/resize buffers; native decoder
+    # scratch and total RSS still require measurement.
+    pixels=rev["width"]*rev["height"]
+    require(0<pixels<=60_000_000,"CV2D_INVALID_DIMENSIONS")
+    require(8*pixels+16*1024*1024<=512*1024*1024,"CV2D_PREVIEW_BUFFER_BUDGET")
     with Image.open(io.BytesIO(png)) as original:
+        require(original.size==(rev["width"],rev["height"]),"CV2D_PREVIEW_IMAGE_DIMENSIONS")
+        original.thumbnail((1024,768))
         view=original.convert("RGB")
-    view.thumbnail((1024,768))
     sx,sy=view.width/rev["width"],view.height/rev["height"]
     profile=policy["taskProfile"]
     rows=parse_snapshot(d,t)["categories"]

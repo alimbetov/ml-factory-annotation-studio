@@ -44,6 +44,14 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False):
                 ON d.asset_id=i.asset_id AND d.revision=i.revision
                 WHERE d.asset_id IS NULL LIMIT 1""").fetchone():
                 raise ValueError("Geometry Intent missing exact Task Evidence")
+            if db.execute("""SELECT 1 FROM annotation_revisions r
+                JOIN (SELECT asset_id,MIN(revision) AS first_revision
+                      FROM geometry_intent_evidence GROUP BY asset_id) f
+                ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
+                LEFT JOIN geometry_intent_evidence i
+                ON i.asset_id=r.asset_id AND i.revision=r.revision
+                WHERE i.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""").fetchone():
+                raise ValueError("Geometry Intent lifecycle gap")
     count=total=0
     # Project-scoped snapshots and frozen submission packages are also
     # authoritative local bytes, not disposable cache. Validate their stored

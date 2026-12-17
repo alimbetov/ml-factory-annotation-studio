@@ -448,3 +448,14 @@ def test_actual_canvas_draw_intent_and_unified_history(canvas):
     assert identifier not in canvas.geometry_intent
     canvas.redo()
     assert canvas.geometry_intent[identifier]["sourceTool"]=="DRAW"
+
+
+def test_overlay_budget_includes_retained_ai_buffer(canvas,monkeypatch):
+    import desktop.app as module
+    canvas.ai_preview=QImage(600,400,QImage.Format.Format_Indexed8)
+    w,h=canvas.image.width(),canvas.image.height()
+    monkeypatch.setattr(canvas,"OVERLAY_BYTE_LIMIT",4*w*h)
+    monkeypatch.setattr(module,"coco_stats",lambda *a,**k:pytest.fail("Decode before combined overlay preflight"))
+    with pytest.raises(ValueError,match="512 MiB"):
+        canvas.set_overlay("MASK",0)
+    assert canvas.mask_preview.isNull() and not canvas.ai_preview.isNull()

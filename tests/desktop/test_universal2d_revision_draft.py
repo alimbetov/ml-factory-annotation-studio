@@ -862,3 +862,39 @@ def test_mock_window_runtime_intent_save_reopen(tmp_path,monkeypatch):
             window.close()
             window.deleteLater()
             app.processEvents()
+
+
+def test_v8_preview_denies_unknown_intent_and_restore_detects_revision_gap(tmp_path):
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.cv2d_preview import preview_tasks
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    from backend.studio.workspace_restore import verify_database
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"OBJECT_DETECTION",domain="intent-preview",
+                       guideline_version="1",guideline_text="Review object bounds.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        facts=[(p,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})]
+        objects=[{"id":"object1","categoryId":"PL-DAMAGE","points":[[2,2],[13,2],[13,13],[2,13]]}]
+        intent={"object1":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}}
+        result=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                            objects,facts,intent,migrate=True)
+        rev=result["asset"]["revision"]
+        report,=preview_tasks(studio,session,authority,identifier,rev,facts)
+        assert report["geometryIntentCheck"]["status"]=="BLOCKED"
+        assert report["geometryIntentCheck"]["unknownObjectIds"]==["object1"]
+        assert report["submissionAdmitted"] is False
+        with transaction(studio.db_path,write=True) as db:
+            verify_database(db,allow_candidate_v8=True)
+            # Simulate a bypass in a damaged database, never a supported writer.
+            db.execute("SAVEPOINT injected_gap")
+            studio._insert_revision(db,identifier,rev+1,"DRAFT",objects,"local-annotator",intent_write=True)
+            with pytest.raises(ValueError,match="Geometry Intent lifecycle gap"):
+                verify_database(db,allow_candidate_v8=True)
+            db.execute("ROLLBACK TO injected_gap")
+            db.execute("RELEASE injected_gap")

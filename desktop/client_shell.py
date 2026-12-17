@@ -1727,7 +1727,8 @@ class ClientWindow(StudioWindow):
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")
                 return preview_tasks(studio,session,authority,identifier,revision,claims,
-                                    checkpoint=control.checkpoint)
+                                    checkpoint=control.checkpoint,
+                                    **({"preview_intent":True} if use_intent else {}))
             def success(reports):
                 if not current():return
                 preview=QDialog(self);preview.setWindowTitle("Universal2D · Candidate QC")
@@ -1746,7 +1747,12 @@ class ClientWindow(StudioWindow):
                     column.addWidget(detail,1)
                     tabs.addTab(page,report["taskProfile"]+" · "+report["domain"])
                 ready=all(r["result"]["status"]=="CANDIDATE_READY" for r in reports)
-                note=QLabel(f"Политик: {len(reports)} · "+("CANDIDATE_READY" if ready else "BLOCKED — отправка невозможна до устранения замечаний"))
+                if use_intent:
+                    blocked=not ready or any(r["geometryIntentCheck"]["status"]=="BLOCKED" for r in reports)
+                    summary=("BLOCKED" if blocked else "REVIEW_REQUIRED")
+                    note=QLabel(f"Политик: {len(reports)} · {summary} · v8: отправка и обучение не допущены")
+                else:
+                    note=QLabel(f"Политик: {len(reports)} · "+("CANDIDATE_READY" if ready else "BLOCKED — отправка невозможна до устранения замечаний"))
                 note.setWordWrap(True);layout.addWidget(note)
                 save=QPushButton("Сохранить новый черновик Task Evidence")
                 save.clicked.connect(preview.accept);layout.addWidget(save)

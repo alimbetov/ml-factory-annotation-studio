@@ -103,3 +103,35 @@ def test_exact_rle_nonsquare_coordinate_oracle(width,height,kind):
         expected=reference(mask)
         assert (h,w)==expected.shape
         check(rows[0],expected)
+
+
+@pytest.mark.parametrize("kind",["rectangle","thin","hole","multipart","diagonal_touch","ellipse_raster"])
+def test_existing_smart_contour_exact_raster_oracle(kind):
+    """Independent occupied cells, not an ellipse-tool approximation claim."""
+    from backend.studio.smart_contour_geometry import polygon_or_rle
+    h,w=97,131
+    expected=np.zeros((h,w),np.uint8)
+    if kind=="rectangle":
+        expected[3:40,7:80]=1
+    elif kind=="thin":
+        expected[1:96,130]=1
+    elif kind=="hole":
+        expected[3:40,7:80]=1;expected[10:22,20:40]=0
+    elif kind=="multipart":
+        expected[3:40,7:80]=1;expected[60:90,100:130]=1
+    elif kind=="diagonal_touch":
+        expected[10,10]=expected[11,11]=1
+    else:
+        y,x=np.ogrid[:h,:w]
+        expected=((x+0.5-65.0)**2/31.0**2+(y+0.5-48.0)**2/17.0**2<=1).astype(np.uint8)
+    actual=polygon_or_rle(expected.copy(),identifier="oracle")
+    actual=check(actual,expected)
+    raster=coco_mask.decode(coco_stats(actual,w,h)["rle"]).astype(bool)
+    reference=expected.astype(bool)
+    assert np.count_nonzero(raster^reference)==0
+    assert np.count_nonzero(raster&reference)/np.count_nonzero(raster|reference)==1.0
+    assert abs(int(raster.sum())-int(reference.sum()))==0
+    # Identical occupied-cell sets imply identical pixel-edge boundary and
+    # topology, hence symmetric boundary Hausdorff distance exactly zero.
+    if kind in {"hole","multipart","diagonal_touch"}:
+        assert actual.get("geometryType")=="MASK"
