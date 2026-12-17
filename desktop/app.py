@@ -739,6 +739,7 @@ class Canvas(QWidget):
             return False
         destination.append(snapshot)
         self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
+        self.iste_seed_request=None
         self.iste_pending_ai=target_pending
         return True
 
@@ -807,6 +808,7 @@ class Canvas(QWidget):
         self._redo.clear()
         self._pending_redo.clear()
         self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
+        self.iste_seed_request=None
         self.iste_pending_ai=next_pending
         return True
 
@@ -1727,6 +1729,11 @@ class Canvas(QWidget):
         if self.pointer_capture_active():
             return
         if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
+            if self.iste_seed_request is not None:
+                self.iste_seed_request=None
+                self.pendingChanged.emit()
+                event.accept()
+                return
             if (not self.edit_block_reason and not self.pending and not self.stroke
                     and self.tool_mode == "MOVE" and self.image_rect().contains(event.position())):
                 if not self.select_vertex_for_drag(event.position(), event.button()):
@@ -2678,6 +2685,7 @@ class StudioWindow(QMainWindow):
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
             return
+        self.canvas.iste_seed_request=None
         self._ai_timer.stop()
         job = None
         try:

@@ -2824,6 +2824,21 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
             legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(9)))
             with pytest.raises(ValueError,match="новее"):
                 with transaction(studio.db_path,write=True):pytest.fail("v9 reached v8 writer")
+        first_saved=saved
+        first_raw,first_sha=raw,sha
+        # Re-opened v9 authority publishes a second chain from the current
+        # revision, retaining the first row and its immutable bytes.
+        from backend.studio.cv2d_geometry import iste_manual_candidate
+        identity,_=studio.segmentation_input(identifier)
+        target=final[0]["id"]
+        converted,new_claims,event=iste_manual_candidate(final,64,48,categories,intent,set(),"RECOVER",target)
+        assert converted!=final and new_claims==intent
+        raw,sha,final,intent=build_iste_operation_chain(identity,d.sha256,policy,categories,
+            final,intent,set(),[{"kind":"MANUAL","evidence":event}])
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,first_saved["revision"],final,
+                     facts,intent,iste_policy_sha=policy,iste_chain=(raw,sha))["asset"]
+        assert saved["revision"]==first_saved["revision"]+1
+        assert read_runtime_iste_chain(studio,session,authority,identifier,saved["revision"])==(raw,sha)
         backup=tmp_path/"iste-v9.sqlite3"
         studio.backup_workspace(backup)
         trusted=digest(backup.read_bytes())
@@ -2837,6 +2852,10 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
                 row=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
                                (identifier,saved["revision"])).fetchone()
                 assert tuple(row)==(raw,sha)
+                rows=db.execute("SELECT revision,payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? ORDER BY revision",
+                                (identifier,)).fetchall()
+                assert [tuple(v) for v in rows]==[(first_saved["revision"],first_raw,first_sha),
+                                                 (saved["revision"],raw,sha)]
                 verify_database(db,allow_candidate_v9=True)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==saved

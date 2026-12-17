@@ -455,11 +455,14 @@ class Studio:
         """Existing DRAFT mutation; caller owns the transaction and rollback."""
         if not db.in_transaction:
             raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        if iste_chain_write and not intent_write:
+            raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         asset = self._asset(db, identifier)
         self.require_project_binding(db, identifier)
         previous = self._expect(db, asset, expected)
-        # RLE is transformer-owned: without a mask editor, reject geometry edits that
-        # would leave an old mask attached to a new polygon.
+        # RLE is transformer-owned. Only the versioned caller that has
+        # independently replayed the ordered evidence may publish a changed
+        # RLE representation, including the exact Polygon recovery route.
         old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
         for item in objects:
             prior = old.get(item.get("id"))
@@ -468,7 +471,8 @@ class Studio:
                 continue
             if "maskRle" in item or (prior and "maskRle" in prior):
                 if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
-                    raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
+                    if not (iste_chain_write and intent_write):
+                        raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
         checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
         # Task Evidence refresh of identical geometry preserves an explicit
         # negative decision. Changed geometry follows the existing invalidation.
