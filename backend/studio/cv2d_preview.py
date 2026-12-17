@@ -127,3 +127,43 @@ def _render(identifier,number,d,t,rev,png,policy,sha,facts,result,checkpoint):
     checkpoint()
     return {"assetId":identifier,"revision":number,"policySha256":sha,"taskProfile":profile,
             "domain":policy["domain"],"result":result,"boxes":boxes,"image":out.getvalue()}
+
+
+def derived_background_confirmed(studio,session,authority,identifier,number,objects,intent,indices,snapshot):
+    """Reuse exact saved task evidence only for an unambiguous full-class domain.
+
+    Dirty drafts, historical/unpublished policies, partial/ambiguous coverage
+    never supply background. A missing or stale authority fails closed.
+    """
+    from .cv2d_revision_draft import _task_evidence_row,_intent_payload_row
+    from .cv2d_task_policy import verify_evidence_set,verify_geometry_intent
+    from .training_class_mapping import canonical
+    if session is None or authority is None or number<=0:return False
+    if any(intent.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):return False
+    d,t=TaxonomyAuthority(authority).current(session)
+    if parse_snapshot(d,t)!=snapshot:return False
+    with transaction(studio.db_path) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0]!=8:return False
+        if not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                          (identifier,number)).fetchone():return False
+        _,rev,provenance=_context(studio,db,session,authority,identifier,number,d,t)
+        if rev["objects"]!=objects:return False
+        row=_task_evidence_row(db,identifier,number,provenance)
+        bundle=json_object(row["policies"])
+        candidates=[sha for sha,p in bundle.items() if p["taskProfile"]=="SEMANTIC_SEGMENTATION"]
+        if len(candidates)!=1:return False
+        sha=candidates[0]
+        codes={c["code"] for c in snapshot["categories"] if c["categoryId"] in indices}
+        if {c["category_code"] for c in bundle[sha]["classes"]}!=codes:return False
+        if json_object(row["evidence"])["entries"][sha]["evidence"]["facts"]!={"pixelCoverage":"WHOLE_DOMAIN"}:
+            return False
+        with transaction(authority.db) as remote:
+            authority.check_member(session,remote)
+            pins=verify_pins(remote,session.project_id,d.sha256,row["policies"],current=True)
+        results=verify_evidence_set(row["evidence"],row["evidence_sha"],d,t,rev,pins)
+        record=_intent_payload_row(db,identifier,number)
+        value=verify_geometry_intent(record["payload"],record["payload_sha"],d,t,rev,pins)
+        claims={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
+                for key,entry in value["objects"].items()}
+        if claims!=intent:return False
+        return results[sha]["status"]=="CANDIDATE_READY"

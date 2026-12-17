@@ -1290,7 +1290,7 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
             window.canvas.hidden_objects.add("selected")
             assert window.canvas._current_derived_aabb() is None
             window._preview_derived_aabb()
-            assert window._job is None and window.canvas._derived_aabb is None
+            assert window._job is None and window.canvas._derived_view is None
             window.canvas.hidden_objects.clear()
             window.canvas.locked_objects.clear()
             window._preview_derived_aabb();idle()
@@ -1306,3 +1306,60 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
             window.close()
             window.deleteLater()
             app.processEvents()
+
+
+@pytest.mark.parametrize("mode",["OBB","AABB_OBB","SEMANTIC_MAP"])
+def test_eng_r3_development_selector_actual_worker(tmp_path,monkeypatch,mode):
+    import copy,time
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    monkeypatch.setenv("MLF_DEV_DERIVED_VIEWS","1")
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        obj={"id":"region","categoryId":"PL-DAMAGE","points":[[5,3],[22,3],[22,12],[5,12]]}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+               [obj],[(p,sha,facts)],{"region":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},migrate=True)["asset"]
+        window=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        def idle():
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+                if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:break
+            assert window._job is None and not errors,errors
+        try:
+            window.show();window.open_page(window.editor_page);window.load_asset(identifier)
+            window.object_list.setCurrentRow(0)
+            before=copy.deepcopy((window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty))
+            assert window.overlay.findData(mode)>=0
+            window.overlay.setCurrentIndex(window.overlay.findData(mode));idle()
+            result=window.canvas._current_derived_view()
+            assert result is not None
+            if mode=="SEMANTIC_MAP":
+                assert result["stats"]["classPixels"]["PL-DAMAGE"]==153
+                assert result["stats"]["ignorePixels"]==64*48-153
+                window.canvas.hidden_objects.add("region")
+                assert window.canvas._current_derived_view()["stats"]==result["stats"]
+                window.canvas.hidden_objects.clear()
+            else:
+                assert result["obb"]["area"]==pytest.approx(153)
+                if mode=="AABB_OBB":assert result["aabb"]["cocoXYWH"]==[5,3,17,9]
+            window.canvas.grab()
+            assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+            window.overlay.setCurrentIndex(window.overlay.findData("POLYGON"));idle()
+            assert window.canvas._current_derived_view() is None
+        finally:
+            window._derived_timer.stop()
+            window._derived_refresh_pending=False
+            if window._job is not None:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.close();window.deleteLater();app.processEvents()

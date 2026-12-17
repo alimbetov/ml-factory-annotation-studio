@@ -169,3 +169,61 @@ def test_eng_b1_aabb_independent_occupied_cell_views(kind):
     assert value["pixelArea"]==area
     assert obj==before
     if kind=="rle_precedence":assert value["polygonExtremaXYXY"]==[1.,1.,4.,4.]
+
+
+@pytest.mark.parametrize("kind",["polygon","rle","square"])
+def test_eng_b2_oriented_box_independent_rectangle(kind):
+    from backend.studio.cv2d_geometry import oriented_box
+    import math
+    w,h=80,60
+    if kind=="polygon":
+        a=math.radians(31)
+        u=np.array([math.cos(a),math.sin(a)])
+        v=np.array([-math.sin(a),math.cos(a)])
+        corners=[(np.array([40.,30.])+x*u+y*v).tolist() for x,y in [(-12,-4),(12,-4),(12,4),(-12,4)]]
+        obj={"id":"rot","categoryId":"class-1","points":corners}
+        area=192
+    else:
+        mask=np.zeros((h,w),np.uint8)
+        width=9 if kind=="square" else 15
+        mask[7:16,4:4+width]=1
+        obj={"id":"mask","categoryId":"class-1","geometryType":"MASK","maskRle":mask_from_array(mask,w,h)}
+        corners=[[4,7],[4+width,7],[4+width,16],[4,16]]
+        area=width*9
+    result=oriented_box(obj,w,h)
+    assert result["area"]==pytest.approx(area)
+    assert result["withinImage"]
+    assert result==oriented_box(obj,w,h)
+    for p in corners:
+        assert min(np.linalg.norm(np.array(p)-np.array(q)) for q in result["cornersXY"])<1e-8
+    if kind=="square":assert result["axisAngleDegrees"]==0.
+
+
+@pytest.mark.parametrize("many_classes",[False,True])
+def test_eng_b3_semantic_ignore_union_and_conflict(many_classes):
+    from backend.studio.cv2d_geometry import semantic_draft_view,SemanticConflictError
+    w,h=16,12
+    def region(identifier,category,x0,y0,x1,y1):
+        m=np.zeros((h,w),np.uint8);m[y0:y1,x0:x1]=1
+        return {"id":identifier,"categoryId":category,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
+    mapping={"a":1,"b":2}
+    if many_classes:mapping.update({f"extra{i}":i for i in range(3,256)})
+    objects=[region("r1","a",1,1,7,6),region("r2","a",5,3,9,8),
+             region("bound","b",3,2,6,5)]
+    intent={"r1":{"intent":"REGION_CONTOUR"},"r2":{"intent":"REGION_CONTOUR"},
+            "bound":{"intent":"AXIS_ALIGNED_BOUND"}}
+    output,stats=semantic_draft_view(objects,w,h,mapping,intent,background_confirmed=True)
+    ignore=65535 if many_classes else 255
+    expected=np.full((h,w),ignore,dtype=np.uint16 if many_classes else np.uint8)
+    expected[1:6,1:7]=1;expected[3:8,5:9]=1;expected[2:5,3:6]=ignore
+    np.testing.assert_array_equal(output,expected)
+    assert stats["excludedObjectIds"]==["bound"] and not stats["backgroundConfirmed"]
+    assert stats["backgroundPixels"]==0 and stats["ignorePixels"]==int((expected==ignore).sum())
+    assert stats["classPixels"]["a"]==int((expected==1).sum())
+    intent["bound"]["intent"]="REGION_CONTOUR"
+    with pytest.raises(SemanticConflictError) as exc:
+        semantic_draft_view(objects,w,h,mapping,intent)
+    assert set(exc.value.report["objectIds"])=={"bound","r1"}
+    output,stats=semantic_draft_view(objects[:2],w,h,mapping,intent,background_confirmed=True)
+    assert stats["backgroundConfirmed"] and stats["backgroundPixels"]>0
+    assert not stats["trainingEligible"] and not stats["reviewVerified"]

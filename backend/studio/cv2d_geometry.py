@@ -202,3 +202,43 @@ def yolo_obb_corners(obj, width, height, categories=None):
     if not box["withinImage"]:
         raise GeometryError("CV2D_OBB_OUTSIDE_IMAGE")
     return [v for x,y in box["cornersXY"] for v in (x/width,y/height)]
+
+
+def semantic_draft_view(objects,width,height,class_indices,intent,*,background_confirmed=False,
+                        checkpoint=lambda:None):
+    """Diagnostic indexed map of region claims, never training admission.
+
+    Unknown/bound/approximate objects do not supply supervised pixels.
+    Their occupied support masks any overlapping region as IGNORE, so
+    excluding a claim never invents background or certifies its overlap.
+    """
+    _dimensions(width,height)
+    objects=validate_objects(objects,width,height,class_indices)
+    regions=[];excluded=[]
+    for obj in objects:
+        checkpoint()
+        (regions if intent.get(obj["id"],{}).get("intent")=="REGION_CONTOUR" else excluded).append(obj)
+    mask,stats=semantic_mask(regions,width,height,class_indices,
+        background_confirmed=background_confirmed and not excluded,checkpoint=checkpoint)
+    if excluded:
+        flat=mask.ravel()
+        for obj in sorted(excluded,key=lambda o:o["id"]):
+            checkpoint()
+            support=np.ascontiguousarray(coco_mask.decode(coco_stats(obj,width,height)["rle"])).ravel()
+            for start in range(0,flat.size,1_048_576):
+                checkpoint()
+                block=flat[start:start+1_048_576]
+                active=support[start:start+1_048_576].astype(bool)
+                block[active]=stats["ignoreIndex"]
+            del support
+        counts=np.zeros(stats["ignoreIndex"]+1,dtype=np.int64)
+        for start in range(0,flat.size,1_048_576):
+            checkpoint()
+            counts+=np.bincount(flat[start:start+1_048_576],minlength=len(counts))
+        stats.update(backgroundPixels=int(counts[0]),ignorePixels=int(counts[stats["ignoreIndex"]]),
+            classPixels={k:int(counts[v]) for k,v in sorted(class_indices.items())},
+            hasSupervisedPixels=bool(counts[stats["ignoreIndex"]]!=width*height))
+    stats.update(excludedObjectIds=sorted(o["id"] for o in excluded),
+                 backgroundConfirmed=bool(background_confirmed and not excluded),
+                 reviewVerified=False,trainingEligible=False)
+    return mask,stats

@@ -33,6 +33,7 @@ from backend.studio.model_manager import engine_spec, install_weights, remove_we
 import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
+DERIVED_OVERLAYS=frozenset(("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
 
 RADIAL_DIRECTIONS = (
     ("INWARD", "К центру (сжать)", "radial-inward"),
@@ -114,7 +115,7 @@ class Canvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image = QImage()
         self._paint_cache = {}
-        self._derived_aabb = None
+        self._derived_view = None
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self._pending_redo: list[list[float]] = []
@@ -176,7 +177,7 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
-        self._derived_aabb=None
+        self._derived_view=None
         self._paint_cache.clear()
         self.image = image
         self.sara_new_area=QImage()
@@ -286,13 +287,13 @@ class Canvas(QWidget):
             raise ValueError("Overlay: превышен бюджет 512 MiB")
 
     def set_overlay(self, mode, selected_index):
-        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
+        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
             raise ValueError("Неизвестный режим отображения")
         previous_mode = self.overlay_mode
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
         if previous_mode != mode or self.selected_object_id != identifier:
-            self._derived_aabb=None
+            self._derived_view=None
         if self.pointer_capture_active() and (previous_mode != mode or self.selected_object_id != identifier):
             self.cancel_geometry_gesture()
         if self.selected_index != selected_index or self.selected_object_id != identifier:
@@ -311,6 +312,9 @@ class Canvas(QWidget):
             self._vertex_drag = self._drag_preview = None
             self.preview_error = ""
         self.mask_preview = QImage()
+        if mode in DERIVED_OVERLAYS:
+            self.update()
+            return
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
             w,h = self.image.width(),self.image.height()
             # Bound work before allocating the full-resolution composite.
@@ -825,19 +829,22 @@ class Canvas(QWidget):
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
         self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
 
+    def _current_derived_view(self):
+        if (self._derived_view is None or self.image.isNull() or not self.overlays_visible
+                or self.edit_block_reason or self.has_unfinished_geometry()):
+            return None
+        mode,image_key,source,claims,result=self._derived_view
+        if image_key!=self.image.cacheKey():return None
+        if mode=="SEMANTIC_MAP":
+            if source!=self.objects or claims!=self.geometry_intent:return None
+        elif (not 0<=self.selected_index<len(self.objects)
+              or source!=[self.objects[self.selected_index]] or source[0]["id"] in self.hidden_objects):
+            return None
+        return result
+
     def _current_derived_aabb(self):
-        # Read-only development preview. Never use it as an editing target,
-        # geometry claim or exporter input. The source snapshot is immutable
-        # for the job and compared to the live selection at display time.
-        if (self._derived_aabb is None or self.image.isNull() or not self.overlays_visible
-                or self.edit_block_reason or self.has_unfinished_geometry()
-                or not 0<=self.selected_index<len(self.objects)):
-            return None
-        image_key,source,view=self._derived_aabb
-        if (image_key!=self.image.cacheKey() or source!=self.objects[self.selected_index]
-                or source["id"] in self.hidden_objects):
-            return None
-        return view
+        result=self._current_derived_view()
+        return result.get("aabb") if result is not None else None
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -867,9 +874,16 @@ class Canvas(QWidget):
             painter.restore()
         else:
             self._paint_cache.pop("mask",None)
+        derived=self._current_derived_view()
+        if derived is not None and derived.get("image") is not None:
+            painter.save()
+            painter.setOpacity(self.overlay_strength/100)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,False)
+            painter.drawImage(rect,derived["image"])
+            painter.restore()
         vertices_drawn=False
         for index, obj in enumerate(self.objects):
-            if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+            if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
                 continue
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
@@ -915,6 +929,12 @@ class Canvas(QWidget):
             painter.setPen(QPen(QColor("#ffcf55"),2,Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(QRectF(map_point((x1,y1)),map_point((x2,y2))))
+            painter.restore()
+        if derived is not None and derived.get("obb") is not None:
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(QPolygonF([map_point(p) for p in derived["obb"]["cornersXY"]]))
             painter.restore()
         if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible and not self.edit_block_reason and not self.object_protected(self.selected_index):
             painter.setPen(QPen(QColor("#ffcf55"), 2))
@@ -1195,7 +1215,7 @@ class Canvas(QWidget):
     def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
         candidates = []
-        if self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+        if self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
             return False
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
@@ -1252,7 +1272,7 @@ class Canvas(QWidget):
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
             self.editBlocked.emit("Дважды щёлкните по полигону в списке объектов или повторно выберите инструмент редактирования.")
             return
-        if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}):
+        if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS):
             self.editBlocked.emit("Включите разметку и выберите режим отображения контуров.")
             return
         if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
@@ -1397,6 +1417,10 @@ class StudioWindow(QMainWindow):
         self._switching = False
         self._job = None
         self._job_done = None
+        self._derived_refresh_pending=False
+        self._derived_timer=QTimer(self)
+        self._derived_timer.setSingleShot(True)
+        self._derived_timer.timeout.connect(self._refresh_derived_overlay)
         self.sam=SamProcess()
         self.ai_proposal=None
         self.ai_refine=None
@@ -1549,6 +1573,7 @@ class StudioWindow(QMainWindow):
         self.canvas.changed.connect(self.on_canvas_changed)
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
+        self.canvas.pendingChanged.connect(self._queue_derived_overlay)
         self.canvas.promptChanged.connect(self.ai_prompt_changed)
         self.canvas.polygonFinished.connect(self.on_polygon_finished)
         canvas_row=QHBoxLayout()
@@ -1572,6 +1597,11 @@ class StudioWindow(QMainWindow):
         self.overlay.addItem("Контуры + маска", "COMBINED")
         self.overlay.addItem("Все маски", "ALL_MASKS")
         self.overlay.addItem("Различия", "DIFF")
+        # Development copies only, no A2/B admission or release activation.
+        if os.environ.get("MLF_DEV_DERIVED_VIEWS")=="1":
+            for label,mode in (("AABB · DEV","AABB"),("OBB · DEV","OBB"),
+                               ("AABB + OBB · DEV","AABB_OBB"),("Semantic Map · DEV","SEMANTIC_MAP")):
+                self.overlay.addItem(label,mode)
         self.overlay.setToolTip("Различия: красный — контур, голубой — маска")
         self.overlay.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.overlay.setMinimumContentsLength(12)
@@ -2119,6 +2149,8 @@ class StudioWindow(QMainWindow):
         finally:
             job.deleteLater()
             self.update_state()
+            if self._derived_refresh_pending:
+                self._queue_derived_overlay()
 
     @staticmethod
     def _heading(text):
@@ -2590,7 +2622,7 @@ class StudioWindow(QMainWindow):
                                           or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
 
     def on_canvas_changed(self):
-        self.canvas._derived_aabb=None
+        self.canvas._derived_view=None
         # clear_ai itself refreshes action availability. Publish dirty state first.
         self.dirty = self.draft_changed()
         self.clear_ai()
@@ -2603,6 +2635,7 @@ class StudioWindow(QMainWindow):
             self.canvas.cancel_geometry_gesture()
             self.canvas.vertex_index = -1
         self.canvas.update()
+        self._queue_derived_overlay()
 
     def object_menu(self, position):
         item = self.object_list.itemAt(position)
@@ -2928,71 +2961,163 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
         self.sync_tools()
 
-    def _preview_derived_aabb(self):
-        """ENG.B1 development route; no selector/action exposure before A2.
+    def _queue_derived_overlay(self,*_):
+        if not hasattr(self,"overlay"):return
+        mode=self.overlay.currentData()
+        if mode not in DERIVED_OVERLAYS:
+            self._derived_refresh_pending=False
+            self._derived_timer.stop()
+            return
+        self._derived_refresh_pending=True
+        self._derived_timer.start(0)
 
-        Derive the selected current draft object's occupied-pixel envelope in
-        the existing single Qt worker. No canonical write or history mutation.
-        """
-        from backend.studio.cv2d_geometry import aabb_views
+    def _refresh_derived_overlay(self):
+        if self._job is not None:
+            if self._job.label.startswith("Universal2D · derived "):
+                self._job.control.cancel()
+            return
+        self._derived_refresh_pending=False
+        mode=self.overlay.currentData()
+        if mode in DERIVED_OVERLAYS:
+            if self.canvas.has_unfinished_geometry() or not self.canvas.overlays_visible:return
+            self._preview_derived(mode)
+
+    def _preview_derived_aabb(self):
+        return self._preview_derived("AABB")
+
+    def _preview_derived(self,mode):
+        """One read-only worker for all derived views; no persistence/admission."""
+        from backend.studio.cv2d_geometry import aabb_views,oriented_box,semantic_draft_view,SemanticConflictError
+        from backend.studio.cv2d_preview import derived_background_confirmed
+        if mode not in DERIVED_OVERLAYS:raise ValueError("Unknown derived view")
         canvas=self.canvas
         if self._job is not None:return
-        canvas._derived_aabb=None
+        canvas._derived_view=None
         canvas.update()
         index=self.object_list.currentRow()
+        semantic=mode=="SEMANTIC_MAP"
         if (self.asset is None or canvas.image.isNull() or canvas.edit_block_reason
                 or canvas.has_unfinished_geometry() or not canvas.overlays_visible
-                or index!=canvas.selected_index or not 0<=index<len(canvas.objects)):
-            self.status.setText("AABB: выберите доступный объект без незавершённого жеста.")
+                or (not semantic and (index!=canvas.selected_index or not 0<=index<len(canvas.objects)))):
+            self.status.setText("Выберите доступный объект без незавершённого жеста.")
             return
-        obj=canvas.objects[index]
-        if obj["id"] in canvas.hidden_objects:
-            self.status.setText("AABB: выбранный объект скрыт.")
+        objects=canvas.objects if semantic else [canvas.objects[index]]
+        if not semantic and objects[0]["id"] in canvas.hidden_objects:
+            self.status.setText("Выбранный объект скрыт.")
             return
         w,h=canvas.image.width(),canvas.image.height()
-        encoded=len(obj.get("maskRle",{}).get("counts",""))
+        encoded=sum(len(obj.get("maskRle",{}).get("counts","")) for obj in objects)
         retained=sum(getattr(canvas,name).sizeInBytes() for name in
                      ("mask_preview","ai_preview","sara_new_area"))
         retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
-        # Conservative explicit-buffer preflight for existing COCO validation
-        # and statistics, not an attestation of native scratch or peak RSS.
-        if (not 0<w*h<=60_000_000 or
-                4*w*h+2*encoded+16*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT):
-            self.status.setText("AABB: превышен бюджет 512 MiB.")
+        # Conservative explicit buffer preflight, not proof of native scratch.
+        planned=(8 if semantic else 4)*w*h+2*encoded+16*1024*1024+retained
+        if not 0<w*h<=60_000_000 or planned>canvas.OVERLAY_BYTE_LIMIT:
+            self.status.setText(f"{mode}: превышен бюджет 512 MiB.")
             return
-        source=copy.deepcopy(obj)
+        source=copy.deepcopy(objects)
+        claims=copy.deepcopy(canvas.geometry_intent) if semantic else {}
         categories=dict(canvas.categories)
+        snapshot=copy.deepcopy(self._pinned_taxonomy) if semantic else None
+        colors={k:color.rgba() for k,color in canvas.colors.items()}
         context=smart_contour_ui.editor_context(self)
         image_key=canvas.image.cacheKey()
-        mode=canvas.overlay_mode
+        overlay_mode=canvas.overlay_mode
         studio=self.studio
         identifier,revision=self.asset["id"],self.asset["revision"]
+        saved=not self.draft_changed() and not self.dirty
+        session=getattr(self,"session",None)
+        authority=getattr(self,"authority",None)
         def operation(control):
             control.checkpoint()
-            view=aabb_views(source,w,h,categories)
+            result={}
+            if mode in ("AABB","AABB_OBB"):
+                result["aabb"]=aabb_views(source[0],w,h,categories)
+            if mode in ("OBB","AABB_OBB"):
+                result["obb"]=oriented_box(source[0],w,h,categories,checkpoint=control.checkpoint)
+            if semantic:
+                if snapshot is None:raise ValueError("Semantic Map требует закреплённую таксономию проекта.")
+                rows=sorted((c for c in snapshot["categories"] if c["active"] and c["assignable"]
+                            and c["scope"] in ("INSTANCE","BOTH")),key=lambda c:c["code"])
+                indices={c["categoryId"]:i+1 for i,c in enumerate(rows)}
+                background=False
+                if saved:
+                    background=derived_background_confirmed(studio,session,authority,identifier,
+                                                            revision,source,claims,indices,snapshot)
+                control.checkpoint()
+                try:
+                    mask,stats=semantic_draft_view(source,w,h,indices,claims,
+                                    background_confirmed=background,checkpoint=control.checkpoint)
+                except SemanticConflictError as exc:
+                    result["conflict"]={k:v for k,v in exc.report.items() if k!="maskRle"}
+                else:
+                    # Only the display is downsampled; exact full-resolution
+                    # indexed stats are retained. No full-size RGBA expansion.
+                    scale=min(1.,1024/w,768/h)
+                    dw,dh=max(1,round(w*scale)),max(1,round(h*scale))
+                    xx=np.minimum(w-1,((np.arange(dw)+.5)*w/dw).astype(np.int64))
+                    yy=np.minimum(h-1,((np.arange(dh)+.5)*h/dh).astype(np.int64))
+                    small=mask[np.ix_(yy,xx)]
+                    palette=np.zeros(stats["ignoreIndex"]+1,dtype=np.uint32)
+                    palette[0]=QColor(50,50,50,130).rgba()
+                    palette[stats["ignoreIndex"]]=QColor(150,150,150,90).rgba()
+                    legend=[]
+                    for c in rows:
+                        control.checkpoint()
+                        k=c["categoryId"];idx=indices[k]
+                        color=QColor.fromRgba(colors[k])
+                        color.setAlpha(150);palette[idx]=color.rgba()
+                        legend.append({"index":idx,"categoryCode":c["code"],"title":c["name"],
+                                       "pixels":stats["classPixels"][k]})
+                    pixels=np.ascontiguousarray(palette[small])
+                    image=QImage(pixels.data,dw,dh,pixels.strides[0],QImage.Format.Format_ARGB32).copy()
+                    if image.isNull():raise ValueError("Semantic Map: недостаточно памяти для просмотра.")
+                    result.update(image=image,stats=stats,legend=legend,displaySize=[dw,dh])
             control.checkpoint()
             control.publish()
-            return view
-        def success(view):
+            return result
+        def success(result):
             if (context!=smart_contour_ui.editor_context(self) or canvas is not self.canvas
-                    or canvas.image.cacheKey()!=image_key or canvas.overlay_mode!=mode
+                    or canvas.image.cacheKey()!=image_key or canvas.overlay_mode!=overlay_mode
                     or canvas.edit_block_reason or canvas.has_unfinished_geometry()
-                    or not canvas.overlays_visible or self.object_list.currentRow()!=index
-                    or canvas.selected_index!=index or not 0<=index<len(canvas.objects)
-                    or canvas.objects[index]!=source or source["id"] in canvas.hidden_objects
-                    or studio.get_asset(identifier)["revision"]!=revision):
-                self.status.setText("AABB: устаревшее представление отброшено.")
+                    or not canvas.overlays_visible or studio.get_asset(identifier)["revision"]!=revision
+                    or (semantic and (canvas.objects!=source or canvas.geometry_intent!=claims
+                                       or self._pinned_taxonomy!=snapshot))
+                    or (not semantic and (self.object_list.currentRow()!=index or canvas.selected_index!=index
+                           or not 0<=index<len(canvas.objects) or canvas.objects[index]!=source[0]
+                           or source[0]["id"] in canvas.hidden_objects))):
+                self.status.setText("Устаревшее представление отброшено.")
                 return
-            canvas._derived_aabb=(image_key,source,view)
+            canvas._derived_view=(mode,image_key,source,claims,result)
             canvas.update()
-            x,y,bw,bh=view["cocoXYWH"]
-            self.status.setText(f"AABB · XYWH ({x:g}, {y:g}, {bw:g}, {bh:g}) · только просмотр")
-        self.start_job("Universal2D · AABB preview…",operation,success)
+            messages=[mode+" · только просмотр"]
+            if "aabb" in result:
+                x,y,bw,bh=result["aabb"]["cocoXYWH"]
+                messages.append(f"XYWH ({x:g}, {y:g}, {bw:g}, {bh:g})")
+            if "obb" in result:
+                obb=result["obb"]
+                messages.append(f"{obb['width']:.2f} × {obb['height']:.2f} · {obb['axisAngleDegrees']:.2f}°")
+                if not obb["withinImage"]:messages.append("OBB вне изображения; экспорт запрещён")
+            if "conflict" in result:
+                conflict=result["conflict"]
+                messages.append("Конфликт классов: "+", ".join(conflict["objectIds"]))
+            if "stats" in result:
+                stats=result["stats"]
+                messages.append(f"IGNORE {stats['ignorePixels']} · BG {stats['backgroundPixels']}")
+                if stats["excludedObjectIds"]:messages.append("Исключено по Intent: "+", ".join(stats["excludedObjectIds"]))
+                legend=[f"{c['index']} · {c['categoryCode']} · {c['title']}: {c['pixels']} px"
+                        for c in result["legend"] if c["pixels"]]
+                self.overlay.setToolTip("\n".join(messages+legend[:30]+
+                    ([f"Ещё классов: {len(legend)-30}"] if len(legend)>30 else [])+
+                    ["Цветной preview уменьшен; статистика по исходному растру."]))
+            self.status.setText(" · ".join(messages))
+        self.start_job("Universal2D · derived "+mode+"…",operation,success)
 
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
             try:
                 self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
+                self._queue_derived_overlay()
             except Exception as exc:
                 self.canvas.overlay_mode="POLYGON"
                 self.canvas.mask_preview=QImage()
