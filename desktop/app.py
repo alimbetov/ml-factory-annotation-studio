@@ -1024,7 +1024,7 @@ class Canvas(QWidget):
                     except Exception:
                         self.pending = [[x0, y0]]
                         raise
-            else:
+            elif self.tool_mode == "DRAW":
                 # Clicking the starting handle closes the ring without duplicating it.
                 if self.pending:
                     delta = self.map_point(self.pending[0]) - point
@@ -1036,6 +1036,9 @@ class Canvas(QWidget):
                         return
                 self._pending_redo.clear()
                 self.pending.append(canonical)
+            else:
+                self.editBlocked.emit("Неизвестный инструмент")
+                return
             self.pendingChanged.emit()
             self.update()
         except Exception as exc:
@@ -2894,8 +2897,7 @@ class StudioWindow(QMainWindow):
         bound = self.studio.material_binding(self.asset["id"]) if active else None
         self.negative_btn.setVisible(bound is not None)
         self.negative_btn.setEnabled(bool(bound) and not self.dirty and not pending and not self.canvas.objects and not negative)
-        self.approve_btn.setEnabled(active and not self.dirty and not pending and self.asset["revision"] > 0
-                                    and self.asset["status"] == "DRAFT" and (bool(self.canvas.objects) or negative))
+        self.approve_btn.setEnabled(self.can_approve_current())
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
         sara_base=active and self.asset["kind"]=="CANONICAL_IMAGE" and self.asset["operation"]=="PREPARE"
@@ -2957,8 +2959,26 @@ class StudioWindow(QMainWindow):
             self.sara_review_btn.setChecked(False)
             self.show_error(exc)
 
+    def can_approve_current(self):
+        """Local confirmation is only valid for a completed, saved draft."""
+        return bool(self.asset is not None and self._job is None
+                    and not self.canvas.edit_block_reason and not self.dirty
+                    and not self.canvas.pending and not self.canvas.stroke
+                    and not self.canvas.geometry_gesture_active()
+                    and self.asset["revision"] > 0 and self.asset["status"] == "DRAFT"
+                    and (self.canvas.objects or self.asset.get("imageDisposition") == "NEGATIVE"))
+
     def approve(self):
+        # A direct call must not bypass the editor's existing approval policy.
+        # Backend still verifies current revision, project QC, SARA and CV2D.
+        if not self.can_approve_current():
+            self.status.setText("Сначала завершите редактирование и сохраните черновик.")
+            return
         try:
+            if (self.asset["kind"] == "AUGMENTED_IMAGE"
+                    and self.studio.augmentation_stale_reason(self.asset["id"])):
+                self.status.setText("Производная разметка устарела; подтверждение недоступно.")
+                return
             coverage=self.studio.sara_coverage_required(self.asset["id"])
             reason=None
             if coverage:

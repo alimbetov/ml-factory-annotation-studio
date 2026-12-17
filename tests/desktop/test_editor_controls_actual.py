@@ -443,3 +443,67 @@ def test_radial_direction_icons_theme_and_exclusivity(theme):
             assert dialog.selection()[0]==direction
             assert sum(b.isChecked() for b in dialog.direction_buttons.values())==1
     finally:dialog.close()
+
+def test_unknown_tool_does_not_start_polygon(editor):
+    window,errors=editor
+    canvas=window.canvas
+    tool(window,"DRAW")
+    before=copy.deepcopy((canvas.objects,canvas.pending,canvas.stroke,canvas.mask_operation,
+                          canvas._undo,canvas._redo,canvas._pending_redo))
+    blocked=[]
+    canvas.editBlocked.connect(blocked.append)
+    # Inject an invalid internal mode, bypassing the existing set_tool guard.
+    canvas.tool_mode="UNKNOWN"
+    try:
+        vertex(window,(180,180))
+        assert blocked==["Неизвестный инструмент"]
+        assert (canvas.objects,canvas.pending,canvas.stroke,canvas.mask_operation,
+                canvas._undo,canvas._redo,canvas._pending_redo)==before
+        assert not window.dirty and not errors
+    finally:
+        canvas.set_tool("DRAW")
+
+
+@pytest.mark.parametrize("state",["dirty","pending","stroke","translation","vertex_drag","unbound"])
+def test_direct_local_approval_rejects_unfinished_editor(editor,monkeypatch,state):
+    window,errors=editor
+    rectangle(window)
+    press(window.save_btn)
+    assert window.asset["status"]=="DRAFT" and window.asset["revision"]>0
+    assert window.approve_btn.isEnabled()
+    canvas=window.canvas
+    original=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo))
+    calls=[]
+    def unexpected(*args,**kwargs):
+        calls.append(True)
+        raise AssertionError("Approval must not enter service or SARA review")
+    monkeypatch.setattr(window.studio,"sara_coverage_required",unexpected)
+    monkeypatch.setattr(window.studio,"approve_mock",unexpected)
+    reason=canvas.edit_block_reason
+    try:
+        if state=="dirty":
+            window.dirty=True
+        elif state=="pending":
+            canvas.pending=[[180.,180.]]
+        elif state=="stroke":
+            canvas.stroke=[[180.,180.]]
+        elif state=="translation":
+            canvas.translation=([250.,250.],canvas.objects[0]["id"],copy.deepcopy(canvas.objects[0]["points"]))
+        elif state=="vertex_drag":
+            from PySide6.QtCore import QPointF
+            canvas._vertex_drag=(QPointF(),canvas.objects[0]["id"],0,Qt.MouseButton.LeftButton)
+        else:
+            canvas.edit_block_reason="Test project binding denial"
+        # Do not rely on a refreshed widget: the direct handler must inspect
+        # actual state even if its formerly enabled button is stale.
+        assert not window.can_approve_current()
+        window.approve()
+        assert not calls and not errors
+        assert window.asset==original
+        assert (canvas.objects,canvas.mask_operation,canvas._undo,canvas._redo)==before
+    finally:
+        window.dirty=False
+        canvas.edit_block_reason=reason
+        canvas.cancel_pending()
+    assert window.can_approve_current()
