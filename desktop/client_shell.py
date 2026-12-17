@@ -193,7 +193,7 @@ class ClientWindow(StudioWindow):
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.editor_task_btn)
         self.iste_btn=QPushButton("ISTE · контур / AI Preview")
         self.iste_btn.setObjectName("iste_region_candidate")
-        self.iste_btn.setToolTip("Явная операция Protect/Transfer для текущей Semantic Policy; AI только Preview")
+        self.iste_btn.setToolTip("Protect/Transfer для текущей Semantic Policy; AI подтверждение в активном Protect без ROI, иначе Preview")
         self.iste_btn.clicked.connect(self.open_iste_candidate)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_btn)
         self.iste_protect_btn=QPushButton("ISTE · Protect")
@@ -517,7 +517,7 @@ class ClientWindow(StudioWindow):
             recover=can_recover(self)
             shared=can_shared(self)
             self.iste_btn.setText("ISTE · Shared / контур" if shared else "ISTE · Polygon" if recover and not self.can_accept_ai() else "ISTE · контур / AI Preview")
-            self.iste_btn.setToolTip("Shared: открытая ортогональная линия с двумя опорами на общей границе; не замыкайте контур" if shared else "Восстановить точный редактируемый Polygon без изменения пикселей" if recover and not self.can_accept_ai() else "Явная операция Protect/Transfer для текущей Semantic Policy; AI только Preview")
+            self.iste_btn.setToolTip("Shared: открытая ортогональная линия с двумя опорами на общей границе; не замыкайте контур" if shared else "Восстановить точный редактируемый Polygon без изменения пикселей" if recover and not self.can_accept_ai() else "Protect/Transfer для текущей Semantic Policy; AI подтверждение в активном Protect без ROI, иначе Preview")
             self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
                 and not self.canvas.edit_block_reason and self.asset["width"]*self.asset["height"]<=2_000_000
                 and ((self.canvas.tool_mode=="DRAW" and len(self.canvas.pending)>=3
