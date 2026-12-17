@@ -1,13 +1,13 @@
 name: ISTE isolated territory laboratory
 on:
   push:
-    branches: [feature/iste-r1-kernel-lab]
+    branches: [feature/geometry-portfolio-r1-r7, feature/iste-r1-kernel-lab]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   lab:
-    if: github.ref == 'refs/heads/feature/iste-r1-kernel-lab'
+    if: github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7' || github.ref == 'refs/heads/feature/iste-r1-kernel-lab'
     strategy:
       fail-fast: false
       matrix:
