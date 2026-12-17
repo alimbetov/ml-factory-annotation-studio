@@ -638,12 +638,20 @@ class Canvas(QWidget):
             if not changed and np.any(region[footprint]!=target):
                 changed=True
             region[footprint]=target
-        disk(points[0])
-        for a,b in zip(points,points[1:]):
-            steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
-            for i in range(1,steps+1):
-                t=i/steps
-                disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
+        if self.iste_guard is not None:
+            from backend.studio.iste_spatial import capsule_stroke
+            from backend.studio.iste_geometry import Budget
+            trace=[(max(0,min(w-1,int(x))),max(0,min(h-1,int(y)))) for x,y in points]
+            footprint=capsule_stroke(h,w,trace,r,Budget(50_000_000,50_000_000)).astype(bool)
+            changed=bool(np.any(mask[footprint]!=target))
+            mask[footprint]=target
+        else:
+            disk(points[0])
+            for a,b in zip(points,points[1:]):
+                steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
+                for i in range(1,steps+1):
+                    t=i/steps
+                    disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
         if not changed:
             return
         updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
@@ -1540,6 +1548,11 @@ class Canvas(QWidget):
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
                     point=self.canonical_point(event.position())
+                    if self.iste_guard is not None and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                        from backend.studio.cv2d_geometry import iste_magnetic_vertex
+                        scale=self.image_rect().width()/self.image.width()
+                        point=iste_magnetic_vertex(self.objects,self.image.width(),self.image.height(),
+                                                   original_id,point,scale,self.hidden_objects)
                     self.move_vertex(vertex,point)
                     if self.iste_guard is None:
                         self.vertex_index = vertex
@@ -3134,6 +3147,11 @@ class StudioWindow(QMainWindow):
         focus = menu.addAction("Фокус на объекте")
         lenses = menu.addMenu("Лупа")
         levels = {lenses.addAction("Выкл." if n == 0 else f"{n}×"): n for n in (0,2,4,8,16)}
+        iste_ops={}
+        if self.canvas.iste_guard is not None and not (hidden or locked):
+            territory=menu.addMenu("ISTE · Территория")
+            iste_ops[territory.addAction("Расширить (Protect)")] = "expand"
+            iste_ops[territory.addAction("Сузить")] = "shrink"
         selected = menu.exec(self.object_list.viewport().mapToGlobal(position))
         if selected is None:
             return
@@ -3154,6 +3172,11 @@ class StudioWindow(QMainWindow):
             self.canvas.focus_object()
         elif selected in levels:
             self.canvas.magnifier = levels[selected]
+        elif selected in iste_ops:
+            from desktop.iste_ui import morphology_selected
+            try:morphology_selected(self,iste_ops[selected])
+            except Exception as exc:self.show_error(exc)
+            return
         else:
             return
         if self.canvas.object_protected(row):
