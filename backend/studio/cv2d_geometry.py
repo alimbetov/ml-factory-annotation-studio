@@ -751,17 +751,24 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
     if any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR" for o in objects):
         raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
     budget=Budget(50_000_000,50_000_000,checkpoint)
-    old=[]
+    old=[];bounds={}
     for obj in objects:
         checkpoint()
-        raw=coco_stats(obj,width,height)["rle"]["counts"]
+        stats=coco_stats(obj,width,height)
+        bounds[obj["id"]]=stats["bbox"]
+        raw=stats["rle"]["counts"]
         old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
             raw.decode("ascii") if isinstance(raw,bytes) else raw),obj["id"] in protected))
     old=tuple(old);_check(old,budget)
     if operation=="shared":
         result=shared_trace(old,target_id,other_id,trace,budget)
     elif operation in ("expand","shrink"):
-        result=tiled_morphology(old,target_id,(0,0,width,height),radius,operation,"protect",budget)
+        if target_id not in bounds or type(radius) is not int or not 1<=radius<=16:
+            raise GeometryError("ISTE_MORPHOLOGY")
+        x,y,w,h=bounds[target_id]
+        left=max(0,math.floor(x)-radius);top=max(0,math.floor(y)-radius)
+        right=min(width,math.ceil(x+w)+radius);bottom=min(height,math.ceil(y+h)+radius)
+        result=tiled_morphology(old,target_id,(left,top,right-left,bottom-top),radius,operation,"protect",budget)
     else:raise GeometryError("ISTE_OPERATION")
     if len(result)!=len(old) or any((a.id,a.category)!=(b.id,b.category) for a,b in zip(old,result)):
         raise GeometryError("ISTE_SPATIAL_IDENTITY")
@@ -791,7 +798,7 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
 
 def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,checkpoint=lambda:None):
     """Release-time snap in logical Qt pixels, with canonical displacement cap."""
-    from .iste_geometry import Mask,Budget
+    from .iste_geometry import Mask,Budget,combine
     from .iste_spatial import magnetic_edges,snap
     _dimensions(width,height)
     if width*height>2_000_000 or not math.isfinite(scale) or scale<=0:
@@ -799,7 +806,7 @@ def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,c
     selected=next((o for o in objects if o["id"]==selected_id),None)
     if selected is None:raise GeometryError("ISTE_TARGET")
     budget=Budget(50_000_000,50_000_000,checkpoint)
-    edges=set()
+    edges=set();unions={}
     for obj in objects:
         if obj["id"] in hidden or obj["categoryId"]==selected["categoryId"]:continue
         budget.charge(work=width*height)
@@ -807,8 +814,11 @@ def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,c
         x,y,w,h=stats["bbox"]
         if not x-8<=point[0]<=x+w+8 or not y-8<=point[1]<=y+h+8:continue
         raw=stats["rle"]["counts"]
-        edges.update(magnetic_edges(Mask(height,width,raw.decode("ascii") if isinstance(raw,bytes) else raw),
-                                    point,budget))
+        mask=Mask(height,width,raw.decode("ascii") if isinstance(raw,bytes) else raw)
+        category=obj["categoryId"]
+        unions[category]=combine(unions[category],mask,"union",budget) if category in unions else mask
+    for mask in unions.values():
+        edges.update(magnetic_edges(mask,point,budget))
         if len(edges)>10000:raise GeometryError("ISTE_SNAP_LIMIT")
     q,_=snap(tuple(point),sorted(edges),enter=6/scale,exit=9/scale,cap=8)
     return list(q)
