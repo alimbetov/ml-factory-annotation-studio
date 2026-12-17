@@ -33,7 +33,7 @@ TOKENS = re.compile(
     r"canonical_sha|source_sha|frame_sha|annotation_revisions|objects_json|"
     r"revision_taxonomy|semantic_revision_bindings|mask_operation_events|"
     r"geometryType|maskRle|pixelCoverage|objectCoverage|negativeConfirmed|"
-    r"revisionContentSha256|geometryIntent|geometry_intent_evidence|"
+    r"revisionContentSha256|geometryIntent|geometry_intent_evidence|iste_revision_evidence|isteEvidenceSha256|"
     r"geometryIntentSha256|intentProfileChecks|canonicalObjectSha256|sourceTool)\b", re.IGNORECASE
 )
 # Known structured exceptions are NOT automatically admitted by this report.

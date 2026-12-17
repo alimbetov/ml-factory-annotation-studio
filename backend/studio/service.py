@@ -400,12 +400,16 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
         # All existing revision writers share this boundary. An intent-bearing
         # asset cannot escape the versioned workflow by appending a legacy row.
         if db.execute("PRAGMA user_version").fetchone()[0] in (8,9) and not intent_write:
             if db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
                 raise ValueError("GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
+        if db.execute("PRAGMA user_version").fetchone()[0]==9 and db.execute(
+                "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
+            if not (intent_write and iste_chain_write):
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
@@ -447,7 +451,7 @@ class Studio:
         with transaction(self.db_path, write=True) as db:
             return self._save_draft_in_transaction(db,identifier,expected,objects,mask_operation=mask_operation)
 
-    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None,intent_write=False):
+    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None,intent_write=False,iste_chain_write=False):
         """Existing DRAFT mutation; caller owns the transaction and rollback."""
         if not db.in_transaction:
             raise ValueError("DRAFT_TRANSACTION_REQUIRED")
@@ -471,7 +475,7 @@ class Studio:
         disposition=image_disposition(db,identifier,expected,checked) if intent_write and previous and checked==list(old.values()) else None
         if intent_write:
             self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator",
-                                  disposition=disposition,intent_write=True)
+                                  disposition=disposition,intent_write=True,iste_chain_write=iste_chain_write)
         else:
             self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator")
         if mask_operation is not None:

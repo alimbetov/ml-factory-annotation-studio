@@ -465,7 +465,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                         "ISTE_AI_INTENT_MISMATCH")
                 accepted_ai=(proposal,prompts)
             asset=studio._save_draft_in_transaction(db,identifier,expected,frozen_objects,
-                                                   mask_operation=frozen_mask,intent_write=True)
+                                                   mask_operation=frozen_mask,intent_write=True,iste_chain_write=iste_chain is not None)
             if accepted_ai is not None:
                 from .ai_provenance import record
                 proposal,prompts=accepted_ai

@@ -2703,7 +2703,7 @@ def test_iste_ordered_chain_split_roundtrip_and_cancel():
     assert len(base)==1 and claims["a"]["sourceTool"]=="DRAW"
 
 @pytest.mark.parametrize("failure",[False,True])
-def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,failure):
+def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failure):
     import numpy as np
     from backend.studio.segmentation import Proposal,Prompts
     from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
@@ -2761,6 +2761,25 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,failure):
             with pytest.raises(ValueError,match="Restore requires schema v7"):
                 verify_database(db,allow_candidate_v8=True)
             verify_database(db,allow_candidate_v9=True)
+        from backend.studio import db as schema
+        with monkeypatch.context() as legacy:
+            legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(9)))
+            with pytest.raises(ValueError,match="новее"):
+                with transaction(studio.db_path,write=True):pytest.fail("v9 reached v8 writer")
+        backup=tmp_path/"iste-v9.sqlite3"
+        studio.backup_workspace(backup)
+        trusted=digest(backup.read_bytes())
+        from backend.studio.workspace_restore import restore_workspace
+        dest=tmp_path/"iste-restored"
+        report=restore_workspace(backup,dest,trusted,allow_candidate_v9=True)
+        assert report["status"]=="SQLITE_V9_RESTORED_LOCAL_ONLY"
+        with Studio(dest) as recovered:
+            assert recovered.get_asset(identifier)==saved
+            with transaction(recovered.db_path) as db:
+                row=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
+                               (identifier,saved["revision"])).fetchone()
+                assert tuple(row)==(raw,sha)
+                verify_database(db,allow_candidate_v9=True)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==saved
         assert runtime_geometry_state(studio,session,authority,identifier,saved["revision"])==(9,intent)
