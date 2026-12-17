@@ -258,3 +258,26 @@ def test_smart_contour_context_change_discards_candidates(tmp_path,monkeypatch,b
             assert studio.get_asset("demo-image")["revision"]==0 and not errors
         finally:
             window.dirty=False;window.close();app.processEvents()
+
+def test_pending_smart_contour_option_revert_discards_result(tmp_path,monkeypatch):
+    from desktop import smart_contour_ui
+    from backend.studio.segmentation import Prompts
+    app=QApplication.instance() or QApplication([])
+    with Studio(tmp_path/"smart-options") as studio:
+        window=StudioWindow(studio);jobs=[];errors=[]
+        monkeypatch.setattr(window,"show_error",lambda e:errors.append(str(e)))
+        monkeypatch.setattr(window,"start_job",lambda label,operation,success,**kw:jobs.append(success))
+        try:
+            window.show();app.processEvents();window.load_asset("demo-image")
+            smart_contour_ui.detect(window)
+            assert len(jobs)==1
+            initial=window.sc_sensitivity.value()
+            window.sc_sensitivity.setValue(initial+.1)
+            window.sc_sensitivity.setValue(initial)
+            identity,_=studio.segmentation_input("demo-image")
+            rows=(("SILHOUETTE",.8,Prompts(((20.,20.,1),),(10.,10.,40.,40.))),)
+            jobs[0]((identity,rows))
+            assert not window.sc_candidates and not errors
+            assert studio.get_asset("demo-image")["revision"]==0
+        finally:
+            window.dirty=False;window.close();app.processEvents()

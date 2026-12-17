@@ -161,10 +161,16 @@ class Canvas(QWidget):
         image = QImage.fromData(data, "PNG")
         if image.isNull():
             raise ValueError("Не удалось показать изображение")
+        self._install_asset_image(image,copy.deepcopy(objects))
+
+    def _install_asset_image(self,image,objects):
         self.image = image
         self.sara_new_area=QImage()
         self.sara_area_visible=False
-        self.objects = copy.deepcopy(objects)
+        self.objects = objects
+        self._space_down=False
+        self._pan_start=self._pan_button=None
+        self.unsetCursor()
         self.contour_preview = None
         self.pending = []
         self._pending_redo.clear()
@@ -489,7 +495,11 @@ class Canvas(QWidget):
         """Interpolate a connected brush path and commit exactly one history entry."""
         if not points:
             return
+        if len(points)>10000:
+            raise ValueError("Максимум 10 000 точек мазка")
         w, h = self.image.width(), self.image.height()
+        if not w or not h:
+            raise ValueError("Откройте изображение")
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
@@ -855,7 +865,11 @@ class Canvas(QWidget):
             self._pan_start = event.position()
             self.update()
         elif self.stroke and event.buttons() & Qt.MouseButton.LeftButton:
-            if self.image_rect().contains(event.position()) and len(self.stroke) < 10000:
+            if self.image_rect().contains(event.position()):
+                if len(self.stroke)>=10000:
+                    self.cancel_geometry_gesture()
+                    self.editBlocked.emit("Мазок отменён: максимум 10 000 точек. Используйте более короткие мазки.")
+                    return
                 self.stroke.append(self.canonical_point(event.position()))
                 self.update()
 
@@ -906,7 +920,14 @@ class Canvas(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and self.stroke:
             points,self.stroke = self.stroke,[]
             if self.image_rect().contains(event.position()):
-                points.append(self.canonical_point(event.position()))
+                end=self.canonical_point(event.position())
+                if end!=points[-1]:
+                    if len(points)>=10000:
+                        self.pendingChanged.emit()
+                        self.update()
+                        self.editBlocked.emit("Мазок отменён: максимум 10 000 точек. Используйте более короткие мазки.")
+                        return
+                    points.append(end)
             try:
                 self.paint_stroke(points,erase=self.tool_mode == "ERASER")
             except Exception as exc:
@@ -1899,28 +1920,53 @@ class StudioWindow(QMainWindow):
         try:
             self.load_asset(identifier)
         except Exception as exc:
+            self._switching=True
+            try:
+                active_id=self.asset["id"] if self.asset else None
+                row=next((i for i in range(self.asset_list.count())
+                          if self.asset_list.item(i).data(Qt.ItemDataRole.UserRole)==active_id),-1)
+                self.asset_list.setCurrentRow(row)
+            finally:
+                self._switching=False
             self.show_error(exc)
 
     def load_asset(self, identifier):
+        # Read and validate the new material before changing any editor authority.
+        asset=self.studio.get_asset(identifier)
+        image=QImage.fromData(self.studio.get_image(identifier),"PNG")
+        if image.isNull() or (image.width(),image.height())!=(asset["width"],asset["height"]):
+            raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
+        category_state=self._read_category_state(identifier)
+        objects=copy.deepcopy(asset["objects"])
+        if any(o["categoryId"] not in category_state[2] for o in objects):
+            raise ValueError("Категория объекта отсутствует в классификаторе материала")
+        sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
+        if self.studio.get_asset(identifier)!=asset:
+            raise ValueError("Материал изменился во время загрузки; откройте его повторно")
         concept_ui.reset(self)
         smart_contour_ui.reset(self)
         self._ai_timer.stop()
         self._ai_epoch+=1
         self._ai_proposal_context=None
         self.ai_proposal=self.ai_refine=None
-        asset = self.studio.get_asset(identifier)
         same=self.asset is not None and self.asset["id"]==identifier and (self.asset["width"],self.asset["height"])==(asset["width"],asset["height"])
         view=(self.canvas.zoom,QPointF(self.canvas.pan)) if same else None
         selected=self.canvas.objects[self.object_list.currentRow()]["id"] if same and 0<=self.object_list.currentRow()<len(self.canvas.objects) else None
         flags = (set(self.canvas.hidden_objects), set(self.canvas.locked_objects)) if same else None
-        self.asset = asset
-        self.refresh_categories()
-        self.canvas.set_asset(self.studio.get_image(identifier), asset["objects"])
+        # No nested Canvas update_state while material and geometry are replaced.
+        blocked=self.canvas.blockSignals(True)
+        try:
+            self._apply_category_state(category_state)
+            self.canvas._install_asset_image(image,objects)
+            self.asset=asset
+            self.dirty=False
+        finally:
+            self.canvas.blockSignals(blocked)
         if flags is not None:
             existing = {o["id"] for o in self.canvas.objects}
             self.canvas.hidden_objects, self.canvas.locked_objects = (f & existing for f in flags)
         self.sara_review_btn.setChecked(False)
-        self.sara_review_btn.setVisible(asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier))
+        self.sara_review_btn.setVisible(sara_visible)
         if view is not None:
             self.canvas.zoom,self.canvas.pan=view
             self.canvas.update()
@@ -2135,24 +2181,35 @@ class StudioWindow(QMainWindow):
                 self.import_path(path)
             event.acceptProposedAction()
 
+    def _read_category_state(self,identifier):
+        rows=self.studio.taxonomy_for(identifier) if identifier is not None else self.studio.taxonomy()
+        snapshot=self.studio.pinned_taxonomy_for(identifier) if identifier is not None else None
+        pinned={c["categoryId"]:c for c in snapshot["categories"]} if snapshot else {}
+        labels={row["id"]:row["name"] for row in rows}
+        display={row["id"]:category_label(pinned[row["id"]]) if row["id"] in pinned else row["name"] for row in rows}
+        colors={row["id"]:COLORS.get(row["id"],QColor.fromHsv((row["coco_id"]*137)%360,180,225)) for row in rows}
+        return rows,snapshot,labels,display,colors
+
     def refresh_categories(self):
+        self._apply_category_state(self._read_category_state(self.asset["id"] if self.asset else None))
+
+    def _apply_category_state(self,state):
+        rows,self._pinned_taxonomy,labels,self.category_display,colors=state
         previous=self.category.currentData()
-        rows=self.studio.taxonomy_for(self.asset["id"]) if self.asset else self.studio.taxonomy()
-        self._pinned_taxonomy = self.studio.pinned_taxonomy_for(self.asset["id"]) if self.asset else None
-        pinned = {c["categoryId"]: c for c in self._pinned_taxonomy["categories"]} if self._pinned_taxonomy else {}
-        self.category_display = {row["id"]: category_label(pinned[row["id"]]) if row["id"] in pinned else row["name"] for row in rows}
-        self.canvas.categories={row["id"]:row["name"] for row in rows}
+        self.canvas.categories=labels
+        self.canvas.colors=colors
         if hasattr(self, "project_category_picker"):
             self.project_category_picker.setEnabled(self._pinned_taxonomy is not None)
-        self.canvas.colors={row["id"]:COLORS.get(row["id"],QColor.fromHsv((row["coco_id"]*137)%360,180,225)) for row in rows}
-        self.category.blockSignals(True)
-        self.category.clear()
-        for row in rows:
-            self.category.addItem(self.category_display[row["id"]],row["id"])
-            self.category.setItemData(self.category.count()-1, self.category_display[row["id"]], Qt.ItemDataRole.ToolTipRole)
-        self.category.setCurrentIndex(max(0,self.category.findData(previous)))
-        self.canvas.category=self.category.currentData()
-        self.category.blockSignals(False)
+        blocked=self.category.blockSignals(True)
+        try:
+            self.category.clear()
+            for row in rows:
+                self.category.addItem(self.category_display[row["id"]],row["id"])
+                self.category.setItemData(self.category.count()-1, self.category_display[row["id"]], Qt.ItemDataRole.ToolTipRole)
+            self.category.setCurrentIndex(max(0,self.category.findData(previous)))
+            self.canvas.category=self.category.currentData()
+        finally:
+            self.category.blockSignals(blocked)
         self.category.setToolTip(self.category_display.get(self.category.currentData(),"Выберите класс"))
 
     def choose_project_category(self):
@@ -2513,9 +2570,9 @@ class StudioWindow(QMainWindow):
             result=self.studio.accept_proposal(proposal,
                 prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box),roi=self.ai_roi_evidence,
                 **({"prompt_source":self.sc_source} if self.sc_source else {}))
-            self.load_asset(result["id"])
-            self.overlay.setCurrentIndex(self.overlay.findData("ALL_MASKS"))
-            self.status.setText("AI-маска сохранена как DRAFT; проверьте и подтвердите вручную.")
+            if self.reload_published_asset(result):
+                self.overlay.setCurrentIndex(self.overlay.findData("ALL_MASKS"))
+                self.status.setText("AI-маска сохранена как DRAFT; проверьте и подтвердите вручную.")
         except Exception as exc:
             self.clear_ai()
             self.show_error(exc)
@@ -2540,6 +2597,12 @@ class StudioWindow(QMainWindow):
             try:
                 self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
             except Exception as exc:
+                self.canvas.overlay_mode="POLYGON"
+                self.canvas.mask_preview=QImage()
+                blocked=self.overlay.blockSignals(True)
+                try:self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
+                finally:self.overlay.blockSignals(blocked)
+                self.canvas.update()
                 self.show_error(exc)
             self.update_midpoints_action()
             self.update_object_actions()
@@ -2751,6 +2814,26 @@ class StudioWindow(QMainWindow):
             dialog.exec()
         self.start_job("Статистика…",operation,success)
 
+    def saved_modal_context(self):
+        return smart_contour_ui.editor_context(self),copy.deepcopy(self.asset)
+
+    def saved_modal_current(self,context,index=None,source=None):
+        if (self.asset is None or self._job is not None or self.dirty
+                or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
+                or context[0]!=smart_contour_ui.editor_context(self)
+                or context[1]!=self.asset or self.canvas.objects!=self.asset["objects"]):
+            self.status.setText("Контекст подтверждения изменился. Операция отменена.")
+            return False
+        if index is not None and (self.object_list.currentRow()!=index
+                or not 0<=index<len(self.canvas.objects) or self.canvas.object_protected(index)
+                or self.canvas.objects[index]!=source):
+            self.status.setText("Выбранный объект изменился. Операция отменена.")
+            return False
+        if self.studio.get_asset(self.asset["id"])!=context[1]:
+            self.status.setText("Сохранённая ревизия изменилась. Откройте материал повторно.")
+            return False
+        return True
+
     def postprocess_mask(self):
         if self.asset is None or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry():
             return
@@ -2763,10 +2846,12 @@ class StudioWindow(QMainWindow):
             from desktop.mask_postprocess_dialog import MaskPostprocessDialog
             w,h=self.canvas.image.width(),self.canvas.image.height()
             if w*h>12_000_000:raise ValueError("Постобработка: максимум 12 Мп; используйте локальный Crop")
-            obj=self.canvas.objects[index]
+            obj=copy.deepcopy(self.canvas.objects[index])
+            context=self.saved_modal_context()
             original=coco_mask.decode(coco_stats(obj,w,h)["rle"])
             dialog=MaskPostprocessDialog(original,self)
             if not dialog.exec() or dialog.result is None or not dialog.confirm.isChecked():return
+            if not self.saved_modal_current(context,index,obj):return
             changed=dialog.result
             if np.array_equal(original,changed):return
             updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(changed,w,h)}
@@ -2792,11 +2877,13 @@ class StudioWindow(QMainWindow):
             from desktop.instance_separation_dialog import InstanceSeparationDialog
             w,h=self.canvas.image.width(),self.canvas.image.height()
             if w*h>MAX_PIXELS:raise ValueError("Разделение: максимум 2 Мп, используйте Crop")
-            obj=self.canvas.objects[index]
+            obj=copy.deepcopy(self.canvas.objects[index])
+            context=self.saved_modal_context()
             original=coco_mask.decode(coco_stats(obj,w,h)["rle"])
             with Image.open(io.BytesIO(self.studio.get_image(self.asset["id"]))) as im:rgb=np.array(im.convert("RGB"))
             dialog=InstanceSeparationDialog(rgb,original,self)
             if not dialog.exec() or dialog.result is None or not dialog.confirm.isChecked():return
+            if not self.saved_modal_current(context,index,obj):return
             children=[{"id":str(uuid.uuid4()),"categoryId":obj["categoryId"],"geometryType":"MASK","maskRle":mask_from_array(p,w,h)} for p in dialog.result]
             checked=validate_objects(self.canvas.objects[:index]+children+self.canvas.objects[index+1:],w,h,self.canvas.categories)
             event={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},
@@ -2985,25 +3072,53 @@ class StudioWindow(QMainWindow):
             self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  {self.asset.get('imageDisposition', 'UNLABELED')}  ·  ревизия {self.asset['revision']}{mask_note}")
             self.image_meta.setToolTip(self.image_meta.text())
 
+    def reload_published_asset(self,result):
+        """A completed backend write must never be reported as a rolled-back save."""
+        try:
+            self.load_asset(result["id"])
+        except Exception as exc:
+            self.asset=None
+            self.dirty=False
+            blocked=self.canvas.blockSignals(True)
+            try:
+                self.canvas._install_asset_image(QImage(),[])
+                self.canvas.edit_block_reason="Откройте сохранённый материал повторно."
+            finally:
+                self.canvas.blockSignals(blocked)
+            self.clear_ai()
+            self.refresh_object_list()
+            self.refresh_assets()
+            self.image_title.setText("Откройте сохранённый материал")
+            self.image_meta.setText("Запись в БД завершена; требуется повторное открытие.")
+            self.sara_review_btn.setChecked(False)
+            self.sara_review_btn.setVisible(False)
+            self.status.setText(f"Ревизия {result['revision']} сохранена. Повторно откройте материал.")
+            self.show_error(f"Запись завершена (ревизия {result['revision']}), но повторное открытие не удалось: {exc}")
+            return False
+        return True
+
     def save(self):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
-            self.load_asset(result["id"])
-            self.status.setText("Черновик сохранён в рабочей папке.")
         except Exception as exc:
             self.show_error(exc)
+            return
+        if self.reload_published_asset(result):
+            self.status.setText("Черновик сохранён в рабочей папке.")
 
     def mark_negative(self):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.dirty or self.canvas.objects or self.canvas.has_unfinished_geometry():
             return
-        if QMessageBox.question(self, "Отрицательный пример", "Подтверждаете, что на изображении отсутствуют все целевые объекты проекта?") != QMessageBox.StandardButton.Yes:
-            return
+        context=self.saved_modal_context()
         try:
-            result = self.studio.mark_negative(self.asset["id"], self.asset["revision"])
-            self.load_asset(result["id"])
-            self.status.setText("Отрицательный пример сохранён как черновик. Требуется локальное подтверждение и Reviewer.")
+            if QMessageBox.question(self, "Отрицательный пример", "Подтверждаете, что на изображении отсутствуют все целевые объекты проекта?") != QMessageBox.StandardButton.Yes:
+                return
+            if not self.saved_modal_current(context) or self.canvas.objects:return
+            result = self.studio.mark_negative(context[1]["id"],context[1]["revision"])
+            if self.reload_published_asset(result):
+                self.status.setText("Отрицательный пример сохранён как черновик. Требуется локальное подтверждение и Reviewer.")
         except Exception as exc:
             self.show_error(exc)
 
@@ -3046,6 +3161,7 @@ class StudioWindow(QMainWindow):
                     and self.studio.augmentation_stale_reason(self.asset["id"])):
                 self.status.setText("Производная разметка устарела; подтверждение недоступно.")
                 return
+            context=self.saved_modal_context()
             coverage=self.studio.sara_coverage_required(self.asset["id"])
             reason=None
             if coverage:
@@ -3058,13 +3174,15 @@ class StudioWindow(QMainWindow):
                 if QMessageBox.question(self,"Проверка SARA",
                         f"Янтарная область вне базовой ROI: {100*float(mask.mean()):.1f}%. "
                         "Вы проверили весь новый кадр и разметили все объекты?")!=QMessageBox.StandardButton.Yes:return
+                if not self.saved_modal_current(context):return
                 if report["changes"]:
                     detail="; ".join(f"{x['instanceId']}: IoU={x['maskIoU']:.3f}, площадь={x['areaRatio']:.3f}, атрибуты={','.join(x['changedInheritedAttributes'])}" for x in report["changes"])
                     reason,ok=QInputDialog.getText(self,"Изменения SARA",detail+"\nУкажите причину существенной коррекции:")
                     if not ok:return
-            result = self.studio.approve_mock(self.asset["id"], self.asset["revision"],coverage_confirmed=coverage,edit_reason=reason)
-            self.load_asset(result["id"])
-            self.status.setText("Разметка подтверждена локально в Mock.")
+            if not self.can_approve_current() or not self.saved_modal_current(context):return
+            result = self.studio.approve_mock(context[1]["id"],context[1]["revision"],coverage_confirmed=coverage,edit_reason=reason)
+            if self.reload_published_asset(result):
+                self.status.setText("Разметка подтверждена локально в Mock.")
         except Exception as exc:
             self.show_error(exc)
 

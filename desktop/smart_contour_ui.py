@@ -67,6 +67,9 @@ def options_changed(window):
     if window.sc_source is not None or window.sc_candidates:
         window.clear_ai()
     else:
+        if window.sc_context is not None:
+            window._ai_epoch+=1
+            reset(window)
         window.update_state()
 
 def manual_prompt_changed(window):
@@ -107,6 +110,7 @@ def detect(window):
     profile=window.sc_profile.currentData();sensitivity=window.sc_sensitivity.value()
     contrast=window.sc_contrast.isChecked()
     window.clear_ai();context=editor_context(window);studio=window.studio
+    window.sc_context=context
     def operation(control):
         from backend.studio.smart_contour import detect_prompts
         identity,png=studio.segmentation_input(identifier)
@@ -114,7 +118,8 @@ def detect(window):
         return identity,detect_prompts(identity,png,profile,sensitivity,adaptive_contrast=contrast,search_box=search,checkpoint=control.checkpoint)
     def success(result):
         identity,rows=result
-        if (not allowed(window) or editor_context(window)!=context or window.asset["id"]!=identifier
+        if (not allowed(window) or editor_context(window)!=context
+                or (identity.asset_id,identity.revision)!=(identifier,revision) or window.asset["id"]!=identifier
                 or window.asset["revision"]!=revision or window.ai_model.currentData()!=model or window.category.currentData()!=category
                 or window.sc_profile.currentData()!=profile or window.sc_sensitivity.value()!=sensitivity
                 or window.sc_contrast.isChecked()!=contrast or window.sc_search_roi.isChecked()!=(search is not None)

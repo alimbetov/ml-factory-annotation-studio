@@ -128,7 +128,7 @@ def accept(window):
         window.clear_ai();return
     try:
         result=window.studio.accept_proposal(batch.proposals[window.concept_select.currentIndex()],concept_prompt=batch.prompt)
-        window.load_asset(result["id"])
-        window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
-        window.status.setText("SAM 3: выбранный экземпляр сохранён в DRAFT; требуется проверка.")
+        if window.reload_published_asset(result):
+            window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
+            window.status.setText("SAM 3: выбранный экземпляр сохранён в DRAFT; требуется проверка.")
     except Exception as exc:window.clear_ai();window.show_error(exc)

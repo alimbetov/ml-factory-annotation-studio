@@ -1643,7 +1643,7 @@ class ClientWindow(StudioWindow):
                     return save_task_draft(self.studio,self.session,self.authority,identifier,revision,claims,
                                            checkpoint=control.checkpoint,before_commit=control.publish)
                 def saved(result):
-                    self.load_asset(result["asset"]["id"])
+                    if not self.reload_published_asset(result["asset"]):return
                     self.outgoing_mode.setCurrentIndex(self.outgoing_mode.findData("CV2D"))
                     self.open_page(self.outgoing)
                     for index in range(self.outgoing_items.count()):

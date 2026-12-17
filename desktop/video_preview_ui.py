@@ -123,9 +123,10 @@ def run(window):
                 control.publish()
                 return accept_frame(studio,session,authority,frame,proposal,confirmed=True)
             def saved(asset):
-                window.open_page(window.editor_page);window.load_asset(asset["id"])
-                window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
-                window.status.setText("Video AI: DRAFT сохранён. Требуется ручная проверка и QC.")
+                window.open_page(window.editor_page)
+                if window.reload_published_asset(asset):
+                    window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
+                    window.status.setText("Video AI: DRAFT сохранён. Требуется ручная проверка и QC.")
             window.start_job("Video AI · DRAFT…",persist,saved,cancellable=False)
         window.start_job("SAM 2.1 Video CPU…",operation,success)
     except Exception as exc:window.show_error(exc)

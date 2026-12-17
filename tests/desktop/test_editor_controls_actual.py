@@ -752,3 +752,151 @@ def test_direct_new_brush_rejects_unassignable_class(editor):
         assert not window.dirty and not errors
     finally:
         canvas.category=original
+
+@pytest.mark.parametrize("failure",["read","decode","taxonomy"])
+def test_material_load_preflight_failure_preserves_draft(editor,monkeypatch,failure):
+    window,errors=editor
+    rectangle(window)
+    canvas=window.canvas
+    saved=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation,canvas.pending))
+    image=canvas.image.cacheKey()
+    category=canvas.category
+    def fail(*args):raise ValueError("injected preflight failure")
+    with monkeypatch.context() as patch:
+        if failure=="read":patch.setattr(window.studio,"get_image",fail)
+        elif failure=="decode":patch.setattr(window.studio,"get_image",lambda *args:b"invalid png")
+        else:patch.setattr(window.studio,"taxonomy_for",fail)
+        with pytest.raises(ValueError):
+            window.load_asset(saved["id"])
+    assert window.asset==saved and window.dirty and canvas.image.cacheKey()==image
+    assert canvas.category==category
+    assert (canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation,canvas.pending)==before
+    assert window.studio.get_asset(saved["id"])==saved and not errors
+
+
+def test_committed_save_reload_failure_requires_reopen(editor,monkeypatch):
+    window,errors=editor
+    rectangle(window)
+    identifier=window.asset["id"];revision=window.asset["revision"]
+    objects=copy.deepcopy(window.canvas.objects)
+    def fail(*args):raise ValueError("injected reload failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(window.studio,"get_image",fail)
+        window.save()
+        assert window.asset is None and window.canvas.image.isNull() and not window.canvas.objects
+        assert not window.dirty and not window.save_btn.isEnabled()
+        assert len(errors)==1 and "Запись завершена" in errors[0]
+        window.save()
+    durable=window.studio.get_asset(identifier)
+    assert durable["revision"]==revision+1 and durable["objects"]==objects
+    window.load_asset(identifier)
+    assert window.asset==durable and window.canvas.objects==objects and not window.dirty
+
+
+@pytest.mark.parametrize("operation",["postprocess","separate","negative","approve"])
+def test_modal_confirmation_rejects_changed_context(editor,monkeypatch,operation):
+    from PySide6.QtWidgets import QMessageBox,QDialog
+    from desktop.mask_postprocess_dialog import MaskPostprocessDialog
+    from desktop.instance_separation_dialog import InstanceSeparationDialog
+    window,errors=editor
+    if operation!="negative":
+        rectangle(window);press(window.save_btn)
+    canvas=window.canvas
+    saved=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation))
+    def changed(*args):
+        window._ai_epoch+=1
+        return QMessageBox.StandardButton.Yes
+    def forbidden(*args,**kwargs):
+        pytest.fail("Stale confirmation reached persistence")
+    monkeypatch.setattr(window.studio,"mark_negative",forbidden)
+    monkeypatch.setattr(window.studio,"approve_mock",forbidden)
+    monkeypatch.setattr(QMessageBox,"question",changed)
+    if operation=="approve":
+        monkeypatch.setattr(window.studio,"sara_coverage_required",lambda *args:True)
+        monkeypatch.setattr(window.studio,"sara_review_info",lambda *args:(np.zeros((canvas.image.height(),canvas.image.width()),np.uint8),{"changes":[]}))
+        window.approve()
+    elif operation=="negative":window.mark_negative()
+    else:
+        def accept(dialog):
+            window._ai_epoch+=1
+            dialog.result=np.ones((canvas.image.height(),canvas.image.width()),np.uint8)
+            dialog.confirm.setChecked(True)
+            return QDialog.DialogCode.Accepted
+        if operation=="postprocess":
+            monkeypatch.setattr(MaskPostprocessDialog,"exec",accept)
+            window.postprocess_mask()
+        else:
+            monkeypatch.setattr(InstanceSeparationDialog,"exec",accept)
+            window.separate_instances()
+    assert not errors and not window.dirty and window.asset==saved
+    assert window.studio.get_asset(saved["id"])==saved
+    assert (canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation)==before
+
+
+@pytest.mark.parametrize("boundary",["move","release","direct"])
+def test_brush_sample_overflow_preserves_history(editor,boundary):
+    window,errors=editor
+    rectangle(window);press(window.save_btn);tool(window,"BRUSH")
+    canvas=window.canvas
+    saved=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation))
+    points=[[240.,240.]]*10000
+    if boundary=="direct":
+        with pytest.raises(ValueError,match="10 000"):
+            canvas.paint_stroke(points+[[280.,280.]])
+    else:
+        start=point(window,(240,240));end=point(window,(280,280))
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=start)
+        assert canvas.stroke
+        canvas.stroke=points
+        if boundary=="move":
+            QTest.mouseMove(canvas,end,20)
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+        assert not canvas.pointer_capture_active()
+    assert not errors and not window.dirty
+    assert (canvas.objects,canvas._undo,canvas._redo,canvas.mask_operation)==before
+    assert window.studio.get_asset(saved["id"])==saved
+
+
+def test_overlay_error_synchronizes_selector(editor,monkeypatch):
+    window,errors=editor
+    rectangle(window);press(window.save_btn)
+    def fail(*args):raise ValueError("injected overlay limit")
+    with monkeypatch.context() as patch:
+        patch.setattr(window.canvas,"set_overlay",fail)
+        window.overlay.setCurrentIndex(window.overlay.findData("ALL_MASKS"))
+    assert window.overlay.currentData()==window.canvas.overlay_mode=="POLYGON"
+    assert window.canvas.mask_preview.isNull() and len(errors)==1
+    assert window.canvas.objects==window.asset["objects"] and not window.dirty
+
+def test_failed_material_switch_keeps_active_image_and_selection(editor,monkeypatch,tmp_path):
+    from PIL import Image
+    from PySide6.QtCore import Qt
+    window,errors=editor
+    rectangle(window)
+    canvas=window.canvas
+    original=copy.deepcopy(window.asset)
+    before=copy.deepcopy((canvas.objects,canvas._undo,canvas._redo))
+    image_key=canvas.image.cacheKey()
+    path=tmp_path/"different-material.png"
+    Image.new("RGB",(320,240),(40,80,120)).save(path)
+    target=window.studio.import_file(path)
+    window.refresh_assets(original["id"])
+    row=next(i for i in range(window.asset_list.count())
+             if window.asset_list.item(i).data(Qt.ItemDataRole.UserRole)==target["id"])
+    monkeypatch.setattr(window,"confirm_discard",lambda:True)
+    read=window.studio.get_image
+    def fail(identifier):
+        if identifier==target["id"]:raise ValueError("injected different-material read failure")
+        return read(identifier)
+    with monkeypatch.context() as patch:
+        patch.setattr(window.studio,"get_image",fail)
+        window.asset_list.setCurrentRow(row)
+        assert window.asset_list.currentItem().data(Qt.ItemDataRole.UserRole)==original["id"]
+        assert window.asset==original and canvas.image.cacheKey()==image_key and window.dirty
+        assert (canvas.objects,canvas._undo,canvas._redo)==before
+        assert len(errors)==1 and "different-material" in errors[0]
+    assert window.studio.get_asset(original["id"])==original
+    assert window.studio.get_asset(target["id"])==target
