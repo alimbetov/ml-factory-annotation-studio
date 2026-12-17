@@ -695,3 +695,64 @@ def test_rq_versioned_tool_denies_legacy_canvas(canvas,mode):
     before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
     with pytest.raises(ValueError,match="versioned"):canvas.set_tool(mode)
     assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+
+
+@pytest.mark.parametrize("mode",["BOX","ELLIPSE","FREEHAND","OBB"])
+def test_rq_midpoints_denied_during_shape_capture(canvas,mode):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.professional_box=True
+    canvas.ellipse_enabled=canvas.freehand_enabled=canvas.obb_enabled=True
+    canvas.intent_enabled=True
+    canvas.set_tool(mode)
+    canvas.show();QApplication.processEvents()
+    before=copy.deepcopy((canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo))
+    assert canvas.can_insert_midpoints(all_edges=True)
+    pos=canvas.map_point((400,100)).toPoint()
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=pos)
+    assert canvas.pointer_capture_active()
+    assert not canvas.can_insert_midpoints() and not canvas.can_insert_midpoints(all_edges=True)
+    with pytest.raises(ValueError):
+        canvas.insert_all_midpoints()
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+    canvas.cancel_geometry_gesture()
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=pos)
+    assert not canvas.pointer_capture_active() and canvas.can_insert_midpoints(all_edges=True)
+    assert (canvas.objects,canvas.geometry_intent,canvas._undo,canvas._redo)==before
+
+
+@pytest.mark.parametrize("mode",["BOX","OBB"])
+@pytest.mark.parametrize("handle",["NW","N","NE","E","SE","S","SW","W","MOVE"])
+def test_rq_actual_shape_handle_matrix(canvas,mode,handle):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    canvas.professional_box=True
+    canvas.obb_enabled=True
+    canvas.intent_enabled=True
+    claim={"intent":"AXIS_ALIGNED_BOUND" if mode=="BOX" else "ORIENTED_BOUND","sourceTool":mode}
+    canvas.geometry_intent={"p":claim}
+    canvas.set_tool(mode)
+    canvas.show();QApplication.processEvents()
+    before=copy.deepcopy(canvas.objects)
+    if mode=="BOX":
+        handles={k:canvas.map_point(v) for k,v in canvas.box_handles(canvas.selected_box_bounds()).items()}
+    else:
+        handles=canvas.obb_screen_handles(canvas.selected_obb_frame())
+    origin=(canvas.map_point((200,175)) if handle=="MOVE" else handles[handle]).toPoint()
+    dx=-18 if "W" in handle else 18 if "E" in handle else 0
+    dy=-18 if "N" in handle else 18 if "S" in handle else 0
+    if handle=="MOVE":dx,dy=18,12
+    from PySide6.QtCore import QPoint
+    target=origin+QPoint(dx,dy)
+    errors=[];canvas.editBlocked.connect(errors.append)
+    QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=origin)
+    assert canvas._box_gesture is not None and canvas._box_gesture["handle"]==handle
+    QTest.mouseMove(canvas,target)
+    assert canvas.objects==before
+    QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=target)
+    assert not errors,errors
+    assert canvas.objects!=before and len(canvas._undo)==1
+    assert canvas.geometry_intent=={"p":claim}
+    changed=copy.deepcopy(canvas.objects)
+    canvas.undo();assert canvas.objects==before
+    canvas.redo();assert canvas.objects==changed
