@@ -2225,6 +2225,40 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
                 assert c.geometry_intent[c.objects[1]["id"]]==mask_state[2][c.objects[1]["id"]]
                 c.undo();assert c._history_state()==mask_state
                 c.undo();assert c._history_state()==changed
+                # Open trace on the existing Canvas -> shared two-object preview.
+                window.select_tool("DRAW")
+                c.pending=[[12,4],[12,5],[13,5],[13,8],[12,8],[12,10]]
+                c.pendingChanged.emit()
+                def choose_shared(parent,title,label,items,*args):
+                    if label=="Режим территории:":return "Shared Boundary",True
+                    return items[0],True
+                monkeypatch.setattr(QInputDialog,"getItem",choose_shared)
+                assert window.iste_btn.isEnabled()
+                window.iste_btn.click();idle()
+                assert previews==[2] and not c.pending
+                assert [coco_stats(o,64,48)["area"] for o in c.objects]==[103,47]
+                original_union=np.logical_or.reduce([cm.decode(coco_stats(o,64,48)["rle"]) for o in changed[0]])
+                after_masks=[cm.decode(coco_stats(o,64,48)["rle"]) for o in c.objects]
+                assert np.array_equal(np.logical_or.reduce(after_masks),original_union)
+                assert not np.logical_and(*after_masks).any()
+                shared_state=copy.deepcopy(c._history_state())
+                c.undo();assert c._history_state()==changed
+                c.redo();assert c._history_state()==shared_state
+                c.undo();assert c._history_state()==changed
+                # Existing selected-object morphology callback uses the halo
+                # runtime, then the same two-pixmap confirmation and history.
+                from desktop.iste_ui import morphology_selected
+                window.object_list.setCurrentRow(1);c.set_overlay("POLYGON",1)
+                monkeypatch.setattr(QInputDialog,"getInt",lambda *args,**kwargs:(1,True))
+                morphology_selected(window,"expand");idle()
+                assert previews==[2,2] and c.objects[0]==changed[0]
+                source_mask=cm.decode(coco_stats(changed[0][1],64,48)["rle"]).astype(bool)
+                foreign=cm.decode(coco_stats(changed[0][0],64,48)["rle"]).astype(bool)
+                padded=np.pad(source_mask,1)
+                expected=np.logical_or.reduce([padded[1+dy:49+dy,1+dx:65+dx]
+                            for dx,dy in ((0,0),(-1,0),(1,0),(0,-1),(0,1))])&~foreign
+                assert np.array_equal(cm.decode(coco_stats(c.objects[1],64,48)["rle"]),expected)
+                c.undo();assert c._history_state()==changed
                 # Ordinary reclassification/geometry replacement cannot bypass
                 # the mode. Protected bytes and history remain unchanged.
                 stacks=copy.deepcopy((c._undo,c._redo))
@@ -2372,3 +2406,13 @@ def test_iste_polygon_intersections_containment_same_class():
     assert plan(same,"protect")==[a,same]
     invalid=dict(crossing,points=[[7,2],[17,12],[17,2],[7,12]])
     with pytest.raises(ValueError):plan(invalid,"protect")
+
+
+def test_iste_native_magnetic_logical_scale_and_hidden():
+    from backend.studio.cv2d_geometry import iste_magnetic_vertex
+    objects=[{"id":"a","categoryId":"A","points":[[2,2],[12,2],[12,20],[2,20]]},
+             {"id":"b","categoryId":"B","points":[[14,2],[20,2],[20,20],[14,20]]}]
+    point=[14.5,10.5]
+    assert iste_magnetic_vertex(objects,64,48,"b",point,2,set())==[12,10.5]
+    assert iste_magnetic_vertex(objects,64,48,"b",point,3,set())==point
+    assert iste_magnetic_vertex(objects,64,48,"b",point,2,{"a"})==point
