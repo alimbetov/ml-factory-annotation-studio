@@ -648,3 +648,16 @@ Review baseline `0a4a304a22b503ea8a755923c927dcb4381eed4b`; implementation evide
 | GUI.RV.13 | Existing ENG.R2 steps no longer feature-only; added five-case simulated HiDPI evidence, mlH915 push no longer path-filtered | Exact-SHA execution, complete required-check inventory and admission |
 
 Changes use existing Canvas/History/Save/authority; no new geometry types, storage schema, export activation or LIVE admission. Main unchanged; D1 HOLD. No local execution or physical UAT. Source and qualification dispositions above supplement the sole §5 RTM; no unverified DONE status.
+
+
+### 57.1 Native GUI fidelity, derived authority and ceiling observations
+
+Baseline `cb65d784865a188ef6d69589f14de8ede0678066`: Desktop, storage inventory and mlH915 queued; kernel workflow absent on documentation-only SHA. No current PASS. Changes through `a78cc93bda200e0e84f9d83ce9df31cf7dd38cc9`:
+
+- Reuse one viewport transform per hit-test/edge projection; preserve arithmetic ordering, tie-breaks and screen radii. No measured speedup claimed.
+- Derived view worker receives cooperative cancellation when exiting derived mode; verify current authority before opening details and before accepting conflict selection. Two-second polling remains diagnostic, not instantaneous authority.
+- Extend existing integrated Qt cases with independent Inspector corner/extrema/axis arithmetic, actual worker cancellation at a controlled checkpoint and policy supersession revocation. Existing HiDPI five-case inventory unchanged.
+- Extend isolated 60 MP / 200-object Canvas workload with actual 20 Rectangle and 20 OBB move gestures, separate preview/release and paint p95, unchanged 50-entry history and 256/512/768 MiB budgets. Not full toolkit or physical input/display qualification.
+- Kernel workflow now runs on every feature/main push, including documentation-only candidate SHA. Additional CI load intentionally accepted; exact-SHA results still required.
+
+Full physical reopen/re-edit matrix, conflict navigation, independent full numeric oracle, resources/performance, C01–C44 indirect consumer completeness, independent trusted Recovery anchor and release flags remain OPEN/HOLD. No new schema, architecture, normative threshold or acceptance status. No local execution. Main unchanged.
