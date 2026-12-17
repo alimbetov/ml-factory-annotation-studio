@@ -2669,6 +2669,15 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
                     assert c._commit_draft(c.objects+[candidate],intent_updates={"reedit":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},iste_tool="DRAW")
                     c.changed.emit()
                     edited=copy.deepcopy(c._history_payload())
+                    # An evidence-free state other than the verified base must
+                    # never be restored from a v9 history entry.
+                    genuine=c._undo[-1]
+                    forged=copy.deepcopy(genuine)
+                    forged[0].append(candidate)
+                    c._undo[-1]=forged
+                    assert not c._history_transfer(c._undo,c._redo)
+                    assert c._history_payload()==edited and c._undo[-1]==forged
+                    c._undo[-1]=genuine
                     c.undo();assert c._history_payload()==base
                     c.redo();assert c._history_payload()==edited
                     window.save_btn.click();idle()

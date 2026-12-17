@@ -755,8 +755,21 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
         if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT")) or (
                 not existing and tool in ("ERASER","POLYGON_EDIT")):
             raise GeometryError("ISTE_TARGET")
-        if tool=="TRANSFER" and (not checked.get("points") or "maskRle" in checked):
-            raise GeometryError("ISTE_TRANSFER_POLYGON_REQUIRED")
+        # Validate the declared native route, not only the shape and final
+        # semantic map. A polygon route cannot smuggle a raster sidecar and
+        # a brush/eraser candidate must be an actual canonical mask.
+        if tool in ("DRAW","TRANSFER","POLYGON_EDIT") and (not checked.get("points") or "maskRle" in checked):
+            raise GeometryError("ISTE_MANUAL_POLYGON_REQUIRED")
+        if tool in ("BRUSH","ERASER"):
+            if checked.get("geometryType")!="MASK":
+                raise GeometryError("ISTE_MANUAL_MASK_REQUIRED")
+            if existing:
+                prior=coco_stats(old[identifier],width,height)["rle"]
+                proposed=coco_stats(checked,width,height)["rle"]
+                common=int(coco_mask.area(coco_mask.merge([prior,proposed],intersect=True)))
+                expected=int(coco_mask.area(prior if tool=="BRUSH" else proposed))
+                if common!=expected:
+                    raise GeometryError("ISTE_MANUAL_STROKE_DIRECTION")
         result=iste_region_candidate(objects,checked,width,height,categories,claims,protected,
                     "transfer" if tool=="TRANSFER" else "protect",
                     replace_existing=existing,polygon_edit=tool=="POLYGON_EDIT",preview=False,checkpoint=checkpoint)

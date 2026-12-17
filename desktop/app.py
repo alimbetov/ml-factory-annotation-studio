@@ -720,10 +720,18 @@ class Canvas(QWidget):
             if self.iste_guard is not None:
                 self.iste_guard(source[-1][0],None,"HISTORY")
             target_pending=source[-1][4] if len(source[-1])>4 else None
+            if self.iste_chain_required:
+                verify_base=getattr(self.iste_guard,"verify_base",None)
+                if not callable(verify_base) or source[-1][1] is not None:
+                    raise ValueError("ISTE_CHAIN_HISTORY_CONTEXT")
+                if target_pending is None:
+                    verify_base(source[-1][0],source[-1][2])
+                elif not isinstance(target_pending,dict) or target_pending.get("schemaVersion")!="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    raise ValueError("ISTE_CHAIN_HISTORY_CONTEXT")
             if target_pending is not None:
                 from backend.studio.ai_provenance import encoded
                 from backend.studio.images import digest
-                if self.iste_guard is None or target_pending["policySha256"]!=self.iste_guard.policy_sha:
+                if self.iste_guard is None or not isinstance(target_pending,dict) or target_pending.get("policySha256")!=self.iste_guard.policy_sha:
                     raise ValueError("ISTE_AI_HISTORY_CONTEXT")
                 if target_pending.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
                     self.iste_guard.verify_chain(target_pending,source[-1][0],source[-1][2])

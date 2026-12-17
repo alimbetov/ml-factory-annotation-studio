@@ -577,3 +577,22 @@ def test_iste_arbitrary_polygon_partition_exact_conservation():
     np.testing.assert_array_equal(out["new"],source&part)
     assert out["a"].any() and out["new"].any()
     assert iste_replay_identity(objects,w,h,categories,claims,set(),result["binding"])==result["objects"]
+
+def test_iste_manual_stroke_evidence_rejects_reversed_direction():
+    from backend.studio.cv2d_geometry import iste_manual_candidate
+    w=h=16;categories={"a":"A"}
+    base=np.zeros((h,w),np.uint8);base[4:10,4:10]=1
+    larger=base.copy();larger[4:10,10:12]=1
+    smaller=base.copy();smaller[4:10,4:6]=0
+    def obj(mask):
+        return {"id":"a","categoryId":"a","geometryType":"MASK","maskRle":mask_from_array(mask,w,h)}
+    objects=[obj(base)]
+    claims={"a":{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}}
+    for tool,bad,good in (("BRUSH",smaller,larger),("ERASER",larger,smaller)):
+        with pytest.raises(ValueError,match="ISTE_MANUAL_STROKE_DIRECTION"):
+            iste_manual_candidate(objects,w,h,categories,claims,set(),tool,obj(bad))
+        out,_,_=iste_manual_candidate(objects,w,h,categories,claims,set(),tool,obj(good))
+        np.testing.assert_array_equal(coco_mask.decode(coco_stats(out[0],w,h)["rle"]),good)
+        assert objects==[obj(base)]
+    with pytest.raises(ValueError,match="ISTE_MANUAL_POLYGON_REQUIRED"):
+        iste_manual_candidate([],w,h,categories,{},set(),"DRAW",obj(base))

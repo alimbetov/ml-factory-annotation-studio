@@ -339,7 +339,11 @@ def enable_protect(window):
             candidate=changed[0]
         return iste_manual_candidate(c.objects,w,h,categories,c.geometry_intent,
                  set(c.hidden_objects|c.locked_objects),tool,candidate)
+    def verify_base(objects,claims):
+        if objects!=base_objects or claims!=base_claims:
+            raise ValueError("ISTE_CHAIN_HISTORY_BASE_MISMATCH")
     guard.policy_sha=sha
+    guard.verify_base=verify_base
     guard.prepare_manual=prepare_manual
     guard.extend_chain=extend_chain
     guard.verify_chain=verify_chain
