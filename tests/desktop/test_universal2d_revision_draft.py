@@ -2108,7 +2108,7 @@ def test_rq_restore_trusted_backup_digest_rejects_removed_intent(tmp_path):
     assert valid["backupSha256"]==trusted and valid["status"]=="SQLITE_V8_RESTORED_LOCAL_ONLY"
 
 
-@pytest.mark.parametrize("mode,expected_a,expected_b", [("Protect",100,50),("Transfer",50,100)])
+@pytest.mark.parametrize("mode,expected_a,expected_b", [("Protect",100,50),("Transfer",50,100),("AutoProtect",100,50)])
 def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,expected_a,expected_b):
     """Actual workspace button/worker/preview/history/save; modal choices scripted."""
     import copy,time
@@ -2163,20 +2163,43 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
             window.load_asset(identifier);app.processEvents()
             c=window.canvas
             before=copy.deepcopy(c._history_state())
+            if mode=="AutoProtect":
+                assert window.iste_protect_btn.isEnabled()
+                window.iste_protect_btn.click()
+                assert c.iste_guard is not None and not errors,errors
             window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
             window.select_tool("DRAW")
             c.pending=[[7,2],[17,2],[17,12],[7,12]]
             c.pendingChanged.emit()
             assert window.iste_btn.isEnabled()
-            window.iste_btn.click();idle()
-            assert previews==[2]
+            if mode=="AutoProtect":
+                assert window.finish.isEnabled()
+                window.finish.click();idle()
+                assert not previews
+            else:
+                window.iste_btn.click();idle()
+                assert previews==[2]
             assert len(c._undo)==1 and not c.pending and window.dirty
             assert [coco_stats(o,64,48)["area"] for o in c.objects]==[expected_a,expected_b]
             assert studio.get_asset(identifier)==saved
             changed=copy.deepcopy(c._history_state())
-            assert ("a" in c.geometry_intent)==(mode=="Protect")
+            assert ("a" in c.geometry_intent)==(mode!="Transfer")
             c.undo();assert c._history_state()==before
             c.redo();assert c._history_state()==changed
+            if mode=="AutoProtect":
+                # Ordinary reclassification/geometry replacement cannot bypass
+                # the mode. Protected bytes and history remain unchanged.
+                stacks=copy.deepcopy((c._undo,c._redo))
+                invalid=copy.deepcopy(c.objects)
+                invalid[0]["categoryId"]="PL-HEALTHY"
+                with pytest.raises(ValueError,match="ISTE"):
+                    c._commit_draft(invalid)
+                assert c._history_state()==changed and (c._undo,c._redo)==stacks
+                c.locked_objects.add("a")
+                with pytest.raises(ValueError,match="ISTE"):
+                    c._commit_draft(c.objects[1:])
+                c.locked_objects.clear()
+                assert c._history_state()==changed
             assert window.save_btn.isEnabled()
             window.save_btn.click();idle()
             assert window.asset["revision"]==saved["revision"]+1
@@ -2185,9 +2208,40 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
             expected_claims=window._complete_intent_claims(changed[0],changed[2])
             assert runtime_geometry_state(studio,session,authority,identifier,window.asset["revision"])==(8,expected_claims)
             window.load_asset(identifier);assert window.canvas.objects==changed[0]
+            assert window.canvas.iste_guard is None
         finally:
             window._derived_timer.stop();window._derived_authority_timer.stop()
             window._derived_refresh_pending=False
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+
+
+def test_iste_guarded_writer_rejects_conflict(tmp_path):
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.project_taxonomy import TAXONOMY_ADMINS
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        p=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="iste",guideline_version="1",
+                       guideline_text="Confirm region support.")
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        sha=publish(authority,admin,p)
+        facts=[(p,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+        a={"id":"a","categoryId":"PL-DAMAGE","points":[[2.,2.],[12.,2.],[12.,12.],[2.,12.]]}
+        b={"id":"b","categoryId":"PL-HEALTHY","points":[[7.,2.],[17.,2.],[17.,12.],[7.,12.]]}
+        intent={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                        [a],facts,intent,migrate=True)["asset"]
+        with pytest.raises(ValueError,match="ISTE_CROSS_CLASS_OVERLAP"):
+            save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                 [a,b],facts,{**intent,"b":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},
+                 iste_policy_sha=sha)
+        assert studio.get_asset(identifier)==saved
+        with pytest.raises(ValueError,match="ISTE_SAVE_POLICY"):
+            save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],
+                         [a],facts,intent,iste_policy_sha="stale")
+        assert studio.get_asset(identifier)==saved
