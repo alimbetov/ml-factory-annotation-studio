@@ -208,5 +208,6 @@ def enable_protect(window):
         iste_validate_draft(objects,w,h,categories)
         return objects,updates
 
+    guard.policy_sha=sha
     c.iste_guard=guard
     return sha
