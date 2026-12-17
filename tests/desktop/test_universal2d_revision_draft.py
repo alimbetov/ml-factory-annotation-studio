@@ -520,6 +520,25 @@ def test_geometry_intent_candidate_v8_atomic_copy(tmp_path,monkeypatch,failpoint
                     _read_intent_candidate(studio,restored,session,authority,identifier,expected,current=False)
                 assert restored.in_transaction
                 restored.rollback()
+                # A reader that owns its snapshot must not return a revision
+                # superseded while evidence verification was in progress.
+                restored.execute("PRAGMA journal_mode=WAL")
+                verify_original=module.verify_geometry_intent
+                def verify_then_supersede(*args,**kwargs):
+                    value=verify_original(*args,**kwargs)
+                    with closing(sqlite3.connect(restored_path)) as writer:
+                        writer.row_factory=sqlite3.Row
+                        writer.execute("PRAGMA foreign_keys=ON")
+                        writer.execute("BEGIN IMMEDIATE")
+                        studio._insert_revision(writer,identifier,expected+1,"DRAFT",
+                                                rev["objects"],"local-annotator")
+                        writer.commit()
+                    return value
+                monkeypatch.setattr(module,"verify_geometry_intent",verify_then_supersede)
+                with pytest.raises(ConflictError):
+                    _read_intent_candidate(studio,restored,session,authority,
+                                           identifier,expected,current=False)
+                assert not restored.in_transaction
         # Current supported runtime must reject the future format.
         before=copy_path.read_bytes()
         with pytest.raises(ValueError,match="новее"):

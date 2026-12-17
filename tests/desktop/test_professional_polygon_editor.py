@@ -419,3 +419,19 @@ def test_history_bytes_bound_every_reachable_position(canvas,monkeypatch):
     assert canvas.objects==original
     canvas.redo()
     assert canvas.objects==candidate
+
+
+@pytest.mark.parametrize("mode",["MASK","COMBINED","DIFF","ALL_MASKS"])
+def test_overlay_byte_preflight_before_decode(canvas,monkeypatch,mode):
+    import desktop.app as module
+    original=copy.deepcopy((canvas.objects,canvas.mask_operation,canvas.geometry_intent,
+                            canvas._undo,canvas._redo))
+    monkeypatch.setattr(canvas,"OVERLAY_BYTE_LIMIT",1)
+    def forbidden(*args,**kwargs):
+        pytest.fail("raster allocation entered before budget preflight")
+    monkeypatch.setattr(module,"coco_stats",forbidden)
+    with pytest.raises(ValueError,match="512 MiB"):
+        canvas.set_overlay(mode,0)
+    assert canvas.overlay_mode=="POLYGON" and canvas.mask_preview.isNull()
+    assert (canvas.objects,canvas.mask_operation,canvas.geometry_intent,
+            canvas._undo,canvas._redo)==original

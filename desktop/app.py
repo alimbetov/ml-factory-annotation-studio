@@ -96,6 +96,7 @@ class AnnotationObjectList(QListWidget):
 class Canvas(QWidget):
     # TZ.05: serialized history only; process heap/RSS is a separate gate.
     HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
+    OVERLAY_BYTE_LIMIT = 512 * 1024 * 1024
     changed = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
@@ -235,6 +236,32 @@ class Canvas(QWidget):
         self.pan = QPointF()
         self.update()
 
+    def _overlay_preflight(self,mode,w,h,objects):
+        """Bound explicit raster/display buffers before decoding.
+
+        This does not measure native COCO/Qt allocator scratch or total RSS.
+        Existing pixel/work limits remain authoritative.
+        """
+        pixels=w*h
+        # Indexed8 QImage copy may pad each row to a four-byte boundary.
+        indexed=((w+3)//4)*4*h
+        encoded=max((len(obj.get("maskRle",{}).get("counts",""))
+                     for obj in objects),default=0)
+        if mode=="ALL_MASKS":
+            # Composite plus previous/current layer, decode and contiguous
+            # copies; one object processed at a time.
+            planned=4*pixels+4*pixels+2*indexed+2*encoded
+        elif mode=="DIFF":
+            # Two source rasters, boolean expression intermediates and
+            # contiguous output, including the final display copy.
+            planned=8*pixels+indexed+encoded
+        else:
+            planned=3*pixels+indexed+encoded
+        if planned>self.OVERLAY_BYTE_LIMIT:
+            self.overlay_mode="POLYGON"
+            self.update()
+            raise ValueError("Overlay: превышен бюджет 512 MiB")
+
     def set_overlay(self, mode, selected_index):
         if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
             raise ValueError("Неизвестный режим отображения")
@@ -266,6 +293,8 @@ class Canvas(QWidget):
                 self.overlay_mode = "POLYGON"
                 self.update()
                 raise ValueError("Слишком большой набор для общего overlay; используйте выбранную маску")
+            self._overlay_preflight(mode,w,h,
+                [obj for obj in self.objects if obj["id"] not in self.hidden_objects])
             composite = QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
             if composite.isNull():
                 raise ValueError("Недостаточно памяти для общего overlay")
@@ -292,6 +321,10 @@ class Canvas(QWidget):
             if obj["id"] in self.hidden_objects:
                 self.update()
                 return
+            if mode == "DIFF" and obj.get("geometryType") == "MASK":
+                self.update()
+                return
+            self._overlay_preflight(mode,self.image.width(),self.image.height(),[obj])
             mask = coco_mask.decode(coco_stats(obj, self.image.width(), self.image.height())["rle"])
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
             pixels = np.ascontiguousarray(mask, dtype=np.uint8)
@@ -299,9 +332,6 @@ class Canvas(QWidget):
             color = QColor(self.colors[obj["categoryId"]])
             color.setAlpha(120)
             palette = [QColor(0, 0, 0, 0).rgba(), color.rgba()]
-            if mode == "DIFF" and obj.get("geometryType") == "MASK":
-                self.update()
-                return
             if mode == "DIFF":
                 contour = {k: v for k, v in obj.items() if k != "maskRle"}
                 polygon = coco_mask.decode(coco_stats(contour, w, h)["rle"])

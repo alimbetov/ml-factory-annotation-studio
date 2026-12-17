@@ -367,11 +367,28 @@ def _read_intent_candidate(studio,db,session,authority,identifier,number,*,curre
             authority.check_member(session,remote)
             require(TaxonomyAuthority._verified(remote,session.project_id,descriptor.sha256)==
                     (descriptor,taxonomy),"CV2D_TAXONOMY_BYTES_MISMATCH")
+            if current:
+                require(TaxonomyAuthority.current_row(remote,session.project_id)["sha"]==descriptor.sha256,
+                        "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
             verify_pins(remote,session.project_id,descriptor.sha256,bundle,current=current)
-        return value
     finally:
         if own_snapshot:
             db.rollback()
+    if own_snapshot:
+        # A coherent read snapshot can become stale during verification.
+        # Recheck against a fresh local snapshot; never commit a caller-owned
+        # transaction. The consuming runtime still needs a use-time guard.
+        db.execute("BEGIN")
+        try:
+            _intent_candidate_boundary(db)
+            _current_draft(studio,db,session,identifier,number)
+            latest=_intent_payload_row(db,identifier,number)
+            require(latest["payload"]==row["payload"] and
+                    latest["payload_sha"]==row["payload_sha"],
+                    "GEOMETRY_INTENT_READ_SUPERSEDED")
+        finally:
+            db.rollback()
+    return value
 
 
 def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expected,
