@@ -1951,7 +1951,24 @@ class StudioWindow(QMainWindow):
         self.rail_layout=QVBoxLayout(self.tool_rail)
         self.rail_layout.setContentsMargins(0,0,0,0)
         self.rail_layout.setSpacing(3)
-        canvas_row.addWidget(self.tool_rail)
+        # Keep the single icon rail, but allow the expanded toolkit to fit
+        # the existing small-window layout without shrinking hit targets.
+        self.tool_rail_scroll=None
+        if self.canvas.ellipse_enabled or self.canvas.freehand_enabled or self.canvas.obb_enabled:
+            scroll=QScrollArea()
+            scroll.setObjectName("tool_rail_scroll")
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            scroll.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Ignored)
+            scroll.setFixedWidth(BUTTON_SIZE+scroll.verticalScrollBar().sizeHint().width())
+            scroll.setWidget(self.tool_rail)
+            self.tool_rail_scroll=scroll
+            canvas_row.addWidget(scroll)
+        else:
+            canvas_row.addWidget(self.tool_rail)
         canvas_row.addWidget(self.canvas,1)
         center_l.addLayout(canvas_row,1)
         view_tools = QHBoxLayout()
@@ -2082,9 +2099,9 @@ class StudioWindow(QMainWindow):
         self.tool_buttons={}
         self.tool_labels={}
         tools=[("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")]
-        if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс",None))
-        if self.canvas.freehand_enabled:tools.insert(3 if self.canvas.ellipse_enabled else 2,("FREEHAND","Лассо",None))
-        if self.canvas.obb_enabled:tools.insert(2+int(self.canvas.ellipse_enabled)+int(self.canvas.freehand_enabled),("OBB","OBB",None))
+        if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс","C"))
+        if self.canvas.freehand_enabled:tools.insert(3 if self.canvas.ellipse_enabled else 2,("FREEHAND","Лассо","L"))
+        if self.canvas.obb_enabled:tools.insert(2+int(self.canvas.ellipse_enabled)+int(self.canvas.freehand_enabled),("OBB","OBB","O"))
         for code,label,key in tools:
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
@@ -2123,6 +2140,8 @@ class StudioWindow(QMainWindow):
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.contour_ai_btn)+1,self.contour_contrast_btn)
         self.tool_rail.setFixedWidth(BUTTON_SIZE)
         self.rail_layout.addStretch()
+        if self.tool_rail_scroll is not None:
+            self.tool_rail.setMinimumHeight(self.rail_layout.minimumSize().height())
         self.sync_tools()
         self.brush_size = QSpinBox()
         self.brush_size.setRange(1, 100)
@@ -2399,12 +2418,15 @@ class StudioWindow(QMainWindow):
             index = self.tool.findData(code)
             if index<0 or (code in VERSIONED_TOOLS and not self.canvas.intent_enabled):
                 self.status.setText("Инструмент недоступен в текущем workspace.")
+                self.sync_tools()
                 return
             if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
                 self.change_tool()
             else:
                 self.tool.setCurrentIndex(index)
         self.sync_tools()
+        if self.tool_rail_scroll is not None and self.tool.currentData() in self.tool_buttons:
+            self.tool_rail_scroll.ensureWidgetVisible(self.tool_buttons[self.tool.currentData()],0,0)
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def sync_tools(self):
