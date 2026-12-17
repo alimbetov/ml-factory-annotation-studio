@@ -369,3 +369,67 @@ def test_eng_c3_manual_obb_rotation_snap_and_provenance():
     for handle,target in (("W",(75,40)),("MOVE",(-100,40)),("ROTATE",(50,40))):
         with pytest.raises(GeometryError):manual_obb_edit(frame,handle,(50,40) if handle!="ROTATE" else (50,20),target,100,80)
     with pytest.raises(GeometryError):manual_obb_points((5.,5.,20.,10.,a),100,80)
+
+def test_iste_identity_candidate_merge_split_replay():
+    import copy
+    from backend.studio.cv2d_geometry import iste_identity_candidate,iste_replay_identity
+    from backend.studio.training_class_mapping import canonical,digest
+    h,w=9,12
+    categories={"class-1":"A","class-2":"B"}
+    a=np.zeros((h,w),np.uint8);a[1:6,1:5]=1
+    b=np.zeros_like(a);b[3:7,3:8]=1
+    locked=np.zeros_like(a);locked[:,10:]=1
+    def obj(i,c,m):
+        return {"id":i,"categoryId":c,"geometryType":"MASK","maskRle":mask_from_array(m,w,h)}
+    objects=[obj("a","class-1",a),obj("b","class-1",b),obj("locked","class-2",locked)]
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"} for o in objects}
+    original=copy.deepcopy(objects)
+    merged=iste_identity_candidate(objects,w,h,categories,claims,{"locked"},"merge",["b","a"],"b")
+    assert objects==original and [o["id"] for o in merged["objects"]]==["b","locked"]
+    assert merged["objects"][1]==objects[2]
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(merged["objects"][0],w,h)["rle"]),a|b)
+    binding=merged["binding"]
+    assert binding["lineage"]==[{"outputId":"b","sourceIds":["a","b"]}]
+    assert binding["beforeSha256"]==digest(canonical(objects))
+    assert binding["afterSha256"]==digest(canonical(merged["objects"]))
+    assert iste_replay_identity(objects,w,h,categories,claims,{"locked"},binding)==merged["objects"]
+    tampered=copy.deepcopy(binding);tampered["lineage"][0]["sourceIds"]=["b"]
+    with pytest.raises(GeometryError,match="EVIDENCE_MISMATCH"):
+        iste_replay_identity(objects,w,h,categories,claims,{"locked"},tampered)
+    m=merged["objects"];current={i:claims[i] for i in ("b","locked")}
+    selector=np.zeros_like(a);selector[:,5:]=1
+    selected=mask_from_array(selector,w,h)
+    parts=iste_identity_candidate(m,w,h,categories,current,{"locked"},"split",["b"],"b",
+                                  new_id="c",new_category="class-2",selector=selected)
+    out={o["id"]:o for o in parts["objects"]}
+    assert set(out)=={"b","c","locked"} and out["locked"]==objects[2]
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(out["b"],w,h)["rle"]),(a|b)&~selector.astype(bool))
+    np.testing.assert_array_equal(coco_mask.decode(coco_stats(out["c"],w,h)["rle"]),(a|b)&selector)
+    assert parts["binding"]["lineage"]==[{"outputId":"b","sourceIds":["b"]},{"outputId":"c","sourceIds":["b"]}]
+    assert iste_replay_identity(m,w,h,categories,current,{"locked"},parts["binding"])==parts["objects"]
+    parts["objects"][1]["id"]="changed"
+    assert m[1]["id"]=="locked"
+
+
+def test_iste_identity_candidate_denials_leave_source_unchanged():
+    import copy
+    from backend.studio.cv2d_geometry import iste_identity_candidate
+    w=h=8
+    categories={"class-1":"A","class-2":"B"}
+    objects=validate_objects([
+        {"id":"a","categoryId":"class-1","points":[[0,0],[4,0],[4,4],[0,4]]},
+        {"id":"b","categoryId":"class-2","points":[[4,0],[8,0],[8,4],[4,4]]}],w,h,categories)
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"} for o in objects}
+    original=copy.deepcopy(objects)
+    with pytest.raises(ValueError,match="ISTE_MERGE"):
+        iste_identity_candidate(objects,w,h,categories,claims,set(),"merge",["a","b"],"a")
+    with pytest.raises(ValueError,match="ISTE_TARGET"):
+        iste_identity_candidate(objects,w,h,categories,claims,{"a"},"merge",["a","b"],"a")
+    with pytest.raises(ValueError,match="ISTE_SPLIT_IDENTITY"):
+        iste_identity_candidate(objects,w,h,categories,claims,set(),"split",["a"],"a",
+                                new_id="b",new_category="class-1",selector=mask_from_array(np.ones((h,w),np.uint8),w,h))
+    with pytest.raises(ValueError,match="ISTE_SPLIT_EMPTY"):
+        iste_identity_candidate(objects,w,h,categories,claims,set(),"split",["a"],"a",
+                                new_id="c",new_category="class-1",selector=mask_from_array(np.ones((h,w),np.uint8),w,h))
+    assert objects==original
+

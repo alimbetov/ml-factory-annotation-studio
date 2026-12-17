@@ -796,6 +796,118 @@ def iste_spatial_candidate(objects,width,height,categories,claims,protected,oper
             "candidatePixels":sum(c["after"] for c in changes),"targetId":target_id,"policyMode":operation}
 
 
+
+def iste_identity_candidate(objects,width,height,categories,claims,protected,operation,source_ids,
+                            survivor_id,*,new_id=None,new_category=None,selector=None,
+                            checkpoint=lambda:None):
+    """Bounded Merge/Split preview for canonical objects, not a mutation authority.
+
+    Preserve the explicit survivor required by the ISTE specification. Return
+    exact source/result bindings and lineage for the future unified draft
+    owner; these are transient candidates, not an approved storage format.
+    Attributes, external references, role and revision authorization must be
+    checked by the caller before any future publication.
+    """
+    from .iste_geometry import Mask,Region,Budget,_check
+    from .iste_advanced import merge,split
+    from .training_class_mapping import canonical,digest
+    _dimensions(width,height)
+    if width*height>2_000_000:raise GeometryError("ISTE_EDITOR_PREVIEW_LIMIT")
+    if validate_objects(objects,width,height,categories)!=objects:
+        raise GeometryError("ISTE_CANONICAL_INPUT")
+    by_id={o["id"]:o for o in objects}
+    if not isinstance(source_ids,(list,tuple)) or not source_ids or any(
+            not isinstance(i,str) or i not in by_id for i in source_ids):
+        raise GeometryError("ISTE_IDENTITY_SOURCE")
+    if len(set(source_ids))!=len(source_ids) or survivor_id not in source_ids:
+        raise GeometryError("ISTE_IDENTITY_SOURCE")
+    if not isinstance(protected,(set,frozenset)) or not protected<=set(by_id) or protected.intersection(source_ids):
+        raise GeometryError("ISTE_TARGET")
+    if set(claims)!=set(by_id) or any(
+            claims[i].get("intent")!="REGION_CONTOUR" for i in by_id):
+        raise GeometryError("ISTE_REGION_INTENT_REQUIRED")
+    # Normalize selection order to canonical object order, not click order.
+    ids=[o["id"] for o in objects if o["id"] in source_ids]
+    budget=Budget(50_000_000,50_000_000,checkpoint)
+    old=[]
+    for obj in objects:
+        checkpoint()
+        raw=coco_stats(obj,width,height)["rle"]["counts"]
+        old.append(Region(obj["id"],obj["categoryId"],Mask(height,width,
+                   raw.decode("ascii") if isinstance(raw,bytes) else raw),obj["id"] in protected))
+    old=tuple(old);_check(old,budget)
+    if operation=="merge":
+        if len(ids)<2 or new_id is not None or new_category is not None or selector is not None:
+            raise GeometryError("ISTE_MERGE")
+        result=merge(old,ids,survivor_id,budget)
+        lineage=[{"outputId":survivor_id,"sourceIds":ids}]
+    elif operation=="split":
+        if (len(ids)!=1 or not isinstance(new_id,str) or not 0<len(new_id)<=128
+                or new_id in by_id or not isinstance(new_category,str) or new_category not in categories
+                or not isinstance(selector,dict) or set(selector)!={"size","counts"}
+                or selector["size"]!=[height,width] or not isinstance(selector["counts"],str)):
+            raise GeometryError("ISTE_SPLIT_IDENTITY")
+        selection=Mask(height,width,selector["counts"])
+        result=split(old,survivor_id,selection,new_id,new_category,budget)
+        lineage=[{"outputId":survivor_id,"sourceIds":ids},
+                 {"outputId":new_id,"sourceIds":ids}]
+    else:raise GeometryError("ISTE_OPERATION")
+    previous={r.id:r for r in old}
+    output=[]
+    for region in result:
+        checkpoint()
+        prior=previous.get(region.id)
+        if prior is region or (prior is not None and prior.mask==region.mask
+                               and prior.category==region.category):
+            output.append(by_id[region.id])
+        else:
+            output.append({"id":region.id,"categoryId":region.category,"geometryType":"MASK",
+                           "maskRle":{"size":[height,width],"counts":region.mask.counts}})
+    if validate_objects(output,width,height,categories)!=output:
+        raise GeometryError("ISTE_CANONICAL_OUTPUT")
+    # The canonical COCO consumer independently verifies pixel conservation.
+    selected_before=np.zeros((height,width),dtype=bool)
+    selected_after=np.zeros_like(selected_before)
+    output_ids={row["outputId"] for row in lineage}
+    for obj in objects:
+        if obj["id"] in ids:
+            checkpoint()
+            selected_before |= coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
+    for obj in output:
+        if obj["id"] in output_ids:
+            checkpoint()
+            mask=coco_mask.decode(coco_stats(obj,width,height)["rle"]).astype(bool)
+            if operation=="split" and np.any(selected_after & mask):
+                raise GeometryError("ISTE_SPLIT_OVERLAP")
+            selected_after |= mask
+    if not np.array_equal(selected_before,selected_after):
+        raise GeometryError("ISTE_IDENTITY_PIXEL_CONSERVATION")
+    # Avoid aliasing caller-owned mutable lists in a confirmed preview.
+    import copy
+    binding={"operation":operation,"sourceIds":ids,"survivorId":survivor_id,
+             "newId":new_id,"newCategory":new_category,"selector":copy.deepcopy(selector),
+             "protectedIds":sorted(protected),"beforeSha256":digest(canonical(objects)),
+             "afterSha256":digest(canonical(output)),"intentSha256":digest(canonical(claims)),
+             "lineage":lineage}
+    return {"objects":copy.deepcopy(output),"binding":binding}
+
+
+def iste_replay_identity(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None):
+    """Replay a transient identity candidate against a trusted current context."""
+    from .training_class_mapping import canonical
+    if not isinstance(binding,dict):raise GeometryError("ISTE_IDENTITY_EVIDENCE")
+    try:
+        result=iste_identity_candidate(objects,width,height,categories,claims,protected,
+            binding["operation"],binding["sourceIds"],binding["survivorId"],
+            new_id=binding["newId"],new_category=binding["newCategory"],selector=binding["selector"],
+            checkpoint=checkpoint)
+    except (KeyError,TypeError) as exc:
+        raise GeometryError("ISTE_IDENTITY_EVIDENCE") from exc
+    if canonical(result["binding"])!=canonical(binding):
+        raise GeometryError("ISTE_IDENTITY_EVIDENCE_MISMATCH")
+    return result["objects"]
+
+
 def iste_magnetic_vertex(objects,width,height,selected_id,point,scale,hidden,*,checkpoint=lambda:None):
     """Release-time snap in logical Qt pixels, with canonical displacement cap."""
     from .iste_geometry import Mask,Budget,combine
