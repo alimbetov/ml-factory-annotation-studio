@@ -1295,6 +1295,17 @@ class ClientWindow(StudioWindow):
         self.workspace_query.textChanged.connect(self.workspace_reset)
         self.workspace_filter.currentIndexChanged.connect(self.workspace_reset)
 
+    def saved_target_current(self,context,target):
+        """Validate a saved target without requiring it to be the active editor asset."""
+        from desktop.smart_contour_ui import editor_context
+        if (editor_context(self)!=context[0] or self.asset!=context[1]
+                or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry()
+                or (self.asset is not None and self.canvas.objects!=self.asset["objects"])
+                or self.studio.get_asset(target["id"])!=target):
+            self.status.setText("Контекст подтверждения изменился. Операция отменена.")
+            return False
+        return True
+
     def workspace_attributes(self):
         item = self.workspace_items.currentItem()
         if item is None or self._job is not None:
@@ -1304,11 +1315,26 @@ class ClientWindow(StudioWindow):
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
-            data = self.studio.semantic_attributes(identifier)
+            studio=self.studio
+            context=self.saved_modal_context()
+            target=studio.get_asset(identifier)
+            data = studio.semantic_attributes(identifier)
+            if data["revision"]!=target["revision"]:
+                raise ValueError("Ревизия материала изменилась")
             snapshot = data["snapshot"]
             active,_ = self.taxonomy_repository.current()
-            bound = self.studio.material_binding(identifier)
-            if bound["sha"] != active.sha256:
+            bound = studio.material_binding(identifier)
+            def current():
+                if not self.saved_target_current(context,target):return False
+                selected=self.workspace_items.currentItem()
+                if (selected is None or selected.data(Qt.ItemDataRole.UserRole)!=identifier
+                        or self.taxonomy_repository.current()[0]!=active
+                        or studio.material_binding(identifier)!=bound
+                        or studio.semantic_attributes(identifier)!=data):
+                    self.status.setText("Контекст атрибутов изменился. Операция отменена.")
+                    return False
+                return True
+            if bound is None or bound["sha"] != active.sha256:
                 raise ValueError("TAXONOMY_VERSION_CONFLICT: сначала выполните миграцию")
             targets = [("MATERIAL",None,data["labels"],"Материал целиком")]
             classes = {c["categoryId"]: c for c in snapshot["categories"]}
@@ -1318,10 +1344,12 @@ class ClientWindow(StudioWindow):
                 raise ValueError("Нет применимых атрибутов в сохранённой ревизии")
             choice,ok = QInputDialog.getItem(self,"Атрибуты","Выберите материал или объект",
                                             [t[3] for t in targets],0,False)
-            if not ok:
+            if not ok or not current():
                 return
             scope,key,categories,_ = next(t for t in targets if t[3]==choice)
-            payload = data["values"]
+            # The saved snapshot must remain unchanged for the final context check.
+            import copy
+            payload = copy.deepcopy(data["values"])
             values = payload["material"] if scope=="MATERIAL" else payload["instances"].get(key,{})
             dialog = QDialog(self)
             dialog.setWindowTitle(f"Атрибуты · rev {data['revision']} · {choice}")
@@ -1361,7 +1389,7 @@ class ClientWindow(StudioWindow):
             cancel.clicked.connect(dialog.reject)
             layout.addWidget(cancel)
             dialog.resize(680,520)
-            if dialog.exec()!=QDialog.DialogCode.Accepted:
+            if dialog.exec()!=QDialog.DialogCode.Accepted or not current():
                 return
             result = {}
             for d,field in fields:
@@ -1376,10 +1404,15 @@ class ClientWindow(StudioWindow):
                 payload["material"] = result
             else:
                 payload["instances"][key] = result
-            self.studio.set_semantic_attributes(identifier,data["revision"],payload)
+            saved=studio.set_semantic_attributes(identifier,data["revision"],payload)
             if self.asset and self.asset["id"]==identifier:
-                self.load_asset(identifier)
-            self.refresh_workspace()
+                if not self.reload_published_asset(saved):return
+            try:
+                self.refresh_workspace()
+            except Exception as exc:
+                self.show_error(f"Запись завершена (ревизия {saved['revision']}), но обновление workspace не удалось: {exc}")
+                return
+            self.status.setText(f"Атрибуты сохранены (ревизия {saved['revision']}).")
         except Exception as exc:
             self.show_error(exc)
 
@@ -1601,19 +1634,12 @@ class ClientWindow(StudioWindow):
             from backend.studio.cv2d_preview import preview_tasks
             from backend.studio.cv2d_revision_draft import save_task_draft
             from desktop.cv2d_task_dialog import TaskFactsDialog
-            from desktop.smart_contour_ui import editor_context
             studio,session,authority=self.studio,self.session,self.authority
             context=self.saved_modal_context()
             target=studio.get_asset(identifier)
             if target["revision"]!=revision:raise ValueError("Ревизия материала изменилась")
             def current():
-                if (editor_context(self)!=context[0] or self.asset!=context[1]
-                        or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry()
-                        or (self.asset is not None and self.canvas.objects!=self.asset["objects"])
-                        or studio.get_asset(identifier)!=target):
-                    self.status.setText("Контекст Task Evidence изменился. Операция отменена.")
-                    return False
-                return True
+                return self.saved_target_current(context,target)
             policies=list_current(authority,session)
             if not policies:
                 QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")

@@ -978,3 +978,45 @@ def test_preparation_modal_stale_context_cannot_schedule(editor,monkeypatch):
     window.prepare_dialog()
     assert not jobs and not errors
     assert window.asset["revision"]==0
+
+def test_asset_list_refresh_failure_releases_switch_guard(editor,monkeypatch):
+    window,errors=editor
+    active=copy.deepcopy(window.asset)
+    def fail(*args):raise ValueError("injected list population failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(window.asset_list,"addItem",fail)
+        with pytest.raises(ValueError,match="injected list population"):
+            window.refresh_assets()
+        assert not window._switching
+        assert window.asset==active
+    window.refresh_assets()
+    assert window.asset_list.currentItem().data(Qt.ItemDataRole.UserRole)==active["id"]
+    assert not window._switching and not errors
+
+
+def test_saved_target_context_supports_nonactive_material_and_rejects_stale(editor):
+    window,errors=editor
+    target=window.studio.get_asset(window.asset["id"])
+    window.reset_material_context("Рабочий список пуст.")
+    context=window.saved_modal_context()
+    assert window.saved_target_current(context,target)
+    window._ai_epoch+=1
+    assert not window.saved_target_current(context,target)
+    window.load_asset(target["id"])
+    context=window.saved_modal_context()
+    assert window.saved_target_current(context,target)
+    rectangle(window)
+    assert not window.saved_target_current(context,target)
+    assert window.studio.get_asset(target["id"])==target and not errors
+
+
+def test_saved_target_context_rejects_changed_revision(editor,monkeypatch):
+    window,errors=editor
+    target=window.studio.get_asset(window.asset["id"])
+    context=window.saved_modal_context()
+    assert window.saved_target_current(context,target)
+    changed=copy.deepcopy(target)
+    changed["revision"]+=1
+    monkeypatch.setattr(window.studio,"get_asset",lambda identifier:changed)
+    assert not window.saved_target_current(context,target)
+    assert not window.dirty and not errors

@@ -1882,26 +1882,29 @@ class StudioWindow(QMainWindow):
     def refresh_assets(self, selected_id=None):
         selected_id = selected_id or (self.asset["id"] if self.asset else None)
         items = self.studio.list_assets()
+        switching=self._switching
         self._switching = True
-        self.asset_list.clear()
-        selected_row = -1
-        for i, item in enumerate(items):
-            status = "✓" if item["status"] == "APPROVED" else "○"
-            name=item["name"]
-            if item["kind"]=="AUGMENTED_IMAGE":
-                # The narrow list elides the long source filename: put the
-                # variant suffix first so operators can identify it.
-                suffix=name.rsplit(" · ",1)[-1]
-                if suffix!=name:name=f"{suffix} · {name}"
-            row = QListWidgetItem(f"{status}  {name}")
-            row.setToolTip(item["name"]+f" | {item['width']} × {item['height']} | rev {item['revision']}")
-            row.setData(Qt.ItemDataRole.UserRole, item["id"])
-            self.asset_list.addItem(row)
-            if item["id"] == selected_id:
-                selected_row = i
-        if selected_row >= 0:
-            self.asset_list.setCurrentRow(selected_row)
-        self._switching = False
+        try:
+            self.asset_list.clear()
+            selected_row = -1
+            for i, item in enumerate(items):
+                status = "✓" if item["status"] == "APPROVED" else "○"
+                name=item["name"]
+                if item["kind"]=="AUGMENTED_IMAGE":
+                    # The narrow list elides the long source filename: put the
+                    # variant suffix first so operators can identify it.
+                    suffix=name.rsplit(" · ",1)[-1]
+                    if suffix!=name:name=f"{suffix} · {name}"
+                row = QListWidgetItem(f"{status}  {name}")
+                row.setToolTip(item["name"]+f" | {item['width']} × {item['height']} | rev {item['revision']}")
+                row.setData(Qt.ItemDataRole.UserRole, item["id"])
+                self.asset_list.addItem(row)
+                if item["id"] == selected_id:
+                    selected_row = i
+            if selected_row >= 0:
+                self.asset_list.setCurrentRow(selected_row)
+        finally:
+            self._switching = switching
         approved = sum(item["status"] == "APPROVED" for item in items)
         self.summary.setText(f"Подтверждено: {approved}\nЧерновиков: {len(items) - approved}")
         self.update_state()

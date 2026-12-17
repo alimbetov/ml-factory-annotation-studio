@@ -72,9 +72,9 @@ All Desktop paths and blobs (exact baseline):
 |---|---|---|
 | desktop/__init__.py | 9926d19b813b9ee7ea40006ea8a05c41207fc9e2 | UNCHANGED; earlier lexical candidate review |
 | desktop/api_contract.py | 4fd24018483bbccc04c8a76a675ec987ad365d6c | UNCHANGED; earlier lexical candidate review |
-| desktop/app.py | 5171e60bf577fac280a7df11b125bbd4d13c5d20 | UNCHANGED; earlier lexical candidate review |
-| desktop/client_shell.py | 18949bb6f4a8b75b1f8a61190ac28975458fd9db | UNCHANGED; earlier lexical candidate review |
-| desktop/concept_ui.py | ee5a69043eedf1756fff6b5ff15e9476dac9e3d8 | UNCHANGED; earlier lexical candidate review |
+| desktop/app.py | 093fa5ade5bb04582f1e495a293d8cf31edbba0a | RECONCILED at effeb5010b9b; changed since historical table; actual code correction below where applicable |
+| desktop/client_shell.py | 40d74c7ccf547f9e0af6630d53f9ab897d9dd702 | RECONCILED at effeb5010b9b; changed since historical table; actual code correction below where applicable |
+| desktop/concept_ui.py | 06cb2145be4bc7277150f15a35a48e4fc4475362 | RECONCILED at effeb5010b9b; changed since historical table; actual code correction below where applicable |
 | desktop/connection_dialog.py | 41543d2f08743f73a07b3153f3b9bce5edb5ee19 | UNCHANGED; earlier lexical candidate review |
 | desktop/connection_profile.py | 66a5d016954d4e7ca6ef066e0e440cb31787554e | UNCHANGED; earlier lexical candidate review |
 | desktop/connection_recovery.py | ee1fac2b2c55109a1e1cd8ac207ccb1de14411f9 | UNCHANGED; earlier lexical candidate review |
@@ -102,14 +102,14 @@ All Desktop paths and blobs (exact baseline):
 | desktop/sam_process.py | 7286663b97e4862f6e324840ce51d44e4c0d2ffc | UNCHANGED; earlier lexical candidate review |
 | desktop/session_coordinator.py | 671fb519556c6015b77b053d473b9219909b6948 | UNCHANGED; earlier lexical candidate review |
 | desktop/signed_storage.py | f3242f69553be54a05faf427f106a6fb6bc76d22 | UNCHANGED; earlier lexical candidate review |
-| desktop/smart_contour_ui.py | e940ca51cd273cbb0b4db86c726c7c9cd750bcc4 | UNCHANGED; earlier lexical candidate review |
+| desktop/smart_contour_ui.py | 76512390ac5b14cee990a5de626a40c94657768c | RECONCILED at effeb5010b9b; changed since historical table; actual code correction below where applicable |
 | desktop/source_family_dialog.py | a3363e968fb50a97e0e730f7ebb2c7cc983d9016 | UNCHANGED; earlier lexical candidate review |
 | desktop/studio_icons.py | ab674d434d18fc4e401386a8b13446c8d9943ed2 | UNCHANGED; earlier lexical candidate review |
 | desktop/studio_theme.py | 99d2a7446430c822c1c4da30568e20a2217ad94c | UNCHANGED; earlier lexical candidate review |
 | desktop/task_repository.py | 816c7662aa1af2d63ae16900de4c9b9dbc16f7a2 | UNCHANGED; earlier lexical candidate review |
 | desktop/taxonomy_picker.py | 0953b2d9e37f6042796556f38ea6b665d2b2f8a7 | UNCHANGED; earlier lexical candidate review |
 | desktop/team_lead_dialog.py | 471e865ca6009547154b282d5c664ac1adad43d9 | UNCHANGED; earlier lexical candidate review |
-| desktop/video_preview_ui.py | 29cf27a5b0ae1061380c1f819db0ce3d0ad86057 | UNCHANGED; earlier lexical candidate review |
+| desktop/video_preview_ui.py | 16e73b35bd1472c53ff6fd7c812c1cb64b8a3440 | RECONCILED at effeb5010b9b; changed since historical table; actual code correction below where applicable |
 | desktop/workspace_history.py | 5f45ae25216cb5c431ec8c436017cd4d7777ef6b | UNCHANGED; earlier lexical candidate review |
 The unchanged blob is not proof of semantic non-consumer status. Remaining AST/indirect callbacks, test/scripts/schema/consumer coverage and independent review OPEN. No N/A without agreed proof.
 
@@ -384,3 +384,6 @@ Source reviewed `474f157719c8f260d167af22a00d0d1e5c6ae3f4`. Preserve COCO-first 
 
 ## 16. Repeat review remediation within existing A0-G/A1/A2
 RV2.01–05/.07: extend existing publication recovery and saved-context guards; clear editor authority on replacement-phase failure or last-material removal; preserve existing preflight behavior. Task Evidence is bound to the selected target and captured workspace/session/authority even when opened from QC. Add negative regression cases to the existing mandatory editor suite; no new workflow. No claim of full atomic rollback of unsaved state during an exceptional Qt commit phase (safe blocking/reopen is used after preflight). RV2.06/.08 and business E2E, approved resource protocol, shape intent, storage, leakage and Exact-SHA admission remain open. Tests authored, not run in this change environment. Feature Freeze and A0-G/A1/A2 gates unchanged.
+
+## 17. Independent existing-baseline remediation and consumer reconciliation
+Reviewed `effeb5010b9b03241c7ff7c254e6e66132a9366d`; §2 desktop blob entries updated for five changed paths (reviewed parent, not future commit). 41 top-level Desktop Python files; full backend AST/indirect call graph not yet established. Previous pass inspected revision/geometry/evidence lexical anchors in service, cv2d_revision_draft, cv2d_submission, mock_review, semantic_export, workspace_restore, cv2d_task_policy, mock_outbox, mock_submission, cv2d_dataset_recipe, mock_dataset, coco_import_transaction, export, mask_operation_evidence and ai_provenance. Direct revision append anchors: service._insert_revision / save / set_semantic_attributes / accept_proposal / mark_negative / approve_mock / augment_parameterized / augment_rotation_profile / augment_batch; cv2d_revision_draft.save_task_draft; mock_review.rework; coco_import_transaction.commit. Lexical anchors are not exhaustive AST or indirect consumer proof. C41/ML.P03: export.collect_snapshot has explicit project-bound legacy TRAIN/MOCK rejection (export.py:117 at reviewed parent); keep guard. C20–23/AS-DEF-008/020/021: common existing saved-target context check for Task Evidence and semantic attributes, separate target revision from active editor; attributes revalidate selected row, current taxonomy, binding and saved attributes before writing, and use committed reload outcome. C10/AS-DEF-020: refresh_assets restores prior switching flag in finally even if row insertion fails. No schema/wire changes or new authority. Existing actual editor suite adds list-population failure and target context (nonactive, stale epoch, dirty, stale revision) tests; authored only, fresh execution OPEN. Full attribute modal matrix, taxonomy binding/migration and remaining indirect consumer reconciliation OPEN. R1.1/R1.3/R1.4 continue; R1.2 remains blocked on compatible per-object intent decision. No dependent tool exposure, numerical budget change or gate promotion.
