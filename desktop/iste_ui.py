@@ -225,7 +225,9 @@ def enable_protect(window):
     """Explicit, material-local development mode. Not a persisted policy flag."""
     c=window.canvas
     if (window._job is not None or window.dirty or c.has_unfinished_geometry()
-            or c._undo or c._redo or c.edit_block_reason or c.mask_operation is not None):
+            or c._undo or c._redo or (c.edit_block_reason and not (
+                c.iste_chain_required and c.edit_block_reason=="ISTE: включите Protect для редактирования v9"))
+            or c.mask_operation is not None):
         raise ValueError("ISTE: включайте режим на чистой сохранённой ревизии")
     if not c.saved_intent_present:
         raise ValueError("ISTE: требуется сохранённая Geometry Intent Evidence")
@@ -274,7 +276,7 @@ def enable_protect(window):
             claim=(copy.deepcopy(c.geometry_intent[identifier]) if tool=="POLYGON_EDIT"
                    else {"intent":"REGION_CONTOUR","sourceTool":tool})
             return out,{identifier:claim}
-        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","SAVE"):
+        if tool not in ("HISTORY","ISTE_EXPLICIT","ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL","SAVE"):
             # Other tools may remove a region but must not silently create or
             # reclassify a territory without the region-specific route.
             if any(old.get(o["id"])!=o for o in objects):
@@ -311,7 +313,26 @@ def enable_protect(window):
         if after!=objects or intent!=claims:
             raise ValueError("ISTE_CHAIN_HISTORY_MISMATCH")
         return json_object(raw)
+    def prepare_manual(objects,tool):
+        from backend.studio.cv2d_geometry import iste_manual_candidate
+        old={o["id"]:o for o in c.objects};new={o["id"]:o for o in objects}
+        if tool=="DELETE":
+            removed=set(old)-set(new)
+            if len(removed)!=1 or any(old.get(i)!=o for i,o in new.items()):
+                raise ValueError("ISTE_MANUAL_DELETE_SCOPE")
+            candidate=next(iter(removed))
+            with transaction(window.studio.db_path) as db:
+                if db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(target["id"],)).fetchone():
+                    raise ValueError("ISTE_IDENTITY_DEPENDENT_MATERIAL")
+        else:
+            changed=[o for o in objects if old.get(o["id"])!=o]
+            if len(changed)!=1 or set(old)-set(new):
+                raise ValueError("ISTE_MANUAL_SCOPE")
+            candidate=changed[0]
+        return iste_manual_candidate(c.objects,w,h,categories,c.geometry_intent,
+                 set(c.hidden_objects|c.locked_objects),tool,candidate)
     guard.policy_sha=sha
+    guard.prepare_manual=prepare_manual
     guard.extend_chain=extend_chain
     guard.verify_chain=verify_chain
     c.iste_guard=guard

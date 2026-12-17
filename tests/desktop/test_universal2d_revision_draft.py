@@ -2657,7 +2657,26 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
                 from backend.studio.training_class_mapping import canonical,digest
                 raw=canonical(expected[3])
                 assert read_runtime_iste_chain(studio,session,authority,identifier,window.asset["revision"])==(raw,digest(raw))
-                assert c.edit_block_reason and not c.intent_enabled
+                assert c.edit_block_reason
+                if multiple is True:
+                    assert c.intent_enabled and c.iste_chain_required
+                    window.iste_protect_btn.click();assert c.iste_guard is not None and not errors
+                    assert not c.edit_block_reason
+                    base=copy.deepcopy(c._history_payload())
+                    from backend.studio.geometry import validate_objects
+                    candidate=validate_objects([{"id":"reedit","categoryId":"PL-HEALTHY",
+                        "points":[[40,20],[45,20],[45,25],[40,25]]}],64,48,c.categories)[0]
+                    assert c._commit_draft(c.objects+[candidate],intent_updates={"reedit":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}},iste_tool="DRAW")
+                    c.changed.emit()
+                    edited=copy.deepcopy(c._history_payload())
+                    c.undo();assert c._history_payload()==base
+                    c.redo();assert c._history_payload()==edited
+                    window.save_btn.click();idle()
+                    assert window.asset["revision"]==saved["revision"]+2
+                    assert window.asset["objects"]==edited[0]
+                    assert read_runtime_iste_chain(studio,session,authority,identifier,window.asset["revision"])[0]==canonical(edited[3])
+                else:
+                    assert not c.intent_enabled
             else:
                 assert studio.ai_provenance(identifier,window.asset["revision"])[0]["iste"]==expected[3]
         finally:

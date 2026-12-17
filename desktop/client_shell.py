@@ -495,6 +495,8 @@ class ClientWindow(StudioWindow):
                   "В рабочем пространстве выполните классификацию материала." if unbound else "")
         if self.canvas.saved_intent_present and not self.canvas.intent_enabled:
             reason=reason or "ISTE: сохранённая ревизия доступна для просмотра; дальнейшее редактирование требует допуска."
+        elif self.canvas.iste_chain_required and self.canvas.iste_guard is None:
+            reason=reason or "ISTE: включите Protect для редактирования v9"
         self.canvas.edit_block_reason = reason
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
@@ -510,7 +512,8 @@ class ClientWindow(StudioWindow):
             self.ai_accept.setToolTip(label)
             self.ai_accept.setAccessibleName(label)
             self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self.canvas.saved_intent_present
-                and self._job is None and not self.canvas.edit_block_reason
+                and self._job is None and (not self.canvas.edit_block_reason or (
+                    self.canvas.iste_chain_required and self.canvas.edit_block_reason=="ISTE: включите Protect для редактирования v9"))
                 and (active or (not self.dirty and not self.canvas.has_unfinished_geometry()
                     and not self.canvas._undo and not self.canvas._redo
                     and self.asset["width"]*self.asset["height"]<=2_000_000))))
@@ -1734,14 +1737,16 @@ class ClientWindow(StudioWindow):
         from backend.studio.cv2d_revision_draft import runtime_geometry_state
         version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
                                               asset["id"],asset["revision"],include_presence=True)
-        # Verified v9 revisions can reopen for inspection. Until every
-        # mutation is chain-aware they remain read-only in the native editor.
-        if version==9 and present:
-            return False,claims,present
-        enabled=(version==8 and asset["status"]=="DRAFT" and asset["revision"]>0
+        # Re-edit is candidate-only and requires explicit Protect for v9.
+        # UNKNOWN identity outputs and unsupported materials remain read-only.
+        enabled=(version in (8,9) and asset["status"]=="DRAFT" and asset["revision"]>0
                  and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
                  and self._intent_source_eligible(asset))
-        return enabled,claims,present
+        required=version==9 and present
+        if required:
+            enabled=enabled and all(claims.get(o["id"],{}).get("intent")=="REGION_CONTOUR"
+                                    for o in asset["objects"])
+        return enabled,claims,present,required
 
     def _intent_source_eligible(self,asset):
         from backend.studio.db import transaction
@@ -1761,8 +1766,8 @@ class ClientWindow(StudioWindow):
         return self.canvas.intent_enabled
 
     def _versioned_saved_mutation(self,target,current,mutation,label,*,taxonomy_cache=None):
-        if self.canvas.iste_guard is not None:
-            raise ValueError("ISTE: отдельная сохранённая мутация недоступна в режиме Protect")
+        if self.canvas.iste_guard is not None or self.canvas.iste_chain_required:
+            raise ValueError("ISTE: отдельная сохранённая мутация недоступна в режиме Protect / v9")
         from backend.studio.cv2d_policy_authority import list_current
         from backend.studio.cv2d_revision_draft import save_runtime_semantic_draft
         from desktop.cv2d_task_dialog import TaskFactsDialog
@@ -1843,6 +1848,9 @@ class ClientWindow(StudioWindow):
             pending_ai=copy.deepcopy(self.canvas.iste_pending_ai)
             iste_guard=self.canvas.iste_guard
             iste_sha=None
+            if self.canvas.iste_chain_required and (iste_guard is None or pending_ai is None
+                    or pending_ai.get("schemaVersion")!="ISTE_OPERATION_CHAIN_CANDIDATE_1"):
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
             if iste_guard is not None:
                 iste_guard(objects,None,"SAVE")
                 iste_sha=iste_guard.policy_sha

@@ -184,6 +184,7 @@ class Canvas(QWidget):
         self.intent_enabled=False
         self.iste_guard=None
         self.iste_pending_ai=None
+        self.iste_chain_required=False
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -219,6 +220,7 @@ class Canvas(QWidget):
         self.intent_enabled=False
         self.iste_guard=None
         self.iste_pending_ai=None
+        self.iste_chain_required=False
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -743,21 +745,31 @@ class Canvas(QWidget):
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
-        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL")
+        if self.iste_chain_required and self.iste_guard is None:
+            raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+        manual=getattr(self.iste_guard,"prepare_manual",None)
+        if (self.iste_chain_required or self.iste_pending_ai is not None) and iste_pending is None and callable(manual) and iste_tool in (
+                "DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","DELETE"):
+            objects,intent_updates,iste_pending=manual(objects,iste_tool)
+            if objects==self.objects:return False
+            iste_tool="ISTE_MANUAL"
+        if self.iste_chain_required and iste_pending is None:
+            raise ValueError("ISTE_CHAIN_EVIDENCE_REQUIRED")
+        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")
                 or not callable(getattr(self.iste_guard,"extend_chain",None))):
             raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
         if iste_pending is not None:
             from backend.studio.ai_provenance import encoded
             from backend.studio.images import digest
-            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL") or replace_mask
+            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL") or replace_mask
                     or digest(encoded(self.objects))!=iste_pending["beforeSha256"]
                     or digest(encoded(objects))!=iste_pending["afterSha256"]):
                 raise ValueError("ISTE_AI_HISTORY_CONTEXT")
             if iste_tool=="ISTE_AI" and iste_pending.get("policySha256")!=self.iste_guard.policy_sha:
                 raise ValueError("ISTE_AI_HISTORY_CONTEXT")
-            if iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL") and not callable(getattr(self.iste_guard,"extend_chain",None)):
+            if iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL") and not callable(getattr(self.iste_guard,"extend_chain",None)):
                 raise ValueError("ISTE_IDENTITY_HISTORY_CONTEXT")
-        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL"):
+        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL"):
             raise ValueError("ISTE_AI_EVIDENCE_REQUIRED")
         if self.iste_guard is not None:
             if replace_mask or self.mask_operation is not None:
@@ -771,7 +783,7 @@ class Canvas(QWidget):
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
             claims.update(intent_updates)
         mask=mask_operation if replace_mask else self.mask_operation
-        if iste_pending is not None and (self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL")):
+        if iste_pending is not None and (self.iste_chain_required or self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")):
             kind="AI" if iste_tool=="ISTE_AI" else iste_pending["operation"].upper()
             iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
@@ -843,7 +855,7 @@ class Canvas(QWidget):
                 self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
                 return
             try:
-                self._commit_draft(self.objects[:index]+self.objects[index+1:])
+                self._commit_draft(self.objects[:index]+self.objects[index+1:],iste_tool="DELETE")
             except (ValueError,MemoryError) as exc:
                 self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
                 return
@@ -2790,7 +2802,7 @@ class StudioWindow(QMainWindow):
             raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
         category_state=self._read_category_state(identifier)
         objects=copy.deepcopy(asset["objects"])
-        intent_enabled,intent,intent_present=self._read_geometry_state(asset)
+        intent_enabled,intent,intent_present,*versioned=self._read_geometry_state(asset)
         if any(o["categoryId"] not in category_state[2] for o in objects):
             raise ValueError("Категория объекта отсутствует в классификаторе материала")
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
@@ -2813,6 +2825,7 @@ class StudioWindow(QMainWindow):
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
                 self.canvas.intent_enabled=intent_enabled
+                self.canvas.iste_chain_required=bool(versioned and versioned[0])
                 if not intent_enabled and self.canvas.tool_mode in VERSIONED_TOOLS:
                     self.canvas.set_tool("DRAW")
                     tool_blocked=self.tool.blockSignals(True)
