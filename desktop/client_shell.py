@@ -1997,11 +1997,15 @@ class ClientWindow(StudioWindow):
         self.start_job("Локальный пакет…", operation,
                        lambda result: self._show_batch(*result), cancellable=False)
 
-    def _ready_to_submit(self,*,cv2d=False):
+    def _saved_exchange_context(self):
         if self.dirty or self.canvas.has_unfinished_geometry():
             QMessageBox.warning(self, "Черновик",
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
+        return True
+
+    def _ready_to_submit(self,*,cv2d=False):
+        if not self._saved_exchange_context():return False
         if cv2d:
             from backend.studio.cv2d_submission import require_submission_schema
             try:
@@ -2070,7 +2074,12 @@ class ClientWindow(StudioWindow):
 
     def register_local_from_page(self, *, video=False):
         item = self.outgoing_items.currentItem()
-        if item is None or self._job is not None or not self._ready_to_submit(cv2d=self.outgoing_mode.currentData()=="CV2D"):
+        if item is None or self._job is not None or not self._saved_exchange_context():
+            return
+        # Source registration is an explicit MOCK provenance prerequisite,
+        # not publication of the CV2D annotation package. It must remain
+        # available in v8 while v3/v3.1 stage/send stay fenced.
+        if self.outgoing_mode.currentData()!="CV2D" and self.studio.export_counts()[0]<=0:
             return
         identifier, _ = item.data(Qt.ItemDataRole.UserRole)
         if QMessageBox.question(self, "MOCK · регистрация оригинала",

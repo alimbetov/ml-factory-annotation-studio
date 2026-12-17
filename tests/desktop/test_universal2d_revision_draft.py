@@ -1141,3 +1141,97 @@ def test_cv2d_stage_rechecks_schema_at_archive_freeze(tmp_path,monkeypatch):
             outbox.stage_cv2d(identifier,saved["revision"])
         assert studio.get_asset(identifier)==saved
         assert outbox.jobs()==[]
+
+
+def test_v8_new_local_source_registration_is_not_submission(tmp_path,monkeypatch):
+    import time
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,runtime_geometry_state
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.source_local import resolve
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim
+        sha=publish(authority,"taxonomy-admin-plants",p)
+        claims=[(p,sha,facts)]
+        save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                   [],claims,{},migrate=True)
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority)
+        cache.store(d,t)
+        path=tmp_path/"second.png"
+        Image.new("RGB",(64,48),(30,20,10)).save(path)
+        raw=studio.import_file(path)
+        studio.bind_project_taxonomy(cache,d,raw["id"],["PL-LEAF"])
+        target=studio.save(raw["id"],0,[])
+        with transaction(studio.db_path) as db:
+            assert resolve(db,studio._asset(db,target["id"]),session) is None
+        w=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(w,"show_error",lambda exc:errors.append(str(exc)))
+        monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(QMessageBox,"warning",lambda *a,**k:QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.No)
+        try:
+            w.show()
+            w.open_page(w.outgoing)
+            w.outgoing_mode.setCurrentIndex(w.outgoing_mode.findData("CV2D"))
+            w.refresh_outgoing()
+            for i in range(w.outgoing_items.count()):
+                item=w.outgoing_items.item(i)
+                if tuple(item.data(Qt.ItemDataRole.UserRole))==(target["id"],target["revision"]):
+                    w.outgoing_items.setCurrentRow(i)
+                    break
+            else:pytest.fail("Second local draft absent from CV2D inventory")
+            app.processEvents()
+            assert w.outgoing_register_image.isEnabled()
+            assert not w.outgoing_stage.isEnabled()
+            # Consent refusal must remain side-effect free.
+            w.outgoing_register_image.click()
+            assert w._job is None
+            with transaction(studio.db_path) as db:
+                assert resolve(db,studio._asset(db,target["id"]),session) is None
+            monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+            w.outgoing_register_image.click()
+            deadline=time.monotonic()+30
+            while w._job is not None and time.monotonic()<deadline:
+                app.processEvents()
+                QTest.qWait(10)
+            assert w._job is None and not errors,errors
+            with transaction(studio.db_path) as db:
+                mapping=resolve(db,studio._asset(db,target["id"]),session)
+                assert mapping is not None
+                source_id=mapping["source_id"]
+                assert db.execute("PRAGMA user_version").fetchone()[0]==8
+            source=authority._source(session,source_id,1)
+            assert source.sha256==digest(path.read_bytes())
+            assert studio.get_asset(target["id"])==target
+            assert w.outbox.jobs()==[]
+            saved=save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
+                                              [],claims,{})["asset"]
+            assert runtime_geometry_state(studio,session,authority,target["id"],saved["revision"],
+                                          include_presence=True)==(8,{},True)
+            w.refresh_outgoing()
+            for i in range(w.outgoing_items.count()):
+                item=w.outgoing_items.item(i)
+                if tuple(item.data(Qt.ItemDataRole.UserRole))==(target["id"],saved["revision"]):
+                    w.outgoing_items.setCurrentRow(i)
+                    break
+            else:pytest.fail("New versioned draft absent from inventory")
+            assert not w.outgoing_stage.isEnabled()
+            w.stage_submission()
+            assert w._job is None and w.outbox.jobs()==[]
+        finally:
+            if w._job is not None:
+                w._job.control.cancel()
+                w._job.wait(10000)
+                app.processEvents()
+            w.close()
+            w.deleteLater()
+            app.processEvents()
