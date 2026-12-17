@@ -438,3 +438,25 @@ Reviewed parent `8dd2c3d38760c6ea68b120343e02b9857bcfed03`, 16 registered workfl
 
 ## 30. Existing history and dirty-state boundary consolidation
 Reviewed parent `8dbd0dec196ed20ad7b3302679fba7f4af8f79fb`; 16 registered workflows queued at inspection. Existing Canvas _undo/_redo already stores geometry and pending mask-operation evidence; do not introduce a second stack. Consolidate the three snapshot creation sites in _history_snapshot, preserving the existing two-field value and 50-entry behavior. Correct on_canvas_changed publication order: compute dirty before clear_ai triggers update_state. Reuse draft_changed for approval, saved modal/target checks, discard and workspace exit, so a pending evidence change cannot be mistaken for a clean saved context merely because the cached dirty flag has not been refreshed. Authored two actual Qt test functions (normal/focus) for ordering and direct guard behavior with synthetic evidence-only transient state. No change to persisted format, no new intent field or runtime activation, no claim of actual new Intent History. A0-G/A1 still OPEN; normative TZ section 7 forbids dependent A2 implementation before A1 exit. The next required work is actual A0-G qualification and complete semantic consumer dispositions, rather than adding inactive components. Tests authored, not run in this environment.
+
+## 31. R1–R2 consolidated implementation — shared evidence boundary
+
+Owner-approved temporary development branch `feature/geometry-portfolio-r1-r7`, base `450a2a14c6652be97528a99d82155ea946bf05a7`. Main unchanged; full branch qualification deferred by owner until consolidated merge, not a PASS or waiver of acceptance predicates. Preserve the existing normative gate dependencies; no v8 activation, new tool, or change of wire/schema/authority.
+
+The following dispositions supplement C01–C44, not additional requirements. Unimplemented affected intent behavior remains A2.
+
+| Existing group | Consumer disposition |
+|---|---|
+| C01–C17 | Single Canvas draft/history; no inferred intent from vertex count or selected tool; geometry/class mutations invalidate affected evidence, deletion removes current claim only; no historical mutation |
+| C18/C29 | Shared canonical revision writer, no implicit carry-forward of old evidence; current v7 save unchanged |
+| C29 | Attribute/classification/taxonomy writes append revisions; old task facts not current even if geometry is equal |
+| C30/C39 | AI acceptance and SARA replay prove their respective operations, not precise region intent; transformed material requires distinct coverage evidence |
+| C31 | COCO canonical import, unknown intent absent independent evidence |
+| C32/C34 | Shared bounded BLOB/hash/provenance check for draft/intent/submission readers; unchanged v3/v3.1 wire |
+| C33 | Current policy rejects objects outside scope; read-only previews, no silent filtering; unknown outside IGNORE, conflict blocks |
+| C35–C37 | Frozen package and independent review remain authoritative; rework is fresh revision; no automatic intent admission |
+| C38 | Preserve operation-specific mask/AI provenance separately |
+| C40 | v7 restore and version fence unchanged; historical integrity distinct from current authority |
+| C41/C44 | Recipe consumes exact approved packages; retain legacy guard and near-duplicate quarantine |
+
+Shared `_task_evidence_row` now verifies types, sizes, hashes, provenance and transaction boundary. Current draft reader rechecks revision in a fresh read transaction after expensive verification. Concurrent changes after return remain possible; use-time guards retained. Seven regression cases authored, execution deferred. No claim of complete indirect consumer classification, risk/RTM closure or A1 admission. Main qualification still outstanding at inspection.

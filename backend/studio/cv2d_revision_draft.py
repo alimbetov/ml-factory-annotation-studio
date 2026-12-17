@@ -174,33 +174,45 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
                 "reviewVerified":False,"trainingEligible":False}
 
 
+def _task_evidence_row(db,identifier,number,provenance):
+    """Shared persisted-evidence boundary for current, intent and wire readers."""
+    require(db.in_transaction,"CV2D_DRAFT_TRANSACTION_REQUIRED")
+    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
+            is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                   (identifier,number)).fetchone()
+    require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
+    require(all(isinstance(row[k],bytes) and 0<len(row[k])<=MAX_SET_BYTES
+                for k in ("policies","evidence")),"CV2D_DRAFT_SIZE")
+    require(isinstance(row["provenance"],bytes) and bool(row["provenance"])
+            and digest(row["policies"])==row["policies_sha"]
+            and digest(row["evidence"])==row["evidence_sha"]
+            and digest(row["provenance"])==row["provenance_sha"]
+            and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
+    return row
+
+
 def read_current_task_draft(studio,session,authority,identifier,expected):
     """Rebuild current draft from stored bytes; stale revision is rejected."""
     _scope(studio,session,authority)
     descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     with transaction(studio.db_path) as db:
-        _current_draft(studio,db,session,identifier,expected)
-        require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
-                is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-        row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
-                       (identifier,expected)).fetchone()
-        require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-        require(0<len(row["policies"])<=MAX_SET_BYTES and
-                0<len(row["evidence"])<=MAX_SET_BYTES,"CV2D_DRAFT_SIZE")
         asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-        require(digest(row["policies"])==row["policies_sha"] and
-                digest(row["provenance"])==row["provenance_sha"] and
-                row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
+        row=_task_evidence_row(db,identifier,expected,provenance)
         policies=json_object(row["policies"])
         require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
         pins={sha:canonical(value) for sha,value in policies.items()}
         results=verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,taxonomy,revision,pins)
-        _scope(studio,session,authority)
-        require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
-                "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
-        return {"asset":studio._current(db,asset),"evidenceSha256":row["evidence_sha"],
-                "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
-                "reviewVerified":False,"trainingEligible":False}
+        value={"asset":studio._current(db,asset),"evidenceSha256":row["evidence_sha"],
+               "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
+               "reviewVerified":False,"trainingEligible":False}
+    # A coherent snapshot is not proof that a revision remains current.
+    _scope(studio,session,authority)
+    require(TaxonomyAuthority(authority).current(session)==(descriptor,taxonomy),
+            "CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
+    with transaction(studio.db_path) as db:
+        _current_draft(studio,db,session,identifier,expected)
+    return value
 
 # Future-version integration candidate. Current Studio.connect/initialize and
 # restore intentionally reject schema 8. No caller in the active v7 runtime.
@@ -249,17 +261,7 @@ def _intent_candidate_context(studio,db,session,authority,identifier,number,*,cu
         require(pinned is not None,"CV2D_CURRENT_TAXONOMY_REQUIRED")
         descriptor,taxonomy=TaxonomyAuthority(authority).historical(session,pinned["sha"])
     _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
-    require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(TABLE,)).fetchone()
-            is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-    row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
-                   (identifier,number)).fetchone()
-    require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-    require(isinstance(row["policies"],bytes) and 0<len(row["policies"])<=MAX_SET_BYTES
-            and isinstance(row["evidence"],bytes) and 0<len(row["evidence"])<=MAX_SET_BYTES
-            and isinstance(row["provenance"],bytes)
-            and digest(row["policies"])==row["policies_sha"]
-            and digest(row["provenance"])==row["provenance_sha"]
-            and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
+    row=_task_evidence_row(db,identifier,number,provenance)
     with transaction(authority.db) as remote:
         authority.check_member(session,remote)
         pins=verify_pins(remote,session.project_id,descriptor.sha256,row["policies"],current=current)

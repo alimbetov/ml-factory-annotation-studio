@@ -12,7 +12,7 @@ from .mock_submission import MAX_PACKAGE,checksums,coco_for
 from .training_class_mapping import canonical,json_object,require
 from .cv2d_task_policy import verify_evidence_set,MAX_SET_BYTES
 from .cv2d_policy_authority import verify_pins
-from .cv2d_revision_draft import _context,_scope
+from .cv2d_revision_draft import _context,_scope,_task_evidence_row
 from .cv2d_submission_schema import validate_documents
 
 VERSION="3.0.0"
@@ -81,10 +81,7 @@ def is_v3(raw):
 
 def build_from_db(studio,db,session,authority,identifier,number,d,t):
     asset,rev,provenance=_context(studio,db,session,authority,identifier,number,d,t)
-    row=db.execute("SELECT * FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",(identifier,number)).fetchone()
-    require(row is not None,"CV2D_DRAFT_EVIDENCE_MISSING")
-    require(digest(row["policies"])==row["policies_sha"] and digest(row["provenance"])==row["provenance_sha"]
-            and row["provenance"]==provenance,"CV2D_DRAFT_CONTEXT_MISMATCH")
+    row=_task_evidence_row(db,identifier,number,provenance)
     with transaction(authority.db) as remote:
         authority.check_member(session,remote)
         pins=verify_pins(remote,session.project_id,d.sha256,row["policies"],current=True)

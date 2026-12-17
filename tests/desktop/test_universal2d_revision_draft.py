@@ -524,3 +524,50 @@ def test_task_draft_rechecks_taxonomy_after_publication_callback(tmp_path,monkey
         assert studio.get_asset(identifier)==draft
         with transaction(studio.db_path) as db:
             assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='cv2d_revision_drafts'").fetchone()
+
+@pytest.mark.parametrize("column,value,reason",[
+    ("policies","text","CV2D_DRAFT_SIZE"),
+    ("evidence",b"","CV2D_DRAFT_SIZE"),
+    ("provenance","text","CV2D_DRAFT_CONTEXT_MISMATCH"),
+    ("evidence_sha","0"*64,"CV2D_DRAFT_CONTEXT_MISMATCH"),
+    ("policies_sha","0"*64,"CV2D_DRAFT_CONTEXT_MISMATCH"),
+    ("provenance_sha","0"*64,"CV2D_DRAFT_CONTEXT_MISMATCH"),
+])
+def test_shared_task_evidence_reader_rejects_corrupted_rows(tmp_path,column,value,reason):
+    from backend.studio.cv2d_submission import build
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        rev=saved["asset"]["revision"]
+        with transaction(studio.db_path,write=True) as db:
+            db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+            db.execute(f"UPDATE cv2d_revision_drafts SET {column}=? WHERE asset_id=? AND revision=?",
+                       (value,identifier,rev))
+        with pytest.raises(ValueError,match=reason):
+            read_current_task_draft(studio,session,authority,identifier,rev)
+        with pytest.raises(ValueError,match=reason):
+            build(studio,session,authority,identifier,rev)
+        assert studio.get_asset(identifier)==saved["asset"]
+
+
+def test_task_reader_rejects_revision_superseded_during_verification(tmp_path,monkeypatch):
+    from backend.studio import cv2d_revision_draft as module
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        saved=save_task_draft(studio,session,authority,identifier,draft["revision"],[claim])
+        rev=saved["asset"]["revision"]
+        original=module.verify_evidence_set
+        def supersede(*args,**kwargs):
+            result=original(*args,**kwargs)
+            studio.save(identifier,rev,[])
+            return result
+        monkeypatch.setattr(module,"verify_evidence_set",supersede)
+        with pytest.raises(ConflictError):
+            read_current_task_draft(studio,session,authority,identifier,rev)
+        assert studio.get_asset(identifier)["revision"]==rev+1
+        with transaction(studio.db_path) as db:
+            assert db.execute("SELECT COUNT(*) FROM cv2d_revision_drafts").fetchone()[0]==1
