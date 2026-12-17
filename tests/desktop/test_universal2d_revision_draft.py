@@ -1789,7 +1789,33 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             assert window.canvas.objects==expected_objects
             assert window.canvas.geometry_intent==window.canvas.saved_geometry_intent==intent
             assert not window.draft_changed()
-            # Re-edit a proven manual figure after reload using the same rail.
+        finally:
+            if window._job is not None:
+                window._job.control.cancel()
+                window._job.wait(10000)
+                app.processEvents()
+            window.dirty=False
+            window.canvas.cancel_pending()
+            window.close()
+            window.deleteLater()
+            app.processEvents()
+    # New Studio and ClientWindow, not a reload of the same editor instance.
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)==revised
+        assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
+                    include_presence=True)==(8,intent,True)
+        window=ClientWindow(studio,session,authority)
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        window.canvas.editFailed=lambda exc:errors.append(str(exc))
+        window.canvas.editBlocked.connect(errors.append)
+        try:
+            window.resize(1440,900);window.show();window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            app.processEvents()
+            assert window.canvas.objects==expected_objects
+            assert window.canvas.geometry_intent==window.canvas.saved_geometry_intent==intent
+            assert not window.dirty and not window.canvas._undo and not window.canvas._redo
+            # Re-edit a proven manual figure after full reopen using the same rail.
             # Ellipse/Lasso are canonical Polygon/RLE, not reconstructed primitives.
             if mode in ("BOX","OBB"):
                 window.object_list.setCurrentRow(0)
@@ -1850,11 +1876,7 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
                 window._job.control.cancel()
                 window._job.wait(10000)
                 app.processEvents()
-            window.dirty=False
-            window.canvas.cancel_pending()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)==revised
         assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
@@ -1979,3 +2001,108 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch):
             if window._job is not None:
                 window._job.control.cancel();window._job.wait(10000);app.processEvents()
             window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+
+
+def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch):
+    import copy,time
+    from PySide6.QtCore import Qt,QTimer
+    from PySide6.QtWidgets import QApplication,QDialog,QListWidget,QPushButton
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    monkeypatch.setenv("MLF_DEV_DERIVED_VIEWS","1")
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        objects=[{"id":"a","categoryId":"PL-DAMAGE","points":[[5,3],[22,3],[22,12],[5,12]]},
+                 {"id":"b","categoryId":"PL-HEALTHY","points":[[17,7],[30,7],[30,20],[17,20]]}]
+        intent={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"} for o in objects}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                    objects,[(p,sha,facts)],intent,migrate=True)["asset"]
+        window=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        try:
+            window.resize(1440,900);window.show();window.open_page(window.editor_page)
+            window.load_asset(identifier)
+            window.object_list.setCurrentRow(0)
+            before=copy.deepcopy((window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty))
+            window.overlay.setCurrentIndex(window.overlay.findData("SEMANTIC_MAP"))
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+                if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:break
+            assert window._job is None and not errors,errors
+            result=window.canvas._current_derived_view()
+            assert result and set(result["conflict"]["objectIds"])=={"a","b"}
+            assert result["conflict"]["pixelCount"]==25 and not result.get("tiles")
+            assert window.derived_details.isVisible()
+            visited=[]
+            def choose():
+                dialog=QApplication.activeModalWidget()
+                try:
+                    assert isinstance(dialog,QDialog)
+                    rows=dialog.findChild(QListWidget)
+                    assert rows.count()==2
+                    for i in range(rows.count()):
+                        if rows.item(i).data(Qt.ItemDataRole.UserRole)=="b":
+                            rows.setCurrentRow(i);break
+                    assert rows.currentItem().data(Qt.ItemDataRole.UserRole)=="b"
+                    button=next(b for b in dialog.findChildren(QPushButton) if b.text()=="Выбрать объект")
+                    visited.append("b")
+                    QTest.mouseClick(button,Qt.MouseButton.LeftButton)
+                except Exception as exc:
+                    errors.append(str(exc) or type(exc).__name__)
+                    if isinstance(dialog,QDialog):dialog.reject()
+            QTimer.singleShot(0,choose)
+            QTest.mouseClick(window.derived_details,Qt.MouseButton.LeftButton)
+            assert visited==["b"] and not errors,errors
+            assert window.overlay.currentData()=="POLYGON"
+            assert window.canvas.objects[window.canvas.selected_index]["id"]=="b"
+            assert window.canvas._current_derived_view() is None
+            assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
+            assert studio.get_asset(identifier)==saved
+        finally:
+            window._derived_timer.stop()
+            window._derived_authority_timer.stop()
+            window._derived_refresh_pending=False
+            if window._job is not None:
+                window._job.control.cancel();window._job.wait(10000);app.processEvents()
+            window.dirty=False;window.canvas.cancel_pending();window.close();window.deleteLater();app.processEvents()
+
+
+def test_rq_restore_trusted_backup_digest_rejects_removed_intent(tmp_path):
+    import shutil
+    from contextlib import closing
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.workspace_restore import restore_workspace
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,claim=setup(tmp_path,studio,session,authority)
+        p,_,facts=claim;sha=publish(authority,"taxonomy-admin-plants",p)
+        save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                    [],[(p,sha,facts)],{},migrate=True)
+        backup=tmp_path/"trusted.sqlite3"
+        studio.backup_workspace(backup)
+    # Retain the original digest separately from the candidate being restored.
+    trusted=digest(backup.read_bytes())
+    damaged=tmp_path/"damaged.sqlite3"
+    shutil.copyfile(backup,damaged)
+    with closing(sqlite3.connect(damaged)) as db:
+        ddl=db.execute("SELECT sql FROM sqlite_master WHERE name='geometry_intent_no_delete'").fetchone()[0]
+        db.execute("DROP TRIGGER geometry_intent_no_delete")
+        assert db.execute("DELETE FROM geometry_intent_evidence WHERE asset_id=?",(identifier,)).rowcount>0
+        db.execute(ddl);db.commit()
+    assert digest(damaged.read_bytes())!=trusted
+    target=tmp_path/"damaged-restore"
+    with pytest.raises(ValueError,match="Backup SHA-256 mismatch"):
+        restore_workspace(damaged,target,trusted,allow_candidate_v8=True)
+    assert not target.exists()
+    valid=restore_workspace(backup,tmp_path/"valid-restore",trusted,allow_candidate_v8=True)
+    assert valid["backupSha256"]==trusted and valid["status"]=="SQLITE_V8_RESTORED_LOCAL_ONLY"
