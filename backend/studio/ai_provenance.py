@@ -46,6 +46,8 @@ def record(db, proposal, revision, accepted, prompts=None, *, roi=None, prompt_s
         evidence["schemaVersion"]="LOCAL_AI_ACCEPTANCE_ISTE_1"
         evidence["iste"]=iste
     raw=encoded(evidence)
+    if iste is not None and len(raw)>ISTE_AI_MAX_BYTES+65536:
+        raise ValueError("ISTE_AI_EVIDENCE_LIMIT")
     db.execute("INSERT INTO ai_acceptance_events VALUES (?,?,?,?,?)",
                (image.asset_id,revision,proposal.proposal_id,raw.decode("utf-8"),digest(raw)))
 
@@ -58,6 +60,9 @@ def read(db, identifier, revision):
         raise ValueError("Unknown annotation revision")
     current={o["id"]:o for o in json.loads(row["objects_json"])}
     result=[]
+    if db.execute("SELECT 1 FROM ai_acceptance_events WHERE asset_id=? AND revision<=? AND length(CAST(evidence_json AS BLOB))>? LIMIT 1",
+                  (identifier,revision,ISTE_AI_MAX_BYTES+65536)).fetchone():
+        raise ValueError("AI evidence size limit")
     for event in db.execute("""SELECT * FROM ai_acceptance_events WHERE asset_id=? AND revision<=?
                                ORDER BY revision""",(identifier,revision)):
         raw=event["evidence_json"].encode("utf-8")
@@ -73,6 +78,7 @@ def read(db, identifier, revision):
         if len(matches)!=1 or digest(encoded(matches[0]))!=evidence["acceptedObjectSha256"]:
             raise ValueError("AI acceptance geometry mismatch")
         if evidence.get("schemaVersion")=="LOCAL_AI_ACCEPTANCE_ISTE_1":
+            if raw!=encoded(evidence):raise ValueError("ISTE_AI_EVIDENCE_CANONICAL")
             _verify_iste_record(db,evidence,original)
         elif evidence.get("schemaVersion")!="LOCAL_AI_ACCEPTANCE_1" or "iste" in evidence:
             raise ValueError("Unknown AI acceptance evidence version")
