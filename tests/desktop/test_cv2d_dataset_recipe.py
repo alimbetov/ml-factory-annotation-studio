@@ -218,6 +218,39 @@ def test_reviewed_three_group_freeze_and_cross_version_lock(tmp_path,near_duplic
                 db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
                            (session.project_id,"candidate",item[key],item["split"]))
         assert reg.preview_recipe(reviewer,"candidate",value,sha)==plan3
+        # Version 1 is not the latest snapshot. Damage must still deny append.
+        with transaction(authority.db,write=True) as db:
+            db.execute("UPDATE mock_dataset_versions SET manifest_sha=? WHERE project=? AND dataset_id=? AND version=1",
+                       ("0"*64,session.project_id,"candidate"))
+        damaged=_registry_state(authority,session.project_id,"candidate")
+        with pytest.raises(ValueError,match="unavailable or corrupt"):
+            reg.preview_recipe(reviewer,"candidate",value,sha)
+        with pytest.raises(ValueError,match="unavailable or corrupt"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan3["planSha256"])
+        assert _registry_state(authority,session.project_id,"candidate")==damaged
+        with transaction(authority.db,write=True) as db:
+            db.execute("UPDATE mock_dataset_versions SET manifest_sha=? WHERE project=? AND dataset_id=? AND version=1",
+                       (snapshot["manifestSha256"],session.project_id,"candidate"))
+            db.execute("INSERT INTO mock_dataset_group_splits VALUES (?,?,?,?)",
+                       (session.project_id,"candidate","orphan-group","TRAIN"))
+        damaged=_registry_state(authority,session.project_id,"candidate")
+        with pytest.raises(ValueError,match="RECIPE_ORPHAN_SPLIT_LOCKS"):
+            reg.preview_recipe(reviewer,"candidate",value,sha)
+        with pytest.raises(ValueError,match="RECIPE_ORPHAN_SPLIT_LOCKS"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan3["planSha256"])
+        assert _registry_state(authority,session.project_id,"candidate")==damaged
+        with transaction(authority.db,write=True) as db:
+            db.execute("DELETE FROM mock_dataset_group_splits WHERE project=? AND dataset_id=? AND group_id=?",
+                       (session.project_id,"candidate","orphan-group"))
+            db.execute("DROP TRIGGER mock_dataset_versions_no_delete")
+            db.execute("DELETE FROM mock_dataset_versions WHERE project=? AND dataset_id=? AND version=1",
+                       (session.project_id,"candidate"))
+        damaged=_registry_state(authority,session.project_id,"candidate")
+        with pytest.raises(ValueError,match="RECIPE_HISTORY_VERSION_GAP"):
+            reg.preview_recipe(reviewer,"candidate",value,sha)
+        with pytest.raises(ValueError,match="RECIPE_HISTORY_VERSION_GAP"):
+            reg.freeze_recipe(reviewer,"candidate",value,sha,plan3["planSha256"])
+        assert _registry_state(authority,session.project_id,"candidate")==damaged
 
 
 def test_near_duplicate_screening_threshold_and_same_split():

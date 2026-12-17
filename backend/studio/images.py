@@ -70,27 +70,3 @@ def transpose_png(data: bytes, operation: Image.Transpose) -> bytes:
         out = io.BytesIO()
         changed.save(out, format="PNG")
         return out.getvalue()
-
-
-def perceptual_hash(png: bytes) -> int:
-    """64-bit dHash for candidate screening, never a semantic identity.
-
-    Match the existing independent dataset leakage audit's grayscale,
-    LANCZOS 9x8 and strict adjacent-pixel comparison. Keep that independent
-    reader separate from the runtime; parity is tested against it.
-    """
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(png)) as image:
-                if (image.format != "PNG" or image.n_frames != 1
-                        or not 0 < image.width * image.height <= MAX_PIXELS):
-                    raise ImageImportError("Invalid canonical image for dHash")
-                pixels=list(image.convert("L").resize((9,8),Image.Resampling.LANCZOS).getdata())
-        value=0
-        for y in range(8):
-            for x in range(8):
-                value=(value<<1)|int(pixels[y*9+x]>pixels[y*9+x+1])
-        return value
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-        raise ImageImportError("Invalid canonical image for dHash") from exc

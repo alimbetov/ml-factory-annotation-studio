@@ -70,7 +70,7 @@ def test_strict_still_rejects_duplicate_keys():
 def test_runtime_dhash_matches_independent_reader(mode,pattern):
     import io
     from PIL import Image
-    from backend.studio.images import perceptual_hash
+    from backend.studio.cv2d_dataset_recipe import perceptual_hash
     from scripts.audit_dataset_leakage import dhash
     im=Image.new("L",(64,48))
     im.putdata([100 if pattern=="flat" else
@@ -86,7 +86,8 @@ def test_runtime_dhash_matches_independent_reader(mode,pattern):
 def test_runtime_dhash_rejects_noncanonical_input():
     import io
     from PIL import Image
-    from backend.studio.images import perceptual_hash,ImageImportError
+    from backend.studio.cv2d_dataset_recipe import perceptual_hash
+    from backend.studio.images import ImageImportError
     out=io.BytesIO()
     Image.new("RGB",(8,8)).save(out,format="JPEG")
     for raw in (b"not an image",out.getvalue()):

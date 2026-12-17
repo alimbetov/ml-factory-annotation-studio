@@ -3,10 +3,14 @@
 Collection is a read-only projection of independent approvals, not a persisted
 TRAIN split. Freeze is the only place where existing group/image locks are written.
 """
+import hashlib
+import io
 import json
+import warnings
+from PIL import Image
 from collections import Counter,defaultdict
 from .db import transaction,utc_now
-from .images import digest, perceptual_hash
+from .images import digest, MAX_PIXELS, ImageImportError
 from .training_class_mapping import canonical,require,SHA
 from .mock_catalog import MockSession
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
@@ -22,6 +26,30 @@ LIMIT=100
 # Existing independent leakage audit threshold; provisional screening only.
 # No automatic confirmation, split merge or training authorization.
 NEAR_DUPLICATE_THRESHOLD=5
+
+
+def perceptual_hash(png: bytes) -> int:
+    """64-bit dHash for candidate screening, never a semantic identity.
+
+    Match the existing independent dataset leakage audit's grayscale,
+    LANCZOS 9x8 and strict adjacent-pixel comparison. Keep that independent
+    reader separate from the runtime; parity is tested against it.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(png)) as image:
+                if (image.format != "PNG" or image.n_frames != 1
+                        or not 0 < image.width * image.height <= MAX_PIXELS):
+                    raise ImageImportError("Invalid canonical image for dHash")
+                pixels=list(image.convert("L").resize((9,8),Image.Resampling.LANCZOS).getdata())
+        value=0
+        for y in range(8):
+            for x in range(8):
+                value=(value<<1)|int(pixels[y*9+x]>pixels[y*9+x+1])
+        return value
+    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ImageImportError("Invalid canonical image for dHash") from exc
 
 
 def recipe(train=100,val=0,test=0,seed=42):
@@ -202,32 +230,38 @@ def _near_duplicate_warnings(rows,items,checkpoint):
     return warnings
 
 
-def _previous_state(registry,db,project,dataset_id,policy_sha):
-    """Pin the latest verified snapshot and both existing split-lock maps."""
-    previous=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
-                        (project,dataset_id)).fetchone()[0]
+def _previous_state(registry,db,project,dataset_id,policy_sha,checkpoint=lambda:None):
+    """Verify every retained version and exact union of immutable split locks.
+
+    No history rewrite or automatic lock repair. Keep one decoded snapshot at
+    a time; the existing lock maps bound the expected assignment inventory.
+    """
     groups=dict(db.execute("SELECT group_id,split FROM mock_dataset_group_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
     images=dict(db.execute("SELECT image_sha,split FROM mock_dataset_image_splits WHERE project=? AND dataset_id=?",(project,dataset_id)).fetchall())
-    previous_sha=None
-    if previous:
-        saved=registry._read_snapshot(db,project,dataset_id,previous)
+    seen_groups=set();seen_images=set()
+    previous=0;chain=hashlib.sha256()
+    for version, in db.execute("SELECT version FROM mock_dataset_versions WHERE project=? AND dataset_id=? ORDER BY version",
+                               (project,dataset_id)):
+        checkpoint()
+        require(type(version) is int and version==previous+1,"RECIPE_HISTORY_VERSION_GAP")
+        saved=registry._read_snapshot(db,project,dataset_id,version)
         old=saved["manifest"]
         require(old["schemaVersion"]==SNAPSHOT and old["policySha256"]==policy_sha,"RECIPE_DATASET_CONTRACT_OR_POLICY_CONFLICT")
-        previous_sha=saved["manifestSha256"]
         for item in old["items"]:
             require(groups.get(item["groupId"])==item["split"] and images.get(item["imageSha256"])==item["split"],
                     "RECIPE_PREVIOUS_SPLIT_LOCK_MISMATCH")
-    else:
-        require(not groups and not images,"RECIPE_ORPHAN_SPLIT_LOCKS")
-    return previous,previous_sha,groups,images
-
+            seen_groups.add(item["groupId"]);seen_images.add(item["imageSha256"])
+        chain.update(canonical([version,saved["manifestSha256"]]))
+        previous=version
+    require(seen_groups==set(groups) and seen_images==set(images),"RECIPE_ORPHAN_SPLIT_LOCKS")
+    return previous,chain.hexdigest(),groups,images
 
 def _prepare(registry,reviewer,dataset_id,value,policy_sha,checkpoint):
     registry._identity(dataset_id);validate_recipe(value)
     project=registry.review._project(reviewer)
     policy,rows,excluded,universe,checked=_pool(registry,reviewer,policy_sha,checkpoint)
     with transaction(registry.authority.db) as db:
-        state=_previous_state(registry,db,project,dataset_id,policy_sha)
+        state=_previous_state(registry,db,project,dataset_id,policy_sha,checkpoint)
         previous,_,group_locks,image_locks=state
     collection=value["ratios"]=={"TRAIN":100,"VAL":0,"TEST":0}
     assignment=allocate(rows,value,group_locks,image_locks) if rows else {}
@@ -265,7 +299,7 @@ def freeze(registry,reviewer,dataset_id,value,policy_sha,expected_plan_sha,*,che
     validate_frozen(manifest)
     raw=canonical(manifest);sha=digest(raw)
     with transaction(registry.authority.db,write=True) as db:
-        require(_previous_state(registry,db,project,dataset_id,policy_sha)==state
+        require(_previous_state(registry,db,project,dataset_id,policy_sha,checkpoint)==state
                 and _universe(db,project)==universe,"RECIPE_STALE_AUTHORITY")
         for user,operation,receipt,info,source in checked:
             checkpoint();_check(registry,db,project,user,operation,receipt,info,source)
