@@ -1157,11 +1157,11 @@ class DesktopStudio(Studio):
         require_candidate(db,identifier,w,h,params,creation=True)
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
         from .standardization import require_prepared
         require_prepared(db,Studio._asset(db,asset_id))
         return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,
-                                       attributes=attributes,intent_write=intent_write)
+                                       attributes=attributes,intent_write=intent_write,iste_chain_write=iste_chain_write)
 
     def _require_prepared_export(self, db):
         from .standardization import require_prepared

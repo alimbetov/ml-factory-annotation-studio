@@ -721,6 +721,59 @@ def iste_region_candidate(objects, candidate, width, height, categories, claims,
             "targetId":new.id,"policyMode":mode}
 
 
+def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,candidate,*,checkpoint=lambda:None):
+    """Recompute a single explicit native mutation from its raw candidate.
+
+    No generic replacement of the draft or inferred origin. Deletion is a
+    separate explicit operation and durable reference checks remain mandatory.
+    """
+    import copy
+    from .training_class_mapping import canonical,digest
+    iste_validate_draft(objects,width,height,categories,checkpoint=checkpoint)
+    old={o["id"]:o for o in objects}
+    if (set(claims)!=set(old) or any(v.get("intent")!="REGION_CONTOUR" for v in claims.values())
+            or not isinstance(protected,(set,frozenset)) or not protected<=set(old)):
+        raise GeometryError("ISTE_MANUAL_CONTEXT")
+    if tool=="DELETE":
+        if not isinstance(candidate,str) or candidate not in old or candidate in protected:
+            raise GeometryError("ISTE_TARGET")
+        out=[copy.deepcopy(o) for o in objects if o["id"]!=candidate]
+        if not out:raise GeometryError("ISTE_EMPTY_DRAFT")
+        updated={i:copy.deepcopy(v) for i,v in claims.items() if i!=candidate}
+    else:
+        if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT"):
+            raise GeometryError("ISTE_MANUAL_TOOL")
+        checked=validate_objects([candidate],width,height,categories)[0]
+        identifier=checked["id"]
+        existing=identifier in old
+        if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT")) or (
+                not existing and tool in ("ERASER","POLYGON_EDIT")):
+            raise GeometryError("ISTE_TARGET")
+        result=iste_region_candidate(objects,checked,width,height,categories,claims,protected,"protect",
+                    replace_existing=existing,polygon_edit=tool=="POLYGON_EDIT",preview=False,checkpoint=checkpoint)
+        out=result["objects"]
+        updated=copy.deepcopy(claims)
+        if out!=objects:
+            updated[identifier]=copy.deepcopy(claims[identifier]) if tool=="POLYGON_EDIT" else {
+                "intent":"REGION_CONTOUR","sourceTool":tool}
+        candidate=checked
+    binding={"operation":"manual","tool":tool,"candidate":copy.deepcopy(candidate),
+             "protectedIds":sorted(protected),"beforeSha256":digest(canonical(objects)),
+             "afterSha256":digest(canonical(out)),"intentSha256":digest(canonical(claims))}
+    return out,updated,binding
+
+
+def iste_replay_manual(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None):
+    from .training_class_mapping import canonical
+    if not isinstance(binding,dict):raise GeometryError("ISTE_MANUAL_EVIDENCE")
+    try:
+        out,updated,expected=iste_manual_candidate(objects,width,height,categories,claims,protected,
+                binding["tool"],binding["candidate"],checkpoint=checkpoint)
+    except (KeyError,TypeError) as exc:raise GeometryError("ISTE_MANUAL_EVIDENCE") from exc
+    if canonical(expected)!=canonical(binding):raise GeometryError("ISTE_MANUAL_EVIDENCE_MISMATCH")
+    return out,updated
+
+
 def iste_validate_draft(objects,width,height,categories,*,checkpoint=lambda:None):
     """Exact cross-class guard, independent of GUI and history. No policy admission."""
     from .iste_geometry import Mask, Region, Budget, _check

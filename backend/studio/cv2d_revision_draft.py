@@ -443,7 +443,9 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                 # Conservative local candidate scope: existing derived materials
                 # may retain instance associations, so do not change identities
                 # until their reference lifecycle has been qualified.
-                if any(isinstance(entry,dict) and entry.get("kind") in ("MERGE","SPLIT")
+                if any(isinstance(entry,dict) and (entry.get("kind") in ("MERGE","SPLIT")
+                       or (entry.get("kind")=="MANUAL" and isinstance(entry.get("evidence"),dict)
+                           and entry["evidence"].get("tool")=="DELETE"))
                        for entry in chain_value.get("operations",[])):
                     require(not db.execute("SELECT 1 FROM assets WHERE parent_id=? LIMIT 1",(identifier,)).fetchone(),
                             "ISTE_IDENTITY_DEPENDENT_MATERIAL")
@@ -738,7 +740,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
     training admission, historical ID allocation or durable publication.
     """
     from .ai_provenance import rebuild_iste,iste_intent_claims
-    from .cv2d_geometry import iste_validate_draft,iste_replay_identity,iste_identity_claims,iste_replay_spatial
+    from .cv2d_geometry import iste_validate_draft,iste_replay_identity,iste_identity_claims,iste_replay_spatial,iste_replay_manual
     from .cv2d_task_policy import GEOMETRY_INTENT_KINDS,GEOMETRY_ORIGIN_TOOLS
     def sha(value):
         return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
@@ -782,6 +784,9 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
             current=iste_replay_spatial(before,identity.width,identity.height,categories,before_claims,
                                         protected,evidence,checkpoint=checkpoint)
             claims=copy.deepcopy(before_claims)
+        elif kind=="MANUAL":
+            current,claims=iste_replay_manual(before,identity.width,identity.height,categories,before_claims,
+                                             protected,evidence,checkpoint=checkpoint)
         else:raise ValueError("ISTE_CHAIN_OPERATION")
         old_ids={o["id"] for o in before};new_ids={o["id"] for o in current}
         created=new_ids-old_ids

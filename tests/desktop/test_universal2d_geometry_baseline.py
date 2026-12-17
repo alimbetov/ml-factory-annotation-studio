@@ -521,3 +521,27 @@ def test_iste_prepared_magnetic_hysteresis_and_release():
     assert iste_magnetic_snap(prepared,[29.,15.5],1.,edge)==([29.,15.5],None)
     assert iste_magnetic_vertex(objects,w,h,"selected",[25.,15.5],1.,set())==point
     assert iste_magnetic_snap(iste_magnetic_context(objects,w,h,"selected",{"foreign"}),[25.,15.5],1.)==([25.,15.5],None)
+
+def test_iste_manual_operation_chain_replays_native_edit_and_delete():
+    from backend.studio.cv2d_geometry import iste_manual_candidate,iste_replay_manual
+    from backend.studio.cv2d_revision_draft import build_iste_operation_chain,verify_iste_operation_chain
+    from backend.studio.segmentation import ImageIdentity
+    w=h=16;categories={"a":"A","b":"B"}
+    objects=validate_objects([{"id":"a","categoryId":"a","points":[[1,1],[5,1],[5,5],[1,5]]},
+        {"id":"b","categoryId":"b","points":[[8,1],[12,1],[12,5],[8,5]]}],w,h,categories)
+    claims={o["id"]:{"intent":"REGION_CONTOUR","sourceTool":"DRAW"} for o in objects}
+    candidate=dict(objects[0],points=[[1,1],[6,1],[6,5],[1,5]])
+    after,intent,event=iste_manual_candidate(objects,w,h,categories,claims,set(),"POLYGON_EDIT",candidate)
+    assert after!=objects and intent==claims and after[1]==objects[1]
+    final,final_intent,delete=iste_manual_candidate(after,w,h,categories,intent,set(),"DELETE","b")
+    assert [o["id"] for o in final]==["a"] and set(final_intent)=={"a"}
+    identity=ImageIdentity("manual-fixture","a"*64,2,w,h)
+    args=(identity,"b"*64,"c"*64,categories,objects,claims,set())
+    raw,sha,out,out_claims=build_iste_operation_chain(*args,[{"kind":"MANUAL","evidence":event},
+                                                         {"kind":"MANUAL","evidence":delete}])
+    assert (out,out_claims)==(final,final_intent)
+    assert verify_iste_operation_chain(raw,sha,*args,final,final_intent)==(final,final_intent)
+    with pytest.raises(ValueError,match="ISTE_TARGET"):
+        iste_manual_candidate(objects,w,h,categories,claims,{"a"},"POLYGON_EDIT",candidate)
+    with pytest.raises(ValueError,match="ISTE_MANUAL_EVIDENCE_MISMATCH"):
+        iste_replay_manual(objects,w,h,categories,claims,set(),dict(event,afterSha256="0"*64))
