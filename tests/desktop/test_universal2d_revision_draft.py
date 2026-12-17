@@ -2526,6 +2526,33 @@ def test_iste_ai_pending_save_replay_and_restore(tmp_path,mode,failure):
         assert studio.ai_provenance(identifier,published["revision"])[0]["iste"]==pending
 
 
+def test_history_size_fast_path_exact_utf8_and_budget():
+    import json
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    app=QApplication.instance() or QApplication([])
+    c=Canvas()
+    try:
+        objects=[{"id":"полигон","categoryId":"葉","points":[[1.25,2.0],[3,4],[5,6]]},
+                 {"id":"mask","categoryId":"a","geometryType":"MASK",
+                  "maskRle":{"size":[12,12],"counts":"a"*950000}},
+                 {"id":"fallback","extra":{"value":"\\\u00e9\n"}}]
+        for state in [([],None,{}),(objects,None,{}),
+                      (objects,{"evidence":[1,True,None]},{"葉":{"intent":"REGION_CONTOUR"}},
+                       {"pending":"атомарно"}), {"other":[1,2]}]:
+            expected=len(json.dumps(state,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+            assert c._history_size(state)==expected
+        state=(objects,None,{})
+        exact=c._history_size(state)
+        c.HISTORY_BYTE_LIMIT=exact
+        assert c._history_size(state)==exact
+        c.HISTORY_BYTE_LIMIT=exact-1
+        with pytest.raises(ValueError,match="256 MiB"):c._history_size(state)
+        with pytest.raises(ValueError):c._history_size(([{"points":[[float("nan"),0]]}],None,{}))
+    finally:
+        c.deleteLater();app.processEvents()
+
+
 def test_iste_pending_canvas_history_is_atomic():
     import copy
     import numpy as np

@@ -62,6 +62,21 @@ def measure_editor(output):
         def __init__(self):
             super().__init__()
             self.paint_ms=[]
+            self.history_size_ms=[]
+            self.history_snapshot_ms=[]
+            self.mutation_ms=[]
+        def _history_size(self,state):
+            begin=time.perf_counter()
+            try:return super()._history_size(state)
+            finally:self.history_size_ms.append((time.perf_counter()-begin)*1000)
+        def _history_snapshot(self,size):
+            begin=time.perf_counter()
+            try:return super()._history_snapshot(size)
+            finally:self.history_snapshot_ms.append((time.perf_counter()-begin)*1000)
+        def _commit_draft(self,*args,**kwargs):
+            begin=time.perf_counter()
+            try:return super()._commit_draft(*args,**kwargs)
+            finally:self.mutation_ms.append((time.perf_counter()-begin)*1000)
         def paintEvent(self,event):
             begin=time.perf_counter()
             try:super().paintEvent(event)
@@ -281,6 +296,10 @@ def measure_editor(output):
         try:canvas.set_overlay("ALL_MASKS",199)
         except ValueError:report["oversizedAllMasksRejected"]=True
         else:errors.append("OVERLAY_WORK_LIMIT")
+        report["mutationProfile"]={name:{"samples":len(values),"p95Ms":p95(values)}
+            for name,values in (("historySize",canvas.history_size_ms),
+                                ("historySnapshot",canvas.history_snapshot_ms),
+                                ("commitDraft",canvas.mutation_ms)) if values}
         report["paintSamples"]=len(canvas.paint_ms)
         report["paintP95Ms"]=p95(canvas.paint_ms)
         report["inputMutationSamples"]=len(input_ms)

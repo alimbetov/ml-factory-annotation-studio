@@ -705,13 +705,38 @@ class Canvas(QWidget):
         self.update()
 
     def _history_size(self, state):
-        """Count UTF-8 compact JSON bytes without building a full serialized draft."""
+        """Exact compact UTF-8 JSON size, bounded per geometry object."""
         encoder=json.JSONEncoder(ensure_ascii=False,separators=(",",":"),allow_nan=False)
         size=0
-        for part in encoder.iterencode(state):
-            size+=len(part.encode("utf-8"))
+        def add(n):
+            nonlocal size
+            size+=n
             if size>self.HISTORY_BYTE_LIMIT:
                 raise ValueError("История геометрии: превышен бюджет 256 MiB")
+        def stream(value):
+            for part in encoder.iterencode(value):
+                add(len(part.encode("utf-8")))
+        if type(state) not in (tuple,list) or not state or type(state[0]) is not list:
+            stream(state)
+            return size
+        # Outer state and inner object array delimiters and separators.
+        add(4+len(state)-1+max(0,len(state[0])-1))
+        for obj in state[0]:
+            # Fast native encoder for bounded canonical object fields.
+            # Unusual or oversized evidence keeps the original streaming path.
+            if (type(obj) is dict and set(obj)<={"id","categoryId","geometryType","points","maskRle"}
+                    and all(type(obj.get(k,"")) is str and len(obj.get(k,""))<=4096
+                            for k in ("id","categoryId","geometryType"))
+                    and type(obj.get("points",[])) is list and len(obj.get("points",[]))<=5000
+                    and type(obj.get("maskRle",{})) is dict
+                    and set(obj.get("maskRle",{}))<={"size","counts"}
+                    and type(obj.get("maskRle",{}).get("counts","")) is str
+                    and len(obj.get("maskRle",{}).get("counts",""))<=2*1024**2):
+                add(len(encoder.encode(obj).encode("utf-8")))
+            else:
+                stream(obj)
+        for item in state[1:]:
+            stream(item)
         return size
 
     def _history_state(self):
