@@ -20,7 +20,7 @@ class WorkspaceContent:
             raise ValueError("Symbolic link in content store root")
         self.store = ContentStore(root)
         self.db_path = db_path
-        self._mirror_lock = Lock()
+        self._publication_lock = Lock()
 
     def _state(self, sha, state):
         with transaction(self.db_path, write=True) as db:
@@ -40,6 +40,14 @@ class WorkspaceContent:
                 raise ValueError("Invalid publication journal state")
 
     def publish(self, data, sha, *, checkpoint=lambda: None, failure_hook=lambda state: None):
+        if not self._publication_lock.acquire(blocking=False):
+            raise RuntimeError("CAS publication already running")
+        try:
+            return self._publish(data,sha,checkpoint,failure_hook)
+        finally:
+            self._publication_lock.release()
+
+    def _publish(self, data, sha, checkpoint, failure_hook):
         if digest(data) != sha:
             raise ValueError("Source BLOB checksum mismatch")
         checkpoint()
@@ -87,6 +95,13 @@ class WorkspaceContent:
                 if checksum.hexdigest()!=sha:
                     raise ValueError("Source BLOB checksum mismatch")
                 if sha in seen:
+                    snapshot.close()
+                    with transaction(self.db_path) as current_db:
+                        current=current_db.execute(
+                            f"SELECT {hash_column},length({column}) FROM assets WHERE id=? AND project_id=?",
+                            (identifier,PROJECT_ID)).fetchone()
+                        if current is None or tuple(current)!=(sha,size):
+                            raise ValueError("Source BLOB authority changed")
                     return
                 snapshot.close()
 
