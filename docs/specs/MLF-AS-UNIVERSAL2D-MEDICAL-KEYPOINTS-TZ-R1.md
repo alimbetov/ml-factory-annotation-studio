@@ -1,10 +1,10 @@
-# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.3
+# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.4
 ## Единая Universal2D платформа: Native Pixels, DICOM SEG, Scientific Measurements и последующее Anatomy Keypoints
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
-| Редакция | v1.3 · 18.12.2026 |
+| Редакция | v1.4 · 18.12.2026 |
 | Репозиторий | alimbetov/ml-factory-annotation-studio |
 | Ветка проектирования | docs/universal2d-medical-scientific |
 | Исходный baseline main | 7574a78b6357734d5e4147c84e3db78a3f08396a |
@@ -46,7 +46,9 @@
 | Medical ISTE Policies | Явная совместимость existing region operations с exclusive, overlapping, nested, protected и ignored territory; никаких скрытых split/union | P0 для корректности region/SEG; optional editing расширения только при доказанной необходимости и отдельном допуске |
 | Universal Keypoints | Именованные точки, visibility, instance identity, optional skeleton | FUTURE R9 / после medical qualification и отдельного допуска |
 | Anatomy Keypoints | Доменные шаблоны и валидированные 2D измерения поверх Universal Keypoints | FUTURE / после Universal Keypoints |
-| Heavy sources / 3D | NIfTI, NRRD, SVS, BigTIFF native, volumes, 3D reconstruction | DEFERRED / HOLD |
+| Heavy sources / 3D | NIfTI, NRRD, SVS, BigTIFF native, volumes, 3D reconstruction; external Slicer strategy §7.1 does not admit native volumetric geometry | DEFERRED / HOLD |
+| External medical visualization | External 3D Slicer; first candidate bridge limited to qualified 2D DICOM/BINARY SEG subset; §7.1 | FUTURE / HOLD; independent MED.R6 interoperability remains required |
+| Acoustic graphical interpretation | PyQtGraph and VTK/PyVista candidates for separate future audio research, §7.1 | FUTURE RESEARCH / HOLD; no audio runtime in IMAGE_2D |
 | Остальное | PACS/EHR, DICOM networking, clinical diagnosis, automatic review, Panoptic, SR/RTSTRUCT export, new AI stack | OUT OF SCOPE |
 
 CT/MR разрешены только как отдельные поддерживаемые 2D плоскости, без сборки объёма. US/CR/DX/Secondary Capture — кандидаты по утверждённой матрице, не обещание поддержки всех SOP Classes. Prepared external plane может быть admitted только с проверенной authority lineage; не выдавать PNG за native DICOM. Отдельная медицинская AI модель не является обязательным условием. Существующая MAI.R1–R8 LiteMedSAM research остаётся независимой и HOLD; активный AI portfolio не менять.
@@ -234,6 +236,27 @@ Bit packing and consumer gate: test non-byte-aligned image sizes and multiple se
 
 Independent interoperability: evaluate highdicom as candidate SEG writer/reader, separate DCMTK/dicom3tools validator and 3D Slicer + QuantitativeReporting or independently qualified reader. Same-library round trip alone insufficient. Pin versions/editions/fixtures and actual import/export behavior; no requirement to embed Slicer or implement 3D. SEG does not itself encode the full internal IGNORE/task/review/evidence contract: preserve in approved metadata/package, do not promise recovery from bare SEG. Clinical interoperability is not clinical certification.
 
+### 7.1 External 3D & Acoustic Visualization Strategy — owner decision 18.12.2026
+
+**Owner-approved direction:** do not spend engineering effort developing a proprietary medical 3D engine where external 3D Slicer is sufficient. Use 3D Slicer as preferred external specialist medical visualization/segmentation tool; investigate PyQtGraph and VTK for a future acoustic graphical interpreter. This is an architecture decision, not dependency or implementation admission.
+
+#### Medical — External Slicer Bridge
+
+- Universal2D remains authoritative for supported 2D annotation, mlH915, approved revisions/evidence and dataset preparation. Slicer is separately installed, not embedded or forked. No proprietary volume engine, second Canvas or bundled Slicer runtime by default.
+- First candidate bridge follows qualified DICOM Native and exact-grid BINARY DICOM SEG (MED.R4–R6). Prefer controlled file-based handoff of admitted source, SEG and minimal versioned manifest/provenance; manual exchange suffices initially. CLI, IPC or extension only on demonstrated need and separate admission. Reuse existing staging/export contracts; physical package and adapter design remain OPEN.
+- Slicer can perform volume rendering, multiplanar visualization, segmentation and reconstruction externally on separately admitted data. This does not admit native Universal2D volume assembly, volumetric SEG, NIfTI/NRRD, registration, mesh or cross-grid resampling. First return path accepts only the qualified exact source/frame/grid 2D subset; unsupported output stays external or is rejected. No implicit slice extraction, interpolation or conversion to PNG.
+- External results are untrusted DRAFT candidates under existing validation and independent review; no automatic approval or training eligibility. Preserve source identity/digest, UID/frame, grid/orientation/spacing, segment identity, scoped mlH915 mapping, mask bits and available tool/version/operation provenance. Never fabricate provenance. Unchanged representable masks require independent XOR=0; deliberate edits require exact candidate import and review. Retain overlapping instances.
+- MED.R7 privacy and authorized deidentified data apply before handoff, including external caches/temp files/logs/extensions and cleanup. Evaluate licenses, redistribution, versions and actual interoperability across macOS/Windows/Ubuntu. Slicer with compatible extension is a candidate independent consumer, not sole oracle; MED.R6 independent validation remains required. No clinical certification claim.
+- Bridge implementation HOLD until current Universal2D seal, MED.R4–R6 qualification and separate owner admission. Not a new mandatory MED.R12 gate or Keypoints prerequisite; heavy-source/3D deferrals remain unchanged.
+
+#### Audio — separate future research
+
+Native audio samples and provenance remain prospective authority; graphical views are derived projections. Investigate PyQtGraph (Qt waveform/spectrogram and OpenGL surface) as lightweight first prototype candidate and VTK (optional PyVista/PyVistaQt adapters) for richer scientific surfaces and interaction. Do not commit to both stacks or install dependencies now. Slicer is not the default audio renderer.
+
+Target concept: synchronized waveform (time), 2D spectrogram (time/frequency), and interactive 3D energy surface (time/frequency/magnitude or power). Selection and measurement bind to source sample intervals and versioned DSP/grid parameters, not rendered pixels. A scalar spectrogram surface is 2.5D, not spatial localization; true spatial interpretation requires qualified multichannel measurements and calibration. Retain complex/phase and channel information where required; changing FFT grids requires explicit qualified projection. Overlapping events must not be forcibly separated by ISTE. Shared mlH915 and Revision & Evidence principles remain; no new audio geometry or task profile under this medical TZ.
+
+Future research criteria: PySide6 integration, licenses/redistribution, actual macOS/Windows/Ubuntu packaging and GPU/backend support, bounded memory for long signals, LOD/tiling without changing source authority, responsive rotation/zoom/picking, deterministic sample/grid selection mapping, independent DSP oracle and recovery. Compare candidates using the same minimal signal prototype after separate research admission; select the simplest adequate stack. No new audio SLA, implementation phase, delivery estimate or acceptance claim. Feature Freeze and all current gates remain unchanged.
+
 ## 8. MED.R7–R9 — Privacy, human quality and dataset engineering
 
 Privacy applies before initial import into normal workspace/cache/outbox and before logging/CI. First fixtures synthetic or independently verified authorized deidentified material. Apply approved PS3.15 confidentiality profile/options, inspect private tags, nested sequences, UIDs, overlays, burned-in identifiers and recognizable features; reject/quarantine uncertainty without storing PHI in ordinary workspace. UID remapping consistent across sources and SEG references. No claim that removal of name or BurnedInAnnotation=NO proves deidentification. No patient identifiers in filenames, debug logs, screenshots, public test artifacts, manifests or Git. Rights and access policy separate from technical parsing. Privacy gate includes malicious/malformed metadata, tampered provenance and cleanup after failure.
@@ -318,6 +341,8 @@ Budget protocol MED.R2: freeze allowed bytes/pixels/pages/frames, decoded/scratc
 
 No new release gate from documentation alone. Freeze approved contracts before runtime. Each defect maps to existing ID, fixes qualified on actual SHA, no new phase per defect. Before merging this documentation back, reconcile against then-current approved baseline and owner decisions. No feature branch merge, CI bypass, runtime modification or clinical claim.
 
+| External visualization strategy | Owner agreed 18.12.2026: external 3D Slicer for medical research, PyQtGraph and VTK investigation for audio (§7.1); no proprietary medical 3D engine by default. Bridge implementation and audio research remain HOLD; license/version/adapter/qualification OPEN. |
+
 ## 13. External normative references and candidates
 
 - [DICOM PS3.3 A.51 — Segmentation IOD](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.51.html) — segmentation SOP classes and spatial relationship; exact grid here is narrower than standard.
@@ -327,4 +352,4 @@ No new release gate from documentation alone. Freeze approved contracts before r
 - [pydicom](https://pydicom.github.io/pydicom/), [highdicom](https://highdicom.readthedocs.io/), [3D Slicer documentation](https://slicer.readthedocs.io/) — candidates for investigation, not admitted dependencies or proven consumers.
 - [COCO data format](https://cocodataset.org/#format-data), [Ultralytics Pose dataset](https://docs.ultralytics.com/datasets/pose/) — future R9 reference formats; pin exact versions and verify actual consumers.
 
-Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.3 specification captures the owner-approved product direction and prioritizes the two existing-contract vertical business routes and owner-approved mlH915 ontology interoperability (§3.3), but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
+Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.4 specification captures the owner-approved product direction and prioritizes the two existing-contract vertical business routes and owner-approved mlH915 ontology interoperability (§3.3) and external visualization strategy (§7.1), but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
