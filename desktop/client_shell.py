@@ -1967,7 +1967,28 @@ class ClientWindow(StudioWindow):
             if self.canvas.edit_block_reason:
                 raise ValueError(self.canvas.edit_block_reason)
             from backend.studio.semantic_binding import binding, snapshot_for, instance_rows
-            from backend.studio.cv2d_policy_authority import list_current
+            from backend.studio.cv2d_policy_authority import verify_policy
+            from backend.studio.project_taxonomy import TaxonomyAuthority
+
+            def list_current(authority,session):
+                """Only current, authorized policies for the current project taxonomy."""
+                with readonly(authority.db) as db:
+                    authority.check_member(session,db)
+                    active=TaxonomyAuthority.current_row(db,session.project_id)
+                    d,t=TaxonomyAuthority._verified(db,session.project_id,active["sha"])
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_current'").fetchone() is None:
+                        return []
+                    rows=db.execute("""SELECT v.sha,v.payload FROM cv2d_policy_current c
+                        JOIN cv2d_policy_versions v ON v.project=c.project AND v.sha=c.sha
+                        WHERE c.project=? AND v.taxonomy_sha=? ORDER BY c.profile,c.domain""",
+                        (session.project_id,d.sha256)).fetchall()
+                    return [(row["sha"],verify_policy(row["payload"],row["sha"],d,t)) for row in rows]
+
+            def current_taxonomy():
+                with readonly(self.authority.db) as db:
+                    self.authority.check_member(self.session, db)
+                    row = TaxonomyAuthority.current_row(db, self.session.project_id)
+                    return TaxonomyAuthority._verified(db, self.session.project_id, row['sha'])
             asset = {key: self.asset[key] for key in ("id", "width", "height")}
             objects = copy.deepcopy(self.canvas.objects)
             with readonly(self.studio.db_path) as db:
@@ -2008,6 +2029,74 @@ class ClientWindow(StudioWindow):
                 if (sha, policy) not in list_current(self.authority, self.session):
                     raise ValueError("Task Policy изменилась; повторите предпросмотр.")
 
+            def prospective_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy,objects):
+                from backend.studio.geometry import validate_objects
+                from backend.studio.images import digest, import_image
+                from backend.studio.source_local import resolve, raw_bytes
+                from backend.studio.source_groups import group_for
+                from backend.studio.training_class_mapping import canonical, require
+                from backend.studio.cv2d_revision_draft import _saved_fields
+                scope=studio.project_scope(db)
+                require(scope is not None and (scope["project_id"],scope["user_id"])==(session.project_id,session.user_id),"CV2D_WORKSPACE_SCOPE")
+                asset=studio._asset(db,identifier)
+                rev=studio._expect(db,asset,expected)
+                require(rev is None or rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
+                require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and asset["operation"] in (None,"PREPARE") and asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME"),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
+                source=resolve(db,asset,session) if asset["parent_id"] is None and asset["source_format"]!="VIDEO_FRAME" else None
+                if source is not None:
+                    require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
+                    remote=authority._source(session,source["source_id"],source["version"])
+                    original=raw_bytes(authority,session,remote)
+                    require(original==asset["source_blob"] and digest(original)==asset["source_sha"]==
+                            remote.sha256,"CV2D_SOURCE_BYTES_MISMATCH")
+                    decoded=import_image(original)
+                    require(decoded["sourceFormat"]==asset["source_format"],"CV2D_SOURCE_FORMAT_MISMATCH")
+                    require(digest(asset["canonical_blob"])==asset["canonical_sha"]==
+                            decoded["canonicalSha256"] and asset["canonical_blob"]==decoded["canonical"]
+                            and (asset["width"],asset["height"])==(decoded["width"],decoded["height"]),
+                            "CV2D_CANONICAL_BYTES_MISMATCH")
+                    group=group_for(authority,session,remote)
+                    provenance=canonical({"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1",
+                        "projectId":session.project_id,"userId":session.user_id,
+                        "imageId":identifier,"sourceId":remote.id,"sourceVersion":remote.version,
+                        "sourceOrigin":"LOCAL_IMAGE","sourceSha256":remote.sha256,
+                        "imageSha256":asset["canonical_sha"],"groupId":group})
+                else:
+                    from backend.studio.cv2d_source_provenance import collect_extended
+                    remote,source=collect_extended(db,asset,session,authority)
+                    group=source["groupId"]
+                    provenance=canonical(source)
+                pinned=binding(db,identifier)
+                require(pinned is not None,"CV2D_CURRENT_TAXONOMY_REQUIRED")
+                labels=json.loads(pinned["material_json"])
+                objects=validate_objects(objects,asset["width"],asset["height"],{row["id"] for row in instance_rows(snapshot_for(db,pinned))})
+                attributes={"material":{},"instances":{}}
+                disposition="ANNOTATED" if objects else "UNLABELED"
+                if rev is not None:
+                    old_pin,old_objects,old_labels,old_attrs,old_disposition=_saved_fields(db,identifier,rev)
+                    if old_pin["sha"]==pinned["sha"]:
+                        if old_labels==labels:
+                            attributes["material"]=old_attrs["material"]
+                        by_id={obj["id"]:obj for obj in old_objects}
+                        attributes["instances"]={obj["id"]:old_attrs["instances"][obj["id"]] for obj in objects if by_id.get(obj["id"])==obj and obj["id"] in old_attrs["instances"]}
+                        if objects==old_objects and self.canvas.intent_enabled:
+                            disposition=old_disposition
+                require((pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"])==
+                        (descriptor.project_id,descriptor.taxonomy_id,descriptor.version,descriptor.sha256),
+                        "CV2D_CURRENT_TAXONOMY_REQUIRED")
+                cached=db.execute("""SELECT payload FROM project_taxonomy_snapshots
+                    WHERE project_id=? AND taxonomy_id=? AND version=?""",
+                    (descriptor.project_id,descriptor.taxonomy_id,descriptor.version)).fetchone()
+                require(cached is not None and cached[0]==taxonomy,"CV2D_TAXONOMY_BYTES_MISMATCH")
+                revision={"projectId":session.project_id,"userId":session.user_id,"imageId":identifier,
+                    "annotationRevision":expected+1,"imageSha256":asset["canonical_sha"],
+                    "taxonomySha256":descriptor.sha256,"width":asset["width"],"height":asset["height"],
+                    "materialCategoryIds":labels,"objects":objects,"attributes":attributes,
+                    "imageDisposition":disposition,
+                    "sourceSha256":remote.sha256,"groupId":group,"provenanceSha256":digest(provenance),
+                    "saraProvenanceSha256":None}
+                return asset,revision,provenance
+
             projection = None
             evidence_note = "Task Evidence: политика не выбрана."
             if bound is not None and policies:
@@ -2025,18 +2114,17 @@ class ClientWindow(StudioWindow):
                 if self.asset is None or self.asset["id"] != asset["id"] or self.canvas.objects != objects:
                     raise ValueError("Контекст редактора изменился.")
                 _scope(self.studio, self.session, self.authority)
-                descriptor, taxonomy = TaxonomyAuthority(self.authority).current(self.session)
+                descriptor, taxonomy = current_taxonomy()
                 bundle, frozen = _policy_bundle(claims)
                 with readonly(self.authority.db) as db:
                     verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
                 with readonly(self.studio.db_path) as db:
-                    _, revision, _ = _context(self.studio, db, self.session, self.authority,
-                                               asset["id"], self.asset["revision"], descriptor, taxonomy)
-                revision["objects"] = copy.deepcopy(objects)
+                    _, revision, _ = prospective_context(self.studio, db, self.session, self.authority,
+                                               asset["id"], self.asset["revision"], descriptor, taxonomy, objects)
                 _, results = build_evidence_set(descriptor, taxonomy, revision, frozen)
                 with readonly(self.authority.db) as db:
                     verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
-                if TaxonomyAuthority(self.authority).current(self.session) != (descriptor, taxonomy):
+                if current_taxonomy() != (descriptor, taxonomy):
                     raise ValueError("Таксономия изменилась.")
                 facts = frozen[0][2]
                 outcome = results[sha]
@@ -2044,6 +2132,7 @@ class ClientWindow(StudioWindow):
                     "taskProfile": profile, "policySha256": sha,
                     "facts": facts, "validation": outcome,
                     "reviewVerified": False, "trainingEligible": False,
+                    "prospectiveRevision": revision["annotationRevision"], "persisted": False,
                 }
                 if profile == "CLASSIFICATION":
                     projection["representation"] = "CLASS_STATES"
