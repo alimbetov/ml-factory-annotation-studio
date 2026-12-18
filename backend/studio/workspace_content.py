@@ -5,6 +5,7 @@ phase. Each object is verified before publishing and after publication.
 """
 from __future__ import annotations
 import hashlib
+from contextlib import ExitStack
 from .db import PROJECT_ID, transaction, utc_now
 from .images import digest
 from .content_store import ContentStore, CHUNK, MAX_OBJECT_BYTES
@@ -47,7 +48,8 @@ class WorkspaceContent:
 
     def _mirror_blob(self, identifier, column, sha, seen, checkpoint, failure_hook):
         # The workspace writer boundary must remain held by the caller.
-        with transaction(self.db_path) as db:
+        with ExitStack() as snapshot:
+            db=snapshot.enter_context(transaction(self.db_path))
             hash_column={"source_blob":"source_sha","canonical_blob":"canonical_sha"}[column]
             row=db.execute(f"SELECT rowid,length({column}),{hash_column} FROM assets WHERE id=? AND project_id=?",
                            (identifier,PROJECT_ID)).fetchone()
@@ -58,39 +60,42 @@ class WorkspaceContent:
                 raise ValueError("Source BLOB authority changed")
             if size>MAX_OBJECT_BYTES:
                 raise ValueError("Content object exceeds budget")
-            with db.blobopen("assets",column,rowid,readonly=True) as stream:
-                existing=self.store.path_for(sha).exists()
-                if sha in seen or existing or size==0:
-                    checksum=hashlib.sha256()
-                    while True:
-                        checkpoint()
-                        chunk=stream.read(CHUNK)
-                        if not chunk:
-                            break
-                        checksum.update(chunk)
-                    if checksum.hexdigest()!=sha:
-                        raise ValueError("Source BLOB checksum mismatch")
-                    if sha in seen:
-                        return
-                    if size==0:
-                        self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
-                        return
-                checkpoint()
-                self._state(sha,"INTENT")
-                failure_hook("INTENT")
-                if existing:
-                    # Legacy API retains directory sync and existing-object verification.
-                    self.store.finish_existing(sha,size,checkpoint=checkpoint)
-                else:
-                    def written():
-                        self._state(sha,"WRITTEN")
-                        failure_hook("WRITTEN")
-                        checkpoint()
-                    self.store.put_stream(stream,expected_sha=sha,expected_size=size,
-                                          checkpoint=checkpoint,on_written=written)
-                self._state(sha,"PUBLISHED")
-                failure_hook("PUBLISHED")
-                self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
+            stream=snapshot.enter_context(db.blobopen("assets",column,rowid,readonly=True))
+            existing=self.store.path_for(sha).exists()
+            if sha in seen or existing or size==0:
+                checksum=hashlib.sha256()
+                while True:
+                    checkpoint()
+                    chunk=stream.read(CHUNK)
+                    if not chunk:
+                        break
+                    checksum.update(chunk)
+                if checksum.hexdigest()!=sha:
+                    raise ValueError("Source BLOB checksum mismatch")
+                if sha in seen:
+                    return
+                snapshot.close()
+                if size==0:
+                    self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
+                    return
+            checkpoint()
+            self._state(sha,"INTENT")
+            failure_hook("INTENT")
+            if existing:
+                # Legacy API retains directory sync and existing-object verification.
+                self.store.finish_existing(sha,size,checkpoint=checkpoint)
+            else:
+                def written():
+                    # put_stream has consumed, hashed and fsynced the staging file.
+                    snapshot.close()
+                    self._state(sha,"WRITTEN")
+                    failure_hook("WRITTEN")
+                    checkpoint()
+                self.store.put_stream(stream,expected_sha=sha,expected_size=size,
+                                      checkpoint=checkpoint,on_written=written)
+            self._state(sha,"PUBLISHED")
+            failure_hook("PUBLISHED")
+            self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
         # Release the BLOB handle and read snapshot before committing journal
         # authority. Check the current reference in the same write transaction.
         checkpoint()
