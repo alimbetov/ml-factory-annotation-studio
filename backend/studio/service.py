@@ -182,7 +182,7 @@ class Studio:
         with transaction(self.db_path) as db:
             return self._asset_page(db)
 
-    def list_assets_page(self, *, after=None, limit=128):
+    def list_assets_page(self, *, after=None, limit=128, metadata_only=False):
         """Bounded page with an exclusive (created_at, id) cursor.
 
         Each call is a separate read snapshot; refresh after workspace mutations.
@@ -193,16 +193,20 @@ class Studio:
                 len(after)!=2 or not all(isinstance(x,str) for x in after)):
             raise ValueError("Invalid asset page cursor")
         with transaction(self.db_path) as db:
-            return self._asset_page(db,after=after,limit=limit)
+            return self._asset_page(db,after=after,limit=limit,metadata_only=metadata_only)
 
-    def _asset_page(self, db, *, after=None, limit=None):
+    def _asset_page(self, db, *, after=None, limit=None, metadata_only=False):
         query="""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
-            a.created_at,r.revision,r.status,r.objects_json
+            a.created_at,r.revision,r.status,{geometry}
             FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
             AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
             WHERE a.project_id=? AND NOT EXISTS
             (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
             AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)"""
+        geometry=("CASE WHEN r.objects_json IS NULL THEN 0 "
+                  "ELSE json_array_length(r.objects_json) END AS object_count"
+                  if metadata_only else "r.objects_json")
+        query=query.format(geometry=geometry)
         params=(PROJECT_ID,)
         if after is not None:
             query+=" AND (a.created_at,a.id)>(?,?)"
@@ -215,8 +219,22 @@ class Studio:
         more=limit is not None and len(rows)>limit
         if more:
             rows=rows[:limit]
-        items=[self._current(db,row,revision_row=row if row["revision"] is not None else None,
-                             prefetched=True) for row in rows]
+        if metadata_only:
+            items=[]
+            for row in rows:
+                count=row["object_count"]
+                disposition=(image_disposition(db,row["id"],row["revision"],bool(count))
+                             if row["revision"] is not None else "UNLABELED")
+                items.append({"id":row["id"],"name":row["name"],"kind":row["kind"],
+                              "width":row["width"],"height":row["height"],
+                              "revision":row["revision"] if row["revision"] is not None else 0,
+                              "status":row["status"] if row["revision"] is not None else "DRAFT",
+                              "imageDisposition":disposition,"objectCount":count,
+                              "parentId":row["parent_id"],"operation":row["operation"],
+                              "groupId":row["group_id"]})
+        else:
+            items=[self._current(db,row,revision_row=row if row["revision"] is not None else None,
+                                 prefetched=True) for row in rows]
         if limit is None:
             return items
         return {"items":items,"nextCursor":(rows[-1]["created_at"],rows[-1]["id"]) if more else None}
