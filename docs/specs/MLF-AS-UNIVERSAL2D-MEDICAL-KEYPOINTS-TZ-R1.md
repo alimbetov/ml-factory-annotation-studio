@@ -1,10 +1,10 @@
-# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.2
+# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.3
 ## Единая Universal2D платформа: Native Pixels, DICOM SEG, Scientific Measurements и последующее Anatomy Keypoints
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
-| Редакция | v1.2 · 18.12.2026 |
+| Редакция | v1.3 · 18.12.2026 |
 | Репозиторий | alimbetov/ml-factory-annotation-studio |
 | Ветка проектирования | docs/universal2d-medical-scientific |
 | Исходный baseline main | 7574a78b6357734d5e4147c84e3db78a3f08396a |
@@ -95,6 +95,34 @@ The following decisions extend the existing MED.R2/MR.R5–R10/TZ.RQ.1–9 revie
 | Keypoints | Stable template/visibility/source representation only as independently admitted R9 after applicable medical seal | Existing R9/COCO.12 remains FUTURE; no seventh active profile or fake region-based point truth |
 
 Owner has agreed the design direction and priority of these contract decisions. Their detailed physical schema, dependencies/versions, numeric limits, domain protocols, approved fixtures and actual implementation remain OPEN until MED.R2/MR review. Before implementation, refresh the baseline against the then-current approved Geometry/ISTE/Canvas and Foundation; lab/feature timings are not qualification of native medical decoding, measurements or storage.
+
+### 3.3 Universal Taxonomy & Scientific Ontology Interoperability (MED.R2 / MED.R6 / MED.R9)
+
+Решение владельца от 18.12.2026: сохранить [mlH915](mlH915.md) единым стандартом внутренней идентификации категорий ML Factory для Computer Vision, Medical Imaging, Scientific Imaging и перспективного Audio ML. Внешние научные онтологии дополняют семантику, но не заменяют внутреннюю authority. Это уточнение MED.R2, MED.R6 и MED.R9, не изменение mlH915 и не новый этап.
+
+**Identity invariants.** H9_333_V1 — активный design profile; H9_2223_V1, H12_3333_V1, H15_33333_V1 остаются RESERVED. Сохранять фиксированные widths, ведущие нули, parent rules, scope/assignable/active, category_code + category_title из pinned snapshot, неизменяемую опубликованную identity и deterministic COCO ID. Полная identity: projectId + taxonomyId + profileCode + category_code, с tenant scope при серверной authority. Один профиль на семейство; смена профиля только по действующему контракту. Не считать совпадающие локальные коды разных таксономий одной категорией. Training Class Compiler, class_rank, model-specific indices и pinned class_mapping не меняются. Текущие документированные лимиты 2000 категорий, 1 MiB snapshot, COCO INT32 не увеличиваются автоматически; фактический актуальный runtime сверить при MED.R2. Числовая ёмкость не доказывает масштабируемость UI, storage, wire и независимых consumers.
+
+**External Semantic Mapping — logical contract candidate.** Сопоставление относится к категории и версии утверждённой taxonomy, а не дублируется в каждой аннотации. Минимальные логические поля: scoped local category identity, local taxonomy version/digest, external system/namespace (and edition where applicable), external concept identifier as string, terminology release/version, authoritative display/definition reference, directed relation, intended domain/exchange role, mapping review/approval and immutable mapping revision/digest. Учитывать licensing and permitted redistribution of external terminology. Не требовать полного импорта онтологии или обращения в сеть при каждом экспорте. Физический формат, место хранения и API остаются OPEN; reuse existing authority/metadata, не расширять строгие legacy DTO неизвестными полями.
+
+| Relation (local → external) | Meaning / use |
+|---|---|
+| EXACT | Эквивалентность понятия в утверждённом scope; допускается только в квалифицированной проекции, при выполнении всех остальных условий обмена |
+| BROADER | Внешнее понятие шире локального; не эквивалентность |
+| NARROWER | Внешнее понятие уже локального; не эквивалентность |
+| RELATED | Семантическая связь без эквивалентности |
+| UNMAPPED | Отсутствие установленного соответствия; отсутствие записи допустимо для локальной разметки, если политика не требует mapping |
+
+Один локальный класс может иметь несколько внешних связей по системе/роли/версии; для конкретного export slot необходим однозначный approved mapping. Не выводить EXACT из совпадения названий, parent links или похожести текста. Внешняя полииерархия/граф отношений не переписывает дерево mlH915. Не выполнять автоматические category merge, ancestor propagation, reclassification, training remap, fallback или миграцию старых labels. Неоднозначное, отозванное, неподтверждённое или несовместимое сопоставление блокирует затронутый обмен, а не локальную работу, где внешнее кодирование не требуется. Неполное соответствие не становится EXACT автоматически; отдельная явно утверждённая lossy projection, если когда-либо нужна, не изменяет исходную truth и требует собственного допустимого контракта. Новый mapping release не переписывает historical snapshot, dataset, revision или model. Экспорт/recipe закрепляет точные версии и digest применённых mapping и taxonomy, сохраняет provenance и проверяемый результат.
+
+| Domain | First use / boundary |
+|---|---|
+| Medical Imaging | SNOMED CT и применимые DICOM coded concepts: отдельные утверждённые значения для Segmented Property Category, Segmented Property Type, Anatomic Region и modifiers/laterality, где требуются или применимы. Проверить Code Value, Coding Scheme Designator/Version (when applicable), Code Meaning, контекст и допустимость комбинации по pinned DICOM edition. Одна ссылка на орган не является полным SEG semantic contract. |
+| Scientific Imaging | NCBI Taxonomy, Uberon, Cell Ontology — кандидаты для selected taxa/anatomy/cell types. Локальный класс допустим без внешнего аналога; не копировать всю внешнюю иерархию в mlH915. |
+| Audio & Bioacoustics | AudioSet и применимые биологические справочники — future candidates только для semantic interoperability. Species, vocalization/event, context, instance/individual identity и time/frequency coordinates имеют разные роли. Никакого audio runtime, нового task profile или расширения IMAGE_2D scope этим ТЗ. |
+
+**Multi-dimensional semantics.** Независимые признаки связывать по утверждённому task/attribute/evidence contract, а не создавать произведение всех комбинаций в одном category_code. Пример: region category «орган», laterality и physical area; либо future acoustic event, species, time interval, observer confidence и review. Категориальные признаки используют scoped mlH915 identity там, где это требуется, измерения — числа с единицами, validity и provenance, instance identity не является category. Не добавлять второй primary class, multi-label task или новые поля аннотации без отдельного согласования. У существующего COCO instance сохраняется одна primary category_id по текущему контракту; дополнительные факты не превращаются автоматически в training targets.
+
+**Acceptance within existing MED.R2/R6/R9 gates.** Зафиксировать минимальный approved subset и независимую expert terminology review; проверить scoped identity collision, exact/narrower/broader/related direction, missing/ambiguous mapping, unsupported external release, retired concept, malformed codes, role/laterality mismatch, tampered mapping digest, stale/revoked authority, historical export reproducibility и независимый DICOM validator/consumer. Unchanged COCO/category identity/class mapping, prior snapshot bytes and legacy imports remain exact; unsupported export denied without partial publication. Для first scientific TIFF route external mapping optional unless the approved domain policy requires it. Для DICOM SEG обязательны применимые подтверждённые coded attributes. Не вводить новый Ontology Engine, graph database, microservice, full ontology sync или самостоятельный gate. Все runtime predicates OPEN; Feature Freeze / implementation HOLD сохраняются.
 
 ## 4. MED.R2 / TR — инвентаризация и Native Pixel Foundation
 
@@ -195,7 +223,7 @@ Scope: отдельная исходная 2D grid, 1..N независимых 
 |---|---|
 | Source resolve | Проверить referenced SOP Instance UID/class, frame number when applicable, source digest and authoritative identity, same plane/orientation/position/spacing where applicable; exact Rows/Columns; wrong/missing source rejects |
 | Import | Decode bit-packed BINARY correctly incl. non-byte-aligned dimensions; valid Segment Sequence/frame references; preserve distinct segment identity, instance multiplicity, empty-mask policy и overlaps; ambiguous mapping or unsupported empty/missing frame semantics deny |
-| Taxonomy | Versioned mapping mlH915 category_code to DICOM coded property category/type, optional qualified anatomy terminology, approved laterality; no fabricated code or category from free-text label; retain source segment mapping and identity |
+| Taxonomy | Approved versioned scoped mlH915 external mapping per §3.3 to applicable DICOM coded property category/type, anatomy terminology and laterality; no fabricated codes, free-text equivalence or implicit fallback; retain source segment mapping and identity |
 | Edit | Imported masks DRAFT, exact RLE; ordinary overlapping instances legal; ISTE only explicitly eligible exclusive semantic domain; current revision/task/review invalidation on mutations |
 | Export | Exact approved revision and qualified policy/coverage; generated SEG SOP Instance UID, correct source/frame references, segment numbers/labels/coded attributes, algorithm type/name/identification reflecting actual workflow, derivation/provenance; separate SEG from source image bytes |
 | ROI | Crop/SARA region cannot be falsely exported as full original image. First subset: full exact source grid only, unless separately approved and independently proved placement/coverage or derived-image reference contract; unannotated outside ROI not assumed negative |
@@ -284,7 +312,7 @@ Budget protocol MED.R2: freeze allowed bytes/pixels/pages/frames, decoded/scratc
 | Calibration / metadata | Approved interpretation and display oracle, exact grid & ROI export rules; open |
 | Privacy | Authorized deidentified source policy, confidentiality options, UID mapping, logging and data rights; open |
 | Resources / dependencies | Numeric bounds, reference hardware, licensing/pinned decoder/writer and native bundles; open |
-| Medical terminology | Approved mlH915 ↔ DICOM terminology mapping, expert review and scope; open |
+| Universal Taxonomy & Scientific Ontology Interoperability | Owner agreed 18.12.2026: retain mlH915 identity/profile/COCO/compiler unchanged; approved versioned external mappings per §3.3, DICOM first, other scientific and audio candidates only when needed. Exact physical representation, terminology release/license, mapping subset, authority and acceptance evidence OPEN for MED.R2/R6/R9; audio implementation HOLD |
 | Scientific reference | Modality-specific floors, sampling, metrics and adjudication; open |
 | R9 admission | Separate geometry/task/template/exchange design and owner approval after medical scope; future |
 
@@ -299,4 +327,4 @@ No new release gate from documentation alone. Freeze approved contracts before r
 - [pydicom](https://pydicom.github.io/pydicom/), [highdicom](https://highdicom.readthedocs.io/), [3D Slicer documentation](https://slicer.readthedocs.io/) — candidates for investigation, not admitted dependencies or proven consumers.
 - [COCO data format](https://cocodataset.org/#format-data), [Ultralytics Pose dataset](https://docs.ultralytics.com/datasets/pose/) — future R9 reference formats; pin exact versions and verify actual consumers.
 
-Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.2 specification captures the owner-approved product direction and prioritizes the two existing-contract vertical business routes, but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
+Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.3 specification captures the owner-approved product direction and prioritizes the two existing-contract vertical business routes and owner-approved mlH915 ontology interoperability (§3.3), but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
