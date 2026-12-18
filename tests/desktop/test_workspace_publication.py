@@ -44,3 +44,30 @@ def test_sqlite_backup_remains_self_contained(tmp_path):
         assert studio.get_image("demo-image")==original
         assert studio.mirror_workspace()==1
         assert studio.content.store.read(digest(original))==original
+
+
+def test_asset_keyset_matches_legacy_list(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        expected=studio.list_assets()
+        actual=[]
+        cursor=None
+        while True:
+            page=studio.list_assets_page(after=cursor,limit=1)
+            assert len(page["items"])<=1
+            actual.extend(page["items"])
+            next_cursor=page["nextCursor"]
+            if next_cursor is None:
+                break
+            assert next_cursor!=cursor
+            cursor=next_cursor
+            assert len(actual)<=len(expected)
+        assert actual==expected
+        for item in actual:
+            assert studio.get_asset(item["id"])==item
+
+
+@pytest.mark.parametrize("limit",[0,-1,201,True,"1"])
+def test_asset_keyset_rejects_invalid_limit(tmp_path,limit):
+    with Studio(tmp_path/"work") as studio:
+        with pytest.raises(ValueError,match="page limit"):
+            studio.list_assets_page(limit=limit)
