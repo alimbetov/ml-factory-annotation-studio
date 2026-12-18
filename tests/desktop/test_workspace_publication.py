@@ -198,3 +198,42 @@ def test_mirror_detects_inventory_drift(tmp_path):
                 changed=True
         with pytest.raises(ValueError,match="Source inventory changed|Source BLOB authority changed"):
             studio.content.mirror(failure_hook=hook)
+
+
+def test_backup_rejects_corrupt_authoritative_blob(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        with sqlite3.connect(studio.db_path) as db:
+            db.execute("UPDATE assets SET canonical_blob=? WHERE id='demo-image'",(b"corrupt",))
+        backup=tmp_path/"backup.sqlite3"
+        with pytest.raises(ValueError,match="checksum"):
+            studio.backup_workspace(backup)
+        assert not backup.exists()
+        assert not list(tmp_path.glob(".mlf-backup-*"))
+
+
+def test_sqlite_health_reports_publication_state(tmp_path):
+    from backend.studio.storage_inventory import sqlite_health
+    with Studio(tmp_path/"work") as studio:
+        before=sqlite_health(studio.db_path)
+        assert before["logicalBytes"]==before["pageSize"]*before["pageCount"]
+        assert before["physicalBytes"]==sum(before["databaseFiles"].values())
+        studio.mirror_workspace()
+        after=sqlite_health(studio.db_path)
+        assert after["publicationStates"]["COMMITTED"]==1
+        assert after["incompletePublications"]==0
+        assert after["journalMode"].lower()=="wal"
+
+
+def test_mirror_disk_admission_precedes_publication(tmp_path,monkeypatch):
+    from backend.studio import workspace_content
+    with Studio(tmp_path/"work") as studio:
+        sha=digest(studio.get_image("demo-image"))
+        def reject(*args,**kwargs):
+            raise ValueError("disk budget")
+        monkeypatch.setattr(workspace_content,"require_ingest_capacity",reject)
+        with pytest.raises(ValueError,match="disk budget"):
+            studio.mirror_workspace()
+        assert not studio.content.store.path_for(sha).exists()
+        assert not list(studio.content.store.root.glob(".stream-pending-*"))
+        with sqlite3.connect(studio.db_path) as db:
+            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
