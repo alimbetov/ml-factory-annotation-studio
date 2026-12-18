@@ -3020,6 +3020,7 @@ class StudioWindow(QMainWindow):
         items = self.studio.list_asset_metadata()
         switching=self._switching
         self._switching = True
+        blocked = self.asset_list.blockSignals(True)
         try:
             self.asset_list.clear()
             selected_row = -1
@@ -3040,6 +3041,7 @@ class StudioWindow(QMainWindow):
             if selected_row >= 0:
                 self.asset_list.setCurrentRow(selected_row)
         finally:
+            self.asset_list.blockSignals(blocked)
             self._switching = switching
         self.filter_materials()
         approved = sum(item["status"] == "APPROVED" for item in items)
