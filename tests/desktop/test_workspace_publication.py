@@ -82,3 +82,36 @@ def test_lightweight_metadata_matches_full_geometry_contract(tmp_path):
         page=studio.list_assets_page(limit=1,metadata_only=True)
         assert page["items"]==expected[:1]
         assert all("objects" not in item for item in page["items"])
+
+
+def test_metadata_scale_and_actual_query_plan(tmp_path):
+    from backend.studio.db import transaction
+    from time import perf_counter
+    with Studio(tmp_path/"work") as studio:
+        with transaction(studio.db_path,write=True) as db:
+            db.executemany("""INSERT INTO assets
+                (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
+                SELECT ?,project_id,name,kind,source_id,source_blob,source_sha,source_format,
+                 canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at
+                FROM assets WHERE id='demo-image'""",
+                ((f"scale-{i:05d}",) for i in range(9999)))
+        with transaction(studio.db_path) as db:
+            statements=[]
+            db.set_trace_callback(statements.append)
+            first=studio._asset_page(db,limit=128,metadata_only=True)
+            studio._asset_page(db,after=first["nextCursor"],limit=128,metadata_only=True)
+            db.set_trace_callback(None)
+            queries=[sql for sql in statements if "FROM assets a LEFT JOIN" in sql]
+            assert len(queries)==2
+            for sql in queries:
+                plan=[row[3] for row in db.execute("EXPLAIN QUERY PLAN "+sql)]
+                assert any("assets_project_created_idx" in step for step in plan),plan
+                assert not any("TEMP B-TREE FOR ORDER BY" in step for step in plan),plan
+        start=perf_counter()
+        metadata=studio.list_asset_metadata()
+        elapsed=perf_counter()-start
+        assert len(metadata)==10000
+        assert len({item["id"] for item in metadata})==10000
+        assert all("objects" not in item for item in metadata)
+        print(f"metadata_10000_seconds={elapsed:.6f}")
