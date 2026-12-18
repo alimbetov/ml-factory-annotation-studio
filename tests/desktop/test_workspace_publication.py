@@ -96,6 +96,20 @@ def test_metadata_scale_and_actual_query_plan(tmp_path):
                  canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at
                 FROM assets WHERE id='demo-image'""",
                 ((f"scale-{i:05d}",) for i in range(9999)))
+            import json
+            geometry=json.dumps([{"id":f"object-{i}","polygon":[[1,1],[10,1],[10,10],[1,10]]}
+                                 for i in range(32)])
+            db.executemany("""INSERT INTO annotation_revisions
+                (asset_id,revision,status,objects_json,actor,created_at)
+                SELECT id,1,'DRAFT','[]','qualification',created_at
+                FROM assets WHERE id=?""",
+                ((f"scale-{i:05d}",) for i in range(9999)))
+            db.executemany("""INSERT INTO annotation_revisions
+                (asset_id,revision,status,objects_json,actor,created_at)
+                SELECT id,2,?,?,'qualification',created_at
+                FROM assets WHERE id=?""",
+                (("APPROVED" if i%2 else "DRAFT",geometry,f"scale-{i:05d}")
+                 for i in range(9999)))
         with transaction(studio.db_path) as db:
             statements=[]
             db.set_trace_callback(statements.append)
@@ -114,4 +128,11 @@ def test_metadata_scale_and_actual_query_plan(tmp_path):
         assert len(metadata)==10000
         assert len({item["id"] for item in metadata})==10000
         assert all("objects" not in item for item in metadata)
-        print(f"metadata_10000_seconds={elapsed:.6f}")
+        assert all(item["revision"]==2 and item["objectCount"]==32
+                   for item in metadata if item["id"].startswith("scale-"))
+        start=perf_counter()
+        full=studio.list_assets()
+        baseline=perf_counter()-start
+        assert metadata==[{**{k:v for k,v in item.items() if k!="objects"},
+                           "objectCount":len(item["objects"])} for item in full]
+        print(f"metadata_10000_seconds={elapsed:.6f} legacy_seconds={baseline:.6f}")
