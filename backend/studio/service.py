@@ -1169,9 +1169,8 @@ class Studio:
                     if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or target.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise ValueError("Резервная копия не прошла проверку целостности")
                     target.execute("PRAGMA journal_mode=DELETE")
-                    if target.execute("PRAGMA user_version").fetchone()[0] in (8,9):
-                        from .workspace_restore import verify_database
-                        verify_database(target,allow_candidate_v8=True,allow_candidate_v9=True)
+                    from .workspace_restore import verify_database
+                    verify_database(target,allow_candidate_v8=True,allow_candidate_v9=True)
                 finally:
                     target.close()
             with open(temporary, "r+b") as result:
