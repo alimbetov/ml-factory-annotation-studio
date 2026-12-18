@@ -54,10 +54,25 @@ def test_canvas_operation_undo_redo():
     from backend.studio.db import demo_png
     app=QApplication.instance() or QApplication([])
     canvas=Canvas();canvas.set_asset(demo_png(),[])
-    canvas._remember();canvas.objects=[{"id":"sample"}];canvas.mask_operation={"operation":"OPEN"}
-    canvas.undo();assert canvas.objects==[] and canvas.mask_operation is None
-    canvas.redo();assert canvas.objects==[{"id":"sample"}] and canvas.mask_operation=={"operation":"OPEN"}
-    canvas.set_asset(demo_png(),[]);assert canvas.mask_operation is None
+    try:
+        w,h=canvas.image.width(),canvas.image.height()
+        mask=np.zeros((h,w),dtype=np.uint8)
+        mask[10:40,10:40]=1
+        obj={"id":"sample","categoryId":"class-1","geometryType":"MASK",
+             "maskRle":mask_from_array(mask,w,h)}
+        event={"operation":"OPEN","parameters":{"value":1},
+               "sourceId":"sample","outputs":[obj]}
+        assert canvas._commit_draft([obj],mask_operation=event,replace_mask=True)
+        assert canvas.objects==[obj] and canvas.mask_operation==event
+        assert len(canvas._undo)==1
+        canvas.undo()
+        assert canvas.objects==[] and canvas.mask_operation is None
+        canvas.redo()
+        assert canvas.objects==[obj] and canvas.mask_operation==event
+        canvas.set_asset(demo_png(),[])
+        assert canvas.mask_operation is None
+    finally:
+        canvas.close()
 
 
 def test_interactive_seeds_preview_and_invalidate():

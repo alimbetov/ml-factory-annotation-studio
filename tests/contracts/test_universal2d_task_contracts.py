@@ -567,8 +567,23 @@ def test_intent_profile_requires_region_without_changing_task_evidence(intent,to
     region=intent=="REGION_CONTOUR"
     assert checks[digest(p)]["status"]==("REVIEW_REQUIRED" if region else "BLOCKED")
     assert checks[digest(p)]["nonRegionObjectIds"]==([] if region else ["o"])
-    assert checks[digest(q)]["status"]=="REVIEW_REQUIRED"
+    assert checks[digest(q)]["status"]==("BLOCKED" if intent=="UNKNOWN" else "REVIEW_REQUIRED")
+    assert checks[digest(q)]["unknownObjectIds"]==(["o"] if intent=="UNKNOWN" else [])
     assert all(not x["reviewVerified"] and not x["trainingEligible"] for x in checks.values())
     assert build_evidence(d,t,p,digest(p),rev,facts)==original
     with pytest.raises(ValueError):
         check_geometry_intent_profiles(raw,digest(raw),d,t,dict(rev,annotationRevision=2),pins)
+
+@pytest.mark.parametrize("profile",["OBJECT_DETECTION","ORIENTED_BOUNDING_BOX"])
+def test_unknown_intent_blocks_extent_diagnostic_not_legacy_facts(profile):
+    from backend.studio.cv2d_task_policy import build_geometry_intent,check_geometry_intent_profiles
+    d,t=tax();p=policy(d,t,profile);pins={digest(p):p}
+    rev=revision(d,objects=[rect("o","d")])
+    facts={"objectCoverage":"COMPLETE","negativeConfirmed":False}
+    original=build_evidence(d,t,p,digest(p),rev,facts)
+    raw=build_geometry_intent(d,t,rev,pins,{"o":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}})
+    check=check_geometry_intent_profiles(raw,digest(raw),d,t,rev,pins)[digest(p)]
+    assert check["status"]=="BLOCKED" and check["unknownObjectIds"]==["o"]
+    assert check["nonRegionObjectIds"]==[]
+    assert not check["reviewVerified"] and not check["trainingEligible"]
+    assert build_evidence(d,t,p,digest(p),rev,facts)==original

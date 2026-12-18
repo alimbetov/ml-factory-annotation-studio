@@ -1,27 +1,14 @@
 name: Universal2D candidate kernels
 on:
   push:
-    branches: [main]
-    paths:
-      - 'backend/studio/**'
-      - 'desktop/cv2d_task_dialog.py'
-      - 'desktop/client_shell.py'
-      - 'tests/desktop/test_universal2d*.py'
-      - 'tests/contracts/test_universal2d*.py'
-      - 'tests/contracts/test_training_class_mapping.py'
-      - 'tests/desktop/test_geometry_tools_r14.py'
-      - 'tests/desktop/test_mock_dataset.py'
-      - 'tests/desktop/test_cross_origin_dataset.py'
-      - 'tests/desktop/test_mock_review*.py'
-      - 'backend/requirements*.txt'
-      - 'docs/contracts/cv2d-*.schema.json'
-      - 'scripts/qualify_cv2d_resources.py'
-      - '.github/workflows/universal2d-kernels.yml'
+    branches: [main, feature/geometry-portfolio-r1-r7]
+    # Exact-SHA kernel evidence must include GUI-only and documentation candidate commits.
   workflow_dispatch:
 # Preserve independent manual/release qualifications, including pending runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 
 permissions:
   contents: read
@@ -44,9 +31,19 @@ jobs:
           python-version: '3.12'
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 ffmpeg
-      - run: python -m pip install -r backend/requirements-dev.txt
+      - if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
       - if: runner.os == 'Linux'
         run: echo "MLF_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+      - if: runner.os == 'Windows'
+        run: '"MLF_REQUIRE_FFMPEG=1" >> $env:GITHUB_ENV'
       - run: python -m pytest -q -rs tests/desktop/test_universal2d_geometry_baseline.py tests/desktop/test_universal2d_geometry_kernels.py tests/desktop/test_geometry_tools_r14.py tests/contracts/test_universal2d_task_contracts.py tests/contracts/test_training_class_mapping.py tests/desktop/test_mock_dataset.py tests/desktop/test_cross_origin_dataset.py tests/desktop/test_universal2d_revision_draft.py tests/desktop/test_universal2d_submission.py tests/desktop/test_universal2d_preview.py
       - if: runner.os == 'Linux'
         run: python scripts/qualify_cv2d_resources.py

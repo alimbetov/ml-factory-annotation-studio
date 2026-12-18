@@ -1,0 +1,56 @@
+name: ISTE runtime regression
+on:
+  push:
+    branches: [main, feature/geometry-portfolio-r1-r7]
+  workflow_dispatch:
+# Preserve independent manual/release qualifications, including pending runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+
+permissions:
+  contents: read
+jobs:
+  lab:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-portfolio-r1-r7'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==1.26.4 pycocotools==2.0.10 opencv-python-headless==4.11.0.86 pytest==9.2.0 Pillow==13.0.0 shapely==2.1.2
+      - run: python -c "import pycocotools.mask, cv2, numpy"
+      - run: python -m pytest -q -rs experiments/iste_r1/test_iste_geometry.py experiments/iste_r1/test_iste_spatial.py experiments/iste_r1/test_iste_advanced.py experiments/iste_r1/test_iste_runtime.py experiments/iste_r1/test_iste_stabilization.py --junitxml=iste-lab.xml
+      - name: Require all tests executed
+        run: python -c "import xml.etree.ElementTree as E; r=E.parse('iste-lab.xml').getroot(); s=r.findall('testsuite'); assert sum(int(x.get('tests','0')) for x in s)==74 and all(int(x.get(k,'0'))==0 for x in s for k in ('skipped','failures','errors'))"
+      - if: runner.os == 'Linux' || runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mp in 1 10 25 60; do python experiments/iste_r1/qualify_resources.py "$mp"; done | tee iste-resources.jsonl
+      - if: runner.os == 'Linux' || runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for case in objects dense combined; do python experiments/iste_r1/qualify_advanced.py "$case"; done | tee iste-advanced-resources.jsonl
+      - if: runner.os == 'Linux' || runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for case in overlap dense; do python experiments/iste_r1/qualify_stabilization.py "$case"; done | tee iste-stabilization-resources.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iste-lab-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            iste-lab.xml
+            iste-resources.jsonl
+            iste-advanced-resources.jsonl
+            iste-stabilization-resources.jsonl

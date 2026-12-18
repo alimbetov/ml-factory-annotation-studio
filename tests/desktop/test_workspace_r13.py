@@ -55,7 +55,7 @@ def test_workspace_migration_and_interruption(tmp_path):
 
 
 @pytest.mark.parametrize("name,version,message", [
-    ("studio.sqlite3", 8, "новее"),
+    ("studio.sqlite3", 10, "новее"),
     ("mock-authority.sqlite3", 1, "Unsupported MOCK authority"),
     ("mock-authority.sqlite3", 7, "Unsupported MOCK authority"),
 ])
@@ -114,7 +114,7 @@ def test_schema_guard_preserves_current_creation_and_version_ranges(tmp_path, na
 
 
 @pytest.mark.parametrize("name,current,future,message", [
-    ("studio.sqlite3", 7, 8, "новее"),
+    ("studio.sqlite3", 7, 10, "новее"),
     ("mock-authority.sqlite3", 0, 1, "Unsupported MOCK authority"),
 ])
 def test_schema_guard_reads_committed_wal_version(tmp_path, monkeypatch, name, current, future, message):
@@ -170,7 +170,7 @@ def test_schema_guard_rechecks_after_readonly_probe(tmp_path,monkeypatch):
         modes.append(mode)
         if not mode:
             with closing(real_connect(path)) as raw:
-                raw.execute("PRAGMA user_version=8")
+                raw.execute("PRAGMA user_version=10")
                 raw.commit()
         return real_connect(*args,**kwargs)
     monkeypatch.setattr(sqlite3,"connect",traced)
@@ -178,3 +178,64 @@ def test_schema_guard_rechecks_after_readonly_probe(tmp_path,monkeypatch):
         with transaction(path,write=True):
             pytest.fail("Future schema reached transaction")
     assert modes==[True,False]
+
+
+def test_v8_schema_guard_denies_missing_intent_contract_before_mutable_open(tmp_path,monkeypatch):
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as db:
+        db.execute("PRAGMA user_version=8")
+    before=path.read_bytes()
+    modes=[]
+    def traced(*args,**kwargs):
+        modes.append(kwargs.get("uri",False))
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT_SCHEMA_INCOMPLETE"):
+        with transaction(path,write=True):
+            pytest.fail("Malformed v8 reached mutable runtime")
+    assert modes==[True] and path.read_bytes()==before
+
+
+@pytest.mark.parametrize("damage",["noop_trigger","wrong_table","empty"])
+def test_v8_exact_schema_and_anchor_read_only_fence(tmp_path,monkeypatch,damage):
+    from backend.studio.db import geometry_intent_schema_statements
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as db:
+        db.execute("CREATE TABLE annotation_revisions(asset_id TEXT,revision INTEGER,PRIMARY KEY(asset_id,revision))")
+        for sql in geometry_intent_schema_statements().values():
+            if damage=="wrong_table" and sql.startswith("CREATE TABLE"):
+                sql=sql.replace("payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0)","payload BLOB NOT NULL")
+            if damage=="noop_trigger" and "geometry_intent_no_update" in sql:
+                sql=sql.replace("SELECT RAISE(ABORT,'Immutable intent')","SELECT 1")
+            db.execute(sql)
+        if damage!="empty":
+            db.execute("INSERT INTO geometry_intent_evidence VALUES ('a',1,?,?)",(b"x","0"*64))
+        db.execute("PRAGMA user_version=8");db.commit()
+    before=path.read_bytes();modes=[]
+    def traced(*args,**kwargs):
+        modes.append(kwargs.get("uri",False))
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="GEOMETRY_INTENT_(SCHEMA_MISMATCH|EVIDENCE_EMPTY)"):
+        with transaction(path,write=True):pytest.fail("Malformed workspace reached writer")
+    assert modes==[True] and path.read_bytes()==before
+
+def test_v9_requires_exact_iste_schema_before_mutable_open(tmp_path,monkeypatch):
+    from backend.studio.db import geometry_intent_schema_statements
+    path=tmp_path/"studio.sqlite3"
+    real_connect=sqlite3.connect
+    with closing(real_connect(path)) as db:
+        db.execute("CREATE TABLE annotation_revisions(asset_id TEXT,revision INTEGER,PRIMARY KEY(asset_id,revision))")
+        for sql in geometry_intent_schema_statements().values():db.execute(sql)
+        db.execute("INSERT INTO geometry_intent_evidence VALUES ('a',1,?,?)",(b"x","0"*64))
+        db.execute("PRAGMA user_version=9");db.commit()
+    before=path.read_bytes();modes=[]
+    def traced(*args,**kwargs):
+        modes.append(kwargs.get("uri",False))
+        return real_connect(*args,**kwargs)
+    monkeypatch.setattr(sqlite3,"connect",traced)
+    with pytest.raises(ValueError,match="ISTE_REVISION_SCHEMA_INCOMPLETE"):
+        with transaction(path,write=True):pytest.fail("Malformed v9 reached writer")
+    assert modes==[True] and path.read_bytes()==before

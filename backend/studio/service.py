@@ -400,7 +400,16 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
+        # All existing revision writers share this boundary. An intent-bearing
+        # asset cannot escape the versioned workflow by appending a legacy row.
+        if db.execute("PRAGMA user_version").fetchone()[0] in (8,9) and not intent_write:
+            if db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
+                raise ValueError("GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
+        if db.execute("PRAGMA user_version").fetchone()[0]==9 and db.execute(
+                "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
+            if not (intent_write and iste_chain_write):
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
@@ -422,30 +431,38 @@ class Studio:
 
     def set_semantic_attributes(self, identifier, expected, values):
         with transaction(self.db_path,write=True) as db:
-            asset = self._asset(db,identifier)
-            self.require_project_binding(db,identifier)
-            rev = self._expect(db,asset,expected)
-            bound = binding(db,identifier)
-            if bound is None: raise ValueError("Project taxonomy required")
-            objects = json.loads(rev["objects_json"]) if rev else []
-            state = image_disposition(db,identifier,expected,objects) if rev else "UNLABELED"
-            typed_attributes.check_payload(snapshot_for(db,bound),json.loads(bound["material_json"]),objects,values)
-            self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values)
-            return self._current(db,asset)
+            return self._set_semantic_attributes_in_transaction(db,identifier,expected,values)
+
+    def _set_semantic_attributes_in_transaction(self,db,identifier,expected,values,*,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        asset = self._asset(db,identifier)
+        self.require_project_binding(db,identifier)
+        rev = self._expect(db,asset,expected)
+        bound = binding(db,identifier)
+        if bound is None: raise ValueError("Project taxonomy required")
+        objects = json.loads(rev["objects_json"]) if rev else []
+        state = image_disposition(db,identifier,expected,objects) if rev else "UNLABELED"
+        typed_attributes.check_payload(snapshot_for(db,bound),json.loads(bound["material_json"]),objects,values)
+        self._insert_revision(db,identifier,expected+1,"DRAFT",objects,"local-annotator",disposition=state,attributes=values,**({"intent_write":True} if intent_write else {}))
+        return self._current(db,asset)
 
     def save(self, identifier, expected, objects, *, mask_operation=None):
         with transaction(self.db_path, write=True) as db:
             return self._save_draft_in_transaction(db,identifier,expected,objects,mask_operation=mask_operation)
 
-    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None):
+    def _save_draft_in_transaction(self,db,identifier,expected,objects,*,mask_operation=None,intent_write=False,iste_chain_write=False):
         """Existing DRAFT mutation; caller owns the transaction and rollback."""
         if not db.in_transaction:
             raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        if iste_chain_write and not intent_write:
+            raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         asset = self._asset(db, identifier)
         self.require_project_binding(db, identifier)
         previous = self._expect(db, asset, expected)
-        # RLE is transformer-owned: without a mask editor, reject geometry edits that
-        # would leave an old mask attached to a new polygon.
+        # RLE is transformer-owned. Only the versioned caller that has
+        # independently replayed the ordered evidence may publish a changed
+        # RLE representation, including the exact Polygon recovery route.
         old = {item["id"]: item for item in json.loads(previous["objects_json"])} if previous else {}
         for item in objects:
             prior = old.get(item.get("id"))
@@ -454,9 +471,17 @@ class Studio:
                 continue
             if "maskRle" in item or (prior and "maskRle" in prior):
                 if not prior or prior.get("points") != item.get("points") or prior.get("maskRle") != item.get("maskRle"):
-                    raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
+                    if not (iste_chain_write and intent_write):
+                        raise ValueError("Точную маску нельзя изменить без инструмента редактирования масок")
         checked = validate_objects(copy.deepcopy(objects), asset["width"], asset["height"], labels_for(db, identifier))
-        self._insert_revision(db, identifier, expected + 1, "DRAFT", checked, "local-annotator")
+        # Task Evidence refresh of identical geometry preserves an explicit
+        # negative decision. Changed geometry follows the existing invalidation.
+        disposition=image_disposition(db,identifier,expected,checked) if intent_write and previous and checked==list(old.values()) else None
+        if intent_write:
+            self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator",
+                                  disposition=disposition,intent_write=True,iste_chain_write=iste_chain_write)
+        else:
+            self._insert_revision(db,identifier,expected+1,"DRAFT",checked,"local-annotator")
         if mask_operation is not None:
             from .mask_operation_evidence import record
             record(db,asset,expected+1,old,checked,mask_operation)
@@ -623,6 +648,12 @@ class Studio:
 
     def accept_proposal(self, proposal, *, prompts=None, roi=None, prompt_source=None, concept_prompt=None):
         """Explicit acceptance creates a draft only, atomically bound to source and revision."""
+        with transaction(self.db_path,write=True) as db:
+            return self._accept_proposal_in_transaction(db,proposal,prompts=prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
+
+    def _accept_proposal_in_transaction(self,db,proposal,*,prompts=None,roi=None,prompt_source=None,concept_prompt=None,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
         if prompt_source not in (None,"SMART_CONTOUR_V2","SMART_CONTOUR_V2_EDITED","SMART_CONTOUR_V2_1","SMART_CONTOUR_V2_1_EDITED") or (prompt_source and prompts is None):
             raise ValueError("Invalid AI prompt source")
         image = proposal.image
@@ -633,41 +664,40 @@ class Studio:
             ConceptBatch(image,proposal.category,proposal.model,proposal.model_sha256,concept_prompt,(proposal,)).validate()
         elif proposal.model==SAM3_MODEL:
             raise ValueError("Concept prompt required for SAM3 acceptance")
-        with transaction(self.db_path, write=True) as db:
-            asset = self._asset(db, image.asset_id)
-            self.require_project_binding(db, image.asset_id)
-            if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
-                    or (asset["width"],asset["height"]) != (image.width,image.height)):
-                raise ConflictError("Canonical image changed")
-            prior = self._expect(db, asset, image.revision)
-            if prompts is not None:
-                from .segmentation import require_consistent_proposal
-                require_consistent_proposal(proposal,prompts)
-            if roi is not None:
-                from .roi_inference import crop_input
-                from .geometry import coco_stats
-                from pycocotools import mask as cm
-                if prompts is None:raise ValueError("ROI prompts required")
-                _,_,_,expected_roi=crop_input(image,asset["canonical_blob"],prompts)
-                if roi!=expected_roi:raise ValueError("ROI provenance mismatch")
-                l,t,r,b=roi["xyxy"]
-                mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
-                if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
-                    raise ValueError("ROI mask outside bounds or inconsistent with prompts")
-            objects = json.loads(prior["objects_json"]) if prior else []
-            obj=proposal.object()
-            if prompt_source or concept_prompt is not None:
-                from .smart_contour_geometry import polygon_or_rle
-                from .geometry import coco_stats
-                from pycocotools import mask as cm
-                mask=cm.decode(coco_stats(obj,image.width,image.height)["rle"])
-                obj=polygon_or_rle(mask,identifier=proposal.proposal_id,category=proposal.category)
-            objects.append(obj)
-            checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
-            self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator")
-            accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
-            ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
-            return self._current(db,asset)
+        asset = self._asset(db, image.asset_id)
+        self.require_project_binding(db, image.asset_id)
+        if (asset["canonical_sha"] != image.sha256 or digest(asset["canonical_blob"]) != image.sha256
+                or (asset["width"],asset["height"]) != (image.width,image.height)):
+            raise ConflictError("Canonical image changed")
+        prior = self._expect(db, asset, image.revision)
+        if prompts is not None:
+            from .segmentation import require_consistent_proposal
+            require_consistent_proposal(proposal,prompts)
+        if roi is not None:
+            from .roi_inference import crop_input
+            from .geometry import coco_stats
+            from pycocotools import mask as cm
+            if prompts is None:raise ValueError("ROI prompts required")
+            _,_,_,expected_roi=crop_input(image,asset["canonical_blob"],prompts)
+            if roi!=expected_roi:raise ValueError("ROI provenance mismatch")
+            l,t,r,b=roi["xyxy"]
+            mask=cm.decode(coco_stats(proposal.object(),image.width,image.height)["rle"])
+            if (mask.sum()!=mask[t:b,l:r].sum() or any(int(mask[int(y),int(x)])!=label for x,y,label in prompts.points)):
+                raise ValueError("ROI mask outside bounds or inconsistent with prompts")
+        objects = json.loads(prior["objects_json"]) if prior else []
+        obj=proposal.object()
+        if prompt_source or concept_prompt is not None:
+            from .smart_contour_geometry import polygon_or_rle
+            from .geometry import coco_stats
+            from pycocotools import mask as cm
+            mask=cm.decode(coco_stats(obj,image.width,image.height)["rle"])
+            obj=polygon_or_rle(mask,identifier=proposal.proposal_id,category=proposal.category)
+        objects.append(obj)
+        checked = validate_objects(objects,image.width,image.height,labels_for(db, image.asset_id))
+        self._insert_revision(db,image.asset_id,image.revision+1,"DRAFT",checked,"local-annotator",**({"intent_write":True} if intent_write else {}))
+        accepted=next(o for o in checked if o["id"]==proposal.proposal_id)
+        ai_provenance.record(db,proposal,image.revision+1,accepted,prompts,roi=roi,prompt_source=prompt_source,concept_prompt=concept_prompt)
+        return self._current(db,asset)
 
     def ai_provenance(self, identifier, revision):
         """Local inspection of actual accepted proposals; no inferred legacy provenance."""
@@ -680,16 +710,21 @@ class Studio:
     def mark_negative(self, identifier, expected):
         """Explicit human decision only; never deletes existing annotation geometry."""
         with transaction(self.db_path,write=True) as db:
-            asset = self._asset(db,identifier)
-            rev = self._expect(db,asset,expected)
-            objects = json.loads(rev["objects_json"]) if rev else []
-            bound = binding(db,identifier)
-            if bound is None or objects:
-                raise ValueError("Negative requires bound material with no annotation objects")
-            self.require_project_binding(db,identifier)
-            validate_disposition(snapshot_for(db,bound),"NEGATIVE",objects)
-            self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE")
-            return self._current(db,asset)
+            return self._mark_negative_in_transaction(db,identifier,expected)
+
+    def _mark_negative_in_transaction(self,db,identifier,expected,*,intent_write=False):
+        if not db.in_transaction:
+            raise ValueError("DRAFT_TRANSACTION_REQUIRED")
+        asset = self._asset(db,identifier)
+        rev = self._expect(db,asset,expected)
+        objects = json.loads(rev["objects_json"]) if rev else []
+        bound = binding(db,identifier)
+        if bound is None or objects:
+            raise ValueError("Negative requires bound material with no annotation objects")
+        self.require_project_binding(db,identifier)
+        validate_disposition(snapshot_for(db,bound),"NEGATIVE",objects)
+        self._insert_revision(db,identifier,expected+1,"DRAFT",[],"local-annotator",disposition="NEGATIVE",**({"intent_write":True} if intent_write else {}))
+        return self._current(db,asset)
 
     def approve_mock(self, identifier, expected, *, coverage_confirmed=False, edit_reason=None):
         with transaction(self.db_path, write=True) as db:
@@ -1067,6 +1102,9 @@ class Studio:
                     if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or target.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise ValueError("Резервная копия не прошла проверку целостности")
                     target.execute("PRAGMA journal_mode=DELETE")
+                    if target.execute("PRAGMA user_version").fetchone()[0] in (8,9):
+                        from .workspace_restore import verify_database
+                        verify_database(target,allow_candidate_v8=True,allow_candidate_v9=True)
                 finally:
                     target.close()
             with open(temporary, "r+b") as result:
@@ -1123,10 +1161,11 @@ class DesktopStudio(Studio):
         require_candidate(db,identifier,w,h,params,creation=True)
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
         from .standardization import require_prepared
         require_prepared(db,Studio._asset(db,asset_id))
-        return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,attributes=attributes)
+        return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,
+                                       attributes=attributes,intent_write=intent_write,iste_chain_write=iste_chain_write)
 
     def _require_prepared_export(self, db):
         from .standardization import require_prepared

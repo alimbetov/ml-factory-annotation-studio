@@ -19,7 +19,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-WORKSPACE_SCHEMA_VERSIONS = tuple(range(8))
+WORKSPACE_SCHEMA_VERSIONS = tuple(range(10))
 AUTHORITY_SCHEMA_VERSIONS = (0,)
 
 
@@ -27,11 +27,150 @@ def _require_schema_version(db, supported, message):
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version not in supported:
         raise ValueError(message)
+    return version
+
+
+def geometry_intent_schema_statements():
+    """Existing v8 physical contract, shared by creation and attestation."""
+    return {
+        "geometry_intent_evidence": """CREATE TABLE IF NOT EXISTS geometry_intent_evidence (
+        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0),
+        payload_sha TEXT NOT NULL,
+        PRIMARY KEY(asset_id,revision),
+        FOREIGN KEY(asset_id,revision) REFERENCES annotation_revisions(asset_id,revision))""",
+        **{f"geometry_intent_no_{action.lower()}":f"""CREATE TRIGGER IF NOT EXISTS geometry_intent_no_{action.lower()}
+            BEFORE {action} ON geometry_intent_evidence
+            BEGIN SELECT RAISE(ABORT,'Immutable intent'); END""" for action in ("UPDATE","DELETE")},
+        "geometry_intent_no_replace": """CREATE TRIGGER IF NOT EXISTS geometry_intent_no_replace
+        BEFORE INSERT ON geometry_intent_evidence WHEN EXISTS(
+            SELECT 1 FROM geometry_intent_evidence
+            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+        BEGIN SELECT RAISE(ABORT,'Immutable intent'); END"""
+    }
+
+
+def verify_geometry_intent_schema(db):
+    """Compare actual SQLite DDL, not names alone; no mutation of the DB.
+
+    SQLite strips IF NOT EXISTS from sqlite_master.sql. Ignore whitespace
+    only; do not accept a same-named no-op trigger or altered constraints.
+    """
+    def normalized(sql):
+        return " ".join(sql.replace(" IF NOT EXISTS ", " ").strip().rstrip(";").split())
+    expected=geometry_intent_schema_statements()
+    rows={name:(kind,table,sql) for name,kind,table,sql in db.execute("""SELECT name,type,tbl_name,sql
+        FROM sqlite_master WHERE name='geometry_intent_evidence'
+        OR (type='trigger' AND tbl_name='geometry_intent_evidence')""")}
+    if set(rows)!=set(expected):
+        raise ValueError("GEOMETRY_INTENT_SCHEMA_INCOMPLETE")
+    for name,sql in expected.items():
+        kind,table,actual=rows[name]
+        if (kind!=("table" if name=="geometry_intent_evidence" else "trigger")
+                or table!="geometry_intent_evidence" or not actual
+                or normalized(actual)!=normalized(sql)):
+            raise ValueError("GEOMETRY_INTENT_SCHEMA_MISMATCH: "+name)
+
+
+def require_geometry_intent_anchor(db):
+    """A committed runtime migration always publishes at least one claim set."""
+    if not db.execute("SELECT 1 FROM geometry_intent_evidence LIMIT 1").fetchone():
+        raise ValueError("GEOMETRY_INTENT_EVIDENCE_EMPTY")
+
+
+
+def iste_revision_schema_statements():
+    """v9 immutable operation evidence; one exact record per revision."""
+    return {
+        "iste_revision_evidence": """CREATE TABLE IF NOT EXISTS iste_revision_evidence (
+        asset_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        payload BLOB NOT NULL CHECK(typeof(payload)='blob' AND length(payload)>0 AND length(payload)<=16777216),
+        payload_sha TEXT NOT NULL,
+        PRIMARY KEY(asset_id,revision),
+        FOREIGN KEY(asset_id,revision) REFERENCES geometry_intent_evidence(asset_id,revision))""",
+        **{f"iste_revision_no_{action.lower()}":f"""CREATE TRIGGER IF NOT EXISTS iste_revision_no_{action.lower()}
+            BEFORE {action} ON iste_revision_evidence
+            BEGIN SELECT RAISE(ABORT,'Immutable ISTE revision evidence'); END""" for action in ("UPDATE","DELETE")},
+        "iste_revision_no_replace": """CREATE TRIGGER IF NOT EXISTS iste_revision_no_replace
+        BEFORE INSERT ON iste_revision_evidence WHEN EXISTS(
+            SELECT 1 FROM iste_revision_evidence
+            WHERE asset_id=NEW.asset_id AND revision=NEW.revision)
+        BEGIN SELECT RAISE(ABORT,'Immutable ISTE revision evidence'); END"""
+    }
+
+
+def verify_iste_revision_schema(db):
+    def normalized(sql):
+        return " ".join(sql.replace(" IF NOT EXISTS "," ").strip().rstrip(";").split())
+    expected=iste_revision_schema_statements()
+    rows={name:(kind,table,sql) for name,kind,table,sql in db.execute("""SELECT name,type,tbl_name,sql
+        FROM sqlite_master WHERE name='iste_revision_evidence'
+        OR (type='trigger' AND tbl_name='iste_revision_evidence')""")}
+    if set(rows)!=set(expected):
+        raise ValueError("ISTE_REVISION_SCHEMA_INCOMPLETE")
+    for name,sql in expected.items():
+        kind,table,actual=rows[name]
+        if (kind!=("table" if name=="iste_revision_evidence" else "trigger")
+                or table!="iste_revision_evidence" or not actual or normalized(actual)!=normalized(sql)):
+            raise ValueError("ISTE_REVISION_SCHEMA_MISMATCH: "+name)
+    if not db.execute("SELECT 1 FROM iste_revision_evidence LIMIT 1").fetchone():
+        raise ValueError("ISTE_REVISION_EVIDENCE_EMPTY")
+    # Once an asset enters the ordered chain writer, all subsequent revisions
+    # must have its evidence until a separately approved transition exists.
+    if db.execute("""SELECT 1 FROM annotation_revisions r
+        JOIN (SELECT asset_id,MIN(revision) AS first_revision FROM iste_revision_evidence GROUP BY asset_id) f
+        ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
+        LEFT JOIN iste_revision_evidence e ON e.asset_id=r.asset_id AND e.revision=r.revision
+        WHERE e.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""").fetchone():
+        raise ValueError("ISTE_REVISION_EVIDENCE_GAP")
+
+
+def verify_geometry_intent_lifecycle(db,identifier=None):
+    """Check known evidence-chain coverage in one caller-owned snapshot.
+
+    No claim of detecting an entirely removed per-asset chain, or first
+    missing record with no surviving earlier anchor. Restore must also pin
+    the independent expected backup SHA.
+    """
+    if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):
+        raise ValueError("GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
+    params=() if identifier is None else (identifier,)
+    scope="" if identifier is None else " WHERE asset_id=?"
+    if db.execute("SELECT 1 FROM geometry_intent_evidence"+scope+" LIMIT 1",params).fetchone() is None:
+        return
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone() is None:
+        raise ValueError("Geometry Intent missing exact Task Evidence")
+    where="" if identifier is None else " AND i.asset_id=?"
+    if db.execute("""SELECT 1 FROM geometry_intent_evidence i
+        LEFT JOIN cv2d_revision_drafts d ON d.asset_id=i.asset_id AND d.revision=i.revision
+        WHERE d.asset_id IS NULL"""+where+" LIMIT 1",params).fetchone():
+        raise ValueError("Geometry Intent missing exact Task Evidence")
+    if db.execute("""SELECT 1 FROM annotation_revisions r
+        JOIN (SELECT asset_id,MIN(revision) AS first_revision
+              FROM geometry_intent_evidence"""+scope+""" GROUP BY asset_id) f
+        ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
+        LEFT JOIN geometry_intent_evidence i
+        ON i.asset_id=r.asset_id AND i.revision=r.revision
+        WHERE i.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""",params).fetchone():
+        raise ValueError("Geometry Intent lifecycle gap")
+
+
+def has_geometry_intent(db,identifier):
+    return (db.execute("PRAGMA user_version").fetchone()[0] in (8,9)
+            and db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
+                           (identifier,)).fetchone() is not None)
 
 
 def _check_runtime_schema(db, name):
     if name == "studio.sqlite3":
-        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        if version in (8,9):
+            verify_geometry_intent_schema(db)
+            require_geometry_intent_anchor(db)
+        if version==9:
+            verify_iste_revision_schema(db)
+        elif db.execute("SELECT 1 FROM sqlite_master WHERE name='iste_revision_evidence'").fetchone():
+            raise ValueError("ISTE_REVISION_SCHEMA_VERSION")
     elif name == "mock-authority.sqlite3":
         _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
 
@@ -71,6 +210,7 @@ def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connecti
     db = connect(path)
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        _check_runtime_schema(db,Path(path).name)
         yield db
         db.commit()
     except Exception:
@@ -114,7 +254,16 @@ def initialize(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = connect(path)
     try:
-        _require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        if version in (8,9):
+            # Never run the legacy bootstrap (which sets user_version=7).
+            db.execute("BEGIN IMMEDIATE")
+            _check_runtime_schema(db,path.name)
+            if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):
+                raise ValueError("GEOMETRY_INTENT_SCHEMA_CHANGED")
+            db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'",(utc_now(),))
+            db.commit()
+            return
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
             BEGIN IMMEDIATE;

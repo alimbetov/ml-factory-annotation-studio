@@ -5,14 +5,16 @@ import copy
 import math
 import os
 import sys
+import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
 from pycocotools import mask as coco_mask
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut, QTransform
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
@@ -33,6 +35,9 @@ from backend.studio.model_manager import engine_spec, install_weights, remove_we
 import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
+DERIVED_OVERLAYS=frozenset(("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
+POLYGON_SKIP_OVERLAYS=DERIVED_OVERLAYS | frozenset(("MASK","DIFF","ALL_MASKS"))
+VERSIONED_TOOLS=frozenset(("ELLIPSE","FREEHAND","OBB"))
 
 RADIAL_DIRECTIONS = (
     ("INWARD", "К центру (сжать)", "radial-inward"),
@@ -93,13 +98,86 @@ class AnnotationObjectList(QListWidget):
         super().mouseDoubleClickEvent(event)
 
 
+class PolygonRenderCache:
+    """Disposable native/screen polygon pairs, keyed by exact coordinate values.
+
+    Canonical geometry is never shared as mutable cache state. No painter
+    transform/style is changed. Accounting is a conservative logical estimate,
+    not the native allocator or an independent RSS allowance.
+    """
+    MAX_BYTES = 2 * 1024 * 1024
+    MAX_ENTRIES = 256
+
+    def __init__(self):
+        self._entries = OrderedDict()
+        self.size_bytes = 0
+
+    def clear(self):
+        self._entries.clear()
+        self.size_bytes = 0
+
+    def invalidate(self, object_id):
+        entry = self._entries.pop(object_id, None)
+        if entry is not None:
+            self.size_bytes -= entry[4]
+
+    def trim(self, budget):
+        while self._entries and (self.size_bytes > budget or
+                                 len(self._entries) > self.MAX_ENTRIES):
+            self.invalidate(next(iter(self._entries)))
+
+    def mapped(self, object_id, points, transform, budget):
+        """Return None for the original exact drawing fallback.
+
+        Includes owned coordinate snapshot, native and mapped polygon storage,
+        and conservative per-entry overhead. Pixel and RSS gates remain separate.
+        """
+        if self.size_bytes > max(0,budget):
+            self.trim(max(0,budget))
+        if budget <= 0:
+            return None
+        entry = self._entries.get(object_id)
+        # Exact nested-list equality also handles state copies and in-place
+        # mutations, including a vertex not sampled by a partial fingerprint.
+        if entry is not None and entry[0] == points:
+            self._entries.move_to_end(object_id)
+            if entry[2] != transform:
+                entry = (entry[0], entry[1], transform,
+                         QTransform(transform[2], 0., 0., transform[3],
+                                    transform[0], transform[1]).map(entry[1]), entry[4])
+                self._entries[object_id] = entry
+            return entry[3]
+        self.invalidate(object_id)
+        estimated = 512 + 4 * len(object_id) + 192 * len(points)
+        if estimated > budget:
+            return None
+        self.trim(budget - estimated)
+        while len(self._entries) >= self.MAX_ENTRIES:
+            self.invalidate(next(iter(self._entries)))
+        snapshot = [list(point) for point in points]
+        native = QPolygonF([QPointF(point[0], point[1]) for point in snapshot])
+        mapped = QTransform(transform[2], 0., 0., transform[3],
+                            transform[0], transform[1]).map(native)
+        self._entries[object_id] = snapshot, native, transform, mapped, estimated
+        self.size_bytes += estimated
+        return mapped
+
+
 class Canvas(QWidget):
+    # TZ.05: serialized history only; process heap/RSS is a separate gate.
+    HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
+    OVERLAY_BYTE_LIMIT = 512 * 1024 * 1024
+    # Optional display-only acceleration, not an additional resource allowance.
+    # At higher DPR/viewport sizes use the original uncached painting path.
+    PAINT_CACHE_BYTES = 32 * 1024 * 1024
     changed = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
     editBlocked = Signal(str)
     polygonFinished = Signal()
     objectSelected = Signal(int)
+    ellipseRequested = Signal(object)
+    freehandRequested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -107,6 +185,18 @@ class Canvas(QWidget):
         self.setMinimumSize(440, 320)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image = QImage()
+        self._paint_cache = {}
+        self._polygon_render_cache = PolygonRenderCache()
+        self._derived_view = None
+        self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
+        self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
+        self.freehand_enabled=os.environ.get("MLF_DEV_FREEHAND")=="1"
+        self.obb_enabled=os.environ.get("MLF_DEV_OBB")=="1"
+        self._lasso_timer=QTimer(self)
+        self._lasso_timer.setSingleShot(True)
+        self._lasso_timer.timeout.connect(self._lasso_expired)
+        self._box_gesture=None
+        self._box_preview=None
         self.objects: list[dict] = []
         self.pending: list[list[float]] = []
         self._pending_redo: list[list[float]] = []
@@ -144,6 +234,8 @@ class Canvas(QWidget):
         self.show_coordinates=False
         self.vertex_index = -1
         self._vertex_drag = None
+        self._magnetic_drag_context=None
+        self._magnetic_drag_edge=None
         self._drag_preview = None
         self.contour_preview = None
         self.editFailed = None
@@ -154,6 +246,14 @@ class Canvas(QWidget):
         self._undo = []
         self._redo = []
         self.mask_operation=None
+        self.geometry_intent={}
+        self.saved_geometry_intent={}
+        self.saved_intent_present=False
+        self.intent_enabled=False
+        self.iste_guard=None
+        self.iste_pending_ai=None
+        self.iste_chain_required=False
+        self.iste_seed_request=None
         self.setMouseTracking(True)
         self.setToolTip("Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
 
@@ -164,6 +264,11 @@ class Canvas(QWidget):
         self._install_asset_image(image,copy.deepcopy(objects))
 
     def _install_asset_image(self,image,objects):
+        self._lasso_timer.stop()
+        self._box_gesture=self._box_preview=None
+        self._derived_view=None
+        self._paint_cache.clear()
+        self._polygon_render_cache.clear()
         self.image = image
         self.sara_new_area=QImage()
         self.sara_area_visible=False
@@ -179,6 +284,14 @@ class Canvas(QWidget):
         self._undo.clear()
         self._redo.clear()
         self.mask_operation=None
+        self.geometry_intent={}
+        self.saved_geometry_intent={}
+        self.saved_intent_present=False
+        self.intent_enabled=False
+        self.iste_guard=None
+        self.iste_pending_ai=None
+        self.iste_chain_required=False
+        self.iste_seed_request=None
         self.list_polygon_edit = None
         self.hidden_objects.clear()
         self.locked_objects.clear()
@@ -189,12 +302,13 @@ class Canvas(QWidget):
         self.selected_object_id = None
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.mask_preview = QImage()
         self.reset_view()
         self.pendingChanged.emit()
 
     def geometry_gesture_active(self):
-        return self._vertex_drag is not None or self.translation is not None
+        return self._vertex_drag is not None or self.translation is not None or self._box_gesture is not None
 
     def pointer_capture_active(self):
         """Existing one-button vertex, translation or raster stroke capture."""
@@ -210,8 +324,11 @@ class Canvas(QWidget):
 
     def cancel_geometry_gesture(self):
         active = self.pointer_capture_active()
+        self._lasso_timer.stop()
+        self._box_gesture=self._box_preview=None
         self.stroke = []
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
         if active:
@@ -231,12 +348,52 @@ class Canvas(QWidget):
         self.pan = QPointF()
         self.update()
 
+    def _overlay_preflight(self,mode,w,h,objects,*,replace="mask_preview"):
+        """Bound explicit raster/display buffers before decoding.
+
+        This does not measure native COCO/Qt allocator scratch or total RSS.
+        Existing pixel/work limits remain authoritative.
+        """
+        # Display caches are disposable; release them before full-size
+        # allocation so the existing overlay preflight is not understated.
+        self._paint_cache.clear()
+        self._polygon_render_cache.clear()
+        if w<=0 or h<=0 or w*h>60_000_000:
+            raise ValueError("Overlay: недопустимый размер изображения")
+        pixels=w*h
+        # Indexed8 QImage copy may pad each row to a four-byte boundary.
+        indexed=((w+3)//4)*4*h
+        encoded=max((len(obj.get("maskRle",{}).get("counts",""))
+                     for obj in objects),default=0)
+        if mode=="ALL_MASKS":
+            # Composite plus previous/current layer, decode and contiguous
+            # copies; one object processed at a time.
+            planned=4*pixels+4*pixels+2*indexed+2*encoded
+        elif mode=="DIFF":
+            # Two source rasters, boolean expression intermediates and
+            # contiguous output, including the final display copy.
+            planned=8*pixels+indexed+encoded
+        else:
+            planned=3*pixels+indexed+encoded
+        # Existing display images share one budget. Include a replaced
+        # buffer if it is still alive while the next one is allocated.
+        retained=sum(getattr(self,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
+        if planned+retained>self.OVERLAY_BYTE_LIMIT:
+            if replace=="mask_preview":
+                self.overlay_mode="POLYGON"
+            self.update()
+            raise ValueError("Overlay: превышен бюджет 512 MiB")
+
     def set_overlay(self, mode, selected_index):
-        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}:
+        if mode not in {"POLYGON", "MASK", "COMBINED", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
             raise ValueError("Неизвестный режим отображения")
         previous_mode = self.overlay_mode
         self.overlay_mode = mode
         identifier = self.objects[selected_index]["id"] if 0 <= selected_index < len(self.objects) else None
+        if previous_mode != mode or self.selected_object_id != identifier:
+            self.iste_seed_request=None
+            self._derived_view=None
         if self.pointer_capture_active() and (previous_mode != mode or self.selected_object_id != identifier):
             self.cancel_geometry_gesture()
         if self.selected_index != selected_index or self.selected_object_id != identifier:
@@ -244,6 +401,7 @@ class Canvas(QWidget):
                 self.list_polygon_edit = False
             self.vertex_index = -1
             self._vertex_drag = self._drag_preview = None
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
             self.edge_hint = self.translation = self.translation_preview = None
             self.preview_error = ""
         self.selected_index = selected_index
@@ -253,8 +411,12 @@ class Canvas(QWidget):
             self.vertex_index = -1
             self.edge_hint = self.translation = self.translation_preview = None
             self._vertex_drag = self._drag_preview = None
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
             self.preview_error = ""
         self.mask_preview = QImage()
+        if mode in DERIVED_OVERLAYS:
+            self.update()
+            return
         if mode == "ALL_MASKS" and not self.image.isNull() and self.objects:
             w,h = self.image.width(),self.image.height()
             # Bound work before allocating the full-resolution composite.
@@ -262,6 +424,8 @@ class Canvas(QWidget):
                 self.overlay_mode = "POLYGON"
                 self.update()
                 raise ValueError("Слишком большой набор для общего overlay; используйте выбранную маску")
+            self._overlay_preflight(mode,w,h,
+                [obj for obj in self.objects if obj["id"] not in self.hidden_objects])
             composite = QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
             if composite.isNull():
                 raise ValueError("Недостаточно памяти для общего overlay")
@@ -288,6 +452,10 @@ class Canvas(QWidget):
             if obj["id"] in self.hidden_objects:
                 self.update()
                 return
+            if mode == "DIFF" and obj.get("geometryType") == "MASK":
+                self.update()
+                return
+            self._overlay_preflight(mode,self.image.width(),self.image.height(),[obj])
             mask = coco_mask.decode(coco_stats(obj, self.image.width(), self.image.height())["rle"])
             # One selected instance only. Indexed8 limits preview storage to one byte per pixel.
             pixels = np.ascontiguousarray(mask, dtype=np.uint8)
@@ -295,9 +463,6 @@ class Canvas(QWidget):
             color = QColor(self.colors[obj["categoryId"]])
             color.setAlpha(120)
             palette = [QColor(0, 0, 0, 0).rgba(), color.rgba()]
-            if mode == "DIFF" and obj.get("geometryType") == "MASK":
-                self.update()
-                return
             if mode == "DIFF":
                 contour = {k: v for k, v in obj.items() if k != "maskRle"}
                 polygon = coco_mask.decode(coco_stats(contour, w, h)["rle"])
@@ -316,15 +481,25 @@ class Canvas(QWidget):
         w,h=self.image.width(),self.image.height()
         if (w,h)!=(proposal.image.width,proposal.image.height):
             raise ValueError("Wrong AI preview dimensions")
-        pixels=np.ascontiguousarray(coco_mask.decode(coco_stats(proposal.object(),w,h)["rle"]),dtype=np.uint8)
+        obj=proposal.object()
+        self._overlay_preflight("MASK",w,h,[obj],replace="ai_preview")
+        pixels=np.ascontiguousarray(coco_mask.decode(coco_stats(obj,w,h)["rle"]),dtype=np.uint8)
         preview=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_Indexed8).copy()
         preview.setColorTable([QColor(0,0,0,0).rgba(),QColor(80,160,255,145).rgba()])
+        if preview.isNull():
+            raise ValueError("Недостаточно памяти для AI overlay")
         self.ai_preview=preview
         self.update()
 
     def set_tool(self, mode):
-        if mode not in {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}:
+        self.iste_seed_request=None
+        if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
+                        | ({"ELLIPSE"} if self.ellipse_enabled else set())
+                        | ({"FREEHAND"} if self.freehand_enabled else set())
+                        | ({"OBB"} if self.obb_enabled else set())):
             raise ValueError("Неизвестный инструмент")
+        if mode in VERSIONED_TOOLS and not self.intent_enabled:
+            raise ValueError("Инструмент требует versioned Geometry Intent workspace.")
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
         if self.tool_mode != mode:
@@ -335,6 +510,7 @@ class Canvas(QWidget):
         self.preview_error = ""
         self.vertex_index = -1
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.pendingChanged.emit()
         self.update()
 
@@ -351,45 +527,53 @@ class Canvas(QWidget):
         if not 0 <= self.selected_index < len(self.objects):
             raise ValueError("Выберите объект")
         obj = self.objects[self.selected_index]
-        if self.edit_block_reason or self.object_protected(self.selected_index) or self.has_unfinished_geometry():
+        if (self.edit_block_reason or self.object_protected(self.selected_index) or self.has_unfinished_geometry()
+                or self.mask_output_awaits_save(self.selected_index)):
             raise ValueError("Объект недоступен для редактирования")
         if "maskRle" in obj or obj.get("geometryType") == "MASK":
             raise ValueError("Точная RLE-маска защищена от редактирования вершин")
         return obj
 
-    def edit_vertices(self, points):
+    def edit_vertices(self, points, *, iste_tool="POLYGON_EDIT"):
         obj = self.editable_object()
         updated = dict(obj, points=points)
         checked = validate_objects([updated], self.image.width(), self.image.height(),self.categories)[0]
         if checked == obj:
             return
-        self._remember()
-        self.objects[self.selected_index] = checked
+        objects=list(self.objects)
+        objects[self.selected_index]=checked
+        if not self._commit_draft(objects,iste_tool=iste_tool):
+            return
         self.edge_hint = None
         self.vertex_index = -1
         self.changed.emit()
         self.update()
 
     def move_vertex(self, index, point):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= index < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= index < len(source):
             raise ValueError("Некорректная вершина")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points[index] = point
         self.edit_vertices(points)
 
     def insert_vertex(self, after, point):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= after < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= after < len(source):
             raise ValueError("Некорректное ребро")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points.insert(after + 1, point)
         self.edit_vertices(points)
 
     def can_insert_midpoints(self, all_edges=False):
-        if (self.edit_block_reason or self.pending or self.stroke or self._vertex_drag is not None or self.translation is not None
+        if (self.edit_block_reason or self.has_unfinished_geometry()
                 or not 0 <= self.selected_index < len(self.objects)):
             return False
         obj = self.objects[self.selected_index]
-        if self.object_protected(self.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if (self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)
+                or "maskRle" in obj or obj.get("geometryType") == "MASK"):
             return False
         count = len(obj.get("points", []))
         return 3 <= count and (2*count if all_edges else count+1) <= 5000
@@ -415,9 +599,11 @@ class Canvas(QWidget):
         self.edit_vertices(points)
 
     def delete_vertex(self, index):
-        points = copy.deepcopy(self.editable_object()["points"])
-        if not 0 <= index < len(points):
+        source = self.editable_object()["points"]
+        if not 0 <= index < len(source):
             raise ValueError("Некорректная вершина")
+        # edit_vertices validates into independent normalized coordinate lists.
+        points = source.copy()
         points.pop(index)
         self.edit_vertices(points)
 
@@ -447,18 +633,26 @@ class Canvas(QWidget):
         if not self.can_insert_midpoints():
             return None
         points = self.editable_object()["points"]
+        if self.image.isNull():return None
+        rect=self.image_rect()
+        left,top,w,h=rect.left(),rect.top(),rect.width(),rect.height()
+        iw,ih=self.image.width(),self.image.height()
+        px,py=point.x(),point.y()
+        # Map each vertex once; avoid constructing QRectF/QPointF per edge.
+        mapped=[(left+x*w/iw,top+y*h/ih) for x,y in points]
         best = None
         for i, a in enumerate(points):
-            b = points[(i + 1) % len(points)]
-            u, v = self.map_point(a), self.map_point(b)
-            dx, dy = v.x()-u.x(), v.y()-u.y()
+            j=(i+1)%len(points)
+            b=points[j]
+            ux,uy=mapped[i];vx,vy=mapped[j]
+            dx,dy=vx-ux,vy-uy
             length = dx*dx+dy*dy
             if not length:
                 continue
-            t = ((point.x()-u.x())*dx+(point.y()-u.y())*dy)/length
+            t=((px-ux)*dx+(py-uy)*dy)/length
             if not 0 < t < 1 or min(t, 1-t)*math.sqrt(length) < 12:
                 continue
-            distance = (point.x()-u.x()-t*dx)**2+(point.y()-u.y()-t*dy)**2
+            distance=(px-ux-t*dx)**2+(py-uy-t*dy)**2
             if distance <= 8**2 and (best is None or distance < best[0]):
                 best = (distance, i, [a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])])
         return None if best is None else best[1:]
@@ -500,6 +694,9 @@ class Canvas(QWidget):
         w, h = self.image.width(), self.image.height()
         if not w or not h:
             raise ValueError("Откройте изображение")
+        if w*h>60_000_000:
+            raise ValueError("Размер изображения превышает допустимый предел маски")
+        large_iste=self.iste_guard is not None and w*h>2_000_000
         selected = 0 <= self.selected_index < len(self.objects)
         if erase and not selected:
             raise ValueError("Выберите маску")
@@ -509,48 +706,282 @@ class Canvas(QWidget):
             if self.mask_output_awaits_save(self.selected_index):
                 raise ValueError("Сохраните результат операции с маской или отмените его (Undo).")
             obj = self.objects[self.selected_index]
-            mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
+            if not large_iste:mask = coco_mask.decode(coco_stats(obj, w, h)["rle"]).copy()
         else:
             if self.category not in self.categories:
                 raise ValueError("Выберите доступный класс объекта")
             if len(self.objects) >= 200:
                 raise ValueError("Максимум 200 объектов на изображении")
             obj = {"id": str(uuid.uuid4()), "categoryId": self.category}
-            mask = np.zeros((h, w), dtype=np.uint8)
+            if not large_iste:mask = np.zeros((h, w), dtype=np.uint8)
         r = self.brush_radius
+        if large_iste:
+            from backend.studio.iste_spatial import sparse_capsule_stroke
+            from backend.studio.iste_geometry import Mask,Budget,encode,combine,area
+            budget=Budget(50_000_000,50_000_000)
+            trace=[(max(0,min(w-1,int(x))),max(0,min(h-1,int(y)))) for x,y in points]
+            footprint=sparse_capsule_stroke(h,w,trace,r,budget)
+            prior=Mask(h,w,coco_stats(obj,w,h,decode_mask=False)["rle"]["counts"].decode("ascii")) if selected else encode(h,w,[],budget)
+            result=combine(prior,footprint,"difference" if erase else "union",budget)
+            if result==prior:return
+            if not area(result,budget):raise ValueError("ISTE_EMPTY_TARGET")
+            updated={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK",
+                     "maskRle":{"size":[h,w],"counts":result.counts}}
+            objects=list(self.objects)
+            if selected:objects[self.selected_index]=updated
+            else:objects.append(updated)
+            if self._commit_draft(objects,iste_tool="ERASER" if erase else "BRUSH"):
+                self.changed.emit();self.update()
+            return
+        changed = False
+        target = 0 if erase else 1
         def disk(point):
+            nonlocal changed
             x,y = max(0,min(w-1,int(point[0]))),max(0,min(h-1,int(point[1])))
             x0,x1,y0,y1 = max(0,x-r),min(w,x+r+1),max(0,y-r),min(h,y+r+1)
             yy,xx = np.ogrid[y0:y1,x0:x1]
-            mask[y0:y1,x0:x1][(xx-x)**2+(yy-y)**2 <= r*r] = 0 if erase else 1
-        disk(points[0])
-        for a,b in zip(points,points[1:]):
-            steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
-            for i in range(1,steps+1):
-                t=i/steps
-                disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
+            region=mask[y0:y1,x0:x1]
+            footprint=(xx-x)**2+(yy-y)**2 <= r*r
+            # One stroke writes only a single binary value. If no footprint
+            # pixel changes, preserve the original geometry representation,
+            # evidence, dirty state and both history stacks.
+            if not changed and np.any(region[footprint]!=target):
+                changed=True
+            region[footprint]=target
+        if self.iste_guard is not None:
+            from backend.studio.iste_spatial import capsule_stroke
+            from backend.studio.iste_geometry import Budget
+            trace=[(max(0,min(w-1,int(x))),max(0,min(h-1,int(y)))) for x,y in points]
+            footprint=capsule_stroke(h,w,trace,r,Budget(50_000_000,50_000_000)).astype(bool)
+            changed=bool(np.any(mask[footprint]!=target))
+            mask[footprint]=target
+        else:
+            disk(points[0])
+            for a,b in zip(points,points[1:]):
+                steps=max(1,math.ceil(math.hypot(b[0]-a[0],b[1]-a[1])/max(1,r/2)))
+                for i in range(1,steps+1):
+                    t=i/steps
+                    disk((a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])))
+        if not changed:
+            return
         updated = {"id": obj["id"], "categoryId": obj["categoryId"], "geometryType": "MASK",
                    "maskRle": mask_from_array(mask,w,h)}
         if selected and updated == obj:
             return
-        self._remember()
+        objects=list(self.objects)
         if selected:
-            self.objects[self.selected_index] = updated
+            objects[self.selected_index]=updated
         else:
-            self.objects.append(updated)
+            objects.append(updated)
+        # Only the actual creation gesture supplies a new origin claim.
+        # Editing existing geometry invalidates previous claims.
+        intent={updated["id"]:{"intent":"REGION_CONTOUR","sourceTool":"BRUSH"}} if self.intent_enabled and not selected else None
+        self._commit_draft(objects,intent_updates=intent,iste_tool="ERASER" if erase else "BRUSH")
         self.changed.emit()
         self.update()
 
-    def _history_snapshot(self):
-        """The existing single geometry/evidence snapshot; no parallel history."""
-        return copy.deepcopy((self.objects,self.mask_operation))
+    def _history_size(self, state):
+        """Exact compact UTF-8 JSON size, bounded per geometry object."""
+        encoder=json.JSONEncoder(ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        size=0
+        def add(n):
+            nonlocal size
+            size+=n
+            if size>self.HISTORY_BYTE_LIMIT:
+                raise ValueError("История геометрии: превышен бюджет 256 MiB")
+        def stream(value):
+            for part in encoder.iterencode(value):
+                add(len(part.encode("utf-8")))
+        if type(state) not in (tuple,list) or not state or type(state[0]) is not list:
+            stream(state)
+            return size
+        # Outer state and inner object array delimiters and separators.
+        add(4+len(state)-1+max(0,len(state[0])-1))
+        for obj in state[0]:
+            # Fast native encoder for bounded canonical object fields.
+            # Unusual or oversized evidence keeps the original streaming path.
+            if (type(obj) is dict and set(obj)<={"id","categoryId","geometryType","points","maskRle"}
+                    and all(type(obj.get(k,"")) is str and len(obj.get(k,""))<=4096
+                            for k in ("id","categoryId","geometryType"))
+                    and type(obj.get("points",[])) is list and len(obj.get("points",[]))<=5000
+                    and type(obj.get("maskRle",{})) is dict
+                    and set(obj.get("maskRle",{}))<={"size","counts"}
+                    and type(obj.get("maskRle",{}).get("counts","")) is str
+                    and len(obj.get("maskRle",{}).get("counts",""))<=2*1024**2):
+                add(len(encoder.encode(obj).encode("utf-8")))
+            else:
+                stream(obj)
+        for item in state[1:]:
+            stream(item)
+        return size
 
-    def _remember(self):
-        self._undo.append(self._history_snapshot())
-        if len(self._undo) > 50:
+    def _history_state(self):
+        return self.objects,self.mask_operation,self.geometry_intent
+
+    def _history_payload(self):
+        state=self._history_state()
+        return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
+
+    @staticmethod
+    def _copy_geometry_state(state):
+        """Single-pass numeric vertex copy, preserving deepcopy isolation.
+
+        Partial fast-path copies remain valid memo entries on fallback.
+        Only a fully validated points list is registered in the memo.
+        """
+        memo = {}
+        state_items = state[0] if state else ()
+
+        for obj in state_items:
+            if type(obj) is not dict:
+                continue
+
+            points = obj.get("points")
+            if type(points) is not list:
+                continue
+
+            pid = id(points)
+            if pid in memo:
+                continue
+
+            copied = []
+            for p in points:
+                if type(p) is not list or len(p) != 2:
+                    break
+                x, y = p
+                if type(x) is not int and type(x) is not float:
+                    break
+                if type(y) is not int and type(y) is not float:
+                    break
+
+                pt_id = id(p)
+                cp = memo.get(pt_id)
+                if cp is None:
+                    cp = [x, y]
+                    memo[pt_id] = cp
+                copied.append(cp)
+            else:
+                memo[pid] = copied
+
+        return copy.deepcopy(state, memo)
+
+    def _history_snapshot(self,size):
+        """Same stack, including the pending AI record when present."""
+        state=(*self._copy_geometry_state(self._history_state()),size)
+        return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
+
+    def _history_preflight(self,sizes,live_size):
+        # Any reachable Undo/Redo position excludes exactly one live state.
+        # Bound the largest possible retained history, not just today's stack.
+        all_sizes=[*sizes,live_size]
+        if sum(all_sizes)-min(all_sizes)>self.HISTORY_BYTE_LIMIT:
+            raise ValueError("История геометрии: превышен бюджет 256 MiB")
+
+    def _history_transfer(self,source,destination):
+        # Allocate before touching either stack; failure preserves both.
+        try:
+            if self.iste_guard is not None:
+                self.iste_guard(source[-1][0],None,"HISTORY")
+            target_pending=source[-1][4] if len(source[-1])>4 else None
+            if self.iste_chain_required:
+                verify_base=getattr(self.iste_guard,"verify_base",None)
+                if not callable(verify_base) or source[-1][1] is not None:
+                    raise ValueError("ISTE_CHAIN_HISTORY_CONTEXT")
+                if target_pending is None:
+                    verify_base(source[-1][0],source[-1][2])
+                elif not isinstance(target_pending,dict) or target_pending.get("schemaVersion")!="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    raise ValueError("ISTE_CHAIN_HISTORY_CONTEXT")
+            if target_pending is not None:
+                from backend.studio.ai_provenance import encoded
+                from backend.studio.images import digest
+                if self.iste_guard is None or not isinstance(target_pending,dict) or target_pending.get("policySha256")!=self.iste_guard.policy_sha:
+                    raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+                if target_pending.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    self.iste_guard.verify_chain(target_pending,source[-1][0],source[-1][2])
+                elif digest(encoded(source[-1][0]))!=target_pending["afterSha256"]:
+                    raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+            size=self._history_size(self._history_payload())
+            sizes=[entry[3] for entry in self._undo+self._redo]
+            if sum(sizes)-source[-1][3]+size>self.HISTORY_BYTE_LIMIT:
+                raise ValueError("История геометрии: превышен бюджет 256 MiB")
+            snapshot=self._history_snapshot(size)
+        except (ValueError,MemoryError) as exc:
+            self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
+            return False
+        destination.append(snapshot)
+        self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
+        self.iste_seed_request=None
+        self.iste_pending_ai=target_pending
+        return True
+
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,iste_tool=None,iste_pending=None):
+        """One draft mutation; keep intent only for byte-equivalent objects.
+
+        Legacy v7 has no persisted intent route: do not fabricate origin or
+        coverage from the selected tool. Existing intent, when present in a
+        development snapshot, is invalidated on geometry/class/delete changes.
+        """
+        if self.iste_chain_required and self.iste_guard is None:
+            raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+        manual=getattr(self.iste_guard,"prepare_manual",None)
+        if (self.iste_chain_required or self.iste_pending_ai is not None or getattr(self.iste_guard,"large_image",False)) and iste_pending is None and callable(manual) and iste_tool in (
+                "DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","DELETE"):
+            objects,intent_updates,iste_pending=manual(objects,iste_tool)
+            if objects==self.objects:return False
+            iste_tool="ISTE_MANUAL"
+        if (self.iste_chain_required or getattr(self.iste_guard,"large_image",False)) and iste_pending is None:
+            raise ValueError("ISTE_CHAIN_EVIDENCE_REQUIRED")
+        if self.iste_pending_ai is not None and (iste_pending is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")
+                or not callable(getattr(self.iste_guard,"extend_chain",None))):
+            raise ValueError("ISTE: сохраните AI Evidence или отмените операцию (Undo)")
+        if iste_pending is not None:
+            from backend.studio.ai_provenance import encoded
+            from backend.studio.images import digest
+            if (self.iste_guard is None or iste_tool not in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL") or replace_mask
+                    or digest(encoded(self.objects))!=iste_pending["beforeSha256"]
+                    or digest(encoded(objects))!=iste_pending["afterSha256"]):
+                raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+            if iste_tool=="ISTE_AI" and iste_pending.get("policySha256")!=self.iste_guard.policy_sha:
+                raise ValueError("ISTE_AI_HISTORY_CONTEXT")
+            if iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL") and not callable(getattr(self.iste_guard,"extend_chain",None)):
+                raise ValueError("ISTE_IDENTITY_HISTORY_CONTEXT")
+        elif iste_tool in ("ISTE_AI","ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL"):
+            raise ValueError("ISTE_AI_EVIDENCE_REQUIRED")
+        if self.iste_guard is not None:
+            if replace_mask or self.mask_operation is not None:
+                raise ValueError("ISTE: сохраните или отмените операцию маски")
+            objects,intent_updates=self.iste_guard(objects,intent_updates,iste_tool)
+        before={o["id"]:o for o in self.objects}
+        claims={o["id"]:self.geometry_intent[o["id"]] for o in objects
+                if o["id"] in self.geometry_intent and before.get(o["id"])==o}
+        if intent_updates:
+            if not self.intent_enabled or not set(intent_updates)<={o["id"] for o in objects}:
+                raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
+            claims.update(intent_updates)
+        mask=mask_operation if replace_mask else self.mask_operation
+        if iste_pending is not None and (self.iste_chain_required or getattr(self.iste_guard,"large_image",False) or self.iste_pending_ai is not None or iste_tool in ("ISTE_IDENTITY","ISTE_SPATIAL","ISTE_MANUAL")):
+            kind="AI" if iste_tool=="ISTE_AI" else iste_pending["operation"].upper()
+            iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
+        if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
+            return False
+        # Keep existing 50-entry retention. Byte overflow rejects the new
+        # operation instead of silently discarding additional valid history.
+        # Check all reachable Undo/Redo positions before any deep copies.
+        before_size=self._history_size(self._history_payload())
+        next_size=self._history_size((objects,mask,claims) if iste_pending is None else (objects,mask,claims,iste_pending))
+        retained=self._undo[-49:]
+        self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
+        next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
+        snapshot=self._history_snapshot(before_size)
+        self._undo.append(snapshot)
+        if len(self._undo)>50:
             self._undo.pop(0)
         self._redo.clear()
         self._pending_redo.clear()
+        self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
+        self.iste_seed_request=None
+        self.iste_pending_ai=next_pending
+        return True
 
     def history_preserves_locks(self, history):
         if not history:
@@ -560,13 +991,13 @@ class Canvas(QWidget):
         return before == after
 
     def can_undo(self):
-        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
-                and self.translation is None and bool(self.pending or self._undo)
+        return (not self.edit_block_reason and not self.pointer_capture_active()
+                and bool(self.pending or self._undo)
                 and (bool(self.pending) or self.history_preserves_locks(self._undo)))
 
     def can_redo(self):
-        return (not self.edit_block_reason and not self.stroke and self._vertex_drag is None
-                and self.translation is None and bool(self._pending_redo or (not self.pending and self._redo and self.history_preserves_locks(self._redo))))
+        return (not self.edit_block_reason and not self.pointer_capture_active()
+                and bool(self._pending_redo or (not self.pending and self._redo and self.history_preserves_locks(self._redo))))
 
     def undo(self):
         if not self.can_undo():
@@ -575,9 +1006,9 @@ class Canvas(QWidget):
             self._pending_redo.append(self.pending.pop())
             self.pendingChanged.emit()
         else:
+            if not self._history_transfer(self._undo,self._redo):
+                return
             self._pending_redo.clear()
-            self._redo.append(self._history_snapshot())
-            self.objects,self.mask_operation = self._undo.pop()
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -589,8 +1020,8 @@ class Canvas(QWidget):
             self.pending.append(self._pending_redo.pop())
             self.pendingChanged.emit()
         else:
-            self._undo.append(self._history_snapshot())
-            self.objects,self.mask_operation = self._redo.pop()
+            if not self._history_transfer(self._redo,self._undo):
+                return
             self.vertex_index = -1
             self.changed.emit()
         self.update()
@@ -600,8 +1031,11 @@ class Canvas(QWidget):
             if self.mask_output_awaits_save(index):
                 self.editBlocked.emit("Сохраните результат операции с маской или отмените его (Undo).")
                 return
-            self._remember()
-            self.objects.pop(index)
+            try:
+                self._commit_draft(self.objects[:index]+self.objects[index+1:],iste_tool="DELETE")
+            except (ValueError,MemoryError) as exc:
+                self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
+                return
             self.changed.emit()
             self.update()
 
@@ -625,6 +1059,329 @@ class Canvas(QWidget):
         return [min(float(self.image.width()), max(0.0, (point.x() - rect.left()) * self.image.width() / rect.width())),
                 min(float(self.image.height()), max(0.0, (point.y() - rect.top()) * self.image.height() / rect.height()))]
 
+    def raw_image_point(self,point):
+        rect=self.image_rect()
+        if rect.isEmpty():raise ValueError("Изображение не открыто")
+        return [(point.x()-rect.left())*self.image.width()/rect.width(),
+                (point.y()-rect.top())*self.image.height()/rect.height()]
+
+    def selected_box_bounds(self):
+        from backend.studio.cv2d_geometry import rectangle_bounds
+        if (not self.professional_box or not self.intent_enabled or self.image.isNull()
+                or not 0<=self.selected_index<len(self.objects)):return None
+        obj=self.objects[self.selected_index]
+        return rectangle_bounds(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+
+    @staticmethod
+    def box_handles(bounds):
+        x,y,u,v=bounds;mx=(x+u)/2;my=(y+v)/2
+        return {"NW":(x,y),"N":(mx,y),"NE":(u,y),"E":(u,my),
+                "SE":(u,v),"S":(mx,v),"SW":(x,v),"W":(x,my)}
+
+    def selected_obb_frame(self):
+        from backend.studio.cv2d_geometry import manual_obb_frame
+        if (not self.obb_enabled or not self.intent_enabled or self.image.isNull()
+                or not 0<=self.selected_index<len(self.objects)):return None
+        obj=self.objects[self.selected_index]
+        return manual_obb_frame(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+
+    def obb_screen_handles(self,frame):
+        cx,cy,bw,bh,angle=frame
+        c,t=math.cos(angle),math.sin(angle)
+        handles={name:self.map_point((cx+x*c-y*t,cy+x*t+y*c))
+                 for name,(x,y) in self.box_handles((-bw/2,-bh/2,bw/2,bh/2)).items()}
+        center=self.map_point((cx,cy))
+        delta=handles["N"]-center
+        length=math.hypot(delta.x(),delta.y())
+        if length>0:handles["ROTATE"]=handles["N"]+delta*(24/length)
+        return handles
+
+    def _obb_hit(self,frame,point):
+        handles=self.obb_screen_handles(frame)
+        hits=[]
+        for name,xy in handles.items():
+            delta=xy-point
+            distance=delta.x()**2+delta.y()**2
+            if distance<=8**2:hits.append((distance,name))
+        if hits:return min(hits)[1]
+        cx,cy,bw,bh,a=frame
+        x,y=self.raw_image_point(point);dx,dy=x-cx,y-cy
+        u,v=dx*math.cos(a)+dy*math.sin(a),-dx*math.sin(a)+dy*math.cos(a)
+        return "MOVE" if abs(u)<=bw/2 and abs(v)<=bh/2 else None
+
+    def _box_press(self,point):
+        if not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED"):
+            raise ValueError("BOX: включите режим контуров.")
+        raw=self.raw_image_point(point)
+        frame=self.selected_obb_frame() if self.tool_mode=="OBB" and not self.pending else None
+        obb_handle=self._obb_hit(frame,point) if frame is not None else None
+        if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()) and obb_handle!="ROTATE":
+            raise ValueError("Точка вне изображения.")
+        if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("Ellipse: требуется versioned Geometry Intent workspace.")
+        if self.tool_mode=="FREEHAND" and (not self.freehand_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("Lasso: требуется versioned Geometry Intent workspace.")
+        if self.tool_mode=="OBB" and (not self.obb_enabled or not self.intent_enabled or self.pending):
+            raise ValueError("OBB: требуется versioned Geometry Intent workspace.")
+        bounds=self.selected_box_bounds() if self.tool_mode=="BOX" and not self.pending else None
+        handle=None;source=None
+        if obb_handle:
+            if self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index):
+                raise ValueError("OBB: объект скрыт, заблокирован или ожидает сохранения.")
+            handle=obb_handle
+            source=copy.deepcopy(self.objects[self.selected_index])
+        if bounds is not None:
+            hits=[]
+            for name,xy in self.box_handles(bounds).items():
+                delta=self.map_point(xy)-point
+                distance=delta.x()**2+delta.y()**2
+                if distance<=8**2:hits.append((distance,name))
+            x,y,u,v=bounds
+            handle=min(hits)[1] if hits else "MOVE" if x<=raw[0]<=u and y<=raw[1]<=v else None
+            if handle:
+                if self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index):
+                    raise ValueError("BOX: объект скрыт, заблокирован или ожидает сохранения.")
+                source=copy.deepcopy(self.objects[self.selected_index])
+        self._box_gesture={"screen":QPointF(point),"origin":raw,"anchor":copy.deepcopy(self.pending),
+                           "handle":handle,"bounds":bounds,"frame":frame,"source":source,
+                           "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
+                           "category":self.category,"image":self.image.cacheKey(),"tool":self.tool_mode}
+        if self.tool_mode=="FREEHAND":
+            from backend.studio.cv2d_geometry import LASSO_DURATION_SECONDS
+            self._box_gesture.update(trace=[raw],samples=1,started=time.monotonic())
+            self._lasso_timer.start(int(LASSO_DURATION_SECONDS*1000))
+        self._box_preview=None
+        self.preview_error=""
+        self.pendingChanged.emit()
+        self.update()
+
+    def _box_candidate(self,gesture,point,*,circle=False):
+        from backend.studio.cv2d_geometry import rectangle_points,rectangle_edit,ellipse_bounds,manual_obb_edit,manual_obb_points
+        target=self.raw_image_point(point)
+        w,h=self.image.width(),self.image.height()
+        if gesture["tool"]=="OBB":
+            if gesture["handle"]:
+                frame=manual_obb_edit(gesture["frame"],gesture["handle"],gesture["origin"],target,w,h,snap=circle)
+                return manual_obb_points(frame,w,h)
+            # Initial creation uses bounding drag; orientation is subsequently
+            # set by the same local-axis rotation gesture.
+            return rectangle_points(gesture["origin"],target,w,h)
+        if gesture["tool"]=="ELLIPSE":
+            return ellipse_bounds(gesture["origin"],target,w,h,circle=circle)
+        if gesture["handle"]:
+            return rectangle_edit(gesture["bounds"],gesture["handle"],gesture["origin"],target,w,h)
+        origin=gesture["anchor"][0] if gesture["anchor"] else gesture["origin"]
+        return rectangle_points(origin,target,w,h)
+
+    def _lasso_expired(self):
+        if self._box_gesture is not None and self._box_gesture["tool"]=="FREEHAND":
+            self.cancel_geometry_gesture()
+            self.editBlocked.emit("Lasso: превышено время жеста (60 секунд).")
+
+    def _lasso_sample(self,point):
+        from backend.studio.cv2d_geometry import LASSO_RAW_LIMIT,LASSO_DURATION_SECONDS
+        gesture=self._box_gesture
+        try:
+            if time.monotonic()-gesture["started"]>=LASSO_DURATION_SECONDS:
+                raise ValueError("Lasso: превышено время жеста (60 секунд).")
+            raw=self.raw_image_point(point)
+            if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+                raise ValueError("Lasso: траектория вышла за границы изображения.")
+            gesture["samples"]+=1
+            if gesture["samples"]>LASSO_RAW_LIMIT:
+                raise ValueError("Lasso: превышено 10 000 исходных точек; жест отменён.")
+            if gesture["trace"][-1]!=raw:gesture["trace"].append(raw)
+            return True
+        except ValueError as exc:
+            self.cancel_geometry_gesture()
+            self.editBlocked.emit(str(exc))
+            return False
+
+    def _box_move(self,point,*,circle=False):
+        gesture=self._box_gesture
+        if gesture["tool"]=="FREEHAND":
+            if self._lasso_sample(point):self.update()
+            return
+        try:
+            if (not gesture["handle"] and not gesture["anchor"]
+                    and (point-gesture["screen"]).manhattanLength()<4):
+                self._box_preview=None
+                self.preview_error=""
+            else:
+                self._box_preview=self._box_candidate(gesture,point,circle=circle)
+                self.preview_error=""
+        except ValueError as exc:
+            self._box_preview=None
+            self.preview_error=str(exc)
+        self.update()
+
+    def _box_release(self,point,*,circle=False):
+        gesture=self._box_gesture
+        if gesture["tool"]=="FREEHAND" and not self._lasso_sample(point):return
+        self._lasso_timer.stop()
+        self._box_gesture=self._box_preview=None
+        self.preview_error=""
+        try:
+            if (self.edit_block_reason or self.tool_mode!=gesture["tool"] or self.image.cacheKey()!=gesture["image"]
+                    or self.pending!=gesture["anchor"] or self.category!=gesture["category"]
+                    or not self.overlays_visible or self.overlay_mode not in ("POLYGON","COMBINED")):
+                raise ValueError("BOX: контекст жеста изменился.")
+            dragged=(point-gesture["screen"]).manhattanLength()>=4
+            if gesture["tool"]=="FREEHAND":
+                if not self.freehand_enabled or not self.intent_enabled:
+                    raise ValueError("Lasso: versioned Geometry Intent required.")
+                self.freehandRequested.emit(gesture["trace"])
+                return
+            if gesture["tool"]=="ELLIPSE":
+                if not dragged:return
+                if not self.ellipse_enabled or not self.intent_enabled:
+                    raise ValueError("Ellipse: versioned Geometry Intent required.")
+                bounds=self._box_candidate(gesture,point,circle=circle)
+                self.ellipseRequested.emit(bounds)
+                return
+            if gesture["handle"]:
+                source=gesture["source"]
+                if (not 0<=self.selected_index<len(self.objects) or self.objects[self.selected_index]!=source
+                        or self.geometry_intent.get(source["id"])!=gesture["claim"]
+                        or self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)):
+                    raise ValueError("BOX: выбранный объект изменился.")
+                if not dragged:return
+                points=self._box_candidate(gesture,point,circle=circle)
+                if gesture["tool"]=="OBB":
+                    if not self.obb_enabled or not self.intent_enabled:
+                        raise ValueError("OBB: versioned Geometry Intent required.")
+                    # A snapped angle/no-op must not create a new revision
+                    # merely because of floating-point reconstruction.
+                    if all(math.hypot(a[0]-b[0],a[1]-b[1])<=1e-9
+                           for a,b in zip(points,source["points"])):
+                        return
+                checked=validate_objects([dict(source,points=points)],self.image.width(),
+                                         self.image.height(),self.categories)[0]
+                if checked==source:return
+                objects=list(self.objects);objects[self.selected_index]=checked
+                if self._commit_draft(objects,intent_updates={source["id"]:gesture["claim"]}):
+                    self.changed.emit()
+            elif gesture["tool"]=="OBB":
+                if not dragged:return
+                if not self.obb_enabled or not self.intent_enabled:
+                    raise ValueError("OBB: versioned Geometry Intent required.")
+                if len(self.objects)>=200:raise ValueError("Максимум 200 объектов на изображении")
+                identifier=str(uuid.uuid4())
+                points=self._box_candidate(gesture,point,circle=circle)
+                obj=validate_objects([{"id":identifier,"categoryId":self.category,"points":points}],
+                                     self.image.width(),self.image.height(),self.categories)[0]
+                if self._commit_draft(self.objects+[obj],intent_updates={
+                        identifier:{"intent":"ORIENTED_BOUND","sourceTool":"OBB"}}):
+                    self.changed.emit()
+                    # Select newly created object for immediate rotation.
+                    self.objectSelected.emit(len(self.objects)-1)
+            elif not gesture["anchor"] and not dragged:
+                raw=self.raw_image_point(point)
+                if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()):
+                    raise ValueError("BOX: точка вне изображения.")
+                self._pending_redo.clear()
+                self.pending=[gesture["origin"]]
+            else:
+                self.pending=self._box_candidate(gesture,point)
+                try:self.finish_polygon()
+                except Exception:
+                    self.pending=gesture["anchor"]
+                    raise
+        except Exception as exc:
+            self.editBlocked.emit(str(exc))
+        finally:
+            self.pendingChanged.emit()
+            self.update()
+
+    def _draw_cached_layer(self,painter,slot,content_key,draw):
+        """Reuse a bounded viewport raster, never an authoritative image/mask.
+
+        Same logical viewport, DPR, source content and paint properties only.
+        On misses render with the original Qt drawing operation. Cache failure
+        falls back to direct painting rather than changing geometry or tools.
+        """
+        dpr=self.devicePixelRatioF()
+        w,h=math.ceil(self.width()*dpr),math.ceil(self.height()*dpr)
+        key=(w,h,dpr,content_key,painter.opacity(),painter.renderHints(),painter.font())
+        cached=self._paint_cache.get(slot)
+        if cached is None or cached[0]!=key:
+            self._paint_cache.pop(slot,None)
+            # Drop the stale local reference before allocating its replacement.
+            cached=None
+            used=self._display_cache_bytes()
+            retained=sum(getattr(self,name).sizeInBytes() for name in
+                         ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
+            required=4*w*h
+            if (required<=0 or required+used>self.PAINT_CACHE_BYTES or
+                    required+used+retained>self.OVERLAY_BYTE_LIMIT):
+                draw(painter)
+                return
+            layer=QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
+            if layer.isNull():
+                draw(painter)
+                return
+            layer.setDevicePixelRatio(dpr)
+            layer.fill(Qt.GlobalColor.transparent)
+            worker=QPainter(layer)
+            try:
+                worker.setRenderHints(painter.renderHints())
+                worker.setFont(painter.font())
+                worker.setOpacity(painter.opacity())
+                draw(worker)
+            finally:
+                worker.end()
+            self._paint_cache[slot]=(key,layer)
+            cached=self._paint_cache[slot]
+        painter.save()
+        painter.setOpacity(1.)
+        painter.drawImage(QPointF(0,0),cached[1])
+        painter.restore()
+
+    def _draw_view_image(self,painter,slot,rect,source):
+        # Small sources are inexpensive and need no extra raster allocation.
+        if source.width()*source.height()<=self.width()*self.height()*self.devicePixelRatioF()**2:
+            self._paint_cache.pop(slot,None)
+            painter.drawImage(rect,source)
+            return
+        key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
+        self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
+
+    def _display_cache_bytes(self):
+        return (sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+                +self._polygon_render_cache.size_bytes)
+
+    def _polygon_cache_budget(self):
+        raster=sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+        retained=sum(getattr(self,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
+        budget=max(0,min(PolygonRenderCache.MAX_BYTES,
+                         self.PAINT_CACHE_BYTES-raster,
+                         self.OVERLAY_BYTE_LIMIT-raster-retained))
+        self._polygon_render_cache.trim(budget)
+        return budget
+
+    def _derived_buffer_bytes(self):
+        if self._derived_view is None:return 0
+        return sum(tile.sizeInBytes() for _,_,tile in self._derived_view[-1].get("tiles",()))
+
+    def _current_derived_view(self):
+        if (self._derived_view is None or self.image.isNull() or not self.overlays_visible
+                or self.edit_block_reason or self.has_unfinished_geometry()):
+            return None
+        mode,image_key,source,claims,result=self._derived_view
+        if image_key!=self.image.cacheKey():return None
+        if mode!=self.overlay_mode:return None
+        if mode=="SEMANTIC_MAP":
+            if source!=self.objects or claims!=self.geometry_intent:return None
+        elif (not 0<=self.selected_index<len(self.objects)
+              or source!=[self.objects[self.selected_index]] or source[0]["id"] in self.hidden_objects):
+            return None
+        return result
+
+    def _current_derived_aabb(self):
+        result=self._current_derived_view()
+        return result.get("aabb") if result is not None else None
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#172732"))
@@ -634,17 +1391,45 @@ class Canvas(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Импортируйте изображение")
             return
         rect = self.image_rect()
-        painter.drawImage(rect, self.image)
+        # Calculate the existing affine transform once per paint instead of
+        # invoking image_rect for every one of thousands of polygon vertices.
+        left,top=rect.left(),rect.top()
+        scale_x,scale_y=rect.width()/self.image.width(),rect.height()/self.image.height()
+        def map_point(point):
+            return QPointF(left+point[0]*scale_x,top+point[1]*scale_y)
+        self._draw_view_image(painter,"source",rect,self.image)
         if self.sara_area_visible and not self.sara_new_area.isNull():
-            painter.drawImage(rect,self.sara_new_area)
+            self._draw_view_image(painter,"sara",rect,self.sara_new_area)
+        else:
+            self._paint_cache.pop("sara",None)
         if self.overlays_visible and not self.mask_preview.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
-            painter.drawImage(rect, self.mask_preview)
+            self._draw_view_image(painter,"mask",rect,self.mask_preview)
             painter.restore()
-        for index, obj in enumerate(self.objects):
-            if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+        else:
+            self._paint_cache.pop("mask",None)
+        derived=self._current_derived_view()
+        if derived is not None and derived.get("tiles"):
+            # Exact source-pixel tiles; only visible tiles are painted.
+            painter.save()
+            painter.setOpacity(self.overlay_strength/100)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,False)
+            viewport=QRectF(self.rect())
+            for x,y,tile in derived["tiles"]:
+                target=QRectF(left+x*scale_x,top+y*scale_y,
+                              tile.width()*scale_x,tile.height()*scale_y)
+                if target.intersects(viewport):
+                    painter.drawImage(target,tile)
+            painter.restore()
+        vertices_drawn=False
+        polygon_budget=self._polygon_cache_budget()
+        transform=(left,top,scale_x,scale_y)
+        polygon_objects=(self.objects if self.overlays_visible and
+                         self.overlay_mode not in POLYGON_SKIP_OVERLAYS else ())
+        for index, obj in enumerate(polygon_objects):
+            if obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK":
                 continue
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
@@ -652,36 +1437,156 @@ class Canvas(QWidget):
             painter.setPen(QPen(color, 3.5 if index == self.selected_index and self.list_polygon_edit is not None else 2.5))
             painter.setBrush(fill)
             points = obj["points"]
+            preview=False
             if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
                 points = list(points)
                 points[self.vertex_index] = self._drag_preview
+                preview=True
             if index == self.selected_index and self.translation_preview is not None:
                 points = self.translation_preview
+                preview=True
             if index == self.selected_index and self.preview_error:
                 painter.setPen(QPen(QColor("#ff5555"), 3))
-            painter.drawPolygon(QPolygonF([self.map_point(point) for point in points]))
+            polygon=None if preview else self._polygon_render_cache.mapped(
+                obj["id"],points,transform,polygon_budget)
+            if polygon is None:
+                polygon=QPolygonF([map_point(point) for point in points])
+            painter.drawPolygon(polygon)
+            # Vertex handles still use screen coordinates, with their original
+            # fixed logical pen widths, radii, labels and selection semantics.
+            mapped_points=polygon
             if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
                     and self.list_polygon_edit is not False and not self.edit_block_reason and not self.object_protected(index) and "maskRle" not in obj):
-                for i, point in enumerate(points):
-                    painter.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
-                    painter.drawEllipse(self.map_point(point), 4.5, 4.5)
-                    if self.show_coordinates:
-                        painter.drawText(self.map_point(point)+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+                vertices_drawn=True
+                pen=painter.pen()
+                def draw_vertices(target):
+                    target.setPen(pen)
+                    normal = QColor("#ffffff")
+                    active = QColor("#ff5555")
+                    previous_active = None
+                    for i,center in enumerate(mapped_points):
+                        is_active = i == self.vertex_index
+                        if is_active != previous_active:
+                            target.setBrush(active if is_active else normal)
+                            previous_active = is_active
+                        target.drawEllipse(center,4.5,4.5)
+                        if self.show_coordinates:
+                            point = points[i]
+                            target.drawText(center+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
+                if len(points)>128:
+                    key=(tuple(tuple(p) for p in points),left,top,scale_x,scale_y,
+                         self.vertex_index,self.show_coordinates,pen)
+                    self._draw_cached_layer(painter,"vertices",key,draw_vertices)
+                    # Preserve original painter state for subsequent overlays.
+                    painter.setBrush(QColor("#ff5555") if self.vertex_index==len(points)-1 else QColor("#ffffff"))
+                else:
+                    self._paint_cache.pop("vertices",None)
+                    draw_vertices(painter)
+                # A newly allocated vertex raster shares the same display budget.
+                polygon_budget=self._polygon_cache_budget()
+        if not vertices_drawn:
+            self._paint_cache.pop("vertices",None)
+        if (self.professional_box and self.tool_mode=="BOX" and self.overlays_visible
+                and self.overlay_mode in ("POLYGON","COMBINED") and not self.edit_block_reason):
+            bounds=self.selected_box_bounds()
+            if self._box_preview is not None:
+                painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(QPolygonF([map_point(p) for p in self._box_preview]))
+            elif (bounds is not None and not self.pending and not self.object_protected(self.selected_index)
+                  and not self.mask_output_awaits_save(self.selected_index)):
+                painter.setPen(QPen(QColor("#70b7ff"),1.5))
+                painter.setBrush(QColor("white"))
+                for xy in self.box_handles(bounds).values():
+                    center=map_point(xy)
+                    painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+        if (self.obb_enabled and self.tool_mode=="OBB" and self.overlays_visible
+                and self.overlay_mode in ("POLYGON","COMBINED") and not self.edit_block_reason):
+            from backend.studio.cv2d_geometry import manual_obb_frame
+            painter.save()
+            frame=self.selected_obb_frame()
+            if self._box_preview is not None:
+                painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(QPolygonF([map_point(p) for p in self._box_preview]))
+                frame=manual_obb_frame({"points":self._box_preview},{"intent":"ORIENTED_BOUND","sourceTool":"OBB"},
+                                       self.image.width(),self.image.height())
+            if frame is not None and (self._box_preview is not None or
+                    (not self.object_protected(self.selected_index) and not self.mask_output_awaits_save(self.selected_index))):
+                handles=self.obb_screen_handles(frame)
+                painter.setPen(QPen(QColor("#70b7ff"),1.5))
+                painter.setBrush(QColor("white"))
+                for name,center in handles.items():
+                    if name=="ROTATE":continue
+                    painter.drawRect(QRectF(center.x()-4,center.y()-4,8,8))
+                if "ROTATE" in handles:
+                    painter.setPen(QPen(QColor("#ffcf55"),1.5))
+                    painter.setBrush(QColor("#ffcf55"))
+                    painter.drawLine(handles["N"],handles["ROTATE"])
+                    painter.drawEllipse(handles["ROTATE"],5,5)
+                cx,cy,bw,bh,a=frame
+                center=map_point((cx,cy))
+                painter.drawText(handles["NW"]+QPointF(4,-8),
+                    f"{bw:.1f} × {bh:.1f} px · {math.degrees(a):.1f}°")
+                painter.drawEllipse(center,2,2)
+            painter.restore()
+        if (self._box_gesture is not None and self._box_gesture["tool"]=="FREEHAND"
+                and self.overlays_visible and not self.edit_block_reason):
+            trace=self._box_gesture["trace"]
+            # Decimate the paint path only, not the captured reference.
+            stride=max(1,math.ceil(len(trace)/1000))
+            visible=trace[::stride]
+            if visible[-1]!=trace[-1]:visible.append(trace[-1])
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolyline(QPolygonF([map_point(p) for p in visible]))
+            painter.setPen(QPen(QColor("#70b7ff"),1,Qt.PenStyle.DashLine))
+            painter.drawLine(map_point(trace[-1]),map_point(trace[0]))
+            painter.restore()
+        if self.tool_mode=="ELLIPSE" and self._box_preview is not None:
+            x,y,u,v=self._box_preview
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QRectF(map_point((x,y)),map_point((u,v))))
+            center=map_point(((x+u)/2,(y+v)/2))
+            painter.drawLine(center-QPointF(5,0),center+QPointF(5,0))
+            painter.drawLine(center-QPointF(0,5),center+QPointF(0,5))
+            painter.drawText(map_point((x,y))+QPointF(4,-6),
+                f"C ({(x+u)/2:.1f}, {(y+v)/2:.1f}) · Rx {(u-x)/2:.1f} · Ry {(v-y)/2:.1f} px")
+            painter.restore()
+        aabb=self._current_derived_aabb()
+        if aabb is not None:
+            x1,y1,x2,y2=aabb["torchvisionXYXY"]
+            painter.save()
+            painter.setPen(QPen(QColor("#ffcf55"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(map_point((x1,y1)),map_point((x2,y2))))
+            painter.restore()
+        if derived is not None and derived.get("obb") is not None:
+            painter.save()
+            painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(QPolygonF([map_point(p) for p in derived["obb"]["cornersXY"]]))
+            painter.restore()
         if self.edge_hint is not None and self.list_polygon_edit is True and self.overlays_visible and not self.edit_block_reason and not self.object_protected(self.selected_index):
             painter.setPen(QPen(QColor("#ffcf55"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(self.map_point(self.edge_hint[1]), 6, 6)
+            painter.drawEllipse(map_point(self.edge_hint[1]), 6, 6)
         if self.contour_preview is not None:
             painter.setPen(QPen(QColor("#ff9d22"), 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPolygon(QPolygonF([self.map_point(p) for p in self.contour_preview]))
+            painter.drawPolygon(QPolygonF([map_point(p) for p in self.contour_preview]))
         if self.overlays_visible and not self.ai_preview.isNull():
             painter.save()
             painter.setOpacity(self.overlay_strength/100)
-            painter.drawImage(rect,self.ai_preview)
+            self._draw_view_image(painter,"ai",rect,self.ai_preview)
             painter.restore()
+        else:
+            self._paint_cache.pop("ai",None)
         for x,y,label in self.ai_points:
-            p=self.map_point((x,y))
+            p=map_point((x,y))
             painter.setPen(QPen(QColor("white"),1))
             painter.setBrush(QColor("#22cc77" if label else "#ee4455"))
             painter.drawEllipse(p,5,5)
@@ -689,24 +1594,24 @@ class Canvas(QWidget):
             x0,y0,x1,y1=self.ai_box
             painter.setPen(QPen(QColor("#70b7ff"),2,Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(QRectF(self.map_point((x0,y0)),self.map_point((x1,y1))))
+            painter.drawRect(QRectF(map_point((x0,y0)),map_point((x1,y1))))
         if self.ai_corner:
             painter.setBrush(QColor("#70b7ff"))
-            painter.drawEllipse(self.map_point(self.ai_corner),4,4)
+            painter.drawEllipse(map_point(self.ai_corner),4,4)
         if self.stroke:
             color = QColor("#ff6961" if self.tool_mode == "ERASER" else self.colors[self.category])
             color.setAlpha(150)
             width = max(1, 2*self.brush_radius*rect.width()/self.image.width())
             painter.setPen(QPen(color,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
             if len(self.stroke) == 1:
-                painter.drawPoint(self.map_point(self.stroke[0]))
+                painter.drawPoint(map_point(self.stroke[0]))
             else:
-                painter.drawPolyline(QPolygonF([self.map_point(p) for p in self.stroke]))
+                painter.drawPolyline(QPolygonF([map_point(p) for p in self.stroke]))
         if self.pending:
             color = self.colors[self.category]
             painter.setPen(QPen(color, 2.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            points = [self.map_point(point) for point in self.pending]
+            points = [map_point(point) for point in self.pending]
             painter.drawPolyline(QPolygonF(points))
             painter.setBrush(color)
             for point in points:
@@ -814,6 +1719,12 @@ class Canvas(QWidget):
         return super().event(event)
 
     def keyPressEvent(self,event):
+        if event.key()==Qt.Key.Key_Escape and self.iste_seed_request is not None:
+            self.iste_seed_request=None
+            self.pendingChanged.emit()
+            self.update()
+            event.accept()
+            return
         if event.key()==Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space_down=True
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -847,8 +1758,30 @@ class Canvas(QWidget):
         self.unsetCursor()
         super().focusOutEvent(event)
 
+    def _magnetic_drag_point(self,point,identifier,enabled):
+        if not enabled or self.iste_guard is None:
+            self._magnetic_drag_context=self._magnetic_drag_edge=None
+            return point
+        from backend.studio.cv2d_geometry import iste_magnetic_context,iste_magnetic_snap
+        scale=self.image_rect().width()/self.image.width()
+        key=(id(self.objects),identifier,frozenset(self.hidden_objects),id(self.iste_guard),
+             self.image.cacheKey(),scale)
+        cached=self._magnetic_drag_context
+        if cached is None or cached[0]!=key:
+            prepared=iste_magnetic_context(self.objects,self.image.width(),self.image.height(),
+                                           identifier,self.hidden_objects)
+            self._magnetic_drag_context=(key,prepared)
+            self._magnetic_drag_edge=None
+        point,self._magnetic_drag_edge=iste_magnetic_snap(
+            self._magnetic_drag_context[1],point,scale,self._magnetic_drag_edge)
+        return point
+
     def mouseMoveEvent(self, event):
         self.cursor_point = event.position()
+        if self._box_gesture is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._box_move(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
         if self.translation is not None and event.buttons() & Qt.MouseButton.LeftButton:
             origin, _, points = self.translation
             self.translation_preview = self.translated_points(origin, self.canonical_point(event.position()), points)
@@ -856,7 +1789,14 @@ class Canvas(QWidget):
             event.accept()
             return
         if self._vertex_drag is not None and event.buttons() & self._vertex_drag[3]:
-            self._drag_preview = self.canonical_point(event.position())
+            try:
+                self._drag_preview = self._magnetic_drag_point(self.canonical_point(event.position()),
+                    self._vertex_drag[1],bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            except (ValueError,MemoryError) as exc:
+                self.cancel_geometry_gesture()
+                self.editBlocked.emit(str(exc) or "ISTE: magnetic resource limit")
+                event.accept()
+                return
             if self.list_polygon_edit is True and 0 <= self.selected_index < len(self.objects):
                 points = copy.deepcopy(self.objects[self.selected_index]["points"])
                 points[self.vertex_index] = self._drag_preview
@@ -884,6 +1824,10 @@ class Canvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if self._box_gesture is not None and event.button()==Qt.MouseButton.LeftButton:
+            self._box_release(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
         if self.translation is not None and event.button() == Qt.MouseButton.LeftButton:
             origin, identifier, points = self.translation
             self.translation = self.translation_preview = None
@@ -904,12 +1848,22 @@ class Canvas(QWidget):
             self.preview_error = ""
             try:
                 if (event.position()-start).manhattanLength() >= 2 and self.editable_object()["id"] == original_id:
-                    self.move_vertex(vertex, self.canonical_point(event.position()))
-                    self.vertex_index = vertex
+                    point=self._magnetic_drag_point(self.canonical_point(event.position()),original_id,
+                              bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                    self.move_vertex(vertex,point)
+                    if self.iste_guard is None:
+                        self.vertex_index = vertex
+                    else:
+                        # Clipping may reorder or remove vertices, or yield RLE.
+                        # Never leave a handle index into a different contour.
+                        obj=next((o for o in self.objects if o["id"]==original_id),{})
+                        points=obj.get("points",[])
+                        self.vertex_index=points.index(point) if point in points else -1
             except Exception as exc:
                 if self.editFailed is not None:
                     self.editFailed(exc)
             finally:
+                self._magnetic_drag_context=self._magnetic_drag_edge=None
                 self.pendingChanged.emit()
                 self.update()
                 event.accept()
@@ -943,26 +1897,36 @@ class Canvas(QWidget):
 
     def select_vertex_for_drag(self, point, button):
         # Screen-space hit test; canonical coordinates remain the source of truth.
-        candidates = []
-        if self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}:
+        best = None
+        if self.image.isNull() or self.list_polygon_edit is False or not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
             return False
+        # Freeze the viewport transform once for this hit test. Keep the
+        # existing screen-space distance, selected-object tie break and order.
+        rect=self.image_rect()
+        left,top,w,h=rect.left(),rect.top(),rect.width(),rect.height()
+        iw,ih=self.image.width(),self.image.height()
+        px,py=point.x(),point.y()
         for index, obj in enumerate(self.objects):
             if self.list_polygon_edit is True and index != self.selected_index:
                 continue
-            if self.object_protected(index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+            if (self.object_protected(index) or self.mask_output_awaits_save(index)
+                    or "maskRle" in obj or obj.get("geometryType") == "MASK"):
                 continue
             for vertex, p in enumerate(obj["points"]):
-                delta = self.map_point(p) - point
-                distance = delta.x()**2 + delta.y()**2
-                if distance <= 12**2:
-                    candidates.append((distance, index != self.selected_index, index, vertex))
-        if not candidates:
+                dx=left+p[0]*w/iw-px
+                dy=top+p[1]*h/ih-py
+                distance=dx**2+dy**2
+                if distance<=12**2:
+                    candidate=(distance,index!=self.selected_index,index,vertex)
+                    if best is None or candidate<best:best=candidate
+        if best is None:
             return False
-        _, _, index, vertex = min(candidates)
+        _,_,index,vertex=best
         self.objectSelected.emit(index)
         if self.selected_index != index:
             self.set_overlay(self.overlay_mode, index)
         self.vertex_index = vertex
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self._vertex_drag = (QPointF(point), self.objects[index]["id"], vertex, button)
         self.pendingChanged.emit()
         self.update()
@@ -972,6 +1936,11 @@ class Canvas(QWidget):
         if self.pointer_capture_active():
             return
         if event.button() == Qt.MouseButton.RightButton and not self.image.isNull():
+            if self.iste_seed_request is not None:
+                self.iste_seed_request=None
+                self.pendingChanged.emit()
+                event.accept()
+                return
             if (not self.edit_block_reason and not self.pending and not self.stroke
                     and self.tool_mode == "MOVE" and self.image_rect().contains(event.position())):
                 if not self.select_vertex_for_drag(event.position(), event.button()):
@@ -991,17 +1960,33 @@ class Canvas(QWidget):
         rect = self.image_rect()
         point = event.position()
         if not rect.contains(point):
-            return
+            frame=self.selected_obb_frame() if self.tool_mode=="OBB" else None
+            if frame is None or self._obb_hit(frame,point)!="ROTATE":return
         if self.edit_block_reason:
             self.editBlocked.emit(self.edit_block_reason)
             return
-        if self.tool_mode in {"DRAW", "BOX", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
+        if self.overlay_mode in DERIVED_OVERLAYS:
+            self.editBlocked.emit("Производное представление: только просмотр. Выберите инструмент или режим контуров.")
+            return
+        if self.iste_seed_request is not None:
+            callback=self.iste_seed_request
+            self.iste_seed_request=None
+            if not rect.contains(point):return
+            try:
+                canonical=self.canonical_point(point)
+                callback([min(self.image.width()-1,int(canonical[0])),
+                          min(self.image.height()-1,int(canonical[1]))])
+            except Exception as exc:
+                self.editBlocked.emit(str(exc))
+            event.accept()
+            return
+        if self.tool_mode in {"DRAW", "BOX", "ELLIPSE", "FREEHAND", "OBB", "BRUSH", "AI_POS", "AI_NEG", "AI_BOX"} and self.category not in self.categories:
             self.editBlocked.emit("Выберите доступный класс объекта")
             return
         if self.list_polygon_edit is False and self.tool_mode in {"MOVE", "INSERT", "DELETE"}:
             self.editBlocked.emit("Дважды щёлкните по полигону в списке объектов или повторно выберите инструмент редактирования.")
             return
-        if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}):
+        if self.tool_mode in {"MOVE", "INSERT", "DELETE"} and (not self.overlays_visible or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS):
             self.editBlocked.emit("Включите разметку и выберите режим отображения контуров.")
             return
         if self.object_protected(self.selected_index) and self.tool_mode in {"MOVE","INSERT","DELETE","BRUSH","ERASER"}:
@@ -1061,7 +2046,15 @@ class Canvas(QWidget):
                 self.insert_edge_midpoint(self.nearest_edge(point))
             elif self.tool_mode == "DELETE":
                 self.delete_vertex(self.nearest_vertex(point))
+            elif self.tool_mode in ("ELLIPSE","FREEHAND","OBB"):
+                self._box_press(point)
+                event.accept()
+                return
             elif self.tool_mode == "BOX":
+                if self.professional_box and self.intent_enabled:
+                    self._box_press(point)
+                    event.accept()
+                    return
                 if not self.pending:
                     self._pending_redo.clear()
                     self.pending = [canonical]
@@ -1101,12 +2094,20 @@ class Canvas(QWidget):
             raise ValueError(self.edit_block_reason)
         if self.pointer_capture_active() or self.tool_mode not in {"DRAW", "BOX"}:
             raise ValueError("Завершите текущий жест и выберите инструмент создания полигона.")
+        if self.professional_box and self.tool_mode=="BOX":
+            from backend.studio.cv2d_geometry import rectangle_bounds
+            if rectangle_bounds({"points":self.pending},{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"},
+                                 self.image.width(),self.image.height()) is None:
+                raise ValueError("BOX: требуется прямоугольник из четырёх углов.")
         candidate = {"id": str(uuid.uuid4()), "categoryId": self.category, "points": self.pending}
         checked = validate_objects([candidate], self.image.width(), self.image.height(),self.categories)
         if len(self.objects) >= 200:
             raise ValueError("Максимум 200 объектов на изображении")
-        self._remember()
-        self.objects.extend(checked)
+        intent=None
+        if self.intent_enabled:
+            intent={checked[0]["id"]:{"intent":"REGION_CONTOUR" if self.tool_mode=="DRAW"
+                                      else "AXIS_ALIGNED_BOUND","sourceTool":self.tool_mode}}
+        self._commit_draft(self.objects+checked,intent_updates=intent,iste_tool=self.tool_mode)
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
@@ -1115,9 +2116,13 @@ class Canvas(QWidget):
         self.update()
 
     def cancel_pending(self):
+        self.iste_seed_request=None
+        self._lasso_timer.stop()
+        self._box_gesture=self._box_preview=None
         self.translation = self.translation_preview = self.edge_hint = None
         self.preview_error = ""
         self._vertex_drag = self._drag_preview = None
+        self._magnetic_drag_context=self._magnetic_drag_edge=None
         self.vertex_index = -1
         self.pending = []
         self._pending_redo.clear()
@@ -1143,6 +2148,13 @@ class StudioWindow(QMainWindow):
         self._switching = False
         self._job = None
         self._job_done = None
+        self._derived_refresh_pending=False
+        self._derived_timer=QTimer(self)
+        self._derived_timer.setSingleShot(True)
+        self._derived_timer.timeout.connect(self._refresh_derived_overlay)
+        self._derived_authority_timer=QTimer(self)
+        self._derived_authority_timer.setInterval(2000)
+        self._derived_authority_timer.timeout.connect(self._check_derived_authority)
         self.sam=SamProcess()
         self.ai_proposal=None
         self.ai_refine=None
@@ -1293,8 +2305,11 @@ class StudioWindow(QMainWindow):
         center_l.addLayout(image_header)
         self.canvas = Canvas()
         self.canvas.changed.connect(self.on_canvas_changed)
+        self.canvas.ellipseRequested.connect(self._create_ellipse)
+        self.canvas.freehandRequested.connect(self._create_freehand)
         self.canvas.editFailed = self.show_error
         self.canvas.pendingChanged.connect(self.update_state)
+        self.canvas.pendingChanged.connect(self._queue_derived_overlay)
         self.canvas.promptChanged.connect(self.ai_prompt_changed)
         self.canvas.polygonFinished.connect(self.on_polygon_finished)
         canvas_row=QHBoxLayout()
@@ -1306,7 +2321,24 @@ class StudioWindow(QMainWindow):
         self.rail_layout=QVBoxLayout(self.tool_rail)
         self.rail_layout.setContentsMargins(0,0,0,0)
         self.rail_layout.setSpacing(3)
-        canvas_row.addWidget(self.tool_rail)
+        # Keep the single icon rail, but allow the expanded toolkit to fit
+        # the existing small-window layout without shrinking hit targets.
+        self.tool_rail_scroll=None
+        if self.canvas.ellipse_enabled or self.canvas.freehand_enabled or self.canvas.obb_enabled:
+            scroll=QScrollArea()
+            scroll.setObjectName("tool_rail_scroll")
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            scroll.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Ignored)
+            scroll.setFixedWidth(BUTTON_SIZE+scroll.verticalScrollBar().sizeHint().width())
+            scroll.setWidget(self.tool_rail)
+            self.tool_rail_scroll=scroll
+            canvas_row.addWidget(scroll)
+        else:
+            canvas_row.addWidget(self.tool_rail)
         canvas_row.addWidget(self.canvas,1)
         center_l.addLayout(canvas_row,1)
         view_tools = QHBoxLayout()
@@ -1318,6 +2350,11 @@ class StudioWindow(QMainWindow):
         self.overlay.addItem("Контуры + маска", "COMBINED")
         self.overlay.addItem("Все маски", "ALL_MASKS")
         self.overlay.addItem("Различия", "DIFF")
+        # Development copies only, no A2/B admission or release activation.
+        if os.environ.get("MLF_DEV_DERIVED_VIEWS")=="1":
+            for label,mode in (("AABB · DEV","AABB"),("OBB · DEV","OBB"),
+                               ("AABB + OBB · DEV","AABB_OBB"),("Semantic Map · DEV","SEMANTIC_MAP")):
+                self.overlay.addItem(label,mode)
         self.overlay.setToolTip("Различия: красный — контур, голубой — маска")
         self.overlay.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.overlay.setMinimumContentsLength(12)
@@ -1416,19 +2453,29 @@ class StudioWindow(QMainWindow):
         self.tool.setObjectName("geometry_tool")
         for label, mode in [("Новый полигон", "DRAW"), ("Переместить вершину (ЛКМ/ПКМ или 2 клика)", "MOVE"),
                             ("Вставить вершину в середину ребра", "INSERT"), ("Удалить вершину", "DELETE"),
-                            ("Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
+                            ("Прямоугольник (2 угла / drag)" if self.canvas.professional_box else "Прямоугольник (2 угла)", "BOX"), ("Кисть маски", "BRUSH"),
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
+        if self.canvas.ellipse_enabled:
+            self.tool.addItem("Эллипс / окружность (Shift) · DEV","ELLIPSE")
+        if self.canvas.freehand_enabled:
+            self.tool.addItem("Свободный контур / Lasso · DEV","FREEHAND")
+        if self.canvas.obb_enabled:
+            self.tool.addItem("Поворотный прямоугольник · OBB (Shift 15°) · DEV","OBB")
         self.tool.currentIndexChanged.connect(self.change_tool)
         # The rail is the visible selector; retain the single underlying combo model.
         common.addWidget(self.tool)
         self.tool.hide()
         self.tool_buttons={}
         self.tool_labels={}
-        for code,label,key in (("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")):
+        tools=[("DRAW","Полигон","P"),("BOX","Бокс","R"),("MOVE","Вершина","M"),("INSERT","Вставить","I"),("DELETE","Удалить","D"),("BRUSH","Кисть","B"),("ERASER","Ластик","E"),("AI_POS","AI +","A"),("AI_NEG","AI −","S"),("AI_BOX","AI box","G")]
+        if self.canvas.ellipse_enabled:tools.insert(2,("ELLIPSE","Эллипс","C"))
+        if self.canvas.freehand_enabled:tools.insert(3 if self.canvas.ellipse_enabled else 2,("FREEHAND","Лассо","L"))
+        if self.canvas.obb_enabled:tools.insert(2+int(self.canvas.ellipse_enabled)+int(self.canvas.freehand_enabled),("OBB","OBB","O"))
+        for code,label,key in tools:
             button=QToolButton(self.tool_rail)
             button.setText(label);button.setCheckable(True)
-            tooltip=self.tool.itemText(self.tool.findData(code))+" ("+key+")"
+            tooltip=self.tool.itemText(self.tool.findData(code))+(f" ({key})" if key else "")
             if code in {"AI_POS", "AI_NEG"}:
                 polarity="положительную" if code=="AI_POS" else "отрицательную"
                 tooltip+=f": кликните по объекту, чтобы поставить {polarity} AI-точку. Масштаб меняют нижние кнопки с лупой."
@@ -1438,7 +2485,7 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(lambda checked=False,c=code:self.select_tool(c))
             self.rail_layout.addWidget(button);self.tool_buttons[code]=button
             self.tool_labels[code]=(label,key)
-            self.editor_shortcut(key,lambda c=code:self.select_tool(c))
+            if key:self.editor_shortcut(key,lambda c=code:self.select_tool(c))
         self.midpoints_btn = QToolButton(self.tool_rail)
         self.midpoints_btn.setObjectName("insert_all_midpoints")
         self.midpoints_btn.setToolTip("Добавить вершины в середины всех рёбер выбранного полигона")
@@ -1463,6 +2510,8 @@ class StudioWindow(QMainWindow):
         self.rail_layout.insertWidget(self.rail_layout.indexOf(self.contour_ai_btn)+1,self.contour_contrast_btn)
         self.tool_rail.setFixedWidth(BUTTON_SIZE)
         self.rail_layout.addStretch()
+        if self.tool_rail_scroll is not None:
+            self.tool_rail.setMinimumHeight(self.rail_layout.minimumSize().height())
         self.sync_tools()
         self.brush_size = QSpinBox()
         self.brush_size.setRange(1, 100)
@@ -1491,6 +2540,23 @@ class StudioWindow(QMainWindow):
         self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)
         self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
+        if self.canvas.professional_box:
+            self.box_info=QLabel()
+            self.box_info.setObjectName("rectangle_inspector")
+            self.box_info.setWordWrap(True)
+            self.box_info.setVisible(False)
+            right_l.addWidget(self.box_info)
+        if self.canvas.obb_enabled:
+            self.obb_info=QLabel()
+            self.obb_info.setObjectName("obb_inspector")
+            self.obb_info.setWordWrap(True)
+            self.obb_info.setVisible(False)
+            right_l.addWidget(self.obb_info)
+        self.derived_details=QPushButton("Semantic Map · классы / конфликт…")
+        self.derived_details.setObjectName("derived_details")
+        self.derived_details.clicked.connect(self._show_derived_details)
+        self.derived_details.hide()
+        right_l.addWidget(self.derived_details)
         history = QHBoxLayout()
         self.undo_btn = QPushButton("Undo")
         self.redo_btn = QPushButton("Redo")
@@ -1720,17 +2786,34 @@ class StudioWindow(QMainWindow):
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():
             index = self.tool.findData(code)
-            if index == self.tool.currentIndex() and self.canvas.list_polygon_edit is not None:
+            if index<0 or (code in VERSIONED_TOOLS and not self.canvas.intent_enabled):
+                self.status.setText("Инструмент недоступен в текущем workspace.")
+                self.sync_tools()
+                return
+            if index == self.tool.currentIndex():
                 self.change_tool()
             else:
                 self.tool.setCurrentIndex(index)
         self.sync_tools()
+        if self.tool_rail_scroll is not None and self.tool.currentData() in self.tool_buttons:
+            self.tool_rail_scroll.ensureWidgetVisible(self.tool_buttons[self.tool.currentData()],0,0)
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def sync_tools(self):
+        # Describe the effective workspace capability, not the process flag.
+        box_label=("Прямоугольник (2 угла / drag)" if self.canvas.professional_box
+                   and self.canvas.intent_enabled else "Прямоугольник (2 угла)")
+        index=self.tool.findData("BOX")
+        if index>=0 and self.tool.itemText(index)!=box_label:
+            self.tool.setItemText(index,box_label)
+        box=self.tool_buttons.get("BOX")
+        if box is not None:
+            box.setAccessibleName(box_label)
+            box.setToolTip(box_label+" (R)")
         for code,button in self.tool_buttons.items():
             button.setChecked(code==self.tool.currentData())
-            button.setEnabled(self.tool.isEnabled() and self._job is None)
+            allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
+            button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)
 
     def set_materials_visible(self,enabled):
         if not self.focus_btn.isChecked():
@@ -1809,6 +2892,7 @@ class StudioWindow(QMainWindow):
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
             return
+        self.canvas.iste_seed_request=None
         self._ai_timer.stop()
         job = None
         try:
@@ -1865,6 +2949,8 @@ class StudioWindow(QMainWindow):
         finally:
             job.deleteLater()
             self.update_state()
+            if self._derived_refresh_pending:
+                self._queue_derived_overlay()
 
     @staticmethod
     def _heading(text):
@@ -1937,6 +3023,15 @@ class StudioWindow(QMainWindow):
                 self._switching=False
             self.show_error(exc)
 
+    def _read_geometry_state(self,asset):
+        # Standalone editor has no project authority to verify saved intent.
+        from backend.studio.db import transaction
+        with transaction(self.studio.db_path) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] in (8,9) and db.execute(
+                "SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset["id"],)).fetchone():
+                raise ValueError("Geometry Intent требует проектного редактора MOCK")
+        return False,{},False
+
     def load_asset(self, identifier):
         # Read and validate the new material before changing any editor authority.
         asset=self.studio.get_asset(identifier)
@@ -1945,6 +3040,7 @@ class StudioWindow(QMainWindow):
             raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
         category_state=self._read_category_state(identifier)
         objects=copy.deepcopy(asset["objects"])
+        intent_enabled,intent,intent_present,*versioned=self._read_geometry_state(asset)
         if any(o["categoryId"] not in category_state[2] for o in objects):
             raise ValueError("Категория объекта отсутствует в классификаторе материала")
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
@@ -1966,6 +3062,16 @@ class StudioWindow(QMainWindow):
             try:
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
+                self.canvas.intent_enabled=intent_enabled
+                self.canvas.iste_chain_required=bool(versioned and versioned[0])
+                if not intent_enabled and self.canvas.tool_mode in VERSIONED_TOOLS:
+                    self.canvas.set_tool("DRAW")
+                    tool_blocked=self.tool.blockSignals(True)
+                    try:self.tool.setCurrentIndex(self.tool.findData("DRAW"))
+                    finally:self.tool.blockSignals(tool_blocked)
+                self.canvas.saved_intent_present=intent_present
+                self.canvas.saved_geometry_intent=copy.deepcopy(intent)
+                self.canvas.geometry_intent=copy.deepcopy(intent)
                 self.asset=asset
                 self.dirty=False
                 self.canvas.edit_block_reason=""
@@ -2235,6 +3341,9 @@ class StudioWindow(QMainWindow):
         self._apply_category_state(self._read_category_state(self.asset["id"] if self.asset else None))
 
     def _apply_category_state(self,state):
+        self.canvas._derived_view=None
+        self._derived_authority_timer.stop()
+        self._update_derived_details()
         rows,self._pinned_taxonomy,labels,self.category_display,colors=state
         previous=self.category.currentData()
         self.canvas.categories=labels
@@ -2318,9 +3427,14 @@ class StudioWindow(QMainWindow):
     def draft_changed(self):
         """Compare the current editor state with its durable revision."""
         return self.asset is not None and (self.canvas.objects != self.asset["objects"]
-                                          or self.canvas.mask_operation is not None)
+                                          or self.canvas.mask_operation is not None
+                                          or self.canvas.iste_pending_ai is not None
+                                          or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
 
     def on_canvas_changed(self):
+        self.canvas._derived_view=None
+        self._derived_authority_timer.stop()
+        self._update_derived_details()
         # clear_ai itself refreshes action availability. Publish dirty state first.
         self.dirty = self.draft_changed()
         self.clear_ai()
@@ -2333,6 +3447,7 @@ class StudioWindow(QMainWindow):
             self.canvas.cancel_geometry_gesture()
             self.canvas.vertex_index = -1
         self.canvas.update()
+        self._queue_derived_overlay()
 
     def object_menu(self, position):
         item = self.object_list.itemAt(position)
@@ -2353,6 +3468,18 @@ class StudioWindow(QMainWindow):
         focus = menu.addAction("Фокус на объекте")
         lenses = menu.addMenu("Лупа")
         levels = {lenses.addAction("Выкл." if n == 0 else f"{n}×"): n for n in (0,2,4,8,16)}
+        iste_ops={}
+        if self.canvas.iste_guard is not None and not (hidden or locked):
+            territory=menu.addMenu("ISTE · Территория")
+            iste_ops[territory.addAction("Расширить (Protect)")] = "expand"
+            iste_ops[territory.addAction("Сузить")] = "shrink"
+            iste_ops[territory.addAction("Заполнить замкнутую область…")] = "fill"
+            iste_ops[territory.addAction("Устранить зазор…")] = "gap"
+            from desktop.iste_ui import can_identity
+            for name,label in (("merge","Объединить с территорией…"),("split","Разделить территорию…")):
+                action=territory.addAction(label)
+                action.setEnabled(can_identity(self,name))
+                iste_ops[action]=name
         selected = menu.exec(self.object_list.viewport().mapToGlobal(position))
         if selected is None:
             return
@@ -2373,6 +3500,13 @@ class StudioWindow(QMainWindow):
             self.canvas.focus_object()
         elif selected in levels:
             self.canvas.magnifier = levels[selected]
+        elif selected in iste_ops:
+            from desktop.iste_ui import morphology_selected,identity_selected
+            try:
+                name=iste_ops[selected]
+                (identity_selected if name in ("merge","split") else morphology_selected)(self,name)
+            except Exception as exc:self.show_error(exc)
+            return
         else:
             return
         if self.canvas.object_protected(row):
@@ -2557,9 +3691,22 @@ class StudioWindow(QMainWindow):
                 self.category.currentData(),Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box),
                 self.ai_roi.isChecked(),self.sc_source)
 
+    def _versioned_semantic_available(self):
+        return False
+
+    def _ai_draft_eligible(self):
+        if not self.dirty:return True
+        c=self.canvas
+        return bool(c.iste_pending_ai is not None and c.iste_guard is not None
+                    and callable(getattr(c.iste_guard,"extend_chain",None))
+                    and not self.ai_roi.isChecked() and self.sc_source is None
+                    and all(c.geometry_intent.get(o["id"],{}).get("intent")=="REGION_CONTOUR"
+                            for o in c.objects))
+
     def can_accept_ai(self):
         proposal=self.ai_proposal
-        return bool(self.asset is not None and self._job is None and not self.dirty
+        return bool(self.asset is not None and self._job is None and self._ai_draft_eligible()
+                    and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                     and not self.canvas.edit_block_reason and not self.canvas.has_unfinished_geometry()
                     and self.canvas.ai_corner is None and proposal is not None
                     and self._ai_proposal_context==self.ai_request_context()
@@ -2568,7 +3715,7 @@ class StudioWindow(QMainWindow):
 
     def run_ai(self):
         self._ai_timer.stop()
-        if self._job is not None or self.asset is None or self.dirty or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
+        if self._job is not None or self.asset is None or not self._ai_draft_eligible() or self.canvas.has_unfinished_geometry() or self.canvas.ai_corner:
             return
         self.update_state()
         if not self.ai_run.isEnabled() or not self.ai_prompt_ready():return
@@ -2587,6 +3734,7 @@ class StudioWindow(QMainWindow):
         self._ai_proposal_context=None
         self.canvas.ai_preview=QImage()
         context=self.ai_request_context();studio,sam=self.studio,self.sam
+        draft=copy.deepcopy(self.canvas._history_payload())
         def operation(control):
             identity,png=studio.segmentation_input(identifier)
             if identity.revision!=revision:
@@ -2604,7 +3752,8 @@ class StudioWindow(QMainWindow):
             proposal,evidence=result
             if (self.asset is None or self.ai_request_context()!=context or epoch!=self._ai_epoch
                     or self.canvas.edit_block_reason or self.asset["id"]!=proposal.image.asset_id
-                    or self.asset["revision"]!=proposal.image.revision or self.dirty
+                    or self.asset["revision"]!=proposal.image.revision or not self._ai_draft_eligible()
+                    or self.canvas._history_payload()!=draft
                     or self.ai_roi.isChecked()!=use_roi or self.ai_model.currentData()!=model or self.category.currentData()!=category
                     or proposal.category!=category or proposal.model!=model
                     or Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)!=prompts
@@ -2645,8 +3794,8 @@ class StudioWindow(QMainWindow):
             self.canvas.set_tool(self.tool.currentData())
             if self.canvas.tool_mode in {"BRUSH", "ERASER"}:
                 self.overlay.setCurrentIndex(self.overlay.findData("MASK"))
-            if self.canvas.tool_mode in {"MOVE", "INSERT", "DELETE"} and self.overlay.currentData() in {"MASK", "DIFF", "ALL_MASKS"}:
-                self.overlay.setCurrentIndex(0)
+            if self.canvas.tool_mode in {"DRAW","MOVE","INSERT","DELETE","BOX"}|VERSIONED_TOOLS and self.overlay.currentData() in {"MASK","DIFF","ALL_MASKS"}|DERIVED_OVERLAYS:
+                self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
         except Exception as exc:
             self.tool.blockSignals(True)
             self.tool.setCurrentIndex(self.tool.findData(self.canvas.tool_mode))
@@ -2654,18 +3803,369 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
         self.sync_tools()
 
+    def _create_ellipse(self,bounds):
+        return self._create_region("ELLIPSE",bounds)
+
+    def _create_freehand(self,trace):
+        return self._create_region("FREEHAND",trace)
+
+    def _create_region(self,tool,geometry):
+        from backend.studio.cv2d_geometry import ellipse_candidate,lasso_candidate
+        canvas=self.canvas
+        enabled={"ELLIPSE":canvas.ellipse_enabled,"FREEHAND":canvas.freehand_enabled}.get(tool,False)
+        label="Ellipse" if tool=="ELLIPSE" else "Lasso"
+        if (self._job is not None or self.asset is None or not enabled
+                or not canvas.intent_enabled or canvas.edit_block_reason or canvas.has_unfinished_geometry()
+                or canvas.tool_mode!=tool or canvas.category not in canvas.categories
+                or not canvas.overlays_visible or canvas.overlay_mode not in ("POLYGON","COMBINED")):
+            self.status.setText(label+": требуется доступный versioned черновик.")
+            return
+        if len(canvas.objects)>=200:
+            self.status.setText("Максимум 200 объектов на изображении.")
+            return
+        w,h=canvas.image.width(),canvas.image.height()
+        retained=sum(getattr(canvas,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))
+        retained+=canvas._display_cache_bytes()
+        retained+=canvas._derived_buffer_bytes()
+        if not 0<w*h<=60_000_000 or 8*w*h+32*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT:
+            self.status.setText(label+": превышен бюджет 512 MiB.")
+            return
+        context=smart_contour_ui.editor_context(self)
+        image_key=canvas.image.cacheKey()
+        category=canvas.category
+        categories=dict(canvas.categories)
+        source=canvas._history_state()
+        target=copy.deepcopy(self.asset)
+        identifier=str(uuid.uuid4())
+        def current():
+            return (self._job is None and context==smart_contour_ui.editor_context(self)
+                    and self.asset==target and canvas.image.cacheKey()==image_key
+                    and canvas.tool_mode==tool and canvas.category==category
+                    and canvas.categories==categories and canvas.intent_enabled
+                    and not canvas.edit_block_reason and not canvas.has_unfinished_geometry()
+                    and canvas.overlays_visible and canvas.overlay_mode in ("POLYGON","COMBINED")
+                    and all(a is b for a,b in zip(source,canvas._history_state()))
+                    and self.studio.get_asset(target["id"])==target)
+        geometry=copy.deepcopy(geometry)
+        budget=canvas.OVERLAY_BYTE_LIMIT-retained
+        def operation(control):
+            if tool=="ELLIPSE":
+                result=ellipse_candidate(geometry,w,h,identifier,category,categories,checkpoint=control.checkpoint)
+            else:
+                result=lasso_candidate(geometry,w,h,identifier,category,categories,
+                                       budget_bytes=budget,checkpoint=control.checkpoint)
+            control.checkpoint()
+            control.publish()
+            return result
+        def success(result):
+            if not current():
+                self.status.setText(label+": контекст изменился; результат отброшен.")
+                return
+            if result["representation"]=="RLE":
+                answer=QMessageBox.question(self,label+" · точный RLE",
+                    "Polygon не обеспечивает точное совпадение с эталонным растром. "
+                    "Сохранить точную растровую маску RLE вместо полигона?",
+                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+                if answer!=QMessageBox.StandardButton.Yes or not current():
+                    self.status.setText(label+": операция отменена.")
+                    return
+            obj=result["object"]
+            if canvas._commit_draft(canvas.objects+[obj],intent_updates={
+                    identifier:{"intent":"APPROXIMATE_REGION" if tool=="ELLIPSE" else "REGION_CONTOUR",
+                                "sourceTool":tool}},iste_tool=tool):
+                canvas.changed.emit()
+                canvas.update()
+                self.status.setText(label+" · "+result["representation"]+" · черновик; требуется проверка.")
+        self.start_job("Universal2D · "+label+"…",operation,success)
+
+    def _queue_derived_overlay(self,*_):
+        if not hasattr(self,"overlay"):return
+        mode=self.overlay.currentData()
+        if mode not in DERIVED_OVERLAYS:
+            if self._job is not None and self._job.label.startswith("Universal2D · derived "):
+                self._job.control.cancel()
+            self._derived_authority_timer.stop()
+            self.overlay.setToolTip("Режим отображения разметки.")
+            self._derived_refresh_pending=False
+            self._derived_timer.stop()
+            return
+        self.overlay.setToolTip("Расчёт производного представления.")
+        self._derived_refresh_pending=True
+        self._derived_timer.start(0)
+
+    def _check_derived_authority(self):
+        """MOCK authority freshness while displaying a derived semantic map.
+
+        Bounded periodic check, never DB I/O in paintEvent. The result is a
+        diagnostic snapshot, not an approval; no continuous-time guarantee.
+        """
+        if self._job is not None:return
+        result=self.canvas._current_derived_view()
+        if (self.canvas.overlay_mode!="SEMANTIC_MAP" or result is None
+                or not result.get("authorityProof")):
+            self._derived_authority_timer.stop()
+            return
+        from backend.studio.cv2d_preview import verify_derived_authority_proof
+        try:
+            verify_derived_authority_proof(self.session,self.authority,result["authorityProof"])
+        except Exception:
+            self._derived_authority_timer.stop()
+            self.canvas._derived_view=None
+            self.canvas.update()
+            self.overlay.setToolTip("Semantic Map: authority изменилась. Обновите классификатор и пересчитайте.")
+            self.status.setText("Semantic Map: устаревший результат отозван.")
+            self._update_derived_details()
+
+    def _refresh_derived_overlay(self):
+        if self._job is not None:
+            if self._job.label.startswith("Universal2D · derived "):
+                self._job.control.cancel()
+            return
+        self._derived_refresh_pending=False
+        mode=self.overlay.currentData()
+        if mode in DERIVED_OVERLAYS:
+            if self.canvas.has_unfinished_geometry() or not self.canvas.overlays_visible:return
+            self._preview_derived(mode)
+
+    def _preview_derived_aabb(self):
+        if self.overlay.findData("AABB")<0:
+            self.status.setText("AABB: требуется developer opt-in.")
+            return
+        if self.overlay.currentData()!="AABB":
+            self.overlay.setCurrentIndex(self.overlay.findData("AABB"))
+            return
+        return self._preview_derived("AABB")
+
+    def _preview_derived(self,mode):
+        """One read-only worker for all derived views; no persistence/admission."""
+        from backend.studio.cv2d_geometry import aabb_views,oriented_box,semantic_draft_view,SemanticConflictError
+        from backend.studio.cv2d_preview import derived_background_confirmed
+        if mode not in DERIVED_OVERLAYS:raise ValueError("Unknown derived view")
+        canvas=self.canvas
+        if (self._job is not None or self.overlay.findData(mode)<0
+                or self.overlay.currentData()!=mode or canvas.overlay_mode!=mode):return
+        self._derived_authority_timer.stop()
+        canvas._derived_view=None
+        self._update_derived_details()
+        self.overlay.setToolTip("Расчёт производного представления.")
+        canvas.update()
+        index=self.object_list.currentRow()
+        semantic=mode=="SEMANTIC_MAP"
+        if (self.asset is None or canvas.image.isNull() or canvas.edit_block_reason
+                or canvas.has_unfinished_geometry() or not canvas.overlays_visible
+                or (not semantic and (index!=canvas.selected_index or not 0<=index<len(canvas.objects)))):
+            self.status.setText("Выберите доступный объект без незавершённого жеста.")
+            return
+        objects=canvas.objects if semantic else [canvas.objects[index]]
+        if not semantic and objects[0]["id"] in canvas.hidden_objects:
+            self.status.setText("Выбранный объект скрыт.")
+            return
+        w,h=canvas.image.width(),canvas.image.height()
+        encoded=sum(len(obj.get("maskRle",{}).get("counts","")) for obj in objects)
+        retained=sum(getattr(canvas,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))
+        retained+=canvas._display_cache_bytes()
+        # Conservative explicit buffer preflight, not proof of native scratch.
+        # Indexed source plus exact RGBA tiles, bounded conversion scratch.
+        planned=(8 if semantic else 4)*w*h+2*encoded+32*1024*1024+retained
+        if semantic and math.ceil(w/512)*math.ceil(h/512)>4096:
+            self.status.setText("Semantic Map: превышен лимит числа tiles.")
+            return
+        if not 0<w*h<=60_000_000 or planned>canvas.OVERLAY_BYTE_LIMIT:
+            self.status.setText(f"{mode}: превышен бюджет 512 MiB.")
+            return
+        source=copy.deepcopy(objects)
+        claims=copy.deepcopy(canvas.geometry_intent) if semantic else {}
+        categories=dict(canvas.categories)
+        snapshot=copy.deepcopy(self._pinned_taxonomy) if semantic else None
+        colors={k:color.rgba() for k,color in canvas.colors.items()}
+        context=smart_contour_ui.editor_context(self)
+        image_key=canvas.image.cacheKey()
+        overlay_mode=canvas.overlay_mode
+        studio=self.studio
+        identifier,revision=self.asset["id"],self.asset["revision"]
+        saved=not self.draft_changed() and not self.dirty
+        session=getattr(self,"session",None)
+        authority=getattr(self,"authority",None)
+        def operation(control):
+            control.checkpoint()
+            result={}
+            if mode in ("AABB","AABB_OBB"):
+                result["aabb"]=aabb_views(source[0],w,h,categories)
+            if mode in ("OBB","AABB_OBB"):
+                result["obb"]=oriented_box(source[0],w,h,categories,checkpoint=control.checkpoint)
+            if semantic:
+                if snapshot is None:raise ValueError("Semantic Map требует закреплённую таксономию проекта.")
+                rows=sorted((c for c in snapshot["categories"] if c["active"] and c["assignable"]
+                            and c["scope"] in ("INSTANCE","BOTH")),key=lambda c:c["code"])
+                indices={c["categoryId"]:i+1 for i,c in enumerate(rows)}
+                from backend.studio.cv2d_preview import derived_authority_proof,verify_derived_authority_proof
+                authority_proof=derived_authority_proof(session,authority,snapshot)
+                background=False
+                proof=None
+                if saved:
+                    proof=derived_background_confirmed(studio,session,authority,identifier,
+                                    revision,source,claims,indices,snapshot,return_proof=True)
+                    background=bool(proof)
+                control.checkpoint()
+                try:
+                    mask,stats=semantic_draft_view(source,w,h,indices,claims,
+                                    background_confirmed=background,checkpoint=control.checkpoint)
+                except SemanticConflictError as exc:
+                    result["conflict"]={k:v for k,v in exc.report.items() if k!="maskRle"}
+                else:
+                    palette=np.zeros(stats["ignoreIndex"]+1,dtype=np.uint32)
+                    palette[0]=QColor(50,50,50,130).rgba()
+                    palette[stats["ignoreIndex"]]=QColor(150,150,150,90).rgba()
+                    legend=[]
+                    for c in rows:
+                        control.checkpoint()
+                        k=c["categoryId"];idx=indices[k]
+                        color=QColor.fromRgba(colors[k]) if k in colors else QColor.fromHsv((c["cocoId"]*137)%360,180,225)
+                        color.setAlpha(150);palette[idx]=color.rgba()
+                        legend.append({"index":idx,"categoryCode":c["code"],"title":c["name"],
+                                       "pixels":stats["classPixels"][k]})
+                    tiles=[]
+                    for y in range(0,h,512):
+                        for x in range(0,w,512):
+                            control.checkpoint()
+                            pixels=np.ascontiguousarray(palette[mask[y:y+512,x:x+512]])
+                            th,tw=pixels.shape
+                            tile=QImage(pixels.data,tw,th,pixels.strides[0],QImage.Format.Format_ARGB32).copy()
+                            if tile.isNull():raise ValueError("Semantic Map: недостаточно памяти для tile.")
+                            tiles.append((x,y,tile))
+                    if proof:
+                        from backend.studio.cv2d_preview import verify_derived_background_proof
+                        verify_derived_background_proof(session,authority,proof)
+                    result.update(tiles=tiles,stats=stats,legend=legend,displaySize=[w,h],
+                                  backgroundProof=proof)
+                if authority_proof:
+                    verify_derived_authority_proof(session,authority,authority_proof)
+                result["authorityProof"]=authority_proof
+            control.checkpoint()
+            control.publish()
+            return result
+        def success(result):
+            if (context!=smart_contour_ui.editor_context(self) or canvas is not self.canvas
+                    or canvas.image.cacheKey()!=image_key or canvas.overlay_mode!=overlay_mode
+                    or canvas.edit_block_reason or canvas.has_unfinished_geometry()
+                    or not canvas.overlays_visible or studio.get_asset(identifier)["revision"]!=revision
+                    or (semantic and (canvas.objects!=source or canvas.geometry_intent!=claims
+                                       or self._pinned_taxonomy!=snapshot))
+                    or (not semantic and (self.object_list.currentRow()!=index or canvas.selected_index!=index
+                           or not 0<=index<len(canvas.objects) or canvas.objects[index]!=source[0]
+                           or source[0]["id"] in canvas.hidden_objects))):
+                self.status.setText("Устаревшее представление отброшено.")
+                return
+            if result.get("backgroundProof"):
+                from backend.studio.cv2d_preview import verify_derived_background_proof
+                verify_derived_background_proof(session,authority,result["backgroundProof"])
+            if result.get("authorityProof"):
+                from backend.studio.cv2d_preview import verify_derived_authority_proof
+                verify_derived_authority_proof(session,authority,result["authorityProof"])
+            canvas._derived_view=(mode,image_key,source,claims,result)
+            if result.get("authorityProof"):self._derived_authority_timer.start()
+            self._update_derived_details()
+            canvas.update()
+            messages=[mode+" · только просмотр"]
+            if "aabb" in result:
+                x,y,bw,bh=result["aabb"]["cocoXYWH"]
+                messages.append(f"XYWH ({x:g}, {y:g}, {bw:g}, {bh:g})")
+            if "obb" in result:
+                obb=result["obb"]
+                messages.append(f"{obb['width']:.2f} × {obb['height']:.2f} · {obb['axisAngleDegrees']:.2f}°")
+                if not obb["withinImage"]:messages.append("OBB вне изображения; экспорт запрещён")
+            if "conflict" in result:
+                conflict=result["conflict"]
+                messages.append("Конфликт классов: "+", ".join(conflict["objectIds"]))
+            if "stats" in result:
+                stats=result["stats"]
+                messages.append(f"IGNORE {stats['ignorePixels']} · BG {stats['backgroundPixels']}")
+                if stats["backgroundConfirmed"]:messages.append("BG: snapshot; не допуск")
+                if stats["excludedObjectIds"]:messages.append("Исключено по Intent: "+", ".join(stats["excludedObjectIds"]))
+                legend=[f"{c['index']} · {c['categoryCode']} · {c['title']}: {c['pixels']} px"
+                        for c in result["legend"] if c["pixels"]]
+                self.overlay.setToolTip("\n".join(messages+legend[:30]+
+                    ([f"Ещё классов: {len(legend)-30}"] if len(legend)>30 else [])+
+                    ["Точные tiles исходного растра. BG — проверенный snapshot, не текущий допуск."]))
+            self.status.setText(" · ".join(messages))
+        self.start_job("Universal2D · derived "+mode+"…",operation,success)
+
+    def _update_derived_details(self):
+        if not hasattr(self,"derived_details"):return
+        result=self.canvas._current_derived_view()
+        self.derived_details.setVisible(bool(result and ("legend" in result or "conflict" in result)))
+
+    def _show_derived_details(self):
+        if self._job is not None:return
+        # A user action must not rely on an authority poll that has not fired.
+        self._check_derived_authority()
+        result=self.canvas._current_derived_view()
+        if not result:return
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Semantic Map · диагностика")
+        layout=QVBoxLayout(dialog)
+        rows=QListWidget()
+        layout.addWidget(rows)
+        conflict=result.get("conflict")
+        if conflict:
+            layout.addWidget(QLabel(f"Первая конфликтующая пара · {conflict['pixelCount']} px. Выберите объект."))
+            for identifier in conflict["objectIds"]:
+                obj=next((o for o in self.canvas.objects if o["id"]==identifier),None)
+                if obj is not None:
+                    row=QListWidgetItem(self.category_display.get(obj["categoryId"],obj["categoryId"])+" · "+identifier)
+                    row.setData(Qt.ItemDataRole.UserRole,identifier)
+                    rows.addItem(row)
+            if rows.count():rows.setCurrentRow(0)
+            action=QPushButton("Выбрать объект")
+            action.clicked.connect(dialog.accept)
+            layout.addWidget(action)
+        else:
+            stats=result["stats"]
+            layout.addWidget(QLabel(f"BG: {stats['backgroundPixels']} · IGNORE: {stats['ignorePixels']}"))
+            for c in result["legend"]:
+                rows.addItem(f"{c['index']} · {c['categoryCode']} · {c['title']} · {c['pixels']} px")
+        close=QPushButton("Закрыть")
+        close.clicked.connect(dialog.reject)
+        layout.addWidget(close)
+        dialog.resize(560,420)
+        identifier=None
+        try:
+            if dialog.exec()!=QDialog.DialogCode.Accepted or not conflict:return
+            if self._job is not None:return
+            self._check_derived_authority()
+            if self.canvas._current_derived_view() is not result:return
+            item=rows.currentItem()
+            if item is None:return
+            identifier=item.data(Qt.ItemDataRole.UserRole)
+        finally:
+            # Repeated legends can contain thousands of rows. Do not retain
+            # closed dialogs as children of the long-lived editor.
+            dialog.deleteLater()
+        index=next((i for i,o in enumerate(self.canvas.objects) if o["id"]==identifier),-1)
+        if index<0:return
+        # Select through the existing object list; do not change hide/lock/geometry.
+        self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
+        self.object_list.setCurrentRow(index)
+        self.status.setText("Выбран конфликтующий объект: "+identifier)
+
     def refresh_overlay(self, *_):
         if hasattr(self, "object_list"):
             try:
                 self.canvas.set_overlay(self.overlay.currentData(), self.object_list.currentRow())
+                self._queue_derived_overlay()
             except Exception as exc:
                 self.canvas.overlay_mode="POLYGON"
+                self.canvas._derived_view=None
                 self.canvas.mask_preview=QImage()
                 blocked=self.overlay.blockSignals(True)
                 try:self.overlay.setCurrentIndex(self.overlay.findData("POLYGON"))
                 finally:self.overlay.blockSignals(blocked)
+                self._queue_derived_overlay()
                 self.canvas.update()
                 self.show_error(exc)
+            self._update_derived_details()
             self.update_midpoints_action()
             self.update_object_actions()
 
@@ -2674,6 +4174,18 @@ class StudioWindow(QMainWindow):
         if not hasattr(self, "remove_btn"):
             return
         index = self.object_list.currentRow()
+        if hasattr(self,"box_info"):
+            bounds=self.canvas.selected_box_bounds()
+            self.box_info.setVisible(bounds is not None)
+            if bounds is not None:
+                x,y,u,v=bounds
+                self.box_info.setText(f"BOX · X {x:.2f} · Y {y:.2f} px\nW {u-x:.2f} · H {v-y:.2f} px\nS {(u-x)*(v-y):.2f} px² (геометрическая площадь)")
+        if hasattr(self,"obb_info"):
+            frame=self.canvas.selected_obb_frame()
+            self.obb_info.setVisible(frame is not None)
+            if frame is not None:
+                cx,cy,bw,bh,a=frame
+                self.obb_info.setText(f"OBB · C ({cx:.2f}, {cy:.2f}) px\nW {bw:.2f} · H {bh:.2f} px\nУгол локальной оси {math.degrees(a):.2f}°\nS {bw*bh:.2f} px² (геометрическая площадь)")
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)
@@ -2698,16 +4210,21 @@ class StudioWindow(QMainWindow):
             self.contour_contrast_btn.setEnabled(self.can_refine_polygon())
 
     def can_refine_polygon(self):
+        if self.canvas.iste_guard is not None:
+            return False  # Refinement needs its own constrained preview/evidence route.
         if (self.asset is None or self._job is not None or self.canvas.edit_block_reason
                 or self.canvas.has_unfinished_geometry()
                 or not 0 <= self.canvas.selected_index < len(self.canvas.objects)):
             return False
         obj = self.canvas.objects[self.canvas.selected_index]
-        if self.canvas.object_protected(self.canvas.selected_index) or "maskRle" in obj or obj.get("geometryType") == "MASK":
+        if (self.canvas.object_protected(self.canvas.selected_index) or self.canvas.mask_output_awaits_save(self.canvas.selected_index)
+                or "maskRle" in obj or obj.get("geometryType") == "MASK"):
             return False
         return bool(obj.get("points"))
 
     def can_refine_polygon_ai(self):
+        if self.canvas.iste_guard is not None:
+            return False  # AI contour cannot be relabeled as a manual edit.
         if not self.can_refine_polygon() or not hasattr(self,"ai_model") or not self.ai_model.currentData():
             return False
         cap=engine_spec(self.ai_model.currentData()).capability
@@ -2754,7 +4271,7 @@ class StudioWindow(QMainWindow):
                     f"Режим: {label}. Оранжевый пунктир — предложение. Перемещено: {result['moved']} вершин; "
                     f"максимум: {result['maxShift']:.1f} px. Применить?")
                 if answer==QMessageBox.StandardButton.Yes and current():
-                    self.canvas.edit_vertices(result["points"])
+                    self.canvas.edit_vertices(result["points"],iste_tool="CONTRAST_CONTOUR")
                     self.select_tool("MOVE")
                     self.status.setText("Контрастный контур применён. Проверьте; Undo доступен.")
                 else:
@@ -2810,7 +4327,7 @@ class StudioWindow(QMainWindow):
                     f"Максимум: {result['maxShift']:.1f} px. IoU с маской модели: "
                     f"{result['beforeIoU']:.3f} → {result['afterIoU']:.3f}. Применить изменения?")
                 if answer == QMessageBox.StandardButton.Yes and current():
-                    self.canvas.edit_vertices(result["points"])
+                    self.canvas.edit_vertices(result["points"],iste_tool="AI_CONTOUR")
                     self.select_tool("MOVE")
                     self.status.setText("AI-контур применён к черновику. Проверьте и сохраните; Undo доступен.")
                 else:
@@ -2845,8 +4362,13 @@ class StudioWindow(QMainWindow):
         if self.canvas.mask_output_awaits_save(index):
             self.status.setText("Сохраните результат операции с маской или отмените его (Undo).")
             return
-        self.canvas._remember()
-        self.canvas.objects[index]["categoryId"] = category
+        objects=list(self.canvas.objects)
+        objects[index]=dict(objects[index],categoryId=category)
+        try:
+            self.canvas._commit_draft(objects)
+        except (ValueError,MemoryError) as exc:
+            self.show_error(exc)
+            return
         self.canvas.update()
         self.on_canvas_changed()
 
@@ -2920,9 +4442,9 @@ class StudioWindow(QMainWindow):
             checked=validate_objects([updated],w,h,self.canvas.categories)[0]
             event={"operation":dialog.operation.currentData(),"parameters":{"value":dialog.value.value()},
                    "sourceId":obj["id"],"outputs":[copy.deepcopy(checked)]}
-            self.canvas._remember()
-            self.canvas.objects[index]=checked
-            self.canvas.mask_operation=event
+            objects=list(self.canvas.objects)
+            objects[index]=checked
+            self.canvas._commit_draft(objects,mask_operation=event,replace_mask=True)
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Маска изменена локально; Undo доступен. Сохраните черновик и проверьте QC.")
         except Exception as exc:
@@ -2950,9 +4472,7 @@ class StudioWindow(QMainWindow):
             checked=validate_objects(self.canvas.objects[:index]+children+self.canvas.objects[index+1:],w,h,self.canvas.categories)
             event={"operation":"SEPARATE","parameters":{"seeds":[list(p) for p in dialog.canvas.seeds]},
                    "sourceId":obj["id"],"outputs":copy.deepcopy(children)}
-            self.canvas._remember()
-            self.canvas.objects=checked
-            self.canvas.mask_operation=event
+            self.canvas._commit_draft(checked,mask_operation=event,replace_mask=True)
             self.canvas.changed.emit();self.canvas.update()
             self.status.setText("Разделение в черновике: сохраните, проверьте атрибуты и QC. Undo доступен.")
         except Exception as exc:self.show_error(exc)
@@ -2971,6 +4491,9 @@ class StudioWindow(QMainWindow):
 
     def disabled_action_hint(self, button):
         """UI guidance only: existing enabled state and command guards stay authoritative."""
+        if self.canvas.saved_intent_present and (button is self.approve_btn or
+                (not self._versioned_semantic_available() and button in (self.ai_run,self.ai_accept,self.negative_btn))):
+            return "Geometry Intent v8: эта операция требует версионного маршрута; пока не допущена."
         model_buttons = (self.ai_install, self.ai_import, self.ai_remove)
         if button in model_buttons:
             if self._job is not None:
@@ -3012,6 +4535,9 @@ class StudioWindow(QMainWindow):
             return "Выберите инструмент «Полигон» и поставьте не менее трёх вершин."
         if pending:
             return "Завершите или отмените текущее редактирование."
+        if (not self.canvas.intent_enabled and any(button is self.tool_buttons.get(code)
+                                                  for code in VERSIONED_TOOLS)):
+            return "Инструмент требует совместимого рабочего пространства Geometry Intent v8; текущий материал не допущен."
         if button is self.save_btn:
             return "Внесите изменения в разметку, чтобы сохранить черновик."
         if button is self.undo_btn:
@@ -3056,7 +4582,8 @@ class StudioWindow(QMainWindow):
             return
         active = self.asset is not None
         pending = bool(self.canvas.has_unfinished_geometry())
-        self.ai_run.setEnabled(active and self._job is None and not self.dirty and not pending
+        self.ai_run.setEnabled(active and self._job is None and self._ai_draft_eligible() and not pending
+                               and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
                                and self.category.currentData() is not None and self.canvas.ai_corner is None
                                and self.ai_prompt_ready())
         model=self.ai_model.currentData()
@@ -3113,7 +4640,8 @@ class StudioWindow(QMainWindow):
         negative = active and self.asset.get("imageDisposition") == "NEGATIVE"
         bound = self.studio.material_binding(self.asset["id"]) if active else None
         self.negative_btn.setVisible(bound is not None)
-        self.negative_btn.setEnabled(bool(bound) and not self.dirty and not pending and not self.canvas.objects and not negative)
+        self.negative_btn.setEnabled(bool(bound) and (not self.canvas.saved_intent_present or self._versioned_semantic_available())
+                                     and not self.dirty and not pending and not self.canvas.objects and not negative)
         self.approve_btn.setEnabled(self.can_approve_current())
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
@@ -3138,6 +4666,9 @@ class StudioWindow(QMainWindow):
         """Clear editor authority without reading the workspace or emitting state callbacks."""
         self.asset=None
         self.dirty=False
+        self._derived_authority_timer.stop()
+        self._derived_timer.stop()
+        self._derived_refresh_pending=False
         self.canvas.setEnabled(False)
         self.canvas.edit_block_reason=reason
         self._ai_timer.stop()
@@ -3148,7 +4679,7 @@ class StudioWindow(QMainWindow):
         for name in ("save_btn","approve_btn","finish","undo_btn","redo_btn","remove_btn",
                      "reclassify_btn","ai_run","ai_accept","prepare_btn","tiles_btn",
                      "postprocess_btn","separate_btn","coco_import_btn","augment_btn",
-                     "negative_btn","discard_derivative_btn","editor_task_btn","video_preview_btn",
+                     "negative_btn","discard_derivative_btn","editor_task_btn","video_preview_btn","iste_btn","iste_protect_btn",
                      "midpoints_btn","contour_ai_btn","contour_contrast_btn","mask_history_btn",
                      "project_category_picker","tool","sc_detect","sc_select"):
             widget=getattr(self,name,None)
@@ -3157,6 +4688,7 @@ class StudioWindow(QMainWindow):
         try:
             self.canvas._install_asset_image(QImage(),[])
             self.canvas.overlay_mode="POLYGON"
+            self._update_derived_details()
         finally:
             self.canvas.blockSignals(blocked)
         concept_ui.reset(self)
@@ -3169,6 +4701,7 @@ class StudioWindow(QMainWindow):
             try:action()
             finally:widget.blockSignals(blocked)
         self.sara_review_btn.setVisible(False)
+        self.sync_tools()
         self.image_title.setText("Откройте материал")
         self.image_meta.setText(reason)
         self.status.setText(reason)
@@ -3200,6 +4733,8 @@ class StudioWindow(QMainWindow):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
+            if self.canvas.geometry_intent:
+                raise ValueError("Geometry Intent требует версионного маршрута сохранения; v7 не может отбросить Evidence.")
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
         except Exception as exc:
             self.show_error(exc)
@@ -3209,6 +4744,9 @@ class StudioWindow(QMainWindow):
 
     def mark_negative(self):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.dirty or self.canvas.objects or self.canvas.has_unfinished_geometry():
+            return
+        if self.canvas.saved_intent_present:
+            self.status.setText("Negative: версионный маршрут Geometry Intent пока не допущен.")
             return
         context=self.saved_modal_context()
         try:
@@ -3223,7 +4761,10 @@ class StudioWindow(QMainWindow):
 
     def display_sara_area(self,mask):
         h,w=mask.shape
+        self.canvas._overlay_preflight("MASK",w,h,[],replace="sara_new_area")
         layer=QImage(mask.data,w,h,mask.strides[0],QImage.Format.Format_Indexed8).copy()
+        if layer.isNull():
+            raise ValueError("Недостаточно памяти для SARA overlay")
         layer.setColorTable([QColor(0,0,0,0).rgba(),QColor(255,165,0,100).rgba()])
         self.canvas.sara_new_area=layer
         self.canvas.sara_area_visible=True
@@ -3244,6 +4785,7 @@ class StudioWindow(QMainWindow):
     def can_approve_current(self):
         """Local confirmation is only valid for a completed, saved draft."""
         return bool(self.asset is not None and self._job is None
+                    and not self.canvas.saved_intent_present
                     and not self.canvas.edit_block_reason and not self.dirty
                     and not self.draft_changed()
                     and not self.canvas.has_unfinished_geometry()
@@ -3401,6 +4943,8 @@ class StudioWindow(QMainWindow):
             event.ignore()
             return
         if self.confirm_discard():
+            self._derived_authority_timer.stop()
+            self._derived_timer.stop()
             self.sam.close()
             self.studio.close()
             event.accept()

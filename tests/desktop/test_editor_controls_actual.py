@@ -1177,9 +1177,11 @@ def test_dirty_is_published_before_ai_action_refresh(editor,monkeypatch):
         seen.append(window.dirty)
     with monkeypatch.context() as patch:
         patch.setattr(window,"clear_ai",observe)
-        window.canvas._remember()
-        window.canvas.objects[0]["points"][0][0]+=1
-        window.on_canvas_changed()
+        window.object_list.setCurrentRow(0)
+        window.canvas.set_tool("MOVE")
+        changed=copy.deepcopy(window.canvas.objects[0]["points"][0])
+        changed[0]+=1
+        window.canvas.move_vertex(0,changed)
         window.canvas.undo()
         assert window.canvas.objects==original
     assert seen==[True,False]

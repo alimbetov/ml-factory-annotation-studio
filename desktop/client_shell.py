@@ -1,6 +1,7 @@
 """Opt-in native client shell R1A. MOCK only; no HTTP or authentication claims."""
 from __future__ import annotations
 
+import copy
 import json
 import io
 import zipfile
@@ -177,9 +178,9 @@ class ClientWindow(StudioWindow):
 
     def _build_ui(self):
         super()._build_ui()
-        # Canvas-first normal workspace: inspector opens explicitly from header.
-        # Materials and all common editing actions remain available.
-        self.inspector_btn.setChecked(False)
+        # Keep native object properties and semantic conflict navigation visible.
+        # The header toggle and Focus Mode still allow explicit canvas-first editing.
+        self.inspector_btn.setChecked(True)
         self.family_editor_btn=QPushButton("На отправку · группа")
         self.family_editor_btn.setObjectName("source_family_editor")
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
@@ -190,6 +191,17 @@ class ClientWindow(StudioWindow):
         self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
         self.editor_task_btn.clicked.connect(self.open_editor_task)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.editor_task_btn)
+        self.iste_btn=QPushButton("ISTE · контур / AI Preview")
+        self.iste_btn.setObjectName("iste_region_candidate")
+        self.iste_btn.setToolTip("Protect/Transfer для текущей Semantic Policy; AI подтверждение в активном Protect без ROI, иначе Preview")
+        self.iste_btn.clicked.connect(self.open_iste_candidate)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_btn)
+        self.iste_protect_btn=QPushButton("ISTE · Protect")
+        self.iste_protect_btn.setObjectName("iste_protect_mode")
+        self.iste_protect_btn.setCheckable(True)
+        self.iste_protect_btn.setToolTip("Текущая ревизия: автоматически ограничивать Polygon / Lasso / Brush и редактирование вершин чужими территориями; точный Polygon или RLE при обрезании. Shift при отпускании вершины: Magnetic Boundary. Остальные несовместимые мутации отклоняются.")
+        self.iste_protect_btn.clicked.connect(self.toggle_iste_protect)
+        self.discard_derivative_btn.parentWidget().layout().addWidget(self.iste_protect_btn)
         from desktop import video_preview_ui
         self.video_preview_btn=QPushButton("Video AI · Preview (candidate)")
         self.video_preview_btn.setObjectName("video_ai_preview")
@@ -481,6 +493,10 @@ class ClientWindow(StudioWindow):
         unbound = self.asset is not None and self.studio.material_binding(self.asset["id"]) is None
         reason = ("Материал не привязан к классификатору проекта. "
                   "В рабочем пространстве выполните классификацию материала." if unbound else "")
+        if self.canvas.saved_intent_present and not self.canvas.intent_enabled:
+            reason=reason or "ISTE: сохранённая ревизия доступна для просмотра; дальнейшее редактирование требует допуска."
+        elif self.canvas.iste_chain_required and self.canvas.iste_guard is None:
+            reason=reason or "ISTE: включите Protect для редактирования v9"
         self.canvas.edit_block_reason = reason
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
@@ -489,6 +505,32 @@ class ClientWindow(StudioWindow):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
                 and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
                 and not self.canvas.has_unfinished_geometry()))
+        if hasattr(self,"iste_protect_btn"):
+            active=self.canvas.iste_guard is not None
+            self.iste_protect_btn.setChecked(active)
+            label="ISTE · AI Preview / подтверждение в черновик (без ROI)" if active else "Принять AI-маску в черновик"
+            self.ai_accept.setToolTip(label)
+            self.ai_accept.setAccessibleName(label)
+            self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self.canvas.saved_intent_present
+                and self._job is None and (not self.canvas.edit_block_reason or (
+                    self.canvas.iste_chain_required and self.canvas.edit_block_reason=="ISTE: включите Protect для редактирования v9"))
+                and (active or (not self.dirty and not self.canvas.has_unfinished_geometry()
+                    and not self.canvas._undo and not self.canvas._redo
+                    and self.asset["width"]*self.asset["height"]<=60_000_000))))
+        if hasattr(self,"iste_btn"):
+            from desktop.iste_ui import can_recover,can_shared
+            recover=can_recover(self)
+            shared=can_shared(self)
+            self.iste_btn.setText("ISTE · Shared / контур" if shared else "ISTE · Polygon" if recover and not self.can_accept_ai() else "ISTE · контур / AI Preview")
+            self.iste_btn.setToolTip("Shared: открытая линия с двумя опорами; General Trace поддерживает диагональные сегменты. Не замыкайте контур" if shared else "Восстановить точный редактируемый Polygon без изменения пикселей" if recover and not self.can_accept_ai() else "Protect/Transfer для текущей Semantic Policy; AI подтверждение в активном Protect без ROI, иначе Preview")
+            self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
+                and not self.canvas.edit_block_reason
+                and ((self.canvas.tool_mode=="DRAW" and len(self.canvas.pending)>=3
+                      and not self.canvas.pointer_capture_active()
+                      and (self.asset["width"]*self.asset["height"]<=2_000_000 or active))
+                     or ((self.asset["width"]*self.asset["height"]<=2_000_000 or active)
+                         and (self.can_accept_ai() or shared))
+                     or recover)))
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
@@ -923,9 +965,11 @@ class ClientWindow(StudioWindow):
         self.outgoing_items.clear()
         marks=self.source_family.marks() if mode=="V2" else {}
         evidence=set()
+        cv2d_blocked=False
         if mode=="CV2D":
             # Inventory only; full policy/source replay is the existing stage gate.
             with transaction(self.studio.db_path) as db:
+                cv2d_blocked=db.execute("PRAGMA user_version").fetchone()[0]!=7
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
                     evidence={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
         count=0
@@ -936,11 +980,14 @@ class ClientWindow(StudioWindow):
             identity=(item["id"],item["revision"])
             has=identity in evidence
             if mode=="CV2D":
-                prefix="CV2D · Evidence сохранён" if has else "CV2D · Нужен Task Evidence"
+                prefix=("CV2D · v8: только локальный черновик" if cv2d_blocked else
+                        "CV2D · Evidence сохранён" if has else "CV2D · Нужен Task Evidence")
             else:prefix="[На отправку]" if marks.get(item["id"])==item["revision"] else "PROJECT BOUND"
             row=QListWidgetItem(f"{prefix} | {item['name']} | revision {item['revision']}")
             row.setData(Qt.ItemDataRole.UserRole,identity)
-            row.setData(Qt.ItemDataRole.UserRole+1,has)
+            row.setData(Qt.ItemDataRole.UserRole+1,has and not cv2d_blocked)
+            if cv2d_blocked:
+                row.setToolTip("Geometry Intent v8: формат v3/v3.1 не поддерживает этот Evidence. Подготовка пакета запрещена.")
             self.outgoing_items.addItem(row);count+=1
         self.outgoing_counts.setText(f"{'CV2D DRAFT' if mode=='CV2D' else 'Project bound'}: {count} | Всего локально: APPROVED {approved}, DRAFT {drafts}")
         self.send_action.setEnabled(False)
@@ -1320,6 +1367,9 @@ class ClientWindow(StudioWindow):
             studio=self.studio
             context=self.saved_modal_context()
             target=studio.get_asset(identifier)
+            from backend.studio.cv2d_revision_draft import runtime_geometry_state
+            _,_,present=runtime_geometry_state(studio,self.session,self.authority,
+                                               identifier,target["revision"],include_presence=True)
             data = studio.semantic_attributes(identifier)
             if data["revision"]!=target["revision"]:
                 raise ValueError("Ревизия материала изменилась")
@@ -1406,6 +1456,9 @@ class ClientWindow(StudioWindow):
                 payload["material"] = result
             else:
                 payload["instances"][key] = result
+            if present:
+                self._versioned_saved_mutation(target,current,("ATTRIBUTES",payload),"Атрибуты")
+                return
             saved=studio.set_semantic_attributes(identifier,data["revision"],payload)
             if self.asset and self.asset["id"]==identifier:
                 if not self.reload_published_asset(saved):return
@@ -1538,6 +1591,13 @@ class ClientWindow(StudioWindow):
             asset = studio.get_asset(identifier)
             bound = studio.material_binding(identifier)
             migration = bool(bound and bound["sha"] != descriptor.sha256)
+            from backend.studio.db import transaction,has_geometry_intent
+            with transaction(studio.db_path) as db:
+                intent_present=has_geometry_intent(db,identifier)
+            if intent_present:
+                from backend.studio.cv2d_revision_draft import runtime_geometry_state
+                runtime_geometry_state(studio,self.session,self.authority,identifier,
+                                       asset["revision"],include_presence=True)
             existing = set(json.loads(bound["material_json"])) if bound and not migration else set()
             dialog = QDialog(self)
             dialog.setWindowTitle("Классификация материала")
@@ -1591,6 +1651,21 @@ class ClientWindow(StudioWindow):
                 return
             labels = [choices.item(i).data(Qt.ItemDataRole.UserRole) for i in range(choices.count())
                       if choices.item(i).checkState() == Qt.CheckState.Checked]
+            if intent_present:
+                if not migration and labels==json.loads(bound["material_json"]):
+                    self.status.setText("Классификация не изменилась.")
+                    return
+                mapping={key:selector.currentData() for key,selector in selectors.items()}
+                def still_current():
+                    selected=self.workspace_items.currentItem()
+                    return (self.saved_target_current(context,asset)
+                            and selected is not None and selected.data(Qt.ItemDataRole.UserRole)==identifier
+                            and self.taxonomy_cache is cache and self.taxonomy_repository.current()[0]==descriptor
+                            and studio.material_binding(identifier)==bound)
+                mutation=("REBIND",(labels,mapping)) if migration else ("CLASSIFICATION",labels)
+                self._versioned_saved_mutation(asset,still_current,mutation,"Классификация материала",
+                                               taxonomy_cache=cache)
+                return
             if migration:
                 mapping = {key: selector.currentData() for key, selector in selectors.items()}
                 studio.rebind_project_taxonomy(cache,descriptor,identifier,asset["revision"],labels,mapping)
@@ -1644,6 +1719,186 @@ class ClientWindow(StudioWindow):
         if item is None or self._job is not None:return
         self.open_task_evidence(*item.data(Qt.ItemDataRole.UserRole))
 
+    def toggle_iste_protect(self,checked):
+        from desktop.iste_ui import enable_protect
+        try:
+            if checked:
+                enable_protect(self)
+                self.status.setText("ISTE Protect включён для текущей ревизии. Новые контуры и кисть автоматически ограничиваются чужими территориями.")
+            elif self.canvas.iste_guard is not None:
+                if self.dirty or self.canvas.has_unfinished_geometry():
+                    raise ValueError("ISTE: сохраните или отмените черновик перед отключением режима")
+                self.canvas.iste_guard=None
+                self.status.setText("ISTE Protect выключен")
+        except Exception as exc:self.show_error(exc)
+        finally:self.update_state()
+
+    def open_iste_candidate(self):
+        from desktop import iste_ui
+        iste_ui.run(self)
+
+    def _read_geometry_state(self,asset):
+        from backend.studio.cv2d_revision_draft import runtime_geometry_state
+        version,claims,present=runtime_geometry_state(self.studio,self.session,self.authority,
+                                              asset["id"],asset["revision"],include_presence=True)
+        # Re-edit is candidate-only and requires explicit Protect for v9.
+        # UNKNOWN identity outputs and unsupported materials remain read-only.
+        enabled=(version in (8,9) and asset["status"]=="DRAFT" and asset["revision"]>0
+                 and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
+                 and self._intent_source_eligible(asset))
+        required=version==9 and present
+        if required:
+            enabled=enabled and all(claims.get(o["id"],{}).get("intent")=="REGION_CONTOUR"
+                                    for o in asset["objects"])
+        return enabled,claims,present,required
+
+    def _intent_source_eligible(self,asset):
+        from backend.studio.db import transaction
+        with transaction(self.studio.db_path) as db:
+            source=self.studio._asset(db,asset["id"])
+            self.studio._expect(db,source,asset["revision"])
+            return (source["parent_revision"] is None and
+                    source["source_format"] in ("PNG","JPEG","VIDEO_FRAME"))
+
+    @staticmethod
+    def _complete_intent_claims(objects,claims):
+        # Unknown is explicit absence of a known origin, not shape inference.
+        return {o["id"]:copy.deepcopy(claims.get(o["id"],
+                {"intent":"UNKNOWN","sourceTool":"UNKNOWN"})) for o in objects}
+
+    def _versioned_semantic_available(self):
+        return self.canvas.intent_enabled
+
+    def _versioned_saved_mutation(self,target,current,mutation,label,*,taxonomy_cache=None):
+        if self.canvas.iste_guard is not None or self.canvas.iste_chain_required:
+            raise ValueError("ISTE: отдельная сохранённая мутация недоступна в режиме Protect / v9")
+        from backend.studio.cv2d_policy_authority import list_current
+        from backend.studio.cv2d_revision_draft import save_runtime_semantic_draft
+        from desktop.cv2d_task_dialog import TaskFactsDialog
+        studio,session,authority=self.studio,self.session,self.authority
+        if not current():return
+        policies=list_current(authority,session)
+        if not policies:raise ValueError("Нет опубликованных Task Policies")
+        dialog=TaskFactsDialog(policies,self)
+        dialog.geometry_intent_option.hide()
+        dialog.ok.setText("Сохранить новую ревизию")
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        claims=dialog.claims()
+        if not current():return
+        frozen=copy.deepcopy(mutation)
+        def persist(control):
+            return save_runtime_semantic_draft(studio,session,authority,target["id"],target["revision"],
+                claims,mutation=frozen,checkpoint=control.checkpoint,before_commit=control.publish,
+                taxonomy_cache=taxonomy_cache)
+        def saved(result):
+            asset=result["asset"]
+            if self.asset and self.asset["id"]==asset["id"]:
+                if not self.reload_published_asset(asset):return
+            try:self.refresh_workspace()
+            except Exception as exc:
+                self.show_error(f"Запись завершена (ревизия {asset['revision']}), но обновление workspace не удалось: {exc}")
+                return
+            self.status.setText(f"{label}: новая ревизия {asset['revision']} сохранена. Не допущено к отправке.")
+        self.start_job("Universal2D · "+label+"…",persist,saved)
+
+    def accept_ai(self):
+        if self.canvas.iste_guard is not None:
+            return self.open_iste_candidate()
+        if not self.canvas.saved_intent_present:return super().accept_ai()
+        if not self.can_accept_ai() or not self.ai_accept.isEnabled():return
+        from backend.studio.segmentation import Prompts
+        try:
+            target=copy.deepcopy(self.asset)
+            context=self.saved_modal_context()
+            proposal=self.ai_proposal
+            request=self.ai_request_context()
+            roi=copy.deepcopy(self.ai_roi_evidence)
+            prompts=Prompts(tuple(self.canvas.ai_points),self.canvas.ai_box)
+            source=self.sc_source
+            def current():
+                return (self.saved_modal_current(context) and self.can_accept_ai()
+                        and self.ai_proposal==proposal and self.ai_request_context()==request
+                        and self.ai_roi_evidence==roi)
+            self._versioned_saved_mutation(target,current,("AI",(proposal,prompts,roi,source)),"AI Acceptance")
+        except Exception as exc:self.show_error(exc)
+
+    def mark_negative(self):
+        if self.canvas.iste_guard is not None:
+            self.show_error("ISTE: отрицательная ревизия требует выхода из режима Protect")
+            return
+        if not self.canvas.saved_intent_present:return super().mark_negative()
+        if (not self.negative_btn.isEnabled() or self.asset is None or self._job is not None
+                or self.canvas.objects or self.draft_changed() or self.canvas.has_unfinished_geometry()):return
+        context=self.saved_modal_context()
+        try:
+            if QMessageBox.question(self,"Отрицательный пример","Подтверждаете отсутствие всех целевых объектов проекта?")!=QMessageBox.StandardButton.Yes:return
+            self._versioned_saved_mutation(context[1],lambda:self.saved_modal_current(context) and not self.canvas.objects,
+                                           ("NEGATIVE",None),"Negative")
+        except Exception as exc:self.show_error(exc)
+
+    def save(self):
+        if not self.canvas.intent_enabled:
+            return super().save()
+        if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
+            return
+        try:
+            from backend.studio.cv2d_policy_authority import list_current
+            from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+            from desktop.cv2d_task_dialog import TaskFactsDialog
+            studio,session,authority=self.studio,self.session,self.authority
+            target=copy.deepcopy(self.asset)
+            context=editor_context(self)
+            objects,mask,intent=copy.deepcopy(self.canvas._history_state())
+            pending_ai=copy.deepcopy(self.canvas.iste_pending_ai)
+            iste_guard=self.canvas.iste_guard
+            iste_sha=None
+            if self.canvas.iste_chain_required and (iste_guard is None or pending_ai is None
+                    or pending_ai.get("schemaVersion")!="ISTE_OPERATION_CHAIN_CANDIDATE_1"):
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+            if iste_guard is not None:
+                iste_guard(objects,None,"SAVE")
+                iste_sha=iste_guard.policy_sha
+            policies=list_current(authority,session)
+            if not policies:raise ValueError("Нет опубликованных Task Policies: Geometry Intent не сохранён")
+            dialog=TaskFactsDialog(policies,self)
+            dialog.geometry_intent_option.hide()
+            dialog.ok.setText("Сохранить Geometry + Intent")
+            if dialog.exec()!=QDialog.DialogCode.Accepted:return
+            claims=dialog.claims()
+            if (self._job is not None or self.asset!=target or editor_context(self)!=context
+                    or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
+                    or self.canvas._history_state()!=(objects,mask,intent)
+                    or self.canvas.iste_pending_ai!=pending_ai
+                    or studio.get_asset(target["id"])!=target):
+                raise ValueError("Контекст черновика изменился; сохранение отменено")
+            if self.canvas.iste_guard is not iste_guard or (pending_ai is not None and iste_guard is None):
+                raise ValueError("ISTE: изменился режим сохранения")
+            if iste_guard is not None:
+                iste_guard(objects,None,"SAVE")
+                if len(claims)!=1 or claims[0][1]!=iste_sha:
+                    raise ValueError("ISTE: сохранение требует текущую Semantic Policy")
+            intent=self._complete_intent_claims(objects,intent)
+            iste_kwargs={}
+            if iste_sha is not None:
+                iste_kwargs["iste_policy_sha"]=iste_sha
+                if pending_ai is not None and pending_ai.get("schemaVersion")=="ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    from backend.studio.training_class_mapping import canonical,digest
+                    iste_guard.verify_chain(pending_ai,objects,intent)
+                    raw=canonical(pending_ai)
+                    iste_kwargs["iste_chain"]=(raw,digest(raw))
+                else:
+                    iste_kwargs["iste_pending"]=pending_ai
+            def persist(control):
+                return save_runtime_geometry_draft(studio,session,authority,target["id"],target["revision"],
+                    objects,claims,intent,mask_operation=mask,
+                    checkpoint=control.checkpoint,before_commit=control.publish,**iste_kwargs)
+            def saved(result):
+                if self.reload_published_asset(result["asset"]):
+                    self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
+            self.start_job("Universal2D · Geometry Intent Save…",persist,saved)
+        except Exception as exc:
+            self.show_error(exc)
+
     def open_task_evidence(self,identifier,revision):
         if self._job is not None:return
         if self.dirty or self.canvas.has_unfinished_geometry():
@@ -1652,7 +1907,7 @@ class ClientWindow(StudioWindow):
         try:
             from backend.studio.cv2d_policy_authority import list_current
             from backend.studio.cv2d_preview import preview_tasks
-            from backend.studio.cv2d_revision_draft import save_task_draft
+            from backend.studio.cv2d_revision_draft import save_task_draft,save_runtime_geometry_draft,runtime_geometry_state
             from desktop.cv2d_task_dialog import TaskFactsDialog
             studio,session,authority=self.studio,self.session,self.authority
             context=self.saved_modal_context()
@@ -1664,14 +1919,19 @@ class ClientWindow(StudioWindow):
             if not policies:
                 QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")
                 return
+            version,prior_intent=runtime_geometry_state(studio,session,authority,identifier,revision)
             dialog=TaskFactsDialog(policies,self)
+            option=getattr(dialog,"geometry_intent_option",None)
+            if option is not None:option.setVisible(version==7)
             if dialog.exec()!=QDialog.DialogCode.Accepted:return
             claims=dialog.claims()
+            use_intent=version in (8,9) or (option is not None and option.isChecked())
             if not current():return
             def operation(control):
                 control.progress("Universal2D · проверка сохранённой ревизии…")
                 return preview_tasks(studio,session,authority,identifier,revision,claims,
-                                    checkpoint=control.checkpoint)
+                                    checkpoint=control.checkpoint,
+                                    **({"preview_intent":True} if use_intent else {}))
             def success(reports):
                 if not current():return
                 preview=QDialog(self);preview.setWindowTitle("Universal2D · Candidate QC")
@@ -1690,7 +1950,12 @@ class ClientWindow(StudioWindow):
                     column.addWidget(detail,1)
                     tabs.addTab(page,report["taskProfile"]+" · "+report["domain"])
                 ready=all(r["result"]["status"]=="CANDIDATE_READY" for r in reports)
-                note=QLabel(f"Политик: {len(reports)} · "+("CANDIDATE_READY" if ready else "BLOCKED — отправка невозможна до устранения замечаний"))
+                if use_intent:
+                    blocked=not ready or any(r["geometryIntentCheck"]["status"]=="BLOCKED" for r in reports)
+                    summary=("BLOCKED" if blocked else "REVIEW_REQUIRED")
+                    note=QLabel(f"Политик: {len(reports)} · {summary} · v8: отправка и обучение не допущены")
+                else:
+                    note=QLabel(f"Политик: {len(reports)} · "+("CANDIDATE_READY" if ready else "BLOCKED — отправка невозможна до устранения замечаний"))
                 note.setWordWrap(True);layout.addWidget(note)
                 save=QPushButton("Сохранить новый черновик Task Evidence")
                 save.clicked.connect(preview.accept);layout.addWidget(save)
@@ -1698,14 +1963,24 @@ class ClientWindow(StudioWindow):
                 close.clicked.connect(preview.reject);layout.addWidget(close)
                 preview.resize(820,650)
                 if preview.exec()!=QDialog.DialogCode.Accepted:return
+                warning=(" Переход workspace на v8 необратим для v7-бинарников; "
+                         "используйте предварительную резервную копию. Отправка v3/v3.1 из v8 не допущена."
+                         if use_intent and version==7 else "")
                 if QMessageBox.question(self,"Universal2D",f"Создать новую ревизию с {len(reports)} выбранными политиками? "
-                    "Предыдущий набор Evidence не переносится.")!=QMessageBox.StandardButton.Yes:return
+                    "Предыдущий набор Evidence не переносится."+warning)!=QMessageBox.StandardButton.Yes:return
                 if not current():return
                 def persist(control):
+                    if use_intent:
+                        return save_runtime_geometry_draft(studio,session,authority,identifier,revision,
+                            target["objects"],claims,self._complete_intent_claims(target["objects"],prior_intent),
+                            migrate=version==7,checkpoint=control.checkpoint,before_commit=control.publish)
                     return save_task_draft(studio,session,authority,identifier,revision,claims,
                                            checkpoint=control.checkpoint,before_commit=control.publish)
                 def saved(result):
                     if not self.reload_published_asset(result["asset"]):return
+                    if use_intent:
+                        self.status.setText("Geometry Intent v8 сохранён. Не допущено к отправке.")
+                        return
                     self.outgoing_mode.setCurrentIndex(self.outgoing_mode.findData("CV2D"))
                     self.open_page(self.outgoing)
                     for index in range(self.outgoing_items.count()):
@@ -1852,12 +2127,25 @@ class ClientWindow(StudioWindow):
         self.start_job("Локальный пакет…", operation,
                        lambda result: self._show_batch(*result), cancellable=False)
 
-    def _ready_to_submit(self,*,cv2d=False):
+    def _saved_exchange_context(self):
         if self.dirty or self.canvas.has_unfinished_geometry():
             QMessageBox.warning(self, "Черновик",
                                 "Вернитесь в редактор, завершите и сохраните изменения.")
             return False
-        return cv2d or self.studio.export_counts()[0] > 0
+        return True
+
+    def _ready_to_submit(self,*,cv2d=False):
+        if not self._saved_exchange_context():return False
+        if cv2d:
+            from backend.studio.cv2d_submission import require_submission_schema
+            try:
+                with transaction(self.studio.db_path) as db:
+                    require_submission_schema(db)
+            except ValueError as exc:
+                self.status.setText(str(exc)+": v8 — только локальная разметка.")
+                return False
+            return True
+        return self.studio.export_counts()[0] > 0
 
     def _build_outbox(self):
         layout = QVBoxLayout(self.outbox_page)
@@ -1916,7 +2204,12 @@ class ClientWindow(StudioWindow):
 
     def register_local_from_page(self, *, video=False):
         item = self.outgoing_items.currentItem()
-        if item is None or self._job is not None or not self._ready_to_submit(cv2d=self.outgoing_mode.currentData()=="CV2D"):
+        if item is None or self._job is not None or not self._saved_exchange_context():
+            return
+        # Source registration is an explicit MOCK provenance prerequisite,
+        # not publication of the CV2D annotation package. It must remain
+        # available in v8 while v3/v3.1 stage/send stay fenced.
+        if self.outgoing_mode.currentData()!="CV2D" and self.studio.export_counts()[0]<=0:
             return
         identifier, _ = item.data(Qt.ItemDataRole.UserRole)
         if QMessageBox.question(self, "MOCK · регистрация оригинала",

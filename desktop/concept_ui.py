@@ -52,7 +52,7 @@ def changed(window):
 
 def allowed(window):
     from desktop.smart_contour_ui import allowed as editor_allowed
-    return enabled() and editor_allowed(window)
+    return enabled() and not window.canvas.saved_intent_present and editor_allowed(window)
 
 def update(window):
     if not hasattr(window,"concept_select"):return

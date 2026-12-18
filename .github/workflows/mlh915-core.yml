@@ -1,21 +1,8 @@
 name: mlH915 deterministic identity regression
 on:
   push:
-    branches: [main]
-    paths:
-      - 'backend/studio/mlh915.py'
-      - 'backend/studio/category_code_adapter.py'
-      - 'backend/studio/category_wire.py'
-      - 'backend/studio/training_class_mapping.py'
-      - 'backend/studio/cv2d*.py'
-      - 'tests/contracts/test_universal2d*.py'
-      - 'docs/contracts/universal2d*.md'
-      - 'docs/specs/annotation-studio-universal2d-r0-r12.md'
-      - 'tests/contracts/test_mlh915*.py'
-      - 'docs/contracts/examples/mlh915-code-v1.psv'
-      - 'tests/cross_runtime/mlh915/**'
-      - 'scripts/category_wire_independent.py'
-      - '.github/workflows/mlh915-core.yml'
+    branches: [main, feature/geometry-portfolio-r1-r7]
+    # Required exact-SHA identity evidence for every candidate and main push.
   pull_request:
     branches: [main]
     paths:
@@ -30,6 +17,7 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name != 'push' && github.event_name != 'pull_request') && github.run_id || 'branch' }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 
 permissions:
   contents: read

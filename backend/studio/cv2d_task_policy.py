@@ -450,15 +450,23 @@ def verify_geometry_intent(raw,sha,descriptor,taxonomy_raw,revision,pinned_polic
     return value
 
 def _intent_profile_checks(pinned_policies,claims):
-    """Candidate diagnostics on validated claims, never review or admission."""
+    """Candidate diagnostics on validated claims, never review or admission.
+
+    Unknown intent blocks the affected geometry profiles. Classification and
+    anomaly retain their separate task facts; this does not establish pixel
+    truth or independently verify an extent, angle, contour, or source tool.
+    """
     checks={}
+    unknown=sorted(key for key,claim in claims.items() if claim["intent"]=="UNKNOWN")
+    non_region=sorted(key for key,claim in claims.items() if claim["intent"]!="REGION_CONTOUR")
     for sha,raw in sorted(pinned_policies.items()):
         profile=json_object(raw)["taskProfile"]
-        ids=sorted(key for key,claim in claims.items()
-                   if claim["intent"]!="REGION_CONTOUR") if profile in (
-                       "INSTANCE_SEGMENTATION","SEMANTIC_SEGMENTATION") else []
-        checks[sha]={"status":"BLOCKED" if ids else "REVIEW_REQUIRED",
-                     "nonRegionObjectIds":ids,"reviewVerified":False,"trainingEligible":False}
+        region_ids=non_region if profile in ("INSTANCE_SEGMENTATION","SEMANTIC_SEGMENTATION") else []
+        unknown_ids=unknown if profile in ("OBJECT_DETECTION","ORIENTED_BOUNDING_BOX",
+                                          "INSTANCE_SEGMENTATION","SEMANTIC_SEGMENTATION") else []
+        checks[sha]={"status":"BLOCKED" if region_ids or unknown_ids else "REVIEW_REQUIRED",
+                     "nonRegionObjectIds":list(region_ids),"unknownObjectIds":list(unknown_ids),
+                     "reviewVerified":False,"trainingEligible":False}
     return checks
 
 

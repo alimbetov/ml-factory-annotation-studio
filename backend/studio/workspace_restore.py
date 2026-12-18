@@ -13,14 +13,37 @@ SHA=re.compile(r"[0-9a-f]{64}")
 BLOBS=(("assets","canonical_blob","canonical_sha"),("assets","source_blob","source_sha"),
        ("video_sources","source_blob","source_sha"),("video_frames","frame_blob","frame_sha"))
 
-def verify_database(db,*,checkpoint=lambda:None):
-    if db.execute("PRAGMA user_version").fetchone()[0]!=7:raise ValueError("Restore requires schema v7")
+def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
+    # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
+    # qualification and admission to submission/training remain separate.
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version!=7 and not (allow_candidate_v8 is True and version==8) and not (allow_candidate_v9 is True and version==9):
+        raise ValueError("Restore requires schema v7")
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("Backup database integrity failure")
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"projects","assets","annotation_revisions","video_sources","video_frames","desktop_jobs","content_publications"}<=tables:
         raise ValueError("Not a Studio workspace backup")
     if not db.execute("SELECT 1 FROM assets LIMIT 1").fetchone():raise ValueError("Empty workspace backup")
+    has_intent="geometry_intent_evidence" in tables
+    if has_intent!=(version in (8,9)):
+        raise ValueError("Geometry Intent schema/version mismatch")
+    if has_intent:
+        from .cv2d_task_policy import MAX_BYTES
+        if db.execute("""SELECT 1 FROM geometry_intent_evidence
+            WHERE typeof(payload)!='blob' OR length(payload)<=0 OR length(payload)>?
+            LIMIT 1""",(MAX_BYTES,)).fetchone():
+            raise ValueError("Invalid Geometry Intent BLOB descriptor")
+        from .db import (verify_geometry_intent_schema,require_geometry_intent_anchor,
+                         verify_geometry_intent_lifecycle)
+        verify_geometry_intent_schema(db)
+        require_geometry_intent_anchor(db)
+        verify_geometry_intent_lifecycle(db)
+    has_iste="iste_revision_evidence" in tables
+    if has_iste!=(version==9):raise ValueError("ISTE revision schema/version mismatch")
+    if has_iste:
+        from .db import verify_iste_revision_schema
+        verify_iste_revision_schema(db)
     count=total=0
     # Project-scoped snapshots and frozen submission packages are also
     # authoritative local bytes, not disposable cache. Validate their stored
@@ -43,11 +66,18 @@ def verify_database(db,*,checkpoint=lambda:None):
         additional+=(("cv2d_revision_drafts","evidence","evidence_sha"),
                      ("cv2d_revision_drafts","policies","policies_sha"),
                      ("cv2d_revision_drafts","provenance","provenance_sha"))
+    if has_intent:
+        additional+=(("geometry_intent_evidence","payload","payload_sha"),)
+    if has_iste:
+        additional+=(("iste_revision_evidence","payload","payload_sha"),)
     descriptors=BLOBS+tuple(item for item in additional if item[0] in tables)
     for table,column,hash_column in descriptors:
-        for rowid,expected,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM {table} WHERE {column} IS NOT NULL"):
+        for rowid,expected,size,storage_type in db.execute(
+                f"SELECT rowid,{hash_column},length({column}),typeof({column}) FROM {table} WHERE {column} IS NOT NULL"):
             checkpoint()
-            if not isinstance(expected,str) or not SHA.fullmatch(expected) or size<=0:raise ValueError("Invalid backup BLOB descriptor")
+            if (storage_type!="blob" or not isinstance(expected,str)
+                    or not SHA.fullmatch(expected) or type(size) is not int or size<=0):
+                raise ValueError("Invalid backup BLOB descriptor: "+table+"."+column)
             sha=hashlib.sha256()
             with db.blobopen(table,column,rowid,readonly=True) as blob:
                 while chunk:=blob.read(1024*1024):
@@ -62,12 +92,26 @@ def verify_database(db,*,checkpoint=lambda:None):
             raise ValueError("Backup BLOB size descriptor mismatch: "+table)
     from .restore_provenance import verify
     verify(db,tables,checkpoint)
+    if has_iste:
+        from .cv2d_revision_draft import _verify_iste_revision_rows
+        _verify_iste_revision_rows(db,checkpoint=checkpoint)
     return tables,count,total
 
-def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
+def _require_closed_backup(path):
+    """Restore accepts a standalone SQLite backup, not a live DB file set."""
+    # A journal/WAL may contain data not covered by the supplied main-file
+    # digest. Reject even dangling sidecar symlinks rather than ignoring them.
+    if any(os.path.lexists(str(path)+suffix) for suffix in ("-wal","-shm","-journal")):
+        raise ValueError("Restore requires a closed standalone SQLite backup without sidecars")
+
+
+def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
+    """Publish a verified standalone copy; v8 requires explicit engineering opt-in."""
+
     if not isinstance(expected_sha,str) or not SHA.fullmatch(expected_sha):raise ValueError("Expected SHA-256 required")
     backup=Path(backup).expanduser().absolute()
     source=file_stat(backup)
+    _require_closed_backup(backup)
     if source.st_size<=0:raise ValueError("Empty backup")
     dest=Path(destination).expanduser().absolute()
     if dest.is_symlink() or dest.exists():raise ValueError("Restore destination must be a new directory")
@@ -88,12 +132,15 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
                 checkpoint();sha.update(chunk);out.write(chunk)
             out.flush();os.fsync(out.fileno())
         after=file_stat(backup)
+        _require_closed_backup(backup)
         if (source.st_dev,source.st_ino,source.st_size,source.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or sha.hexdigest()!=expected_sha:
             raise ValueError("Backup SHA-256 mismatch or source changed")
         db=sqlite3.connect(partial)
         try:
             db.execute("PRAGMA foreign_keys=ON")
-            tables,count,total=verify_database(db,checkpoint=checkpoint)
+            tables,count,total=verify_database(db,checkpoint=checkpoint,
+                                               allow_candidate_v8=allow_candidate_v8,allow_candidate_v9=allow_candidate_v9)
+            version=db.execute("PRAGMA user_version").fetchone()[0]
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("BEGIN IMMEDIATE")
             now=time.time()
@@ -130,7 +177,8 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None):
         _publish_no_replace(partial,target)
         published=True
         ContentStore._sync_directory(dest);ContentStore._sync_directory(parent)
-        return {"status":"SQLITE_RESTORED_FILES_NOT_RESTORED","workspace":str(dest),
+        return {"status":("SQLITE_V9_RESTORED_LOCAL_ONLY" if version==9 else "SQLITE_V8_RESTORED_LOCAL_ONLY" if version==8
+                          else "SQLITE_RESTORED_FILES_NOT_RESTORED"),"workspace":str(dest),
                 "backupSha256":expected_sha,"verifiedBlobCount":count,"verifiedBlobBytes":total,
                 "unverifiedRetentionRecords":missing,"unrestoredManagedRecords":managed,
                 "mirrorRecordsRequireRebuild":publications,"automaticCleanup":False,

@@ -33,7 +33,7 @@ TOKENS = re.compile(
     r"canonical_sha|source_sha|frame_sha|annotation_revisions|objects_json|"
     r"revision_taxonomy|semantic_revision_bindings|mask_operation_events|"
     r"geometryType|maskRle|pixelCoverage|objectCoverage|negativeConfirmed|"
-    r"revisionContentSha256|geometryIntent|geometry_intent_evidence|"
+    r"revisionContentSha256|geometryIntent|geometry_intent_evidence|iste_revision_evidence|isteEvidenceSha256|"
     r"geometryIntentSha256|intentProfileChecks|canonicalObjectSha256|sourceTool)\b", re.IGNORECASE
 )
 # Known structured exceptions are NOT automatically admitted by this report.
@@ -81,6 +81,39 @@ ROLE_KEYS = {column for _,column in HEAVY} | {
 # Existing exact-tree inventory also supplies ENG.R1.1 candidates.
 # Names are intentionally conservative hints, not a resolved call graph.
 GEOMETRY_CALLS = {
+    "save_runtime_geometry_draft":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "save_runtime_semantic_draft":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "runtime_geometry_state":"GEOMETRY_REVISION_READ_CANDIDATE",
+    "verify_geometry_intent_lifecycle":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "verify_geometry_intent_schema":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "require_geometry_intent_anchor":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "derived_authority_proof":"GEOMETRY_CONTEXT_CANDIDATE",
+    "verify_derived_authority_proof":"GEOMETRY_CONTEXT_CANDIDATE",
+    "derived_background_confirmed":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "verify_derived_background_proof":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_commit_draft":"GEOMETRY_EDITOR_CANDIDATE",
+    "_history_state":"GEOMETRY_HISTORY_CANDIDATE",
+    "_history_transfer":"GEOMETRY_HISTORY_CANDIDATE",
+    "_history_preflight":"GEOMETRY_HISTORY_CANDIDATE",
+    "_read_geometry_state":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_complete_intent_claims":"GEOMETRY_EVIDENCE_CANDIDATE",
+    "_versioned_saved_mutation":"GEOMETRY_REVISION_WRITE_CANDIDATE",
+    "_versioned_semantic_available":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_intent_source_eligible":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_preview_derived":"GEOMETRY_PREVIEW_CANDIDATE",
+    "_current_derived_view":"GEOMETRY_PREVIEW_CANDIDATE",
+    "_queue_derived_overlay":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_check_derived_authority":"GEOMETRY_CONTEXT_CANDIDATE",
+    "_box_press":"GEOMETRY_EDITOR_CANDIDATE",
+    "_box_move":"GEOMETRY_EDITOR_CANDIDATE",
+    "_box_release":"GEOMETRY_EDITOR_CANDIDATE",
+    "ellipse_candidate":"GEOMETRY_CONVERSION_CANDIDATE",
+    "lasso_candidate":"GEOMETRY_CONVERSION_CANDIDATE",
+    "semantic_draft_view":"GEOMETRY_CONVERSION_CANDIDATE",
+    "rectangle_bounds":"GEOMETRY_CONVERSION_CANDIDATE",
+    "rectangle_edit":"GEOMETRY_CONVERSION_CANDIDATE",
+    "manual_obb_frame":"GEOMETRY_CONVERSION_CANDIDATE",
+    "manual_obb_edit":"GEOMETRY_CONVERSION_CANDIDATE",
     "_insert_revision":"GEOMETRY_REVISION_WRITE_CANDIDATE",
     "_save_draft_in_transaction":"GEOMETRY_REVISION_WRITE_CANDIDATE",
     "_save_geometry_intent_candidate":"GEOMETRY_REVISION_WRITE_CANDIDATE",
@@ -160,13 +193,16 @@ GEOMETRY_KEYS = {
     "annotationRevision","revisionContentSha256","pixelCoverage","objectCoverage",
     "negativeConfirmed","imageDisposition","geometryIntent","taxonomySha256",
     "geometryIntentSha256","intentProfileChecks","canonicalObjectSha256",
-    "intent","sourceTool","policySha256s",
+    "intent","sourceTool","policySha256s","authorityProof","backgroundProof",
+    "excludedObjectIds","trainingEligible","reviewVerified",
 }
 GEOMETRY_STATE = {
     "objects","pending","undo_stack","redo_stack","_undo","_redo","_pending_redo",
     "mask_operation","dirty","_ai_epoch","tool_mode","asset",
     "stroke","_vertex_drag","_drag_preview","translation","translation_preview",
     "locked_objects","hidden_objects","selected_object_id",
+    "geometry_intent","saved_geometry_intent","saved_intent_present","intent_enabled",
+    "_box_gesture","_box_preview","_derived_view","_derived_refresh_pending",
 }
 
 

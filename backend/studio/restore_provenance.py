@@ -11,16 +11,92 @@ def object_digest(obj):
     return sha(json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8"))
 
 
+def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
+    """Verify historical local revision/evidence semantics, not remote approval.
+
+    The backup BLOB streaming pass has already checked the stored digests.
+    Reuse the existing historical taxonomy/revision and task validators. The
+    saved provenance is a local claim: do not replay remote source pixels or
+    interpret the saved policy as current/published.
+    """
+    from .cv2d_revision_draft import _saved_fields
+    from .cv2d_task_policy import verify_evidence_set,verify_geometry_intent
+    from .project_taxonomy import Descriptor
+    from .training_class_mapping import canonical,json_object,require
+    # Optional empty evidence table does not imply a project-bound workspace.
+    if db.execute("SELECT 1 FROM cv2d_revision_drafts LIMIT 1").fetchone() is None:
+        return
+    scope=db.execute("SELECT project_id,user_id FROM project_workflow_scope WHERE singleton=1").fetchone()
+    require(scope is not None,"Restore CV2D workspace scope missing")
+    for identifier,number in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts ORDER BY asset_id,revision"):
+        checkpoint()
+        try:
+            asset=db.execute("SELECT id,canonical_sha,source_sha,width,height FROM assets WHERE id=?",(identifier,)).fetchone()
+            rev=db.execute("SELECT revision,status,objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                           (identifier,number)).fetchone()
+            require(asset is not None and rev is not None and rev["status"]=="DRAFT","CV2D_RESTORE_REVISION")
+            pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,rev)
+            require(pinned["project_id"]==scope["project_id"] and pinned["canonical_sha"]==asset["canonical_sha"],
+                    "CV2D_RESTORE_BINDING")
+            snapshot=db.execute("""SELECT payload,sha,size FROM project_taxonomy_snapshots
+                WHERE project_id=? AND taxonomy_id=? AND version=?""",
+                (pinned["project_id"],pinned["taxonomy_id"],pinned["version"])).fetchone()
+            require(snapshot is not None and snapshot["sha"]==pinned["sha"],"CV2D_RESTORE_TAXONOMY")
+            descriptor=Descriptor(pinned["project_id"],pinned["taxonomy_id"],pinned["version"],
+                                  pinned["sha"],snapshot["size"])
+            row=db.execute("SELECT evidence,evidence_sha,policies,provenance,provenance_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                           (identifier,number)).fetchone()
+            source=json_object(row["provenance"])
+            require(canonical(source)==row["provenance"] and
+                    (source["projectId"],source["userId"],source["imageId"],source["imageSha256"])==
+                    (scope["project_id"],scope["user_id"],identifier,asset["canonical_sha"]),
+                    "CV2D_RESTORE_SOURCE_IDENTITY")
+            if source["schemaVersion"]=="CV2D_LOCAL_ROOT_PROVENANCE_1":
+                require(source["sourceSha256"]==asset["source_sha"],"CV2D_RESTORE_SOURCE_DIGEST")
+            elif source["schemaVersion"]=="CV2D_SOURCE_PROVENANCE_2":
+                root=db.execute("SELECT canonical_sha,source_sha FROM assets WHERE id=?",(source["rootImageId"],)).fetchone()
+                require(root is not None and (root["canonical_sha"],root["source_sha"])==
+                        (source["rootCanonicalSha256"],source["sourceSha256"]),"CV2D_RESTORE_SOURCE_ROOT")
+            else:
+                raise ValueError("CV2D_RESTORE_SOURCE_VERSION")
+            revision={"projectId":scope["project_id"],"userId":scope["user_id"],"imageId":identifier,
+                "annotationRevision":number,"imageSha256":asset["canonical_sha"],"taxonomySha256":descriptor.sha256,
+                "width":asset["width"],"height":asset["height"],"materialCategoryIds":labels,
+                "objects":objects,"attributes":attributes,"imageDisposition":disposition,
+                "sourceSha256":source["sourceSha256"],"groupId":source["groupId"],
+                "provenanceSha256":row["provenance_sha"],"saraProvenanceSha256":None}
+            policies=json_object(row["policies"])
+            require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
+            pins={key:canonical(value) for key,value in policies.items()}
+            verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,snapshot["payload"],revision,pins)
+            if has_intent:
+                # Restore is historical integrity, never current authority or
+                # training admission. The streaming pass bounded every payload.
+                intent=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
+                    WHERE asset_id=? AND revision=?""",(identifier,number)).fetchone()
+                if intent is not None:
+                    verify_geometry_intent(intent["payload"],intent["payload_sha"],
+                                           descriptor,snapshot["payload"],revision,pins)
+        except (ValueError,KeyError,TypeError,IndexError,AttributeError) as exc:
+            raise ValueError("Restore CV2D revision evidence mismatch: "+str(exc)) from exc
+        checkpoint()
+
+
 def verify(db,tables,checkpoint):
+    from .ai_provenance import ISTE_AI_MAX_BYTES,_verify_iste_record
+    import sqlite3
     for table in ("ai_acceptance_events","mask_operation_events"):
         # v7 predates these additive sidecars. Missing legacy table is not evidence.
         if table not in tables:continue
         ai=table=="ai_acceptance_events"
         extra=",proposal_id" if ai else ""
+        limit=ISTE_AI_MAX_BYTES+65536 if ai else 1_000_000
+        if db.execute(f"SELECT 1 FROM {table} WHERE length(CAST(evidence_json AS BLOB))>? LIMIT 1",(limit,)).fetchone():
+            raise ValueError("Restore provenance size limit: "+table)
         for row in db.execute(f"SELECT asset_id,revision,evidence_json,evidence_sha{extra} FROM {table} ORDER BY asset_id,revision"):
             checkpoint()
             asset,revision,raw,expected=row[:4]
-            if not isinstance(raw,str) or len(raw)>1_000_000 or sha(raw.encode("utf-8"))!=expected:
+            if not isinstance(raw,str) or len(raw.encode("utf-8"))>limit or sha(raw.encode("utf-8"))!=expected:
                 raise ValueError("Restore provenance checksum mismatch: "+table)
             try:
                 event=json.loads(raw)
@@ -30,9 +106,22 @@ def verify(db,tables,checkpoint):
                     event["inputRevision"]!=revision-1 or type(revision)is not int or revision<1):
                     raise ValueError("Restore provenance identity mismatch")
                 if ai:
-                    if (event["schemaVersion"]!="LOCAL_AI_ACCEPTANCE_1" or event["acceptedRevision"]!=revision
+                    version=event["schemaVersion"]
+                    if (version not in ("LOCAL_AI_ACCEPTANCE_1","LOCAL_AI_ACCEPTANCE_ISTE_1") or event["acceptedRevision"]!=revision
                             or event["proposalId"]!=row[4] or event["humanAccepted"] is not True):
                         raise ValueError("Restore AI provenance identity mismatch")
+                    if version=="LOCAL_AI_ACCEPTANCE_ISTE_1":
+                        from .ai_provenance import encoded
+                        if raw.encode("utf-8")!=encoded(event):raise ValueError("Restore ISTE AI canonical evidence")
+                        old_factory=db.row_factory
+                        db.row_factory=sqlite3.Row
+                        try:
+                            original=db.execute("SELECT objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",(asset,revision)).fetchone()
+                            if original is None:raise ValueError("Restore ISTE AI revision missing")
+                            _verify_iste_record(db,event,original,checkpoint=checkpoint)
+                        finally:db.row_factory=old_factory
+                    elif "iste" in event or len(raw)>1_000_000:
+                        raise ValueError("Restore legacy AI evidence contract")
                     refs=[(revision,event["proposalId"],event["acceptedObjectSha256"])]
                 else:
                     if (event["schemaVersion"]!="LOCAL_MASK_OPERATION_1" or event["savedRevision"]!=revision
@@ -60,6 +149,8 @@ def verify(db,tables,checkpoint):
     db.row_factory=sqlite3.Row
     try:
         from .sara_review import local_report,validate_evidence,read
+        if "cv2d_revision_drafts" in tables:
+            _verify_cv2d_drafts(db,checkpoint,has_intent="geometry_intent_evidence" in tables)
         seen=set()
         if "augmentation_recipes" in tables:
             for row in db.execute("""SELECT r.asset_id,r.revision,r.actor,r.objects_json,a.operation,
