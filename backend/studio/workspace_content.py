@@ -21,9 +21,20 @@ class WorkspaceContent:
 
     def _state(self, sha, state):
         with transaction(self.db_path, write=True) as db:
-            db.execute("""INSERT INTO content_publications(sha,state,updated_at) VALUES (?,?,?)
-                ON CONFLICT(sha) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at""",
-                (sha,state,utc_now()))
+            if state=="INTENT":
+                # Explicit replay starts a new verification attempt, including
+                # previously committed objects; never trust the journal alone.
+                db.execute("""INSERT INTO content_publications(sha,state,updated_at) VALUES (?,?,?)
+                    ON CONFLICT(sha) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at""",
+                    (sha,state,utc_now()))
+                return
+            allowed={"WRITTEN":("INTENT",),"PUBLISHED":("INTENT","WRITTEN"),
+                     "COMMITTED":("PUBLISHED",)}[state]
+            placeholders=",".join("?" for _ in allowed)
+            result=db.execute(f"""UPDATE content_publications SET state=?,updated_at=?
+                WHERE sha=? AND state IN ({placeholders})""",(state,utc_now(),sha,*allowed))
+            if result.rowcount!=1:
+                raise ValueError("Invalid publication journal state")
 
     def publish(self, data, sha, *, checkpoint=lambda: None, failure_hook=lambda state: None):
         if digest(data) != sha:
@@ -79,15 +90,18 @@ class WorkspaceContent:
                     self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
                     return
             checkpoint()
-            self._state(sha,"INTENT")
-            failure_hook("INTENT")
             if existing:
+                self._state(sha,"INTENT")
+                failure_hook("INTENT")
                 # Legacy API retains directory sync and existing-object verification.
                 self.store.finish_existing(sha,size,checkpoint=checkpoint)
             else:
                 def written():
                     # put_stream has consumed, hashed and fsynced the staging file.
                     snapshot.close()
+                    self._state(sha,"INTENT")
+                    failure_hook("INTENT")
+                    checkpoint()
                     self._state(sha,"WRITTEN")
                     failure_hook("WRITTEN")
                     checkpoint()
