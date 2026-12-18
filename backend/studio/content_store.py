@@ -268,7 +268,7 @@ class ContentStore:
 
     def put_stream(self, source, *, expected_sha=None, expected_size=None,
                    max_bytes=MAX_OBJECT_BYTES, checkpoint=lambda:None,
-                   progress=lambda _:None, on_written=lambda:None):
+                   progress=lambda _:None, on_written=lambda:None, legacy_mirror_scratch=False):
         """Experimental R3 primitive: stage, verify, then publish immutable bytes.
 
         Caller must own the existing workspace/authority business write boundary.
@@ -284,7 +284,14 @@ class ContentStore:
         if expected_sha is not None:
             self.path_for(expected_sha)
         checkpoint()
-        fd,temporary=tempfile.mkstemp(prefix=".stream-pending-",dir=self.root)
+        if legacy_mirror_scratch:
+            if expected_sha is None:
+                raise ValueError("Legacy mirror scratch requires expected SHA-256")
+            staging_parent=self.path_for(expected_sha).parent
+            staging_parent.mkdir(parents=True,exist_ok=True)
+            fd,temporary=tempfile.mkstemp(prefix=".pending-",dir=staging_parent)
+        else:
+            fd,temporary=tempfile.mkstemp(prefix=".stream-pending-",dir=self.root)
         try:
             checksum=hashlib.sha256();size=0
             limit=expected_size if expected_size is not None else max_bytes
