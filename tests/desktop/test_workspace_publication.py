@@ -136,3 +136,27 @@ def test_metadata_scale_and_actual_query_plan(tmp_path):
         assert metadata==[{**{k:v for k,v in item.items() if k!="objects"},
                            "objectCount":len(item["objects"])} for item in full]
         print(f"metadata_10000_seconds={elapsed:.6f} legacy_seconds={baseline:.6f}")
+
+
+def test_publication_journal_rejects_invalid_transition(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        sha=digest(studio.get_image("demo-image"))
+        studio.content._state(sha,"INTENT")
+        with pytest.raises(ValueError,match="Invalid publication journal state"):
+            studio.content._state(sha,"COMMITTED")
+        with sqlite3.connect(studio.db_path) as db:
+            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone()==("INTENT",)
+        assert studio.mirror_workspace()==1
+        assert studio.content.incomplete()==0
+
+
+def test_corrupt_source_not_admitted_to_new_publication(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        sha=digest(studio.get_image("demo-image"))
+        with sqlite3.connect(studio.db_path) as db:
+            db.execute("UPDATE assets SET canonical_blob=? WHERE id='demo-image'",(b"corrupt",))
+        with pytest.raises(ValueError,match="checksum"):
+            studio.mirror_workspace()
+        with sqlite3.connect(studio.db_path) as db:
+            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
+        assert not studio.content.store.path_for(sha).exists()
