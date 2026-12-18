@@ -201,6 +201,12 @@ class ContentStore:
         self._sync_directory(self.root)
         self.verify(sha,expected_size=size,max_bytes=max_bytes)
 
+    def finish_existing(self, sha, size, *, checkpoint=lambda:None):
+        """Durably finish an existing immutable object without rewriting it."""
+        checkpoint()
+        self._finish_object(sha,size,MAX_OBJECT_BYTES)
+        checkpoint()
+
     def _publish_object(self, temporary, sha, size, max_bytes, checkpoint):
         # Both legacy and streaming callers share the same no-replace boundary.
         # The outer workspace/authority business lock remains required.
