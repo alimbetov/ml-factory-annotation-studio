@@ -237,3 +237,29 @@ def test_mirror_disk_admission_precedes_publication(tmp_path,monkeypatch):
         assert not list(studio.content.store.root.glob(".stream-pending-*"))
         with sqlite3.connect(studio.db_path) as db:
             assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
+
+
+def test_verified_restore_rebuilds_cas_from_authoritative_backup(tmp_path):
+    import hashlib
+    from backend.studio.workspace_restore import restore_workspace
+    backup=tmp_path/"backup.sqlite3"
+    with Studio(tmp_path/"work") as studio:
+        original=studio.get_image("demo-image")
+        sha=digest(original)
+        studio.mirror_workspace()
+        studio.backup_workspace(backup)
+    checksum=hashlib.sha256()
+    with backup.open("rb") as stream:
+        while chunk:=stream.read(1024*1024):
+            checksum.update(chunk)
+    restored=tmp_path/"restored"
+    evidence=restore_workspace(backup,restored,checksum.hexdigest(),
+                               allow_candidate_v8=True,allow_candidate_v9=True)
+    assert evidence["mirrorRecordsRequireRebuild"]==1
+    assert evidence["automaticCleanup"] is False
+    with Studio(restored) as studio:
+        assert studio.get_image("demo-image")==original
+        assert studio.mirror_workspace()==1
+        assert studio.content.incomplete()==0
+        assert studio.content.store.verify(sha,expected_size=len(original))==len(original)
+        assert studio.content.store.read(sha)==original
