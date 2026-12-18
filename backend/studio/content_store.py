@@ -190,7 +190,7 @@ class ContentStore:
             finally:
                 os.close(fd)
 
-    def _finish_object(self, sha, size, max_bytes):
+    def _finish_object(self, sha, size, max_bytes, checkpoint=lambda:None):
         """Finish initial publication or a retry; verify after directory sync.
 
         A published object survives a failed sync/verification. No rollback or
@@ -199,7 +199,13 @@ class ContentStore:
         path=self.path_for(sha)
         self._sync_directory(path.parent)
         self._sync_directory(self.root)
-        self.verify(sha,expected_size=size,max_bytes=max_bytes)
+        self.verify(sha,expected_size=size,max_bytes=max_bytes,checkpoint=checkpoint)
+
+    def finish_existing(self, sha, size, *, checkpoint=lambda:None):
+        """Durably finish an existing immutable object without rewriting it."""
+        checkpoint()
+        self._finish_object(sha,size,MAX_OBJECT_BYTES,checkpoint)
+        checkpoint()
 
     def _publish_object(self, temporary, sha, size, max_bytes, checkpoint):
         # Both legacy and streaming callers share the same no-replace boundary.
@@ -221,7 +227,7 @@ class ContentStore:
                     # A competing publisher may have won; never replace it.
                     pass
             # Covers new objects, duplicates, EEXIST and interrupted rename retry.
-            self._finish_object(sha,size,max_bytes)
+            self._finish_object(sha,size,max_bytes,checkpoint)
         return sha,size
 
     def put(self, data: bytes, *, on_written=lambda: None) -> str:
@@ -262,7 +268,7 @@ class ContentStore:
 
     def put_stream(self, source, *, expected_sha=None, expected_size=None,
                    max_bytes=MAX_OBJECT_BYTES, checkpoint=lambda:None,
-                   progress=lambda _:None):
+                   progress=lambda _:None, on_written=lambda:None):
         """Experimental R3 primitive: stage, verify, then publish immutable bytes.
 
         Caller must own the existing workspace/authority business write boundary.
@@ -301,6 +307,7 @@ class ContentStore:
                 if expected_sha is not None and sha!=expected_sha:
                     raise ValueError("Content checksum mismatch")
                 target.flush();os.fsync(target.fileno())
+            on_written()
             return self._publish_object(temporary,sha,size,max_bytes,checkpoint)
         finally:
             Path(temporary).unlink(missing_ok=True)

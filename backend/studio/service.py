@@ -106,8 +106,11 @@ class Studio:
         self.close()
 
     @staticmethod
-    def _asset(db, identifier):
-        asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
+    def _asset(db, identifier, *, metadata_only=False):
+        projection = ("id,project_id,name,kind,source_id,source_sha,source_format,"
+                      "canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at"
+                      if metadata_only else "*")
+        asset = db.execute(f"SELECT {projection} FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
         if not asset:
             raise ValueError("Изображение не найдено")
         if db.execute("SELECT 1 FROM discarded_derivatives WHERE asset_id=?",(identifier,)).fetchone():
@@ -141,18 +144,18 @@ class Studio:
 
     def material_binding(self, identifier):
         with transaction(self.db_path) as db:
-            self._asset(db, identifier)
+            self._asset(db, identifier, metadata_only=True)
             return binding(db, identifier)
 
     def taxonomy_for(self, identifier):
         with transaction(self.db_path) as db:
-            self._asset(db, identifier)
+            self._asset(db, identifier, metadata_only=True)
             return rows_for(db, identifier)
 
     def pinned_taxonomy_for(self, identifier):
         """Verified asset-bound snapshot for presentation; no current-taxonomy fallback."""
         with transaction(self.db_path) as db:
-            self._asset(db, identifier)
+            self._asset(db, identifier, metadata_only=True)
             bound = binding(db, identifier)
             return snapshot_for(db, bound) if bound is not None else None
 
@@ -175,17 +178,81 @@ class Studio:
             return catalog(db)
 
     def list_assets(self):
+        # Preserve the legacy full-list contract for existing consumers.
         with transaction(self.db_path) as db:
-            rows=db.execute("""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
-                r.revision,r.status,r.objects_json
-                FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
-                AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
-                WHERE a.project_id=? AND NOT EXISTS
-                (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
-                AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)
-                ORDER BY a.created_at,a.id""",(PROJECT_ID,))
-            return [self._current(db,row,revision_row=row if row["revision"] is not None else None,
-                                  prefetched=True) for row in rows]
+            return self._asset_page(db)
+
+    def list_asset_metadata(self):
+        """One consistent snapshot for existing full-list GUI consumers.
+
+        Read bounded pages without transferring geometry to Python.
+        """
+        with transaction(self.db_path) as db:
+            items=[]
+            cursor=None
+            while True:
+                page=self._asset_page(db,after=cursor,limit=128,metadata_only=True)
+                items.extend(page["items"])
+                cursor=page["nextCursor"]
+                if cursor is None:
+                    return items
+
+    def list_assets_page(self, *, after=None, limit=128, metadata_only=False):
+        """Bounded page with an exclusive (created_at, id) cursor.
+
+        Each call is a separate read snapshot; refresh after workspace mutations.
+        """
+        if type(limit) is not int or not 1<=limit<=200:
+            raise ValueError("Invalid asset page limit")
+        if after is not None and (not isinstance(after,(tuple,list)) or
+                len(after)!=2 or not all(isinstance(x,str) for x in after)):
+            raise ValueError("Invalid asset page cursor")
+        with transaction(self.db_path) as db:
+            return self._asset_page(db,after=after,limit=limit,metadata_only=metadata_only)
+
+    def _asset_page(self, db, *, after=None, limit=None, metadata_only=False):
+        query="""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
+            a.created_at,r.revision,r.status,{geometry}
+            FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
+            AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
+            WHERE a.project_id=? AND NOT EXISTS
+            (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
+            AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)"""
+        geometry=("CASE WHEN r.objects_json IS NULL THEN 0 "
+                  "ELSE json_array_length(r.objects_json) END AS object_count"
+                  if metadata_only else "r.objects_json")
+        query=query.format(geometry=geometry)
+        params=(PROJECT_ID,)
+        if after is not None:
+            query+=" AND (a.created_at,a.id)>(?,?)"
+            params+=tuple(after)
+        query+=" ORDER BY a.created_at,a.id"
+        if limit is not None:
+            query+=" LIMIT ?"
+            params+=(limit+1,)
+        rows=db.execute(query,params).fetchall()
+        more=limit is not None and len(rows)>limit
+        if more:
+            rows=rows[:limit]
+        if metadata_only:
+            items=[]
+            for row in rows:
+                count=row["object_count"]
+                disposition=(image_disposition(db,row["id"],row["revision"],bool(count))
+                             if row["revision"] is not None else "UNLABELED")
+                items.append({"id":row["id"],"name":row["name"],"kind":row["kind"],
+                              "width":row["width"],"height":row["height"],
+                              "revision":row["revision"] if row["revision"] is not None else 0,
+                              "status":row["status"] if row["revision"] is not None else "DRAFT",
+                              "imageDisposition":disposition,"objectCount":count,
+                              "parentId":row["parent_id"],"operation":row["operation"],
+                              "groupId":row["group_id"]})
+        else:
+            items=[self._current(db,row,revision_row=row if row["revision"] is not None else None,
+                                 prefetched=True) for row in rows]
+        if limit is None:
+            return items
+        return {"items":items,"nextCursor":(rows[-1]["created_at"],rows[-1]["id"]) if more else None}
 
     @staticmethod
     def _discard_derivative_reason(db,asset):
@@ -265,7 +332,7 @@ class Studio:
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:
-            return self._current(db, self._asset(db, identifier))
+            return self._current(db, self._asset(db, identifier, metadata_only=True))
 
     def get_image(self, identifier):
         with transaction(self.db_path) as db:
@@ -307,7 +374,7 @@ class Studio:
                  None, None, None, now))
             if on_import is not None:
                 on_import(db, identifier, decoded["sourceSha256"])
-            return self._current(db, self._asset(db, identifier))
+            return self._current(db, self._asset(db, identifier, metadata_only=True))
 
     def import_video(self, path: Path, interval_seconds: int, *, checkpoint=lambda: None,
                      progress=lambda message: None, before_commit=lambda: None, on_import=None):
@@ -385,7 +452,7 @@ class Studio:
                     db.execute("INSERT INTO video_frames VALUES (?,?,?,?,?,?)",
                                (frame_id, video_id, frame.index, decoded["sourceSha256"], frame_bytes,
                                 json.dumps(metadata, ensure_ascii=False)))
-                    imported.append(self._current(db, self._asset(db, frame_id)))
+                    imported.append(self._current(db, self._asset(db, frame_id, metadata_only=True)))
                 if on_import is not None:
                     on_import(db, video_id, sha, imported)
                 return imported
@@ -575,7 +642,7 @@ class Studio:
             db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
                        (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
             inherit_binding(db, identifier, child)
-            return self._current(db,self._asset(db,child))
+            return self._current(db,self._asset(db,child,metadata_only=True))
 
     def prepare_tiles(self, identifier, expected, size, overlap, *, checkpoint=lambda:None,
                       progress=lambda message:None, before_commit=lambda:None):
@@ -633,7 +700,7 @@ class Studio:
                 db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
                            (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
                 inherit_binding(db,identifier,child)
-                children.append(self._current(db,self._asset(db,child)))
+                children.append(self._current(db,self._asset(db,child,metadata_only=True)))
             return children
 
     def segmentation_input(self, identifier):
@@ -832,7 +899,7 @@ class Studio:
             inherit_binding(db, identifier, child)
             attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,objects) if "sourceAware" in recipe else None
             self._insert_revision(db,child,1,"DRAFT",objects,"augmentation",attributes=attributes)
-            return self._current(db,self._asset(db,child))
+            return self._current(db,self._asset(db,child,metadata_only=True))
 
     def _rotation_plan(self,db,identifier,expected,profile,step,variants,legacy_expanded=False):
         from .rotation_augmentation import plan
@@ -925,7 +992,7 @@ class Studio:
                 attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,changed) if "sourceAware" in recipe else None
                 self._insert_revision(db,child,1,"DRAFT",changed,"augmentation",attributes=attributes)
                 family.remember(key,child,w,h,digest(png))
-                results.append(self._current(db,self._asset(db,child)))
+                results.append(self._current(db,self._asset(db,child,metadata_only=True)))
             if not results:raise no_variants()
             before_commit()
             return results
@@ -975,7 +1042,7 @@ class Studio:
                 inherit_binding(db, identifier, child)
                 self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
                 family.remember(key,child,width,height,digest(png))
-                results.append(self._current(db, self._asset(db, child)))
+                results.append(self._current(db, self._asset(db, child, metadata_only=True)))
             if not results:raise no_variants()
             before_commit()
             return results
@@ -1102,9 +1169,8 @@ class Studio:
                     if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or target.execute("PRAGMA foreign_key_check").fetchone() is not None:
                         raise ValueError("Резервная копия не прошла проверку целостности")
                     target.execute("PRAGMA journal_mode=DELETE")
-                    if target.execute("PRAGMA user_version").fetchone()[0] in (8,9):
-                        from .workspace_restore import verify_database
-                        verify_database(target,allow_candidate_v8=True,allow_candidate_v9=True)
+                    from .workspace_restore import verify_database
+                    verify_database(target,allow_candidate_v8=True,allow_candidate_v9=True)
                 finally:
                     target.close()
             with open(temporary, "r+b") as result:
@@ -1131,6 +1197,8 @@ class Studio:
             return db.execute("SELECT count(*) FROM desktop_jobs WHERE state='INTERRUPTED_UNVERIFIED'").fetchone()[0]
 
     def mirror_workspace(self, *, checkpoint=lambda: None, progress=lambda message: None):
+        if not self.lock.is_locked:
+            raise PermissionError("Workspace lock required")
         return self.content.mirror(checkpoint=checkpoint,progress=progress)
 
 

@@ -2971,7 +2971,7 @@ class StudioWindow(QMainWindow):
 
     def refresh_assets(self, selected_id=None):
         selected_id = selected_id or (self.asset["id"] if self.asset else None)
-        items = self.studio.list_assets()
+        items = self.studio.list_asset_metadata()
         switching=self._switching
         self._switching = True
         try:
@@ -3127,7 +3127,7 @@ class StudioWindow(QMainWindow):
             self.update_state()
             return
         try:
-            remaining=self.studio.list_assets() if parent is None else None
+            remaining=self.studio.list_assets_page(limit=1,metadata_only=True)["items"] if parent is None else None
             if parent is not None:
                 self.load_asset(parent)
             elif remaining:
