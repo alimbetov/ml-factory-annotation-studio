@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import faulthandler
 import hashlib
 import json
 import os
@@ -34,6 +35,7 @@ def require(condition,message):
 
 
 def main():
+    faulthandler.enable(all_threads=True)
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model",choices=MODELS)
     parser.add_argument("dataset",type=Path)
@@ -197,15 +199,20 @@ def main():
         require(window.canvas.zoom==1.5 and window.canvas.pan==QPointF(10,-12),"View lost on save")
         mark(8,revision=2)
         # Start a new, unaccepted proposal on another image and switch through the list.
+        print("AI-E2E-09: approve",flush=True)
         window.approve_btn.click()
         require(window.asset["status"]=="APPROVED","Local approval missing")
         stable=copy.deepcopy(window.asset)
+        print("AI-E2E-09: import second image",flush=True)
         second=import_photo("chelsea.png")
         w2,h2=window.asset["width"],window.asset["height"]
         window.ai_smart_click.setChecked(True)
+        print("AI-E2E-09: second image prompt",flush=True)
         click("AI_POS",.48*w2,.50*h2)
         idle()
+        print("AI-E2E-09: second image inference completed",flush=True)
         require(window.ai_proposal is not None,"Second image proposal missing")
+        print("AI-E2E-09: switch back",flush=True)
         switch(identifier)
         require(window.ai_proposal is None and window.canvas.ai_preview.isNull() and not window.canvas.ai_points,"Stale proposal on different image")
         require(window.asset==stable and window.studio.get_asset(second)["revision"]==0,"Unaccepted proposal was saved")
