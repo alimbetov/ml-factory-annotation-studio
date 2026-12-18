@@ -1941,6 +1941,25 @@ class ClientWindow(StudioWindow):
         try:
             from backend.studio.coco_export_preview import preview_image
             from backend.studio.taxonomy import catalog
+            from contextlib import contextmanager
+            from pathlib import Path
+            import sqlite3
+            from backend.studio.db import _check_runtime_schema
+            from desktop.smart_contour_ui import editor_context
+
+            @contextmanager
+            def readonly(path):
+                path = Path(path)
+                db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro",
+                                     uri=True, timeout=10, isolation_level=None)
+                try:
+                    db.row_factory = sqlite3.Row
+                    db.execute("PRAGMA query_only=ON")
+                    db.execute("BEGIN")
+                    _check_runtime_schema(db, path.name)
+                    yield db
+                finally:
+                    db.close()
             if self.asset is None:
                 raise ValueError("Выберите изображение.")
             if self._job is not None or self.canvas.has_unfinished_geometry():
@@ -1951,10 +1970,14 @@ class ClientWindow(StudioWindow):
             from backend.studio.cv2d_policy_authority import list_current
             asset = {key: self.asset[key] for key in ("id", "width", "height")}
             objects = copy.deepcopy(self.canvas.objects)
-            with transaction(self.studio.db_path) as db:
+            with readonly(self.studio.db_path) as db:
                 bound = binding(db, asset["id"])
                 categories = catalog(db) if bound is None else instance_rows(snapshot_for(db, bound))
             target = copy.deepcopy(self.asset)
+            context = editor_context(self)
+            dirty = self.dirty
+            undo = copy.deepcopy(self.canvas._undo)
+            redo = copy.deepcopy(self.canvas._redo)
             history = copy.deepcopy(self.canvas._history_state())
             pending = copy.deepcopy(self.canvas.iste_pending_ai)
             chain_required = self.canvas.iste_chain_required
@@ -2004,14 +2027,14 @@ class ClientWindow(StudioWindow):
                 _scope(self.studio, self.session, self.authority)
                 descriptor, taxonomy = TaxonomyAuthority(self.authority).current(self.session)
                 bundle, frozen = _policy_bundle(claims)
-                with transaction(self.authority.db) as db:
+                with readonly(self.authority.db) as db:
                     verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
-                with transaction(self.studio.db_path) as db:
+                with readonly(self.studio.db_path) as db:
                     _, revision, _ = _context(self.studio, db, self.session, self.authority,
                                                asset["id"], self.asset["revision"], descriptor, taxonomy)
                 revision["objects"] = copy.deepcopy(objects)
                 _, results = build_evidence_set(descriptor, taxonomy, revision, frozen)
-                with transaction(self.authority.db) as db:
+                with readonly(self.authority.db) as db:
                     verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
                 if TaxonomyAuthority(self.authority).current(self.session) != (descriptor, taxonomy):
                     raise ValueError("Таксономия изменилась.")
@@ -2049,7 +2072,9 @@ class ClientWindow(StudioWindow):
                     raise ValueError("Unsupported ML Task Profile: " + profile)
                 evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
                     projection, ensure_ascii=False, default=str, indent=2)
-            if (self.asset != target or self.canvas._history_state() != history
+            if (editor_context(self) != context or self.dirty != dirty
+                    or self.canvas._undo != undo or self.canvas._redo != redo
+                    or self.asset != target or self.canvas._history_state() != history
                     or self.canvas.iste_pending_ai != pending
                     or self.canvas.iste_guard is not guard
                     or self.canvas.iste_chain_required != chain_required
@@ -2077,6 +2102,17 @@ class ClientWindow(StudioWindow):
                 raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
             else:
                 evidence_note += "\nISTE: не активирован."
+            with readonly(self.studio.db_path) as db:
+                current_bound = binding(db, asset["id"])
+                current_categories = (catalog(db) if current_bound is None
+                                      else instance_rows(snapshot_for(db, current_bound)))
+                if current_categories != categories or current_bound != bound:
+                    raise ValueError("Таксономия изменилась; повторите предпросмотр.")
+            if (editor_context(self) != context or self.dirty != dirty
+                    or self.canvas._undo != undo or self.canvas._redo != redo
+                    or self.asset != target or self.canvas._history_state() != history
+                    or self.canvas.iste_pending_ai != pending):
+                raise ValueError("Контекст редактора изменился; повторите предпросмотр.")
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
