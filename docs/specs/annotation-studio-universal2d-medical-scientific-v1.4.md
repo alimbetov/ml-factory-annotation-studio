@@ -1,7 +1,7 @@
-# MLF-AS-GAZ-UNIVERSAL2D-MEDICAL-SCIENTIFIC — Техническое задание v1.4
-Дата: 2026-12-16. Репозиторий: alimbetov/ml-factory-annotation-studio. Ветка: main. Reviewed baseline: 3b31d549a88ee35b466d6dcd594633044efa0c03.
+# MLF-AS-GAZ-UNIVERSAL2D-MEDICAL-SCIENTIFIC — Техническое задание v1.6
+Дата исходной редакции: 2026-12-16. Актуализация v1.6: 2026-12-18. Текущий статус и приоритет требований: §15. Репозиторий: alimbetov/ml-factory-annotation-studio. Ветка: main. Reviewed baseline: 3b31d549a88ee35b466d6dcd594633044efa0c03.
 
-**Статус: v1.4 RQ-PREP.2 — TECHNICAL & SCIENTIFIC REMEDIATION CANDIDATE / OWNER & INDEPENDENT REVIEW REQUIRED / IMPLEMENTATION HOLD.**
+**Исторический статус: v1.4 RQ-PREP.2 — TECHNICAL & SCIENTIFIC REMEDIATION CANDIDATE / OWNER & INDEPENDENT REVIEW REQUIRED / IMPLEMENTATION HOLD.**
 RQ-PREP.2 reviewed baseline: c85b8c59c1dae97ef781f7ba5799952aa2e6940e. Incorporated TR.01–10 and ML-RV.01–08 findings below; see §10.2 traceability. Contract requirements refined, implementation/evidence not claimed. Preserve RQ-PREP.1 history via Git, no parallel specification.
 Редакция RQ-PREP.1: 2026-12-16, проверен SHA 2d152a9ce7d00735469cf3639a297630fa97d73e. Исходная v1.4 сохранена историей Git; уточнения ниже встроены в единственное ТЗ, не отдельная конкурирующая спецификация. Численные примеры и предлагаемые ограничения контракта — кандидаты для согласования, не production limits.
 Назначение: профессионально расширить существующее ядро IMAGE_2D по четырём направлениям — Native Pixels, Spatial Geometry, Medical Privacy, Scientific Quality. Research Use Only / Assisted Only. Не является допуском к диагностике, production, LIVE или обучению на медицинских данных.
@@ -801,3 +801,74 @@ MED.R12 requires PQ.01–08 actual accepted for declared active scope, independe
 - **RQ-08:** independent review of scientific protocol, human benchmark, actual packaged GUI UAT and research-only release statement.
 
 **Overall review verdict:** ARCHITECTURE CANDIDATE / IMPLEMENTATION HOLD. После owner approval G0 и закрытия G1 допускаются ограниченные вертикальные slices G2–G7, без изменения feature freeze текущего Universal2D до отдельного решения.
+
+
+## 15. Consolidated implementation specification v1.6 — 2026-12-18
+
+**Status: DESIGN CANDIDATE / G0 START / RUNTIME ADMISSION HOLD.** This section supersedes conflicting process descriptions in §§13–14; earlier observations remain historical evidence. Baseline main: `037d55c5d991743f1073a494ff1900ce68400296`. At observation 28/29 checks successful, zero failures, mlH915 macOS cancelled and rerun requested. Desktop Mock three OS, ISTE and geometry kernels passed. The journal watchdog change is not proof of root-cause SQLite latency remediation. COCO Preview merged (PR #14); RQ.01–07 closure remains unverified. Medical branch is 39 commits behind this baseline at review; synchronization and exact-SHA requalification are G0 tasks, not claimed complete. Existing v7/v8/v9 fences must be preserved; no automatic CAS-primary cutover. No new product scope.
+
+### 15.1 Storage optimization disposition (OPT.01–11)
+
+Consolidates the unique storage draft `MLF-AS-STORAGE-OPTIMIZATION-TZ-v1.0.md`; Storage R1.3 remains normative. No separate optimization project.
+
+| ID | Required deliverable / gate | Acceptance |
+|---|---|---|
+| OPT.01 | G0 actual SQL/consumer inventory | Caller, query, scope, authority, transaction, bytes, plan, test; no UNKNOWN |
+| OPT.02 | G1 inspect metadata projection | Exact latest revision/disposition/visibility/filter parity; no heavy BLOB/geometry decode for list unless justified |
+| OPT.03 | G1 inspect pagination | Stable (created_at,id) keyset if needed; same-timestamp, empty/last page, concurrent refresh, no scope leak |
+| OPT.04 | G1 conditional index tuning | EXPLAIN and measured before/after; preserve FK/unique; reject redundant indexes |
+| OPT.05 | G1 transaction/WAL | FULL durability, FK ON, busy timeout 10s, short writer scopes, no blind retry ambiguous commit; instrument operation, commit and journal separately |
+| OPT.06 | G1 resource preflight | Account for SQLite caches, Qt/ONNX, native arrays, history 256 MiB, overlay 512 MiB, CAS chunks and staging; 80/90% disk guard and existing reserve |
+| OPT.07 | G1 CAS streaming | Exact SHA/size, bounded chunks, scoped roles, 1/10/25 GiB, 256/512 MiB role compatibility; no implicit limit change |
+| OPT.08 | G1 history/recovery | Failed save preserves draft; confirmed commit + verified reload clears volatile history; ambiguous outcome reconciled before retry |
+| OPT.09 | G1 diagnostics; tuning HOLD | DB/WAL/free pages/CAS/staging accounting; no automatic VACUUM/GC/purge; checkpoint only at safe measured boundary |
+| OPT.10 | G1 backup/restore | Consistent DB snapshot and exact referenced CAS set where applicable; crash, cancel, ENOSPC, tamper, stale state; no loss of committed revisions |
+| OPT.11 | G7 qualification | Identical baseline/candidate fixtures, three OS, actual GUI, resource and byte parity evidence |
+
+Preserve the original storage draft in this branch as a historical reference before deleting its branch. No deletion of authoritative objects or historical revisions. Optional tuning requires measured bottleneck; do not block medical on speculative optimization. G1 test matrix includes 10k metadata rows, 100 repeated saves (proposed qualification workload), concurrent reader/writer, long reader WAL, interrupted journal finish, backup/restore and disk reserve. Larger synthetic metadata stress is optional, not evidence of actual media throughput.
+
+### 15.2 G0 implementation admission checklist
+
+| ID | Deliverable | Mandatory evidence |
+|---|---|---|
+| MS.01 | Synchronize feature branch with current main | merge base, conflict review, exact SHA, no lost main changes |
+| MS.02 | Consumer RTM | actual symbol/SQL/UI/CLI/job inventory including dynamic Qt dispatch, direct SQLite opens, COCO Preview, export, restore, retention and Java consumer |
+| MS.03 | Storage disposition | OPT.01–11 mapped above; current implementation vs missing evidence recorded |
+| MS.04 | Reuse map | Geometry Intent, ISTE, Polygon/RLE, mlH915, history, policy and review owners; no parallel runtime |
+| MS.05 | Native Plane Manifest | exact nested schema, canonical golden bytes, independent parser/oracle, strict negative matrix |
+| MS.06 | Codec admission | exact TIFF/DICOM allowlist, dependency/license/SBOM, independent fixtures, explicit unsupported reasons |
+| MS.07 | Schema compatibility | v7/v8/v9 read/write/restore fence matrix; new schema only by explicit ADR |
+| MS.08 | RTM and acceptance | every P0 mapped to test, owner, evidence and gate; no UNKNOWN |
+| MS.09 | Owner/independent review | signed ADR, privacy decision, scientific protocol, resource budgets |
+| MS.10 | Storage branch retirement | original draft preserved, unique requirements traced, explicit deletion authorization |
+
+### 15.3 Narrow P0 format admission candidate
+
+These are proposed initial allowlists, not implementation claims or clinical validation. All unlisted combinations denied until independently qualified.
+
+| Format | Initial candidate | Explicit exclusions |
+|---|---|---|
+| TIFF | classic TIFF, one explicitly selected scalar grayscale page, unsigned 8/16-bit, little/big endian, uncompressed strips, orientation 1 | BigTIFF, RGB, palette, tiled/compressed, other orientations, implicit page selection |
+| DICOM | CT Image Storage (1.2.840.10008.5.1.4.1.1.2), single frame, Explicit VR Little Endian (1.2.840.10008.1.2.1), MONOCHROME2, SamplesPerPixel=1, BitsAllocated=16, valid BitsStored/HighBit, signed/unsigned | enhanced CT, compressed/encapsulated, multiframe, color, unsupported LUT or ambiguous pixel layout |
+| DICOM SEG | Segmentation Storage (1.2.840.10008.5.1.4.1.1.66.4), Explicit VR Little Endian, BINARY, one admitted source plane, multiple segment frames allowed | fractional, labelmap, multiple source planes, implicit resampling, ambiguous references |
+
+CT modality rescale must be explicitly validated; absent/unknown calibration cannot be represented as HU. TIFF other codecs/modalities require a separate admission matrix within existing gates, not new feature scope. Candidate limits: <=60 MP plane, encoded bytes and native object role limits from existing storage policy; checked multiplication before allocation; aggregate resource preflight mandatory. No raw clinical data admission. Privacy gate applies before any source publication.
+
+### 15.4 Vertical implementation and acceptance contracts
+
+| Gate | Minimal vertical slice | Positive oracle | Negative oracle / stop |
+|---|---|---|---|
+| G0 | ADR + RTM + exact baseline | all identified consumers classified | unknown authority/codec/PHI or unresolved critical baseline |
+| G1 | legacy create/edit/save/reopen/export/backup/restore | exact historical bytes, revision and evidence; journal terminal state | stale revision, crash, disk full, unsupported schema, ambiguous commit |
+| G2 | synthetic scalar NPY then TIFF import/view/reopen | independent sample dtype/shape/value/hash; display does not change native identity | malformed header, endian mismatch, unsupported page, budget overflow |
+| G3 | admitted CT plane, Window/Level and calibration | stored values, quantitative transform, pixel-center LPS roundtrip | invalid stored bits, missing geometry, UID mismatch, PHI, stale worker |
+| G4 | binary SEG import/edit/review/export | independent SEG reader; exact raster, segment/category/source identity, holes/components/overlap | wrong source/grid, fractional, missing segment, ambiguous frame |
+| G5 | admitted research source and independent review | actor/receipt/revision/policy pins, same group across derivatives | self-review, stale receipt, unknown group, PHI leakage |
+| G6 | approved native dataset + independent consumer | six-profile applicability matrix; exact tensors/targets, group split, legacy COCO parity | display-derived input, unknown as negative, leakage, unapproved revision |
+| G7 | packaged desktop research UAT | exact SHA three OS, physical GUI, scientific protocol, independent sign-off | skipped gate, stale evidence, unresolved P0, clinical claim |
+
+G2 depends on G1; G3 depends on G2; G4 depends on G3. G5 privacy design/enforcement starts in G0 and precedes source admission. G6 depends on approved six-profile export and G5; G7 depends on all prior gates. Synthetic oracle design may run in parallel; runtime admission remains sequential. Existing COCO Preview must remain read-only and use shared serializer; native projection is versioned separately and cannot silently change historical COCO/ZIP. No new geometry tools, second registry, second exporter, service, database or 3D.
+
+### 15.5 Release and evidence rules
+
+Each slice records exact SHA, dependency versions, fixture hashes, command, OS, observed metrics, positive/negative test counts, artifacts and reviewer. No skipped mandatory tests or inherited PASS across changed SHA. Existing resource SLA remains unchanged; distinguish CI watchdog from actual input/paint and save latency. G1 must record journal commit duration and distinguish operation success from journal finalization; no durability downgrade. Research pilot requires G0–G7, physical packaged UAT and independent scientific/privacy sign-off. Clinical production excluded. No implementation or owner approval is asserted by this document update.
