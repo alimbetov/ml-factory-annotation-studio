@@ -262,7 +262,7 @@ class ContentStore:
 
     def put_stream(self, source, *, expected_sha=None, expected_size=None,
                    max_bytes=MAX_OBJECT_BYTES, checkpoint=lambda:None,
-                   progress=lambda _:None):
+                   progress=lambda _:None, on_written=lambda:None):
         """Experimental R3 primitive: stage, verify, then publish immutable bytes.
 
         Caller must own the existing workspace/authority business write boundary.
@@ -301,6 +301,7 @@ class ContentStore:
                 if expected_sha is not None and sha!=expected_sha:
                     raise ValueError("Content checksum mismatch")
                 target.flush();os.fsync(target.fileno())
+            on_written()
             return self._publish_object(temporary,sha,size,max_bytes,checkpoint)
         finally:
             Path(temporary).unlink(missing_ok=True)
