@@ -5,6 +5,7 @@ phase. Each object is verified before publishing and after publication.
 """
 from __future__ import annotations
 import hashlib
+import json
 from contextlib import ExitStack
 from .db import PROJECT_ID, transaction, utc_now
 from .images import digest
@@ -124,13 +125,25 @@ class WorkspaceContent:
                 raise ValueError("Invalid publication journal state")
         failure_hook("COMMITTED")
 
+    def _inventory(self, checkpoint):
+        """Bounded-memory reference fingerprint; not a substitute for writer serialization."""
+        checksum=hashlib.sha256()
+        count=0
+        with transaction(self.db_path) as db:
+            rows=db.execute("""SELECT id,source_sha,canonical_sha,length(source_blob),
+                length(canonical_blob) FROM assets WHERE project_id=? ORDER BY id""",(PROJECT_ID,))
+            for row in rows:
+                checkpoint()
+                checksum.update(json.dumps(tuple(row),separators=(",",":")).encode("utf-8"))
+                checksum.update(b"\n")
+                count+=1
+        return count,checksum.hexdigest()
+
     def mirror(self, *, checkpoint=lambda: None, progress=lambda message: None,
                failure_hook=lambda state: None):
         # The caller must serialize with all writes (the native worker does).
         # Bound metadata batches without changing the journal or BLOB authority.
-        with transaction(self.db_path) as db:
-            total = db.execute("SELECT count(*) FROM assets WHERE project_id=?",
-                               (PROJECT_ID,)).fetchone()[0]
+        total,inventory=self._inventory(checkpoint)
         seen=set()
         last_id=None
         index=0
@@ -161,6 +174,8 @@ class WorkspaceContent:
                     self._mirror_blob(row["id"],column,sha,seen,checkpoint,failure_hook)
                     seen.add(sha)
             last_id=rows[-1]["id"]
+        if self._inventory(checkpoint)!=(total,inventory):
+            raise ValueError("Source inventory changed during CAS mirror")
         return len(seen)
 
     def incomplete(self):
