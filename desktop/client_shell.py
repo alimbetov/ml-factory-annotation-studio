@@ -1981,6 +1981,22 @@ class ClientWindow(StudioWindow):
                 if (sha, policy) not in list_current(self.authority, self.session):
                     raise ValueError("Task Policy изменилась; повторите предпросмотр.")
 
+            evidence_note = "Несохранённый снимок: Task Evidence не подтверждён."
+            if bound is not None and not self.dirty and objects == self.asset.get("objects"):
+                from backend.studio.cv2d_revision_draft import read_current_task_draft, read_runtime_iste_chain
+                try:
+                    evidence = read_current_task_draft(
+                        self.studio, self.session, self.authority, asset["id"], self.asset["revision"])
+                    evidence_note = "Task Evidence: " + json.dumps(
+                        evidence["results"], ensure_ascii=False, default=str)
+                    if self.canvas.iste_chain_required:
+                        _, chain_sha = read_runtime_iste_chain(
+                            self.studio, self.session, self.authority, asset["id"], self.asset["revision"])
+                        evidence_note += "\\nISTE saved chain SHA: " + chain_sha
+                except Exception as exc:
+                    evidence_note = "Evidence не подтверждён: " + str(exc)
+            elif self.canvas.iste_chain_required:
+                evidence_note += " ISTE chain требует отдельной проверки при сохранении."
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
@@ -1998,6 +2014,12 @@ class ClientWindow(StudioWindow):
             view.setReadOnly(True)
             view.setPlainText(result["json"])
             layout.addWidget(view)
+            evidence_view = QPlainTextEdit()
+            evidence_view.setReadOnly(True)
+            evidence_view.setObjectName("coco_preview_evidence")
+            evidence_view.setPlainText(evidence_note)
+            evidence_view.setMaximumHeight(140)
+            layout.addWidget(evidence_view)
             copy_btn = QPushButton("Копировать JSON")
             copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(result["json"]))
             layout.addWidget(copy_btn)
