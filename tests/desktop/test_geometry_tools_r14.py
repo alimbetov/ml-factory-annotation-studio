@@ -98,3 +98,15 @@ def test_midpoints_guard_and_closed_edge(app):
     with pytest.raises(ValueError):
         canvas.insert_edge_midpoint(0)
     assert canvas.objects == objects
+
+
+def test_geometry_toolkit_defaults_without_dev_environment(app, monkeypatch):
+    for name in ("RECTANGLE", "ELLIPSE", "FREEHAND", "OBB", "DERIVED_VIEWS"):
+        monkeypatch.delenv("MLF_DEV_" + name, raising=False)
+    canvas = Canvas()
+    assert canvas.professional_box
+    assert canvas.ellipse_enabled
+    assert canvas.freehand_enabled
+    assert canvas.obb_enabled
+    # Visibility is not permission to write versioned geometry into legacy storage.
+    assert not canvas.intent_enabled
