@@ -7,8 +7,8 @@ import zipfile
 
 from . import typed_attributes
 from .db import transaction, latest_revision
-from .export import json_bytes
-from .geometry import validate_objects, coco_stats
+from .export import json_bytes, project_coco_image
+from .geometry import validate_objects
 from .images import digest
 from .mock_qc import inspect_revision
 from .semantic_binding import binding, revision_binding, snapshot_for, instance_rows, image_disposition
@@ -32,19 +32,16 @@ def export_semantic_revision(studio, identifier, expected_revision):
         categories = {c["id"]: c for c in rows}
         objects = validate_objects(json.loads(rev["objects_json"]), asset["width"], asset["height"], categories)
         path = "images/" + identifier + ".png"
+        image, annotations = project_coco_image(
+            asset, objects, {c["id"]: c["coco_id"] for c in rows},
+            image_id=1, first_annotation_id=1, image_path=path)
         coco = {"info": {"description": "MLF local semantic preview; not a server-approved dataset"},
-                "licenses": [],
-                "images": [{"id": 1, "file_name": path, "width": asset["width"], "height": asset["height"]}],
+                "licenses": [], "images": [image],
                 "categories": [{"id": c["coco_id"], "name": c["name"], "supercategory": c["supercategory"]}
-                               for c in rows], "annotations": []}
-        instances = []
-        for i, obj in enumerate(objects, 1):
-            stats = coco_stats(obj, asset["width"], asset["height"])
-            category = categories[obj["categoryId"]]
-            coco["annotations"].append({"id": i, "image_id": 1, "category_id": category["coco_id"],
-                "segmentation": stats["segmentation"], "area": stats["area"], "bbox": stats["bbox"], "iscrowd": 0})
-            instances.append({"instanceId": obj["id"], "categoryId": obj["categoryId"],
-                              "cocoCategoryId": category["coco_id"], "cocoAnnotationId": i})
+                               for c in rows], "annotations": annotations}
+        instances = [{"instanceId": obj["id"], "categoryId": obj["categoryId"],
+                      "cocoCategoryId": annotation["category_id"], "cocoAnnotationId": annotation["id"]}
+                     for obj, annotation in zip(objects, annotations)]
         metadata = {"format": "MLF_LOCAL_SEMANTIC_PREVIEW_1", "mode": "MOCK",
             "serverAccepted": False, "review": "LOCAL_ONLY", "split": "UNASSIGNED",
             "projectId": pinned["project_id"], "taxonomyId": pinned["taxonomy_id"],
