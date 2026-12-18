@@ -1981,22 +1981,39 @@ class ClientWindow(StudioWindow):
                 if (sha, policy) not in list_current(self.authority, self.session):
                     raise ValueError("Task Policy изменилась; повторите предпросмотр.")
 
-            evidence_note = "Несохранённый снимок: Task Evidence не подтверждён."
-            if bound is not None and not self.dirty and objects == self.asset.get("objects"):
-                from backend.studio.cv2d_revision_draft import read_current_task_draft, read_runtime_iste_chain
-                try:
-                    evidence = read_current_task_draft(
-                        self.studio, self.session, self.authority, asset["id"], self.asset["revision"])
-                    evidence_note = "Task Evidence: " + json.dumps(
-                        evidence["results"], ensure_ascii=False, default=str)
-                    if self.canvas.iste_chain_required:
-                        _, chain_sha = read_runtime_iste_chain(
-                            self.studio, self.session, self.authority, asset["id"], self.asset["revision"])
-                        evidence_note += "\\nISTE saved chain SHA: " + chain_sha
-                except Exception as exc:
-                    evidence_note = "Evidence не подтверждён: " + str(exc)
-            elif self.canvas.iste_chain_required:
-                evidence_note += " ISTE chain требует отдельной проверки при сохранении."
+            evidence_note = "Task Evidence: политика не выбрана."
+            if bound is not None and policies:
+                from desktop.cv2d_task_dialog import TaskFactsDialog
+                from backend.studio.cv2d_revision_draft import _context, _scope, _policy_bundle
+                from backend.studio.cv2d_policy_authority import verify_pins
+                from backend.studio.cv2d_task_policy import build_evidence_set
+                from backend.studio.project_taxonomy import TaxonomyAuthority
+                facts_dialog = TaskFactsDialog([(sha, policy)], self)
+                facts_dialog.geometry_intent_option.hide()
+                facts_dialog.ok.setText("Проверить Task Evidence")
+                if facts_dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                claims = facts_dialog.claims()
+                if self.asset is None or self.asset["id"] != asset["id"] or self.canvas.objects != objects:
+                    raise ValueError("Контекст редактора изменился.")
+                _scope(self.studio, self.session, self.authority)
+                descriptor, taxonomy = TaxonomyAuthority(self.authority).current(self.session)
+                bundle, frozen = _policy_bundle(claims)
+                with transaction(self.authority.db) as db:
+                    verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
+                with transaction(self.studio.db_path) as db:
+                    _, revision, _ = _context(self.studio, db, self.session, self.authority,
+                                               asset["id"], self.asset["revision"], descriptor, taxonomy)
+                revision["objects"] = copy.deepcopy(objects)
+                _, results = build_evidence_set(descriptor, taxonomy, revision, frozen)
+                with transaction(self.authority.db) as db:
+                    verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
+                if TaxonomyAuthority(self.authority).current(self.session) != (descriptor, taxonomy):
+                    raise ValueError("Таксономия изменилась.")
+                evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
+                    results, ensure_ascii=False, default=str)
+            if self.canvas.iste_chain_required:
+                evidence_note += "\\nISTE chain: отдельная проверка при сохранении."
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
