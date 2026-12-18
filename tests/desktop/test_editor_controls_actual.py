@@ -1240,3 +1240,28 @@ def test_material_search_preserves_active_dirty_draft(editor):
     window.asset_search.clear()
     assert not other.isHidden()
     window.asset_list.takeItem(window.asset_list.row(other))
+
+
+def test_context_inspector_tracks_selection_without_mutating_draft(editor):
+    window, errors = editor
+    rectangle(window)
+    before = copy.deepcopy(window.canvas.objects)
+    window.refresh_object_list()
+    assert window.object_context.objectName() == "object_context_summary"
+    assert "Polygon" in window.object_context.text()
+    assert before == window.canvas.objects
+    assert window.dirty and not errors
+    window.object_list.setCurrentRow(-1)
+    assert "Объект не выбран" in window.object_context.text()
+    assert before == window.canvas.objects
+
+
+def test_workspace_splitter_rejects_hidden_panel_sizes(editor):
+    window, errors = editor
+    window.splitter.setSizes([180, 600, 240])
+    window._remember_workspace_splitter()
+    before = window._ui_settings.value("editor/workspace_splitter_sizes")
+    window.focus_btn.setChecked(True)
+    window._remember_workspace_splitter()
+    assert window._ui_settings.value("editor/workspace_splitter_sizes") == before
+    assert not errors
