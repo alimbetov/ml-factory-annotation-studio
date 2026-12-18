@@ -1922,10 +1922,10 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
             window.load_asset(identifier)
             app.processEvents()
             assert not window.canvas.intent_enabled
-            assert "drag" not in window.tool_buttons["BOX"].toolTip()
-            assert all(not window.tool_buttons[m].isEnabled() for m in ("ELLIPSE","FREEHAND","OBB"))
+            assert "drag" in window.tool_buttons["BOX"].toolTip()
+            assert all(window.tool_buttons[m].isEnabled() for m in ("ELLIPSE","FREEHAND","OBB"))
             window.select_tool("ELLIPSE")
-            assert window.canvas.tool_mode!="ELLIPSE"
+            assert window.canvas.tool_mode=="ELLIPSE" and not window.canvas.geometry_intent
             p,_,facts=claim
             sha=publish(authority,"taxonomy-admin-plants",p)
             obj={"id":"region","categoryId":"PL-DAMAGE","points":[[5,3],[22,3],[22,12],[5,12]]}
@@ -2964,3 +2964,82 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
         assert runtime_geometry_state(studio,session,authority,identifier,saved["revision"])==(9,intent)
         assert read_runtime_iste_chain(studio,session,authority,identifier,saved["revision"])==(raw,sha)
 
+
+
+@pytest.mark.parametrize("tool",["BOX","ELLIPSE","FREEHAND","OBB"])
+def test_v7_native_shapes(tmp_path,monkeypatch,close_test_editor,tool):
+    import copy,time
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_revision_draft import runtime_geometry_state
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        w=ClientWindow(studio,session,authority)
+        errors=[]
+        monkeypatch.setattr(w,"show_error",lambda exc:errors.append(str(exc)))
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        left=Qt.MouseButton.LeftButton
+        try:
+            w.resize(1440,900);w.show();w.open_page(w.editor_page);w.load_asset(identifier)
+            w.category.setCurrentIndex(w.category.findData("PL-DAMAGE"))
+            c=w.canvas
+            app.processEvents()
+            assert not c.intent_enabled and w.tool_buttons[tool].isEnabled()
+            with pytest.raises(ValueError,match="GEOMETRY_INTENT_MUTATION_SCOPE"):
+                c._commit_draft([{"id":"invalid"}],intent_updates={"invalid":{"sourceTool":"OBB"}})
+            assert not c.objects and not c._undo
+            QTest.mouseClick(w.tool_buttons[tool],left)
+            assert c.tool_mode==tool
+            trace=((5,5),(40,5),(40,30),(5,30),(5,5)) if tool=="FREEHAND" else ((15,14),(45,32))
+            points=[c.map_point(p).toPoint() for p in trace]
+            QTest.mousePress(c,left,pos=points[0])
+            for pos in points[1:]:QTest.mouseMove(c,pos)
+            QTest.mouseRelease(c,left,pos=points[-1])
+            deadline=time.monotonic()+20
+            while w._job is not None and time.monotonic()<deadline:QTest.qWait(10)
+            assert not errors and len(c.objects)==1 and w.dirty,(errors,w.status.text())
+            expected=copy.deepcopy(c.objects)
+            assert not c.geometry_intent
+            QTest.mouseClick(w.undo_btn,left)
+            assert not c.objects
+            QTest.mouseClick(w.redo_btn,left)
+            assert c.objects==expected and not c.geometry_intent
+            if tool=="OBB":
+                w.object_list.setCurrentRow(0)
+                frame=c.selected_obb_frame()
+                assert frame is not None
+                start=c.obb_screen_handles(frame)["ROTATE"].toPoint()
+                end=c.map_point((39,7)).toPoint()
+                QTest.mousePress(c,left,pos=start)
+                QTest.mouseMove(c,end)
+                QTest.mouseRelease(c,left,pos=end)
+                assert abs(c.selected_obb_frame()[4])>0.1 and c.objects!=expected
+                expected=copy.deepcopy(c.objects)
+            QTest.mouseClick(w.save_btn,left)
+            assert not errors and not w.dirty and not c._local_handles,errors
+            # Switching to an unclassified image must explain the lock.
+            path=tmp_path/"unbound.png"
+            Image.new("RGB",(64,48),(100,20,30)).save(path)
+            other=studio.import_file(path)
+            w.load_asset(other["id"])
+            app.processEvents()
+            button=w.tool_buttons["ELLIPSE"]
+            assert not button.isEnabled() and "классификатор" in button.toolTip()
+            w.tool_rail_scroll.ensureWidgetVisible(button)
+            app.processEvents()
+            w.status.clear()
+            QTest.mouseClick(button,left)
+            assert "классификатор" in w.status.text()
+            assert not c.objects and not c._undo
+            assert runtime_geometry_state(studio,session,authority,identifier,draft["revision"]+1,
+                                           include_presence=True)==(7,{},False)
+        finally:
+            close_test_editor(w)
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)["objects"]==expected

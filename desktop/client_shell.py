@@ -494,7 +494,7 @@ class ClientWindow(StudioWindow):
         reason = ("Материал не привязан к классификатору проекта. "
                   "В рабочем пространстве выполните классификацию материала." if unbound else "")
         if self.canvas.saved_intent_present and not self.canvas.intent_enabled:
-            reason=reason or "ISTE: сохранённая ревизия доступна для просмотра; дальнейшее редактирование требует допуска."
+            reason=reason or self.canvas.shape_reason
         elif self.canvas.iste_chain_required and self.canvas.iste_guard is None:
             reason=reason or "ISTE: включите Protect для редактирования v9"
         self.canvas.edit_block_reason = reason
@@ -1743,14 +1743,22 @@ class ClientWindow(StudioWindow):
                                               asset["id"],asset["revision"],include_presence=True)
         # Re-edit is candidate-only and requires explicit Protect for v9.
         # UNKNOWN identity outputs and unsupported materials remain read-only.
-        enabled=(version in (8,9) and asset["status"]=="DRAFT" and asset["revision"]>0
-                 and asset["kind"]=="CANONICAL_IMAGE" and asset["operation"] in (None,"PREPARE")
-                 and self._intent_source_eligible(asset))
         required=version==9 and present
-        if required:
-            enabled=enabled and all(claims.get(o["id"],{}).get("intent")=="REGION_CONTOUR"
-                                    for o in asset["objects"])
-        return enabled,claims,present,required
+        reason=""
+        if asset["status"]!="DRAFT":
+            reason="Для редактирования нужен черновик. Статус материала — "+asset["status"]
+        elif asset["kind"]!="CANONICAL_IMAGE" or asset["operation"] not in (None,"PREPARE"):
+            reason="Выберите исходное или подготовленное изображение."
+        elif version not in (8,9):
+            reason=f"SQLite v{version} не поддерживает версионный Geometry Intent."
+        elif asset["revision"]<=0:
+            reason="Сначала сохраните первую ревизию черновика."
+        elif not self._intent_source_eligible(asset):
+            reason="Выберите исходный PNG, JPEG или видеокадр без родительской ревизии."
+        elif required and any(claims.get(o["id"],{}).get("intent")!="REGION_CONTOUR"
+                              for o in asset["objects"]):
+            reason="Для ISTE v9 нужны подтверждённые контуры REGION_CONTOUR у всех объектов."
+        return not reason,claims,present,required,version,reason
 
     def _intent_source_eligible(self,asset):
         from backend.studio.db import transaction

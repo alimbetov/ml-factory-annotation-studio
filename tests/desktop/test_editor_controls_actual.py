@@ -890,6 +890,10 @@ def test_failed_material_switch_keeps_active_image_and_selection(editor,monkeypa
     with monkeypatch.context() as patch:
         patch.setattr(window.studio,"get_image",fail)
         window.asset_list.setCurrentRow(row)
+        # PR 13 defers selection until the native row signal has returned.
+        assert window._asset_selection_timer.isActive()
+        QApplication.processEvents()
+        assert not window._asset_selection_timer.isActive()
         assert window.asset_list.currentItem().data(Qt.ItemDataRole.UserRole)==original["id"]
         assert window.asset==original and canvas.image.cacheKey()==image_key and window.dirty
         assert (canvas.objects,canvas._undo,canvas._redo)==before

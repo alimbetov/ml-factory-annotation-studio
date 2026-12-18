@@ -250,6 +250,9 @@ class Canvas(QWidget):
         self.saved_geometry_intent={}
         self.saved_intent_present=False
         self.intent_enabled=False
+        self.local_shapes=False
+        self._local_handles={}
+        self.shape_reason="Выберите доступный черновик (versioned Geometry Intent)."
         self.iste_guard=None
         self.iste_pending_ai=None
         self.iste_chain_required=False
@@ -288,6 +291,9 @@ class Canvas(QWidget):
         self.saved_geometry_intent={}
         self.saved_intent_present=False
         self.intent_enabled=False
+        self.local_shapes=False
+        self._local_handles={}
+        self.shape_reason="Выберите доступный черновик (versioned Geometry Intent)."
         self.iste_guard=None
         self.iste_pending_ai=None
         self.iste_chain_required=False
@@ -491,6 +497,14 @@ class Canvas(QWidget):
         self.ai_preview=preview
         self.update()
 
+    @property
+    def shape_tools_enabled(self):
+        return self.intent_enabled or (self.local_shapes and not self.saved_intent_present
+                                       and not self.iste_chain_required and self.iste_guard is None)
+
+    def _handle_claims(self):
+        return self.geometry_intent if self.intent_enabled else self._local_handles
+
     def set_tool(self, mode):
         self.iste_seed_request=None
         if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
@@ -498,8 +512,8 @@ class Canvas(QWidget):
                         | ({"FREEHAND"} if self.freehand_enabled else set())
                         | ({"OBB"} if self.obb_enabled else set())):
             raise ValueError("Неизвестный инструмент")
-        if mode in VERSIONED_TOOLS and not self.intent_enabled:
-            raise ValueError("Инструмент требует versioned Geometry Intent workspace.")
+        if mode in VERSIONED_TOOLS and not self.shape_tools_enabled:
+            raise ValueError(self.shape_reason)
         if self.has_unfinished_geometry():
             raise ValueError("Завершите или отмените текущую разметку")
         if self.tool_mode != mode:
@@ -820,6 +834,7 @@ class Canvas(QWidget):
 
     def _history_payload(self):
         state=self._history_state()
+        if self._local_handles:return (*state,None,self._local_handles)
         return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
 
     @staticmethod
@@ -868,6 +883,7 @@ class Canvas(QWidget):
     def _history_snapshot(self,size):
         """Same stack, including the pending AI record when present."""
         state=(*self._copy_geometry_state(self._history_state()),size)
+        if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
     def _history_preflight(self,sizes,live_size):
@@ -909,12 +925,21 @@ class Canvas(QWidget):
             self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
             return False
         destination.append(snapshot)
-        self.objects,self.mask_operation,self.geometry_intent=source.pop()[:3]
+        entry=source.pop()
+        self.objects,self.mask_operation,self.geometry_intent=entry[:3]
+        self._local_handles=entry[5] if len(entry)>5 else {}
         self.iste_seed_request=None
         self.iste_pending_ai=target_pending
         return True
 
-    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,iste_tool=None,iste_pending=None):
+    def _commit_shape(self,objects,*,intent_updates,iste_tool=None):
+        if self.local_shapes and self.shape_tools_enabled and not self.intent_enabled:
+            grips={k:v.copy() for k,v in (intent_updates or {}).items() if v["sourceTool"] in ("BOX","OBB")}
+            return self._commit_draft(objects,local_grips=grips,iste_tool=iste_tool)
+        return self._commit_draft(objects,intent_updates=intent_updates,iste_tool=iste_tool)
+
+    def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,
+                      iste_tool=None,iste_pending=None,local_grips=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
@@ -954,6 +979,16 @@ class Canvas(QWidget):
         before={o["id"]:o for o in self.objects}
         claims={o["id"]:self.geometry_intent[o["id"]] for o in objects
                 if o["id"] in self.geometry_intent and before.get(o["id"])==o}
+        # v7 keeps only transient rectangle grips in undo history. Nothing
+        # here is evidence, and reopening never infers a tool from coordinates.
+        handles={}
+        if self.local_shapes and not self.intent_enabled and self.shape_tools_enabled:
+            handles={o["id"]:self._local_handles[o["id"]] for o in objects
+                     if o["id"] in self._local_handles and before.get(o["id"])==o}
+        if local_grips:
+            if not self.local_shapes or self.intent_enabled or not self.shape_tools_enabled:
+                raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
+            handles.update(local_grips)
         if intent_updates:
             if not self.intent_enabled or not set(intent_updates)<={o["id"] for o in objects}:
                 raise ValueError("GEOMETRY_INTENT_MUTATION_SCOPE")
@@ -968,7 +1003,10 @@ class Canvas(QWidget):
         # operation instead of silently discarding additional valid history.
         # Check all reachable Undo/Redo positions before any deep copies.
         before_size=self._history_size(self._history_payload())
-        next_size=self._history_size((objects,mask,claims) if iste_pending is None else (objects,mask,claims,iste_pending))
+        payload=(objects,mask,claims)
+        if handles:payload=(*payload,None,handles)
+        elif iste_pending is not None:payload=(*payload,iste_pending)
+        next_size=self._history_size(payload)
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
         next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
@@ -980,6 +1018,7 @@ class Canvas(QWidget):
         self._pending_redo.clear()
         self.objects,self.mask_operation,self.geometry_intent=next_objects,next_mask,next_claims
         self.iste_seed_request=None
+        self._local_handles=handles
         self.iste_pending_ai=next_pending
         return True
 
@@ -1067,10 +1106,10 @@ class Canvas(QWidget):
 
     def selected_box_bounds(self):
         from backend.studio.cv2d_geometry import rectangle_bounds
-        if (not self.professional_box or not self.intent_enabled or self.image.isNull()
+        if (not self.professional_box or not self.shape_tools_enabled or self.image.isNull()
                 or not 0<=self.selected_index<len(self.objects)):return None
         obj=self.objects[self.selected_index]
-        return rectangle_bounds(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+        return rectangle_bounds(obj,self._handle_claims().get(obj["id"]),self.image.width(),self.image.height())
 
     @staticmethod
     def box_handles(bounds):
@@ -1080,10 +1119,10 @@ class Canvas(QWidget):
 
     def selected_obb_frame(self):
         from backend.studio.cv2d_geometry import manual_obb_frame
-        if (not self.obb_enabled or not self.intent_enabled or self.image.isNull()
+        if (not self.obb_enabled or not self.shape_tools_enabled or self.image.isNull()
                 or not 0<=self.selected_index<len(self.objects)):return None
         obj=self.objects[self.selected_index]
-        return manual_obb_frame(obj,self.geometry_intent.get(obj["id"]),self.image.width(),self.image.height())
+        return manual_obb_frame(obj,self._handle_claims().get(obj["id"]),self.image.width(),self.image.height())
 
     def obb_screen_handles(self,frame):
         cx,cy,bw,bh,angle=frame
@@ -1117,11 +1156,11 @@ class Canvas(QWidget):
         obb_handle=self._obb_hit(frame,point) if frame is not None else None
         if not (0<=raw[0]<=self.image.width() and 0<=raw[1]<=self.image.height()) and obb_handle!="ROTATE":
             raise ValueError("Точка вне изображения.")
-        if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.intent_enabled or self.pending):
+        if self.tool_mode=="ELLIPSE" and (not self.ellipse_enabled or not self.shape_tools_enabled or self.pending):
             raise ValueError("Ellipse: требуется versioned Geometry Intent workspace.")
-        if self.tool_mode=="FREEHAND" and (not self.freehand_enabled or not self.intent_enabled or self.pending):
+        if self.tool_mode=="FREEHAND" and (not self.freehand_enabled or not self.shape_tools_enabled or self.pending):
             raise ValueError("Lasso: требуется versioned Geometry Intent workspace.")
-        if self.tool_mode=="OBB" and (not self.obb_enabled or not self.intent_enabled or self.pending):
+        if self.tool_mode=="OBB" and (not self.obb_enabled or not self.shape_tools_enabled or self.pending):
             raise ValueError("OBB: требуется versioned Geometry Intent workspace.")
         bounds=self.selected_box_bounds() if self.tool_mode=="BOX" and not self.pending else None
         handle=None;source=None
@@ -1144,7 +1183,7 @@ class Canvas(QWidget):
                 source=copy.deepcopy(self.objects[self.selected_index])
         self._box_gesture={"screen":QPointF(point),"origin":raw,"anchor":copy.deepcopy(self.pending),
                            "handle":handle,"bounds":bounds,"frame":frame,"source":source,
-                           "claim":copy.deepcopy(self.geometry_intent.get(source["id"])) if source else None,
+                           "claim":copy.deepcopy(self._handle_claims().get(source["id"])) if source else None,
                            "category":self.category,"image":self.image.cacheKey(),"tool":self.tool_mode}
         if self.tool_mode=="FREEHAND":
             from backend.studio.cv2d_geometry import LASSO_DURATION_SECONDS
@@ -1228,13 +1267,13 @@ class Canvas(QWidget):
                 raise ValueError("BOX: контекст жеста изменился.")
             dragged=(point-gesture["screen"]).manhattanLength()>=4
             if gesture["tool"]=="FREEHAND":
-                if not self.freehand_enabled or not self.intent_enabled:
+                if not self.freehand_enabled or not self.shape_tools_enabled:
                     raise ValueError("Lasso: versioned Geometry Intent required.")
                 self.freehandRequested.emit(gesture["trace"])
                 return
             if gesture["tool"]=="ELLIPSE":
                 if not dragged:return
-                if not self.ellipse_enabled or not self.intent_enabled:
+                if not self.ellipse_enabled or not self.shape_tools_enabled:
                     raise ValueError("Ellipse: versioned Geometry Intent required.")
                 bounds=self._box_candidate(gesture,point,circle=circle)
                 self.ellipseRequested.emit(bounds)
@@ -1242,13 +1281,13 @@ class Canvas(QWidget):
             if gesture["handle"]:
                 source=gesture["source"]
                 if (not 0<=self.selected_index<len(self.objects) or self.objects[self.selected_index]!=source
-                        or self.geometry_intent.get(source["id"])!=gesture["claim"]
+                        or self._handle_claims().get(source["id"])!=gesture["claim"]
                         or self.object_protected(self.selected_index) or self.mask_output_awaits_save(self.selected_index)):
                     raise ValueError("BOX: выбранный объект изменился.")
                 if not dragged:return
                 points=self._box_candidate(gesture,point,circle=circle)
                 if gesture["tool"]=="OBB":
-                    if not self.obb_enabled or not self.intent_enabled:
+                    if not self.obb_enabled or not self.shape_tools_enabled:
                         raise ValueError("OBB: versioned Geometry Intent required.")
                     # A snapped angle/no-op must not create a new revision
                     # merely because of floating-point reconstruction.
@@ -1259,18 +1298,18 @@ class Canvas(QWidget):
                                          self.image.height(),self.categories)[0]
                 if checked==source:return
                 objects=list(self.objects);objects[self.selected_index]=checked
-                if self._commit_draft(objects,intent_updates={source["id"]:gesture["claim"]}):
+                if self._commit_shape(objects,intent_updates={source["id"]:gesture["claim"]}):
                     self.changed.emit()
             elif gesture["tool"]=="OBB":
                 if not dragged:return
-                if not self.obb_enabled or not self.intent_enabled:
+                if not self.obb_enabled or not self.shape_tools_enabled:
                     raise ValueError("OBB: versioned Geometry Intent required.")
                 if len(self.objects)>=200:raise ValueError("Максимум 200 объектов на изображении")
                 identifier=str(uuid.uuid4())
                 points=self._box_candidate(gesture,point,circle=circle)
                 obj=validate_objects([{"id":identifier,"categoryId":self.category,"points":points}],
                                      self.image.width(),self.image.height(),self.categories)[0]
-                if self._commit_draft(self.objects+[obj],intent_updates={
+                if self._commit_shape(self.objects+[obj],intent_updates={
                         identifier:{"intent":"ORIENTED_BOUND","sourceTool":"OBB"}}):
                     self.changed.emit()
                     # Select newly created object for immediate rotation.
@@ -2051,7 +2090,8 @@ class Canvas(QWidget):
                 event.accept()
                 return
             elif self.tool_mode == "BOX":
-                if self.professional_box and self.intent_enabled:
+                # Keep the legacy second-corner validation and error callback.
+                if self.professional_box and self.shape_tools_enabled and not (self.local_shapes and self.pending):
                     self._box_press(point)
                     event.accept()
                     return
@@ -2104,10 +2144,10 @@ class Canvas(QWidget):
         if len(self.objects) >= 200:
             raise ValueError("Максимум 200 объектов на изображении")
         intent=None
-        if self.intent_enabled:
+        if self.intent_enabled or (self.shape_tools_enabled and self.tool_mode=="BOX"):
             intent={checked[0]["id"]:{"intent":"REGION_CONTOUR" if self.tool_mode=="DRAW"
                                       else "AXIS_ALIGNED_BOUND","sourceTool":self.tool_mode}}
-        self._commit_draft(self.objects+checked,intent_updates=intent,iste_tool=self.tool_mode)
+        self._commit_shape(self.objects+checked,intent_updates=intent,iste_tool=self.tool_mode)
         self.pending = []
         self.changed.emit()
         self.pendingChanged.emit()
@@ -2822,8 +2862,8 @@ class StudioWindow(QMainWindow):
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():
             index = self.tool.findData(code)
-            if index<0 or (code in VERSIONED_TOOLS and not self.canvas.intent_enabled):
-                self.status.setText("Инструмент недоступен в текущем workspace.")
+            if index<0 or (code in VERSIONED_TOOLS and not self.canvas.shape_tools_enabled):
+                self.status.setText(self.canvas.shape_reason if index>=0 else "Инструмент отключён в конфигурации.")
                 self.sync_tools()
                 return
             if index == self.tool.currentIndex():
@@ -2838,22 +2878,26 @@ class StudioWindow(QMainWindow):
     def sync_tools(self):
         # Describe the effective workspace capability, not the process flag.
         box_label=("Прямоугольник (2 угла / drag)" if self.canvas.professional_box
-                   and self.canvas.intent_enabled else "Прямоугольник (2 угла)")
+                   and self.canvas.shape_tools_enabled else "Прямоугольник (2 угла)")
         index=self.tool.findData("BOX")
         if index>=0 and self.tool.itemText(index)!=box_label:
             self.tool.setItemText(index,box_label)
         box=self.tool_buttons.get("BOX")
         if box is not None:
             box.setAccessibleName(box_label)
-            box.setToolTip(box_label+" (R)")
+            box.setToolTip(box_label+" (R)"+(" — v7 сохраняет полигон без ручек изменения размера." if self.canvas.local_shapes else ""))
         for code,button in self.tool_buttons.items():
             button.setChecked(code==self.tool.currentData())
-            allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
+            allowed=code not in VERSIONED_TOOLS or self.canvas.shape_tools_enabled
             button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)
             if code in VERSIONED_TOOLS:
                 label,key=self.tool_labels[code]
                 tip=self.tool.itemText(self.tool.findData(code))+f" ({key})"
-                if not allowed:tip+=" — требуется совместимый Geometry Intent workspace (Task Evidence)."
+                if not button.isEnabled() and hasattr(self,"_disabled_action_feedback"):
+                    tip+=" — "+(self.disabled_action_hint(button) or self.canvas.shape_reason)
+                elif self.canvas.local_shapes:
+                    tip+=" — v7 сохраняет контур или маску."
+                    if code=="OBB":tip+=" Поворот доступен до сохранения."
                 button.setToolTip(tip)
 
     def _remember_workspace_splitter(self,*_):
@@ -3100,10 +3144,11 @@ class StudioWindow(QMainWindow):
         # Standalone editor has no project authority to verify saved intent.
         from backend.studio.db import transaction
         with transaction(self.studio.db_path) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] in (8,9) and db.execute(
+            version=db.execute("PRAGMA user_version").fetchone()[0]
+            if version in (8,9) and db.execute(
                 "SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset["id"],)).fetchone():
                 raise ValueError("Geometry Intent требует проектного редактора MOCK")
-        return False,{},False
+        return False,{},False,False,version,"Для Geometry Intent откройте проектный редактор."
 
     def load_asset(self, identifier):
         # Read and validate the new material before changing any editor authority.
@@ -3113,7 +3158,7 @@ class StudioWindow(QMainWindow):
             raise ValueError("Не удалось показать изображение: некорректный PNG или размер")
         category_state=self._read_category_state(identifier)
         objects=copy.deepcopy(asset["objects"])
-        intent_enabled,intent,intent_present,*versioned=self._read_geometry_state(asset)
+        intent_enabled,intent,intent_present,required,version,reason=self._read_geometry_state(asset)
         if any(o["categoryId"] not in category_state[2] for o in objects):
             raise ValueError("Категория объекта отсутствует в классификаторе материала")
         sara_visible=asset["kind"]=="AUGMENTED_IMAGE" and self.studio.sara_coverage_required(identifier)
@@ -3136,13 +3181,17 @@ class StudioWindow(QMainWindow):
                 self._apply_category_state(category_state)
                 self.canvas._install_asset_image(image,objects)
                 self.canvas.intent_enabled=intent_enabled
-                self.canvas.iste_chain_required=bool(versioned and versioned[0])
-                if not intent_enabled and self.canvas.tool_mode in VERSIONED_TOOLS:
+                self.canvas.iste_chain_required=required
+                self.canvas.saved_intent_present=intent_present
+                self.canvas.local_shapes=(version==7 and asset["status"]=="DRAFT"
+                                          and asset["kind"]=="CANONICAL_IMAGE"
+                                          and asset["operation"] in (None,"PREPARE"))
+                self.canvas.shape_reason=reason
+                if not self.canvas.shape_tools_enabled and self.canvas.tool_mode in VERSIONED_TOOLS:
                     self.canvas.set_tool("DRAW")
                     tool_blocked=self.tool.blockSignals(True)
                     try:self.tool.setCurrentIndex(self.tool.findData("DRAW"))
                     finally:self.tool.blockSignals(tool_blocked)
-                self.canvas.saved_intent_present=intent_present
                 self.canvas.saved_geometry_intent=copy.deepcopy(intent)
                 self.canvas.geometry_intent=copy.deepcopy(intent)
                 self.asset=asset
@@ -3888,10 +3937,10 @@ class StudioWindow(QMainWindow):
         enabled={"ELLIPSE":canvas.ellipse_enabled,"FREEHAND":canvas.freehand_enabled}.get(tool,False)
         label="Ellipse" if tool=="ELLIPSE" else "Lasso"
         if (self._job is not None or self.asset is None or not enabled
-                or not canvas.intent_enabled or canvas.edit_block_reason or canvas.has_unfinished_geometry()
+                or not canvas.shape_tools_enabled or canvas.edit_block_reason or canvas.has_unfinished_geometry()
                 or canvas.tool_mode!=tool or canvas.category not in canvas.categories
                 or not canvas.overlays_visible or canvas.overlay_mode not in ("POLYGON","COMBINED")):
-            self.status.setText(label+": требуется доступный versioned черновик.")
+            self.status.setText(label+": "+(canvas.edit_block_reason or (canvas.shape_reason if not canvas.shape_tools_enabled else "Выберите категорию и включите контуры.")))
             return
         if len(canvas.objects)>=200:
             self.status.setText("Максимум 200 объектов на изображении.")
@@ -3915,7 +3964,7 @@ class StudioWindow(QMainWindow):
             return (self._job is None and context==smart_contour_ui.editor_context(self)
                     and self.asset==target and canvas.image.cacheKey()==image_key
                     and canvas.tool_mode==tool and canvas.category==category
-                    and canvas.categories==categories and canvas.intent_enabled
+                    and canvas.categories==categories and canvas.shape_tools_enabled
                     and not canvas.edit_block_reason and not canvas.has_unfinished_geometry()
                     and canvas.overlays_visible and canvas.overlay_mode in ("POLYGON","COMBINED")
                     and all(a is b for a,b in zip(source,canvas._history_state()))
@@ -3944,7 +3993,7 @@ class StudioWindow(QMainWindow):
                     self.status.setText(label+": операция отменена.")
                     return
             obj=result["object"]
-            if canvas._commit_draft(canvas.objects+[obj],intent_updates={
+            if canvas._commit_shape(canvas.objects+[obj],intent_updates={
                     identifier:{"intent":"APPROXIMATE_REGION" if tool=="ELLIPSE" else "REGION_CONTOUR",
                                 "sourceTool":tool}},iste_tool=tool):
                 canvas.changed.emit()
@@ -4628,9 +4677,9 @@ class StudioWindow(QMainWindow):
             return "Выберите инструмент «Полигон» и поставьте не менее трёх вершин."
         if pending:
             return "Завершите или отмените текущее редактирование."
-        if (not self.canvas.intent_enabled and any(button is self.tool_buttons.get(code)
+        if (not self.canvas.shape_tools_enabled and any(button is self.tool_buttons.get(code)
                                                   for code in VERSIONED_TOOLS)):
-            return "Инструмент требует совместимого рабочего пространства Geometry Intent v8; текущий материал не допущен."
+            return self.canvas.shape_reason
         if button is self.save_btn:
             return "Внесите изменения в разметку, чтобы сохранить черновик."
         if button is self.undo_btn:
