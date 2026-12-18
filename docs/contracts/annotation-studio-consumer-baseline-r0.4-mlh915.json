@@ -2000,10 +2000,10 @@
     {
       "path": "backend/studio/semantic_binding.py",
       "previousGitBlobSha": "3d96144634ba7cc3b10f443411f456a5263b2360",
-      "gitBlobSha": "552be66eea07684a0e56eba5f32e7573c6138273",
-      "bytes": 14747,
-      "reviewedRevision": "a4d299a25fa230f0bfa3fa5fcac35c6d360e8c51",
-      "reason": "Explicit material-only active H9 binding; default requires assignable instance class as before."
+      "gitBlobSha": "c7625f1f12271c01755a8927791bc4254c3889a2",
+      "bytes": 15722,
+      "reviewedRevision": "6cd6f9184428542044361462b5df95bbb9645414",
+      "reason": "Explicit material-only active H9 binding; default requires assignable instance class as before. PR #6 consolidates transactional classification/rebind helpers and requires versioned writes for Geometry Intent assets; legacy public signatures retained. Runtime compatibility pending targeted CI."
     }
   ]
 }
