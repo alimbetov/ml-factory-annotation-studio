@@ -47,30 +47,46 @@ class WorkspaceContent:
     def mirror(self, *, checkpoint=lambda: None, progress=lambda message: None,
                failure_hook=lambda state: None):
         # The caller must serialize with all writes (the native worker does).
-        # No dataset-wide BLOB accumulation; at most one object at a time.
+        # Bound metadata batches without changing the journal or BLOB authority.
         with transaction(self.db_path) as db:
-            rows = db.execute("""SELECT id,source_sha,canonical_sha,source_blob IS NOT NULL AS has_source
-                FROM assets WHERE project_id=? ORDER BY id""",(PROJECT_ID,)).fetchall()
+            total = db.execute("SELECT count(*) FROM assets WHERE project_id=?",
+                               (PROJECT_ID,)).fetchone()[0]
         seen=set()
-        for index,row in enumerate(rows,1):
+        last_id=None
+        index=0
+        while True:
             checkpoint()
-            progress(f"Проверка объектов {index}/{len(rows)}")
-            for kind,sha in (("source",row["source_sha"]) if row["has_source"] else ("source",None),
-                             ("canonical",row["canonical_sha"])):
-                if sha is None:
-                    if kind=="canonical" or row["has_source"]:
-                        raise ValueError("Missing object hash")
-                    continue
-                # Check every BLOB independently even if the digest is shared.
-                column="source_blob" if kind=="source" else "canonical_blob"
-                with transaction(self.db_path) as db:
-                    data=db.execute(f"SELECT {column} FROM assets WHERE id=? AND project_id=?",
-                                    (row["id"],PROJECT_ID)).fetchone()[0]
-                if digest(data)!=sha:
-                    raise ValueError("Source BLOB checksum mismatch")
-                if sha not in seen:
-                    self.publish(data,sha,checkpoint=checkpoint,failure_hook=failure_hook)
-                    seen.add(sha)
+            with transaction(self.db_path) as db:
+                query="""SELECT id,source_sha,canonical_sha,source_blob IS NOT NULL AS has_source
+                    FROM assets WHERE project_id=?"""
+                params=(PROJECT_ID,)
+                if last_id is not None:
+                    query+=" AND id>?"
+                    params+=(last_id,)
+                rows=db.execute(query+" ORDER BY id LIMIT 128",params).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                index+=1
+                checkpoint()
+                progress(f"Проверка объектов {index}/{total}")
+                for kind,sha in (("source",row["source_sha"]) if row["has_source"] else ("source",None),
+                                 ("canonical",row["canonical_sha"])):
+                    if sha is None:
+                        if kind=="canonical" or row["has_source"]:
+                            raise ValueError("Missing object hash")
+                        continue
+                    # Check every BLOB independently even if the digest is shared.
+                    column="source_blob" if kind=="source" else "canonical_blob"
+                    with transaction(self.db_path) as db:
+                        data=db.execute(f"SELECT {column} FROM assets WHERE id=? AND project_id=?",
+                                        (row["id"],PROJECT_ID)).fetchone()[0]
+                    if digest(data)!=sha:
+                        raise ValueError("Source BLOB checksum mismatch")
+                    if sha not in seen:
+                        self.publish(data,sha,checkpoint=checkpoint,failure_hook=failure_hook)
+                        seen.add(sha)
+            last_id=rows[-1]["id"]
         return len(seen)
 
     def incomplete(self):
