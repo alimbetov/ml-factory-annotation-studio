@@ -91,8 +91,19 @@ class WorkspaceContent:
                 self._state(sha,"PUBLISHED")
                 failure_hook("PUBLISHED")
                 self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
-                self._state(sha,"COMMITTED")
-                failure_hook("COMMITTED")
+        # Release the BLOB handle and read snapshot before committing journal
+        # authority. Check the current reference in the same write transaction.
+        checkpoint()
+        with transaction(self.db_path,write=True) as db:
+            current=db.execute(f"SELECT {hash_column},length({column}) FROM assets WHERE id=? AND project_id=?",
+                               (identifier,PROJECT_ID)).fetchone()
+            if current is None or tuple(current)!=(sha,size):
+                raise ValueError("Source BLOB authority changed")
+            result=db.execute("""UPDATE content_publications SET state='COMMITTED',updated_at=?
+                WHERE sha=? AND state='PUBLISHED'""",(utc_now(),sha))
+            if result.rowcount!=1:
+                raise ValueError("Invalid publication journal state")
+        failure_hook("COMMITTED")
 
     def mirror(self, *, checkpoint=lambda: None, progress=lambda message: None,
                failure_hook=lambda state: None):
