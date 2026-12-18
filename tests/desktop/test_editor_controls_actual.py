@@ -1265,3 +1265,11 @@ def test_workspace_splitter_rejects_hidden_panel_sizes(editor):
     window._remember_workspace_splitter()
     assert window._ui_settings.value("editor/workspace_splitter_sizes") == before
     assert not errors
+
+
+def test_initial_material_selection_is_stable_after_window_construction(editor):
+    window, errors = editor
+    assert window.asset is not None
+    assert window.asset_list.currentItem() is not None
+    assert window.asset_list.currentItem().data(Qt.ItemDataRole.UserRole) == window.asset["id"]
+    assert not errors
