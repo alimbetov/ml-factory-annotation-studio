@@ -2676,7 +2676,18 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
                 app.processEvents();QTest.qWait(10)
-            assert window._job is None and not errors,errors
+            if window._job is not None:
+                import sys, traceback
+                job=window._job
+                frame=sys._current_frames().get(job.worker_thread_id)
+                stack="".join(traceback.format_stack(frame)) if frame is not None else "worker stack unavailable"
+                pytest.fail(
+                    f"Save job timeout: variant={multiple!r}, label={job.label!r}, "
+                    f"phase={job.phase}, running={job.isRunning()}, finished={job.isFinished()}, "
+                    f"committing={job.control._committing}, errors={errors!r}\n"
+                    f"Worker stack:\n{stack}"
+                )
+            assert not errors, errors
         try:
             window.resize(1440,900);window.show();window.open_page(window.editor_page)
             window.load_asset(identifier);app.processEvents()
