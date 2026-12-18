@@ -2146,6 +2146,9 @@ class StudioWindow(QMainWindow):
         self.asset = None
         self.dirty = False
         self._switching = False
+        self._asset_selection_timer = QTimer(self)
+        self._asset_selection_timer.setSingleShot(True)
+        self._asset_selection_timer.timeout.connect(self._apply_asset_selection)
         self._job = None
         self._job_done = None
         self._derived_refresh_pending=False
@@ -2293,7 +2296,6 @@ class StudioWindow(QMainWindow):
         self.asset_list.currentItemChanged.connect(self.asset_selected)
         left_l.addWidget(self.asset_list, 1)
         self.asset_search.textChanged.connect(self.filter_materials)
-        self.asset_list.currentItemChanged.connect(lambda *_: self.filter_materials())
         self.discard_derivative_btn=QPushButton("Убрать фото из списка")
         self.discard_derivative_btn.setObjectName("discard_derivative_photo")
         self.discard_derivative_btn.setEnabled(False)
@@ -3017,6 +3019,7 @@ class StudioWindow(QMainWindow):
 
     def refresh_assets(self, selected_id=None):
         selected_id = selected_id or (self.asset["id"] if self.asset else None)
+        self._asset_selection_timer.stop()
         items = self.studio.list_asset_metadata()
         switching=self._switching
         self._switching = True
@@ -3057,27 +3060,40 @@ class StudioWindow(QMainWindow):
             row.setHidden(bool(query) and row is not active and query not in row.text().casefold())
 
     def asset_selected(self, current, previous):
-        if self._switching or current is None:
+        # Never rebuild the native item model inside its selection signal.
+        # The owned timer coalesces rapid selections and dies with the window.
+        if not self._switching and current is not None:
+            self._asset_selection_timer.start(0)
+
+    def _restore_asset_selection(self):
+        active_id = self.asset["id"] if self.asset else None
+        blocked = self.asset_list.blockSignals(True)
+        try:
+            row = next((i for i in range(self.asset_list.count())
+                        if self.asset_list.item(i).data(Qt.ItemDataRole.UserRole)==active_id), -1)
+            self.asset_list.setCurrentRow(row)
+        finally:
+            self.asset_list.blockSignals(blocked)
+        self.filter_materials()
+
+    def _apply_asset_selection(self):
+        if self._switching:
+            return
+        current = self.asset_list.currentItem()
+        if current is None:
             return
         identifier = current.data(Qt.ItemDataRole.UserRole)
+        del current
         if self.asset and identifier == self.asset["id"]:
+            self.filter_materials()
             return
-        if not self.confirm_discard():
-            self._switching = True
-            self.asset_list.setCurrentItem(previous)
-            self._switching = False
+        if self._job is not None or not self.confirm_discard():
+            self._restore_asset_selection()
             return
         try:
             self.load_asset(identifier)
         except Exception as exc:
-            self._switching=True
-            try:
-                active_id=self.asset["id"] if self.asset else None
-                row=next((i for i in range(self.asset_list.count())
-                          if self.asset_list.item(i).data(Qt.ItemDataRole.UserRole)==active_id),-1)
-                self.asset_list.setCurrentRow(row)
-            finally:
-                self._switching=False
+            self._restore_asset_selection()
             self.show_error(exc)
 
     def _read_geometry_state(self,asset):
