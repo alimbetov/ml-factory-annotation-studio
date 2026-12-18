@@ -71,3 +71,14 @@ def test_asset_keyset_rejects_invalid_limit(tmp_path,limit):
     with Studio(tmp_path/"work") as studio:
         with pytest.raises(ValueError,match="page limit"):
             studio.list_assets_page(limit=limit)
+
+
+def test_lightweight_metadata_matches_full_geometry_contract(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        full=studio.list_assets()
+        expected=[{**{key:value for key,value in item.items() if key!="objects"},
+                   "objectCount":len(item["objects"])} for item in full]
+        assert studio.list_asset_metadata()==expected
+        page=studio.list_assets_page(limit=1,metadata_only=True)
+        assert page["items"]==expected[:1]
+        assert all("objects" not in item for item in page["items"])
