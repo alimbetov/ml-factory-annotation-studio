@@ -22,6 +22,7 @@ class WorkspaceContent:
         self.store = ContentStore(root)
         self.db_path = db_path
         self._publication_lock = Lock()
+        self._mirror_lock = Lock()
 
     def _state(self, sha, state):
         with transaction(self.db_path, write=True) as db:
@@ -136,7 +137,8 @@ class WorkspaceContent:
                     failure_hook("WRITTEN")
                     checkpoint()
                 self.store.put_stream(stream,expected_sha=sha,expected_size=size,
-                                      checkpoint=checkpoint,on_written=written)
+                                      checkpoint=checkpoint,on_written=written,
+                                      legacy_mirror_scratch=True)
             self._state(sha,"PUBLISHED")
             failure_hook("PUBLISHED")
             self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
