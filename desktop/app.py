@@ -7,13 +7,14 @@ import os
 import sys
 import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
 from pycocotools import mask as coco_mask
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut, QTransform
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
@@ -35,6 +36,7 @@ import json
 
 COLORS = {"class-1": QColor("#12b886"), "class-2": QColor("#ff9d43")}
 DERIVED_OVERLAYS=frozenset(("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
+POLYGON_SKIP_OVERLAYS=DERIVED_OVERLAYS | frozenset(("MASK","DIFF","ALL_MASKS"))
 VERSIONED_TOOLS=frozenset(("ELLIPSE","FREEHAND","OBB"))
 
 RADIAL_DIRECTIONS = (
@@ -96,6 +98,71 @@ class AnnotationObjectList(QListWidget):
         super().mouseDoubleClickEvent(event)
 
 
+class PolygonRenderCache:
+    """Disposable native/screen polygon pairs, keyed by exact coordinate values.
+
+    Canonical geometry is never shared as mutable cache state. No painter
+    transform/style is changed. Accounting is a conservative logical estimate,
+    not the native allocator or an independent RSS allowance.
+    """
+    MAX_BYTES = 2 * 1024 * 1024
+    MAX_ENTRIES = 256
+
+    def __init__(self):
+        self._entries = OrderedDict()
+        self.size_bytes = 0
+
+    def clear(self):
+        self._entries.clear()
+        self.size_bytes = 0
+
+    def invalidate(self, object_id):
+        entry = self._entries.pop(object_id, None)
+        if entry is not None:
+            self.size_bytes -= entry[4]
+
+    def trim(self, budget):
+        while self._entries and (self.size_bytes > budget or
+                                 len(self._entries) > self.MAX_ENTRIES):
+            self.invalidate(next(iter(self._entries)))
+
+    def mapped(self, object_id, points, transform, budget):
+        """Return None for the original exact drawing fallback.
+
+        Includes owned coordinate snapshot, native and mapped polygon storage,
+        and conservative per-entry overhead. Pixel and RSS gates remain separate.
+        """
+        if self.size_bytes > max(0,budget):
+            self.trim(max(0,budget))
+        if budget <= 0:
+            return None
+        entry = self._entries.get(object_id)
+        # Exact nested-list equality also handles state copies and in-place
+        # mutations, including a vertex not sampled by a partial fingerprint.
+        if entry is not None and entry[0] == points:
+            self._entries.move_to_end(object_id)
+            if entry[2] != transform:
+                entry = (entry[0], entry[1], transform,
+                         QTransform(transform[2], 0., 0., transform[3],
+                                    transform[0], transform[1]).map(entry[1]), entry[4])
+                self._entries[object_id] = entry
+            return entry[3]
+        self.invalidate(object_id)
+        estimated = 512 + 4 * len(object_id) + 192 * len(points)
+        if estimated > budget:
+            return None
+        self.trim(budget - estimated)
+        while len(self._entries) >= self.MAX_ENTRIES:
+            self.invalidate(next(iter(self._entries)))
+        snapshot = [list(point) for point in points]
+        native = QPolygonF([QPointF(point[0], point[1]) for point in snapshot])
+        mapped = QTransform(transform[2], 0., 0., transform[3],
+                            transform[0], transform[1]).map(native)
+        self._entries[object_id] = snapshot, native, transform, mapped, estimated
+        self.size_bytes += estimated
+        return mapped
+
+
 class Canvas(QWidget):
     # TZ.05: serialized history only; process heap/RSS is a separate gate.
     HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
@@ -119,6 +186,7 @@ class Canvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image = QImage()
         self._paint_cache = {}
+        self._polygon_render_cache = PolygonRenderCache()
         self._derived_view = None
         self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
         self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
@@ -200,6 +268,7 @@ class Canvas(QWidget):
         self._box_gesture=self._box_preview=None
         self._derived_view=None
         self._paint_cache.clear()
+        self._polygon_render_cache.clear()
         self.image = image
         self.sara_new_area=QImage()
         self.sara_area_visible=False
@@ -288,6 +357,7 @@ class Canvas(QWidget):
         # Display caches are disposable; release them before full-size
         # allocation so the existing overlay preflight is not understated.
         self._paint_cache.clear()
+        self._polygon_render_cache.clear()
         if w<=0 or h<=0 or w*h>60_000_000:
             raise ValueError("Overlay: недопустимый размер изображения")
         pixels=w*h
@@ -1238,7 +1308,7 @@ class Canvas(QWidget):
             self._paint_cache.pop(slot,None)
             # Drop the stale local reference before allocating its replacement.
             cached=None
-            used=sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+            used=self._display_cache_bytes()
             retained=sum(getattr(self,name).sizeInBytes() for name in
                          ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
             required=4*w*h
@@ -1275,6 +1345,20 @@ class Canvas(QWidget):
             return
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
         self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
+
+    def _display_cache_bytes(self):
+        return (sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+                +self._polygon_render_cache.size_bytes)
+
+    def _polygon_cache_budget(self):
+        raster=sum(layer.sizeInBytes() for _,layer in self._paint_cache.values())
+        retained=sum(getattr(self,name).sizeInBytes() for name in
+                     ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
+        budget=max(0,min(PolygonRenderCache.MAX_BYTES,
+                         self.PAINT_CACHE_BYTES-raster,
+                         self.OVERLAY_BYTE_LIMIT-raster-retained))
+        self._polygon_render_cache.trim(budget)
+        return budget
 
     def _derived_buffer_bytes(self):
         if self._derived_view is None:return 0
@@ -1340,8 +1424,12 @@ class Canvas(QWidget):
                     painter.drawImage(target,tile)
             painter.restore()
         vertices_drawn=False
-        for index, obj in enumerate(self.objects):
-            if not self.overlays_visible or obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK" or self.overlay_mode in {"MASK", "DIFF", "ALL_MASKS"}|DERIVED_OVERLAYS:
+        polygon_budget=self._polygon_cache_budget()
+        transform=(left,top,scale_x,scale_y)
+        polygon_objects=(self.objects if self.overlays_visible and
+                         self.overlay_mode not in POLYGON_SKIP_OVERLAYS else ())
+        for index, obj in enumerate(polygon_objects):
+            if obj["id"] in self.hidden_objects or obj.get("geometryType") == "MASK":
                 continue
             color = self.colors[obj["categoryId"]]
             fill = QColor(color)
@@ -1349,15 +1437,24 @@ class Canvas(QWidget):
             painter.setPen(QPen(color, 3.5 if index == self.selected_index and self.list_polygon_edit is not None else 2.5))
             painter.setBrush(fill)
             points = obj["points"]
+            preview=False
             if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
                 points = list(points)
                 points[self.vertex_index] = self._drag_preview
+                preview=True
             if index == self.selected_index and self.translation_preview is not None:
                 points = self.translation_preview
+                preview=True
             if index == self.selected_index and self.preview_error:
                 painter.setPen(QPen(QColor("#ff5555"), 3))
-            mapped_points = [map_point(point) for point in points]
-            painter.drawPolygon(QPolygonF(mapped_points))
+            polygon=None if preview else self._polygon_render_cache.mapped(
+                obj["id"],points,transform,polygon_budget)
+            if polygon is None:
+                polygon=QPolygonF([map_point(point) for point in points])
+            painter.drawPolygon(polygon)
+            # Vertex handles still use screen coordinates, with their original
+            # fixed logical pen widths, radii, labels and selection semantics.
+            mapped_points=polygon
             if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
                     and self.list_polygon_edit is not False and not self.edit_block_reason and not self.object_protected(index) and "maskRle" not in obj):
                 vertices_drawn=True
@@ -1385,6 +1482,8 @@ class Canvas(QWidget):
                 else:
                     self._paint_cache.pop("vertices",None)
                     draw_vertices(painter)
+                # A newly allocated vertex raster shares the same display budget.
+                polygon_budget=self._polygon_cache_budget()
         if not vertices_drawn:
             self._paint_cache.pop("vertices",None)
         if (self.professional_box and self.tool_mode=="BOX" and self.overlays_visible
@@ -3727,7 +3826,7 @@ class StudioWindow(QMainWindow):
         w,h=canvas.image.width(),canvas.image.height()
         retained=sum(getattr(canvas,name).sizeInBytes() for name in
                      ("mask_preview","ai_preview","sara_new_area"))
-        retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
+        retained+=canvas._display_cache_bytes()
         retained+=canvas._derived_buffer_bytes()
         if not 0<w*h<=60_000_000 or 8*w*h+32*1024*1024+retained>canvas.OVERLAY_BYTE_LIMIT:
             self.status.setText(label+": превышен бюджет 512 MiB.")
@@ -3866,7 +3965,7 @@ class StudioWindow(QMainWindow):
         encoded=sum(len(obj.get("maskRle",{}).get("counts","")) for obj in objects)
         retained=sum(getattr(canvas,name).sizeInBytes() for name in
                      ("mask_preview","ai_preview","sara_new_area"))
-        retained+=sum(layer.sizeInBytes() for _,layer in canvas._paint_cache.values())
+        retained+=canvas._display_cache_bytes()
         # Conservative explicit buffer preflight, not proof of native scratch.
         # Indexed source plus exact RGBA tiles, bounded conversion scratch.
         planned=(8 if semantic else 4)*w*h+2*encoded+32*1024*1024+retained

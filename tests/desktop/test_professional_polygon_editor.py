@@ -804,3 +804,75 @@ def test_rq_actual_shape_handle_matrix(canvas,mode,handle):
     changed=copy.deepcopy(canvas.objects)
     canvas.undo();assert canvas.objects==before
     canvas.redo();assert canvas.objects==changed
+
+
+def test_lab_native_polygon_cache_exact_content_transform_and_bounds():
+    from desktop.app import PolygonRenderCache
+    from PySide6.QtGui import QPolygonF
+
+    cache=PolygonRenderCache()
+    points=[[10.,20.],[30.,14.],[50.,20.],[60.,40.],[40.,50.],[10.,40.]]
+    transform=(12.,-7.,.625,1.25)
+    def oracle(p, view):
+        left,top,sx,sy=view
+        return QPolygonF([QPointF(left+x*sx,top+y*sy) for x,y in p])
+    first=cache.mapped("p",points,transform,cache.MAX_BYTES)
+    assert first==oracle(points,transform)
+    assert cache.mapped("p",copy.deepcopy(points),transform,cache.MAX_BYTES) is first
+    # This vertex is not first, middle or last: partial fingerprints miss it.
+    points[1][1]+=3
+    changed=cache.mapped("p",points,transform,cache.MAX_BYTES)
+    assert changed!=first and changed==oracle(points,transform)
+    native=cache._entries["p"][1]
+    shifted=(17.,3.,.75,1.5)
+    assert cache.mapped("p",points,shifted,cache.MAX_BYTES)==oracle(points,shifted)
+    assert cache._entries["p"][1] is native
+    cache.trim(0)
+    assert cache.size_bytes==0 and not cache._entries
+    assert cache.mapped("p",points,transform,1) is None
+    assert cache.size_bytes==0
+
+
+def test_lab_native_polygon_cache_visible_parity_and_lifecycle(canvas,monkeypatch):
+    from PySide6.QtGui import QColor
+    canvas.image.fill(QColor("#304050"))
+    canvas.objects.append({"id":"q","categoryId":"class-2",
+                           "points":[[150.,160.],[330.,160.],[330.,280.],[150.,280.]]})
+    canvas.set_overlay("POLYGON",0)
+    canvas.set_tool("MOVE")
+    canvas.show()
+    QApplication.instance().processEvents()
+
+    def compare():
+        actual=canvas.grab().toImage()
+        with monkeypatch.context() as uncached:
+            uncached.setattr(canvas,"PAINT_CACHE_BYTES",0)
+            canvas._paint_cache.clear()
+            assert canvas.grab().toImage()==actual
+            assert canvas._polygon_render_cache.size_bytes==0
+        return actual
+
+    first=compare()
+    canvas.grab()
+    assert canvas._polygon_render_cache.size_bytes>0
+    cache_q=canvas._polygon_render_cache._entries["q"][3]
+    canvas.move_vertex(1,[275.,88.])
+    canvas.grab()
+    assert canvas._polygon_render_cache._entries["q"][3] is cache_q
+    assert compare()!=first
+    canvas.undo()
+    assert compare()==first
+    canvas.redo()
+    compare()
+    canvas.pan=QPointF(11.,-9.)
+    compare()
+    canvas.zoom=1.25
+    compare()
+    canvas._drag_preview=[120.,110.]
+    canvas.vertex_index=0
+    compare()
+    canvas._drag_preview=None
+    canvas.vertex_index=-1
+    canvas.grab()
+    canvas._install_asset_image(canvas.image,[])
+    assert canvas._polygon_render_cache.size_bytes==0
