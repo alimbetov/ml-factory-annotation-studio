@@ -2002,8 +2002,20 @@ class ClientWindow(StudioWindow):
             target = copy.deepcopy(self.asset)
             context = editor_context(self)
             dirty = self.dirty
-            undo = copy.deepcopy(self.canvas._undo)
-            redo = copy.deepcopy(self.canvas._redo)
+            # Stream history fingerprints instead of duplicating the undo/redo
+            # stacks. JSON chunks are consumed immediately, not joined.
+            import hashlib
+            def history_fingerprint(stack):
+                digest = hashlib.sha256()
+                encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True,
+                                           allow_nan=False, separators=(",", ":"))
+                for entry in stack:
+                    for chunk in encoder.iterencode(entry):
+                        digest.update(chunk.encode("ascii"))
+                    digest.update(b"\x00")
+                return len(stack), digest.digest()
+            undo = history_fingerprint(self.canvas._undo)
+            redo = history_fingerprint(self.canvas._redo)
             history = copy.deepcopy(self.canvas._history_state())
             pending = copy.deepcopy(self.canvas.iste_pending_ai)
             chain_required = self.canvas.iste_chain_required
@@ -2167,7 +2179,7 @@ class ClientWindow(StudioWindow):
                 evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
                     projection, ensure_ascii=False, default=str, indent=2)
             if (editor_context(self) != context or self.dirty != dirty
-                    or self.canvas._undo != undo or self.canvas._redo != redo
+                    or history_fingerprint(self.canvas._undo) != undo or history_fingerprint(self.canvas._redo) != redo
                     or self.asset != target or self.canvas._history_state() != history
                     or self.canvas.iste_pending_ai != pending
                     or self.canvas.iste_guard is not guard
@@ -2203,7 +2215,7 @@ class ClientWindow(StudioWindow):
                 if current_categories != categories or current_bound != bound:
                     raise ValueError("Таксономия изменилась; повторите предпросмотр.")
             if (editor_context(self) != context or self.dirty != dirty
-                    or self.canvas._undo != undo or self.canvas._redo != redo
+                    or history_fingerprint(self.canvas._undo) != undo or history_fingerprint(self.canvas._redo) != redo
                     or self.asset != target or self.canvas._history_state() != history
                     or self.canvas.iste_pending_ai != pending):
                 raise ValueError("Контекст редактора изменился; повторите предпросмотр.")
