@@ -1448,3 +1448,74 @@ def test_rv01_repeated_native_material_switch(editor, tmp_path):
         for code in ("ELLIPSE", "FREEHAND", "OBB"):
             assert window.tool_buttons[code].isEnabled() == (key == "demo-image")
     assert not errors
+
+
+def test_coco_preview_native_readonly(editor, tmp_path):
+    """RQ.06: actual button, modal JSON, clipboard, unsaved geometry and history."""
+    import hashlib
+    import json
+    import sqlite3
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit, QPushButton
+
+    window, errors = editor
+    rectangle(window)
+
+    def persistent_state():
+        databases = {}
+        files = {}
+        for path in sorted(tmp_path.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix == ".sqlite3":
+                with sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True) as db:
+                    databases[str(path)] = tuple(db.iterdump())
+            elif not path.name.endswith(("-wal", "-shm", "-journal", ".lock")):
+                files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return databases, files
+
+    def editor_state():
+        return copy.deepcopy((window.asset, window.dirty,
+                              window.canvas._history_state(),
+                              window.canvas._undo, window.canvas._redo,
+                              window.canvas.iste_pending_ai))
+
+    before = editor_state()
+    persisted = persistent_state()
+    observed = []
+    failures = []
+
+    def inspect_modal():
+        modal = QApplication.activeModalWidget()
+        try:
+            assert isinstance(modal, QDialog)
+            view = modal.findChild(QPlainTextEdit, "coco_preview_json")
+            assert view is not None and view.isReadOnly()
+            raw = view.toPlainText()
+            fragment = json.loads(raw)
+            assert len(fragment["annotations"]) == 1
+            assert fragment["annotations"][0]["segmentation"]
+            copy_button = next(b for b in modal.findChildren(QPushButton)
+                               if b.text() == "Копировать JSON")
+            QTest.mouseClick(copy_button, Qt.MouseButton.LeftButton)
+            assert QApplication.clipboard().text() == raw
+            observed.append(fragment)
+        except Exception as exc:
+            failures.append(exc)
+        finally:
+            if isinstance(modal, QDialog):
+                modal.reject()
+
+    assert window.coco_preview_btn.isVisible()
+    assert window.coco_preview_btn.isEnabled()
+    QTimer.singleShot(100, inspect_modal)
+    QTest.mouseClick(window.coco_preview_btn, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert not failures, failures
+    assert not errors, errors
+    assert len(observed) == 1
+    assert editor_state() == before
+    assert persistent_state() == persisted
+    press(window.undo_btn)
+    assert not window.canvas.objects
+    press(window.redo_btn)
+    assert window.canvas.objects == before[2][0]

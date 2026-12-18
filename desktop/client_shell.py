@@ -186,6 +186,10 @@ class ClientWindow(StudioWindow):
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
         self.family_editor_btn.clicked.connect(self.open_editor_family)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.family_editor_btn)
+        self.coco_preview_btn=QPushButton("Предпросмотр COCO")
+        self.coco_preview_btn.setObjectName("coco_preview")
+        self.coco_preview_btn.clicked.connect(self.open_coco_preview)
+        self.save_btn.parentWidget().layout().addWidget(self.coco_preview_btn)
         self.editor_task_btn=QPushButton("Задачи · Task Evidence")
         self.editor_task_btn.setObjectName("editor_task_evidence")
         self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
@@ -1929,6 +1933,328 @@ class ClientWindow(StudioWindow):
                 if self.reload_published_asset(result["asset"]):
                     self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
             self.start_job("Universal2D · Geometry Intent Save…",persist,saved)
+        except Exception as exc:
+            self.show_error(exc)
+
+    def open_coco_preview(self):
+        from backend.studio.db import preview_readonly_scope
+        with preview_readonly_scope():
+            self._open_coco_preview_readonly()
+
+    def _open_coco_preview_readonly(self):
+        """Read-only local fragment; never claim dataset-wide export parity."""
+        try:
+            from backend.studio.coco_export_preview import preview_image
+            from backend.studio.taxonomy import catalog
+            from contextlib import contextmanager
+            from pathlib import Path
+            import sqlite3
+            from backend.studio.db import _check_runtime_schema
+            from desktop.smart_contour_ui import editor_context
+
+            @contextmanager
+            def readonly(path):
+                path = Path(path)
+                db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro",
+                                     uri=True, timeout=10, isolation_level=None)
+                try:
+                    db.row_factory = sqlite3.Row
+                    db.execute("PRAGMA query_only=ON")
+                    db.execute("BEGIN")
+                    _check_runtime_schema(db, path.name)
+                    yield db
+                finally:
+                    db.close()
+            if self.asset is None:
+                raise ValueError("Выберите изображение.")
+            if self._job is not None or self.canvas.has_unfinished_geometry():
+                raise ValueError("Завершите текущую операцию редактора.")
+            if self.canvas.edit_block_reason:
+                raise ValueError(self.canvas.edit_block_reason)
+            from backend.studio.semantic_binding import binding, snapshot_for, instance_rows
+            from backend.studio.cv2d_policy_authority import verify_policy
+            from backend.studio.project_taxonomy import TaxonomyAuthority
+
+            def list_current(authority,session):
+                """Only current, authorized policies for the current project taxonomy."""
+                with readonly(authority.db) as db:
+                    authority.check_member(session,db)
+                    active=TaxonomyAuthority.current_row(db,session.project_id)
+                    d,t=TaxonomyAuthority._verified(db,session.project_id,active["sha"])
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_current'").fetchone() is None:
+                        return []
+                    rows=db.execute("""SELECT v.sha,v.payload FROM cv2d_policy_current c
+                        JOIN cv2d_policy_versions v ON v.project=c.project AND v.sha=c.sha
+                        WHERE c.project=? AND v.taxonomy_sha=? ORDER BY c.profile,c.domain""",
+                        (session.project_id,d.sha256)).fetchall()
+                    return [(row["sha"],verify_policy(row["payload"],row["sha"],d,t)) for row in rows]
+
+            def current_taxonomy():
+                with readonly(self.authority.db) as db:
+                    self.authority.check_member(self.session, db)
+                    row = TaxonomyAuthority.current_row(db, self.session.project_id)
+                    return TaxonomyAuthority._verified(db, self.session.project_id, row['sha'])
+            asset = {key: self.asset[key] for key in ("id", "width", "height")}
+            objects = copy.deepcopy(self.canvas.objects)
+            with readonly(self.studio.db_path) as db:
+                bound = binding(db, asset["id"])
+                categories = catalog(db) if bound is None else instance_rows(snapshot_for(db, bound))
+            target = copy.deepcopy(self.asset)
+            context = editor_context(self)
+            dirty = self.dirty
+            # Stream history fingerprints instead of duplicating the undo/redo
+            # stacks. JSON chunks are consumed immediately, not joined.
+            import hashlib
+            def history_fingerprint(stack):
+                digest = hashlib.sha256()
+                encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True,
+                                           allow_nan=False, separators=(",", ":"))
+                for entry in stack:
+                    for chunk in encoder.iterencode(entry):
+                        digest.update(chunk.encode("ascii"))
+                    digest.update(b"\x00")
+                return len(stack), digest.digest()
+            undo = history_fingerprint(self.canvas._undo)
+            redo = history_fingerprint(self.canvas._redo)
+            history = copy.deepcopy(self.canvas._history_state())
+            pending = copy.deepcopy(self.canvas.iste_pending_ai)
+            chain_required = self.canvas.iste_chain_required
+            guard = self.canvas.iste_guard
+            policies = list_current(self.authority, self.session) if bound is not None else []
+            if guard is not None:
+                guard(objects, None, "SAVE")
+                policies = [(sha, policy) for sha, policy in policies if sha == guard.policy_sha]
+                if not policies:
+                    raise ValueError("ISTE: текущая Semantic Policy недоступна.")
+            policy_note = "Политика не выбрана; только геометрический фрагмент."
+            if policies:
+                labels = [f"{p['taskProfile']} · {p['domain']} · {sha[:12]}" for sha, p in policies]
+                selected, accepted = QInputDialog.getItem(
+                    self, "ML Task Policy", "Выберите профиль предпросмотра:",
+                    labels, 0, False)
+                if not accepted:
+                    return
+                sha, policy = policies[labels.index(selected)]
+                profile = policy["taskProfile"]
+                if profile in ("OBJECT_DETECTION", "INSTANCE_SEGMENTATION"):
+                    limitation = "Геометрический COCO-фрагмент; профильные факты и допуск не проверены."
+                else:
+                    limitation = "Стандартный COCO не представляет полный контракт этого профиля; показана только исходная геометрия."
+                policy_note = f"{profile} · {policy['domain']} · {sha}\\n{limitation}"
+                if self.asset is None or self.asset["id"] != asset["id"] or self.canvas.objects != objects:
+                    raise ValueError("Контекст редактора изменился; повторите предпросмотр.")
+                if (sha, policy) not in list_current(self.authority, self.session):
+                    raise ValueError("Task Policy изменилась; повторите предпросмотр.")
+
+            def prospective_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy,objects):
+                from backend.studio.geometry import validate_objects
+                from backend.studio.images import digest, import_image
+                from backend.studio.source_local import resolve, raw_bytes
+                from backend.studio.source_groups import group_for
+                from backend.studio.training_class_mapping import canonical, require
+                from backend.studio.cv2d_revision_draft import _saved_fields
+                scope=studio.project_scope(db)
+                require(scope is not None and (scope["project_id"],scope["user_id"])==(session.project_id,session.user_id),"CV2D_WORKSPACE_SCOPE")
+                asset=studio._asset(db,identifier)
+                rev=studio._expect(db,asset,expected)
+                require(rev is None or rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
+                require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and asset["operation"] in (None,"PREPARE") and asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME"),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
+                source=resolve(db,asset,session) if asset["parent_id"] is None and asset["source_format"]!="VIDEO_FRAME" else None
+                if source is not None:
+                    require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
+                    remote=authority._source(session,source["source_id"],source["version"])
+                    original=raw_bytes(authority,session,remote)
+                    require(original==asset["source_blob"] and digest(original)==asset["source_sha"]==
+                            remote.sha256,"CV2D_SOURCE_BYTES_MISMATCH")
+                    decoded=import_image(original)
+                    require(decoded["sourceFormat"]==asset["source_format"],"CV2D_SOURCE_FORMAT_MISMATCH")
+                    require(digest(asset["canonical_blob"])==asset["canonical_sha"]==
+                            decoded["canonicalSha256"] and asset["canonical_blob"]==decoded["canonical"]
+                            and (asset["width"],asset["height"])==(decoded["width"],decoded["height"]),
+                            "CV2D_CANONICAL_BYTES_MISMATCH")
+                    group=group_for(authority,session,remote)
+                    provenance=canonical({"schemaVersion":"CV2D_LOCAL_ROOT_PROVENANCE_1",
+                        "projectId":session.project_id,"userId":session.user_id,
+                        "imageId":identifier,"sourceId":remote.id,"sourceVersion":remote.version,
+                        "sourceOrigin":"LOCAL_IMAGE","sourceSha256":remote.sha256,
+                        "imageSha256":asset["canonical_sha"],"groupId":group})
+                else:
+                    from backend.studio.cv2d_source_provenance import collect_extended
+                    remote,source=collect_extended(db,asset,session,authority)
+                    group=source["groupId"]
+                    provenance=canonical(source)
+                pinned=binding(db,identifier)
+                require(pinned is not None,"CV2D_CURRENT_TAXONOMY_REQUIRED")
+                labels=json.loads(pinned["material_json"])
+                objects=validate_objects(objects,asset["width"],asset["height"],{row["id"] for row in instance_rows(snapshot_for(db,pinned))})
+                attributes={"material":{},"instances":{}}
+                disposition="ANNOTATED" if objects else "UNLABELED"
+                if rev is not None:
+                    old_pin,old_objects,old_labels,old_attrs,old_disposition=_saved_fields(db,identifier,rev)
+                    if old_pin["sha"]==pinned["sha"]:
+                        if old_labels==labels:
+                            attributes["material"]=old_attrs["material"]
+                        by_id={obj["id"]:obj for obj in old_objects}
+                        attributes["instances"]={obj["id"]:old_attrs["instances"][obj["id"]] for obj in objects if by_id.get(obj["id"])==obj and obj["id"] in old_attrs["instances"]}
+                        if objects==old_objects and self.canvas.intent_enabled:
+                            disposition=old_disposition
+                require((pinned["project_id"],pinned["taxonomy_id"],pinned["version"],pinned["sha"])==
+                        (descriptor.project_id,descriptor.taxonomy_id,descriptor.version,descriptor.sha256),
+                        "CV2D_CURRENT_TAXONOMY_REQUIRED")
+                cached=db.execute("""SELECT payload FROM project_taxonomy_snapshots
+                    WHERE project_id=? AND taxonomy_id=? AND version=?""",
+                    (descriptor.project_id,descriptor.taxonomy_id,descriptor.version)).fetchone()
+                require(cached is not None and cached[0]==taxonomy,"CV2D_TAXONOMY_BYTES_MISMATCH")
+                revision={"projectId":session.project_id,"userId":session.user_id,"imageId":identifier,
+                    "annotationRevision":expected+1,"imageSha256":asset["canonical_sha"],
+                    "taxonomySha256":descriptor.sha256,"width":asset["width"],"height":asset["height"],
+                    "materialCategoryIds":labels,"objects":objects,"attributes":attributes,
+                    "imageDisposition":disposition,
+                    "sourceSha256":remote.sha256,"groupId":group,"provenanceSha256":digest(provenance),
+                    "saraProvenanceSha256":None}
+                return asset,revision,provenance
+
+            projection = None
+            evidence_note = "Task Evidence: политика не выбрана."
+            if bound is not None and policies:
+                from desktop.cv2d_task_dialog import TaskFactsDialog
+                from backend.studio.cv2d_revision_draft import _context, _scope, _policy_bundle
+                from backend.studio.cv2d_policy_authority import verify_pins
+                from backend.studio.cv2d_task_policy import build_evidence_set
+                from backend.studio.project_taxonomy import TaxonomyAuthority
+                facts_dialog = TaskFactsDialog([(sha, policy)], self)
+                facts_dialog.geometry_intent_option.hide()
+                facts_dialog.ok.setText("Проверить Task Evidence")
+                if facts_dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                claims = facts_dialog.claims()
+                if self.asset is None or self.asset["id"] != asset["id"] or self.canvas.objects != objects:
+                    raise ValueError("Контекст редактора изменился.")
+                _scope(self.studio, self.session, self.authority)
+                descriptor, taxonomy = current_taxonomy()
+                bundle, frozen = _policy_bundle(claims)
+                with readonly(self.authority.db) as db:
+                    verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
+                with readonly(self.studio.db_path) as db:
+                    _, revision, _ = prospective_context(self.studio, db, self.session, self.authority,
+                                               asset["id"], self.asset["revision"], descriptor, taxonomy, objects)
+                _, results = build_evidence_set(descriptor, taxonomy, revision, frozen)
+                with readonly(self.authority.db) as db:
+                    verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
+                if current_taxonomy() != (descriptor, taxonomy):
+                    raise ValueError("Таксономия изменилась.")
+                facts = frozen[0][2]
+                outcome = results[sha]
+                projection = {
+                    "taskProfile": profile, "policySha256": sha,
+                    "facts": facts, "validation": outcome,
+                    "reviewVerified": False, "trainingEligible": False,
+                    "prospectiveRevision": revision["annotationRevision"], "persisted": False,
+                }
+                if profile == "CLASSIFICATION":
+                    projection["representation"] = "CLASS_STATES"
+                    projection["limitation"] = "COCO instances не содержит полного контракта классификации."
+                elif profile == "OBJECT_DETECTION":
+                    projection["representation"] = "COCO_BBOX"
+                elif profile == "INSTANCE_SEGMENTATION":
+                    projection["representation"] = "COCO_POLYGON_OR_RLE"
+                elif profile == "SEMANTIC_SEGMENTATION":
+                    projection["representation"] = "SEMANTIC_COVERAGE_DIAGNOSTICS"
+                    projection["limitation"] = "COCO instances не является semantic label map; background/ignore не кодируются."
+                elif profile == "ANOMALY_DETECTION":
+                    projection["representation"] = "ANOMALY_CONDITION_AND_PIXEL_TRUTH"
+                    projection["limitation"] = "COCO instances не кодирует condition status и pixel truth."
+                elif profile == "ORIENTED_BOUNDING_BOX":
+                    projection["representation"] = "ORIENTED_BOX_DIAGNOSTICS"
+                    projection["limitation"] = "Стандартный COCO bbox является AABB, а не OBB."
+                    if outcome["status"] == "CANDIDATE_READY":
+                        from backend.studio.cv2d_geometry import oriented_box
+                        indices = {row["id"]: row["coco_id"] for row in categories}
+                        projection["boxes"] = [
+                            {"objectId": obj["id"], "geometry": oriented_box(
+                                obj, asset["width"], asset["height"], indices)}
+                            for obj in objects]
+                else:
+                    raise ValueError("Unsupported ML Task Profile: " + profile)
+                evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
+                    projection, ensure_ascii=False, default=str, indent=2)
+            if (editor_context(self) != context or self.dirty != dirty
+                    or history_fingerprint(self.canvas._undo) != undo or history_fingerprint(self.canvas._redo) != redo
+                    or self.asset != target or self.canvas._history_state() != history
+                    or self.canvas.iste_pending_ai != pending
+                    or self.canvas.iste_guard is not guard
+                    or self.canvas.iste_chain_required != chain_required
+                    or self._job is not None or self.canvas.has_unfinished_geometry()
+                    or self.canvas.edit_block_reason):
+                raise ValueError("ISTE: контекст предпросмотра изменился.")
+            if pending is not None and guard is None:
+                raise ValueError("ISTE: отсутствует Semantic Policy.")
+            if guard is not None:
+                from backend.studio.training_class_mapping import canonical, digest
+                if not policies or sha != guard.policy_sha or (sha, policy) not in list_current(self.authority, self.session):
+                    raise ValueError("ISTE: Semantic Policy изменилась.")
+                guard(objects, None, "SAVE")
+                if pending is not None and pending.get("schemaVersion") == "ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    intent = self._complete_intent_claims(copy.deepcopy(objects), copy.deepcopy(history[2]))
+                    guard.verify_chain(copy.deepcopy(pending), copy.deepcopy(objects), intent)
+                    evidence_note += "\nISTE: кандидатная цепочка проверена; SHA256=" + digest(canonical(pending))
+                elif chain_required:
+                    raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+                elif pending is not None:
+                    evidence_note += "\nISTE: legacy evidence не квалифицировано."
+                else:
+                    evidence_note += "\nISTE: геометрический guard пройден; цепочка не подтверждена."
+            elif chain_required:
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+            else:
+                evidence_note += "\nISTE: не активирован."
+            with readonly(self.studio.db_path) as db:
+                current_bound = binding(db, asset["id"])
+                current_categories = (catalog(db) if current_bound is None
+                                      else instance_rows(snapshot_for(db, current_bound)))
+                if current_categories != categories or current_bound != bound:
+                    raise ValueError("Таксономия изменилась; повторите предпросмотр.")
+            if (editor_context(self) != context or self.dirty != dirty
+                    or history_fingerprint(self.canvas._undo) != undo or history_fingerprint(self.canvas._redo) != redo
+                    or self.asset != target or self.canvas._history_state() != history
+                    or self.canvas.iste_pending_ai != pending):
+                raise ValueError("Контекст редактора изменился; повторите предпросмотр.")
+            result = preview_image(asset, objects, categories, image_id=1,
+                                   first_annotation_id=1,
+                                   image_path=f"images/{asset['id']}.png")
+            if projection is not None and projection["taskProfile"] == "OBJECT_DETECTION":
+                policy_note += "\nDetection: bbox; исходные COCO поля сохранены без преобразований."
+            elif projection is not None and projection["taskProfile"] not in (
+                    "OBJECT_DETECTION", "INSTANCE_SEGMENTATION"):
+                policy_note += "\n" + projection["limitation"] + " JSON ниже — исходный геометрический фрагмент."
+            policy_note += "\nРавенство ограничено одинаковым снимком, mapping, ID и путём; полный датасет не проверен."
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Предпросмотр COCO")
+            dialog.resize(800, 600)
+            layout = QVBoxLayout(dialog)
+            note = QLabel("MOCK-фрагмент текущей геометрии. ID локальны; не являются ID полного датасета. Не подтверждает Task Policy, ISTE Evidence или допуск к экспорту. Несохранённые изменения включены; неподтверждённые AI-предложения не включаются.")
+            note.setText(note.text() + "\\nВыбранный контекст: " + policy_note + "\\nТаксономия: " + ("проектная" if bound is not None else "локальная"))
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            layout.addWidget(QLabel(f"Объектов: {result['statistics']['annotations']}"))
+            view = QPlainTextEdit()
+            view.setObjectName("coco_preview_json")
+            view.setReadOnly(True)
+            view.setPlainText(result["json"])
+            layout.addWidget(view)
+            evidence_view = QPlainTextEdit()
+            evidence_view.setReadOnly(True)
+            evidence_view.setObjectName("coco_preview_evidence")
+            evidence_view.setPlainText(evidence_note)
+            evidence_view.setMaximumHeight(140)
+            layout.addWidget(evidence_view)
+            copy_btn = QPushButton("Копировать JSON")
+            copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(result["json"]))
+            layout.addWidget(copy_btn)
+            close_btn = QPushButton("Закрыть")
+            close_btn.clicked.connect(dialog.accept)
+            layout.addWidget(close_btn)
+            dialog.exec()
         except Exception as exc:
             self.show_error(exc)
 

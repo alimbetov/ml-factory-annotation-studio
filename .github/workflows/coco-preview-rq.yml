@@ -1,0 +1,64 @@
+name: COCO Preview exact-SHA qualification
+
+on:
+  push:
+    branches: [feature/coco-preview-r1]
+  pull_request:
+    branches: [main]
+    paths:
+      - backend/studio/coco_export_preview.py
+      - backend/studio/export.py
+      - backend/studio/semantic_export.py
+      - desktop/client_shell.py
+      - tests/test_coco_preview_export_equality.py
+      - tests/desktop/test_editor_controls_actual.py
+      - .github/workflows/coco-preview-rq.yml
+
+permissions:
+  contents: read
+
+jobs:
+  coco-preview:
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux Qt libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
+      - run: python -m pip check
+      - name: Exact SHA provenance
+        run: python -c "import os,json,platform,subprocess; from pathlib import Path; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); Path('coco-preview-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=sha,os=platform.platform(),run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert sha==os.environ['GITHUB_SHA']"
+      - name: RQ.04 actual ZIP equality
+        run: python -m pytest -vv -rs --junitxml=coco-equality.xml tests/test_coco_preview_export_equality.py
+      - name: RQ.05 and RQ.06 native preview
+        if: ${{ !cancelled() }}
+        run: python -m pytest -vv -rs --junitxml=coco-native.xml tests/desktop/test_editor_controls_actual.py::test_coco_preview_native_readonly
+      - name: Existing policy and geometry regressions
+        if: ${{ !cancelled() }}
+        run: python -m pytest -vv -rs --junitxml=coco-regression.xml tests/desktop/test_cv2d_multi_policy_gui.py tests/desktop/test_universal2d_preview.py tests/desktop/test_universal2d_revision_draft.py
+      - name: Mandatory evidence inventory
+        if: ${{ !cancelled() }}
+        run: python -c "import xml.etree.ElementTree as E; reports=[('coco-equality.xml',5),('coco-native.xml',2)]; cases=[E.parse(p).findall('.//testcase') for p,n in reports]; assert all(len(c)==n for c,(p,n) in zip(cases,reports)); assert not any(t.find(k) is not None for c in cases for t in c for k in ('skipped','failure','error'))"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coco-preview-${{ matrix.os }}
+          path: |
+            coco-preview-provenance.json
+            coco-equality.xml
+            coco-native.xml
+            coco-regression.xml
+          if-no-files-found: error

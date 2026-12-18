@@ -196,6 +196,24 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None, *, o
         if out.tell()>MAX_LEGACY_BYTES:raise ValueError("In-memory export limit; use file export")
         return out.getvalue()
 
+def project_coco_image(asset, objects, category_ids, *, image_id, first_annotation_id, image_path):
+    """Pure per-image projection shared by dataset export and prospective preview.
+
+    IDs and paths must be supplied by the caller's export context.
+    No database, image bytes, or archive writes are required.
+    """
+    image = {"id": image_id, "file_name": image_path, "width": asset["width"],
+             "height": asset["height"]}
+    annotations = []
+    for offset, obj in enumerate(objects):
+        stats = coco_stats(obj, asset["width"], asset["height"])
+        annotations.append({"id": first_annotation_id + offset, "image_id": image_id,
+                            "category_id": category_ids[obj["categoryId"]], "iscrowd": 0,
+                            "segmentation": stats["segmentation"], "area": stats["area"],
+                            "bbox": stats["bbox"]})
+    return image, annotations
+
+
 def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoint,stale_count):
     categories=categories if categories is not None else [{"id":key,"coco_id":n,"name":name,"supercategory":"object","introduced_version":1} for n,(key,name) in enumerate(CATEGORIES.items(),1)]
     hashes: dict[str,str] = {}
@@ -248,14 +266,11 @@ def _write_dataset(archive,project_id,approved,skipped,categories,*,db,checkpoin
             imageId=identifier, imageVersion=1, width=asset["width"], height=asset["height"],
             sourceAssetId=asset["parent_id"] or asset["source_id"], groupId=asset["group_id"],
             split="TRAIN", provenancePath=prov_path, annotationRevision=revision["revision"])
-        coco["images"].append({"id": image_id, "file_name": image_path, "width": asset["width"],
-                               "height": asset["height"]})
-        for obj in objects:
-            stats = coco_stats(obj, asset["width"], asset["height"])
-            coco["annotations"].append({"id": len(coco["annotations"]) + 1, "image_id": image_id,
-                                        "category_id": category_ids[obj["categoryId"]], "iscrowd": 0,
-                                        "segmentation": stats["segmentation"], "area": stats["area"],
-                                        "bbox": stats["bbox"]})
+        image, annotations = project_coco_image(
+            asset, objects, category_ids, image_id=image_id,
+            first_annotation_id=len(coco["annotations"]) + 1, image_path=image_path)
+        coco["images"].append(image)
+        coco["annotations"].extend(annotations)
     add("instances.json", json_bytes(coco, ascii_only=True), "coco", "COCO")
     add("qc-report.json", json_bytes({"mode": "MOCK", "review": "LOCAL_ONLY", "split": "TRAIN_ONLY",
                                        "includedImages": len(approved), "excludedDrafts": skipped-stale_count,
