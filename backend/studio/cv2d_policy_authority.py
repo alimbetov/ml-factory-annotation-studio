@@ -83,3 +83,28 @@ def list_current(authority,session):
             WHERE c.project=? AND v.taxonomy_sha=? ORDER BY c.profile,c.domain""",
             (session.project_id,d.sha256)).fetchall()
         return [(row["sha"],verify_policy(row["payload"],row["sha"],d,t)) for row in rows]
+
+
+def admin_inventory(authority,administrator):
+    """Read published current pointers, including stale taxonomy pins, for one MOCK admin."""
+    project=TAXONOMY_ADMINS.get(administrator)
+    if project is None:
+        raise PermissionError("MOCK taxonomy administrator required")
+    TaxonomyAuthority(authority)
+    with transaction(authority.db) as db:
+        active=TaxonomyAuthority.current_row(db,project)
+        descriptor,taxonomy=TaxonomyAuthority._verified(db,project,active["sha"])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_policy_current'").fetchone() is None:
+            return descriptor,taxonomy,[]
+        rows=db.execute("""SELECT c.profile,c.domain,c.sha,v.taxonomy_sha,v.payload
+            FROM cv2d_policy_current c JOIN cv2d_policy_versions v
+            ON v.project=c.project AND v.sha=c.sha
+            WHERE c.project=? ORDER BY c.profile,c.domain""",(project,)).fetchall()
+        result=[]
+        for row in rows:
+            d,t=TaxonomyAuthority._verified(db,project,row["taxonomy_sha"])
+            policy=verify_policy(row["payload"],row["sha"],d,t)
+            require((row["profile"],row["domain"])==(policy["taskProfile"],policy["domain"]),
+                    "CV2D_POLICY_CURRENT_IDENTITY")
+            result.append((row["sha"],policy))
+        return descriptor,taxonomy,result

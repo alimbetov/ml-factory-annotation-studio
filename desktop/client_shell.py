@@ -517,6 +517,18 @@ class ClientWindow(StudioWindow):
                 and (active or (not self.dirty and not self.canvas.has_unfinished_geometry()
                     and not self.canvas._undo and not self.canvas._redo
                     and self.asset["width"]*self.asset["height"]<=60_000_000))))
+            if not self.iste_protect_btn.isEnabled():
+                why=("Выберите сохранённый черновик." if not self.asset else
+                     self.canvas.shape_reason if not self.canvas.intent_enabled else
+                     "Сохраните Geometry Intent через «Задачи · Task Evidence»." if not self.canvas.saved_intent_present else
+                     "Дождитесь завершения операции." if self._job is not None else
+                     self.canvas.edit_block_reason or
+                     "Сохраните или отмените черновик и историю перед активацией Protect (до 60 Мп).")
+                self.iste_protect_btn.setProperty("exchangeBlockReason",why)
+                self.iste_protect_btn.setToolTip(why)
+            else:
+                self.iste_protect_btn.setProperty("exchangeBlockReason","")
+                self.iste_protect_btn.setToolTip("Защита территорий текущей ревизии. Shift при отпускании вершины — Magnetic Boundary.")
         if hasattr(self,"iste_btn"):
             from desktop.iste_ui import can_recover,can_shared
             recover=can_recover(self)
@@ -531,6 +543,15 @@ class ClientWindow(StudioWindow):
                      or ((self.asset["width"]*self.asset["height"]<=2_000_000 or active)
                          and (self.can_accept_ai() or shared))
                      or recover)))
+            if not self.iste_btn.isEnabled():
+                why=("Выберите сохранённый черновик." if not self.asset else
+                     self.canvas.shape_reason if not self.canvas.intent_enabled else
+                     "Дождитесь завершения операции." if self._job is not None else
+                     self.canvas.edit_block_reason or
+                     "Нарисуйте контур, подготовьте AI-маску или включите Protect и задайте общую границу.")
+                self.iste_btn.setProperty("exchangeBlockReason",why)
+                self.iste_btn.setToolTip(why)
+            else:self.iste_btn.setProperty("exchangeBlockReason","")
         if hasattr(self,"video_preview_btn"):
             from desktop import video_preview_ui
             self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))
@@ -1723,8 +1744,8 @@ class ClientWindow(StudioWindow):
         from desktop.iste_ui import enable_protect
         try:
             if checked:
-                enable_protect(self)
-                self.status.setText("ISTE Protect включён для текущей ревизии. Новые контуры и кисть автоматически ограничиваются чужими территориями.")
+                if enable_protect(self) is not None:
+                    self.status.setText("ISTE Protect включён для текущей ревизии. Новые контуры и кисть автоматически ограничиваются чужими территориями.")
             elif self.canvas.iste_guard is not None:
                 if self.dirty or self.canvas.has_unfinished_geometry():
                     raise ValueError("ISTE: сохраните или отмените черновик перед отключением режима")
@@ -1867,7 +1888,11 @@ class ClientWindow(StudioWindow):
                 iste_guard(objects,None,"SAVE")
                 iste_sha=iste_guard.policy_sha
             policies=list_current(authority,session)
-            if not policies:raise ValueError("Нет опубликованных Task Policies: Geometry Intent не сохранён")
+            if iste_sha is not None:
+                # The selected Semantic Policy is the sole policy in an ISTE
+                # revision's existing replay contract; unrelated profiles remain published.
+                policies=[(sha,p) for sha,p in policies if sha==iste_sha]
+            if not policies:raise ValueError("Нет актуальной Task Policy: откройте настройки ML Task Policy администратора классификатора.")
             dialog=TaskFactsDialog(policies,self)
             dialog.geometry_intent_option.hide()
             dialog.ok.setText("Сохранить Geometry + Intent")
@@ -1925,7 +1950,7 @@ class ClientWindow(StudioWindow):
                 return self.saved_target_current(context,target)
             policies=list_current(authority,session)
             if not policies:
-                QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора.")
+                QMessageBox.information(self,"Universal2D","Нет опубликованных политик для текущего классификатора. Войдите в MOCK · администратор классификатора и откройте «Настройки ML Task Policy».")
                 return
             version,prior_intent=runtime_geometry_state(studio,session,authority,identifier,revision)
             dialog=TaskFactsDialog(policies,self)
@@ -2428,8 +2453,20 @@ class TaxonomyAdminDialog(QDialog):
         self.activate = QPushButton("Активировать новую версию")
         self.activate.clicked.connect(self.commit)
         layout.addWidget(self.activate)
+        self.policy_settings=QPushButton("Настройки ML Task Policy…")
+        self.policy_settings.clicked.connect(self.configure_task_policy)
+        layout.addWidget(self.policy_settings)
         self.identity.currentTextChanged.connect(self.refresh)
         self.refresh()
+
+    def configure_task_policy(self):
+        from desktop.cv2d_task_dialog import TaskPolicyAdminDialog
+        try:
+            dialog=TaskPolicyAdminDialog(self.registry.authority,self.identity.currentText(),self)
+            try:dialog.exec()
+            finally:dialog.deleteLater()
+        except Exception as exc:
+            QMessageBox.warning(self,"ML Task Policy",str(exc))
 
     def refresh(self, *_):
         self.activate.setEnabled(False)

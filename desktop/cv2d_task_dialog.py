@@ -1,6 +1,6 @@
 """Explicit multi-policy facts editor, no automatic assertions or inherited evidence."""
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QCheckBox,
-                               QScrollArea,QWidget,QDialogButtonBox)
+                               QScrollArea,QWidget,QDialogButtonBox,QLineEdit,QPlainTextEdit,QPushButton,QMessageBox)
 from PySide6.QtCore import Qt
 from backend.studio.training_class_mapping import canonical
 from backend.studio.cv2d_task_policy import MAX_POLICIES
@@ -110,3 +110,109 @@ class TaskFactsDialog(QDialog):
         if self.ok.isEnabled():
             self.claims()
             super().accept()
+
+
+class TaskPolicyAdminDialog(QDialog):
+    """Configure existing candidate policies; publication stays in the MOCK taxonomy authority."""
+    def __init__(self,authority,administrator,parent=None):
+        super().__init__(parent)
+        from backend.studio.cv2d_policy_authority import admin_inventory
+        from backend.studio.cv2d_task_policy import PROFILES
+        from backend.studio.training_class_mapping import json_object
+        self.authority,self.administrator=authority,administrator
+        self.descriptor,self.taxonomy,self.inventory=admin_inventory(authority,administrator)
+        self.snapshot=json_object(self.taxonomy)
+        self.setWindowTitle("MOCK · Настройки ML Task Policy")
+        self.resize(750,650)
+        layout=QVBoxLayout(self)
+        note=QLabel("Проект: "+self.descriptor.project_id+" · mlH915 "+self.descriptor.version+
+                    ". Публикация новой версии не изменяет сохранённые ревизии; допуск к обучению отдельно.")
+        note.setWordWrap(True);layout.addWidget(note)
+        form=QFormLayout();layout.addLayout(form)
+        self.existing=QComboBox()
+        self.existing.addItem("Новая политика",None)
+        for sha,policy in self.inventory:
+            label=policy["taskProfile"]+" · "+policy["domain"]
+            if policy["taxonomySha256"]!=self.descriptor.sha256:label+=" (устаревшая таксономия)"
+            self.existing.addItem(label,sha)
+        form.addRow("Политика",self.existing)
+        self.profile=QComboBox();self.profile.addItems(PROFILES);self.profile.setCurrentText("SEMANTIC_SEGMENTATION")
+        form.addRow("ML-профиль",self.profile)
+        self.domain=QLineEdit("default");form.addRow("Домен (ID)",self.domain)
+        self.scope=QComboBox();self.scope.addItems(["ALL","EXACT","SUBTREE","NONE"]);form.addRow("Область классов",self.scope)
+        self.root=QComboBox()
+        for c in self.snapshot["categories"]:
+            if c["active"]:self.root.addItem(c["code"]+" · "+c["name"],c["code"])
+        form.addRow("Корень области",self.root)
+        self.mode=QComboBox();self.mode.addItems(["SINGLE_LABEL","MULTI_LABEL"]);form.addRow("Режим классификации",self.mode)
+        self.projection=QComboBox();self.projection.addItems(["STRICT","PRESERVE_OUTSIDE_SCOPE"]);form.addRow("Проекция классификации",self.projection)
+        self.version=QLineEdit("1");form.addRow("Версия инструкции",self.version)
+        self.guideline=QPlainTextEdit();self.guideline.setPlaceholderText("Опишите критерии разметки и проверки для этого проекта.")
+        form.addRow("Инструкция",self.guideline)
+        self.preview=QPlainTextEdit();self.preview.setReadOnly(True);layout.addWidget(self.preview,1)
+        self.preview_button=QPushButton("Проверить / Preview");self.preview_button.clicked.connect(self.prepare);layout.addWidget(self.preview_button)
+        self.publish_button=QPushButton("Опубликовать проверенную политику")
+        self.publish_button.setEnabled(False);self.publish_button.clicked.connect(self.commit);layout.addWidget(self.publish_button)
+        self.pending=None
+        self.existing.currentIndexChanged.connect(self.load_existing)
+        for field in (self.profile,self.scope,self.root,self.mode,self.projection):
+            field.currentIndexChanged.connect(self.invalidate)
+        for field in (self.domain,self.version,self.guideline):field.textChanged.connect(self.invalidate)
+        self.invalidate()
+
+    def invalidate(self,*_):
+        classification=self.profile.currentText()=="CLASSIFICATION"
+        self.mode.setEnabled(classification);self.projection.setEnabled(classification)
+        self.root.setEnabled(self.scope.currentText() in ("EXACT","SUBTREE"))
+        self.pending=None;self.publish_button.setEnabled(False);self.preview.clear()
+
+    def load_existing(self,*_):
+        sha=self.existing.currentData()
+        if sha is None:
+            self.profile.setCurrentText("SEMANTIC_SEGMENTATION")
+            self.domain.setText("default");self.scope.setCurrentText("ALL")
+            self.version.setText("1");self.guideline.clear()
+            self.invalidate()
+            return
+        policy=next(p for key,p in self.inventory if key==sha)
+        self.profile.setCurrentText(policy["taskProfile"])
+        self.domain.setText(policy["domain"]);self.scope.setCurrentText(policy["selectionMode"])
+        self.root.setCurrentIndex(self.root.findData(policy["scopeCategoryCode"]))
+        if policy["classificationMode"]:self.mode.setCurrentText(policy["classificationMode"])
+        self.projection.setCurrentText(policy["classificationProjection"])
+        self.version.setText(policy["guidelineVersion"]);self.guideline.setPlainText(policy["guidelineText"])
+        self.invalidate()
+
+    def prepare(self):
+        from backend.studio.cv2d_task_policy import build_policy
+        from backend.studio.training_class_mapping import digest,json_object
+        import json
+        self.invalidate()
+        try:
+            profile=self.profile.currentText();scope=self.scope.currentText()
+            raw=build_policy(self.descriptor,self.taxonomy,profile,domain=self.domain.text().strip(),
+                selection_mode=scope,category_code=self.root.currentData() if scope in ("EXACT","SUBTREE") else None,
+                classification_mode=self.mode.currentText() if profile=="CLASSIFICATION" else None,
+                classification_projection=self.projection.currentText() if profile=="CLASSIFICATION" else "STRICT",
+                guideline_version=self.version.text().strip(),guideline_text=self.guideline.toPlainText())
+            data=json_object(raw)
+            previous=next((sha for sha,p in self.inventory
+                if (p["taskProfile"],p["domain"])==(data["taskProfile"],data["domain"])),None)
+            self.pending=(raw,previous)
+            self.preview.setPlainText(json.dumps({"sha256":digest(raw),"previousSha256":previous,"policy":data},ensure_ascii=False,indent=2))
+            self.publish_button.setEnabled(True)
+        except Exception as exc:
+            self.preview.setPlainText("Не удалось создать политику: "+str(exc))
+
+    def commit(self):
+        from backend.studio.cv2d_policy_authority import publish
+        if self.pending is None:return
+        raw,previous=self.pending
+        if QMessageBox.question(self,"ML Task Policy","Опубликовать проверенную политику для проекта?")!=QMessageBox.StandardButton.Yes:return
+        if self.pending!=(raw,previous):return
+        try:
+            publish(self.authority,self.administrator,raw,expected_sha=previous)
+            self.accept()
+        except Exception as exc:
+            self.invalidate()
+            self.preview.setPlainText("Публикация отклонена: "+str(exc)+". Откройте настройки повторно.")

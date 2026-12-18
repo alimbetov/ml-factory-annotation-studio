@@ -677,7 +677,7 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
             objects=copy.deepcopy(objects)
             policy=json_object(task_claims[0][0])
             def check_policy():
-                require(list_current(authority,session)==[(iste_policy_sha,policy)]
+                require((iste_policy_sha,policy) in list_current(authority,session)
                         and policy.get("taskProfile")=="SEMANTIC_SEGMENTATION"
                         and policy.get("semanticPolicy")=="UNION_REJECT_IGNORE_V1",
                         "ISTE_SAVE_POLICY")

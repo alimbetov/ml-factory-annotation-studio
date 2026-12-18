@@ -22,16 +22,38 @@ from backend.studio.segmentation import Prompts
 from desktop.smart_contour_ui import editor_context
 
 
-def policy_context(window):
+def policy_context(window, *, policy_sha=None, choose=False):
     asset=window.asset
     if not asset or not window.canvas.intent_enabled or asset["status"]!="DRAFT":
         raise ValueError("ISTE: требуется versioned DRAFT")
-    policies=list_current(window.authority,window.session)
-    if len(policies)!=1 or policies[0][1]["taskProfile"]!="SEMANTIC_SEGMENTATION":
-        raise ValueError("ISTE: требуется одна текущая Semantic Policy, без смешанных профилей")
+    guard=window.canvas.iste_guard
+    pinned=getattr(guard,"policy_sha",None)
+    if pinned is not None and policy_sha not in (None,pinned):
+        raise ValueError("ISTE: сохраните или отключите текущий Protect перед сменой политики")
+    selected=pinned or policy_sha
+    policies=[(sha,p) for sha,p in list_current(window.authority,window.session)
+              if p["taskProfile"]=="SEMANTIC_SEGMENTATION" and p.get("semanticPolicy")=="UNION_REJECT_IGNORE_V1"]
+    if selected is not None:
+        policies=[(sha,p) for sha,p in policies if sha==selected]
+    if not policies:
+        raise ValueError("ISTE: нет актуальной Semantic Policy. Настройте её через MOCK · администратора классификатора / ML Task Policy")
+    if len(policies)>1:
+        if not choose:
+            raise ValueError("ISTE: выберите конкретную Semantic Policy")
+        labels=[p["domain"]+" · "+p["guidelineVersion"]+" · "+sha[:12] for sha,p in policies]
+        context=editor_context(window)
+        target=window.asset
+        canvas=window.canvas
+        pending=copy.deepcopy(canvas.pending)
+        label,ok=QInputDialog.getItem(window,"ISTE","Semantic Policy для текущей ревизии:",labels,0,False)
+        if not ok:return None
+        if (window.asset!=target or editor_context(window)!=context
+                or canvas.pending!=pending or canvas.iste_guard is not guard):
+            raise ValueError("ISTE: контекст выбора политики изменился")
+        sha,_=policies[labels.index(label)]
+        # Re-read after the modal rather than silently admitting a retired policy.
+        return policy_context(window,policy_sha=sha)
     sha,policy=policies[0]
-    if policy.get("semanticPolicy")!="UNION_REJECT_IGNORE_V1":
-        raise ValueError("ISTE: несовместимая Semantic Policy")
     snapshot=window._pinned_taxonomy
     if not snapshot: raise ValueError("ISTE: нет закреплённой таксономии")
     with transaction(window.studio.db_path) as db:
@@ -125,7 +147,8 @@ def run(window):
             raise ValueError("ISTE: pending chain permits only replayable operations")
         if not (manual or shared_ready or ai):
             return recover_selected(window)
-        authority=policy_context(window)
+        authority=policy_context(window,choose=True)
+        if authority is None:return
         sha,categories,has_attributes=authority
         if has_attributes:
             raise ValueError("ISTE: проект с типизированными атрибутами требует отдельного контракта переноса")
@@ -162,7 +185,7 @@ def run(window):
                     and (not ai or (window.can_accept_ai() and window.ai_request_context()==request
                                    and window.ai_proposal==proposal))
                     and window.studio.get_asset(target["id"])==target
-                    and policy_context(window)==authority)
+                    and policy_context(window,policy_sha=sha)==authority)
         modes=["Protect","Transfer"] if ai or manual else []
         if shared_ready:modes.extend(["Shared Boundary","Shared Boundary · General Trace"])
         if manual and can_identity(window,"split",partition=pending):
@@ -248,7 +271,8 @@ def enable_protect(window):
         raise ValueError("ISTE: включайте режим на чистой сохранённой ревизии")
     if not c.saved_intent_present:
         raise ValueError("ISTE: требуется сохранённая Geometry Intent Evidence")
-    scope=policy_context(window)
+    scope=policy_context(window,choose=True)
+    if scope is None:return None
     sha,categories,has_attributes=scope
     if has_attributes:
         raise ValueError("ISTE: типизированные атрибуты требуют контракта переноса")
@@ -263,7 +287,7 @@ def enable_protect(window):
         if (not c.intent_enabled or not c.saved_intent_present or c.edit_block_reason or window.asset!=target
                 or (window.studio,window.session,window.authority)!=owners
                 or window.studio.get_asset(target["id"])!=target
-                or policy_context(window)!=scope):
+                or policy_context(window,policy_sha=sha)!=scope):
             raise ValueError("ISTE: изменился контекст режима; откройте материал повторно")
         old={o["id"]:o for o in c.objects}
         new={o["id"]:o for o in objects}

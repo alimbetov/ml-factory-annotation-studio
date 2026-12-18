@@ -3043,3 +3043,82 @@ def test_v7_native_shapes(tmp_path,monkeypatch,close_test_editor,tool):
             close_test_editor(w)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)["objects"]==expected
+
+
+def test_iste_selects_semantic_policy_with_other_published_profiles(tmp_path,monkeypatch,close_test_editor):
+    """Explicit domain selection, compatible mixed inventory, exact scoped save and stale rejection."""
+    import copy,time
+    from PySide6.QtWidgets import QApplication,QDialog,QInputDialog
+    from PySide6.QtTest import QTest
+    from desktop.client_shell import ClientWindow
+    from desktop.cv2d_task_dialog import TaskFactsDialog
+    from backend.studio.cv2d_policy_authority import publish,list_current
+    from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
+    from backend.studio.db import transaction
+    app=QApplication.instance() or QApplication([])
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin="taxonomy-admin-plants"
+    with Studio(workspace_for(authority.root,session)) as studio:
+        identifier,draft,_=setup(tmp_path,studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        def policy(profile,domain,version="1"):
+            return build_policy(d,t,profile,domain=domain,guideline_version=version,
+                                guideline_text="Review territory.")
+        raw=policy("SEMANTIC_SEGMENTATION","tissue")
+        sha=publish(authority,admin,raw)
+        publish(authority,admin,policy("SEMANTIC_SEGMENTATION","other"))
+        publish(authority,admin,policy("OBJECT_DETECTION","detection"))
+        facts=[(raw,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+        objects=[{"id":"a","categoryId":"PL-DAMAGE","points":[[2,2],[12,2],[12,12],[2,12]]}]
+        intent={"a":{"intent":"REGION_CONTOUR","sourceTool":"DRAW"}}
+        saved=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],
+                                          objects,facts,intent,migrate=True)["asset"]
+        window=ClientWindow(studio,session,authority)
+        errors=[];confirmed=[]
+        monkeypatch.setattr(window,"show_error",lambda exc:errors.append(str(exc)))
+        def choose(*args,**kwargs):
+            choices=args[3]
+            assert len(choices)==2 and all("detection" not in item for item in choices)
+            return next(item for item in choices if item.startswith("tissue ·")),True
+        monkeypatch.setattr(QInputDialog,"getItem",choose)
+        def facts_dialog(dialog):
+            assert [key for key,_ in dialog.policies]==[sha]
+            dialog.fields["pixelCoverage"].setCurrentText("FOREGROUND_ONLY")
+            confirmed.append(True);dialog.accept()
+            return QDialog.DialogCode.Accepted
+        monkeypatch.setattr(TaskFactsDialog,"exec",facts_dialog)
+        try:
+            window.resize(1440,900);window.show();window.open_page(window.editor_page)
+            window.load_asset(identifier);app.processEvents()
+            c=window.canvas
+            assert window.iste_protect_btn.isEnabled()
+            window.iste_protect_btn.click()
+            assert c.iste_guard is not None and c.iste_guard.policy_sha==sha and not errors,errors
+            window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"));window.select_tool("DRAW")
+            c.pending=[[7,2],[17,2],[17,12],[7,12]];c.pendingChanged.emit()
+            window.finish.click()
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+            assert window._job is None and window.dirty and not errors,errors
+            window.save_btn.click()
+            deadline=time.monotonic()+30
+            while window._job is not None and time.monotonic()<deadline:
+                app.processEvents();QTest.qWait(10)
+            assert window._job is None and confirmed==[True] and not errors,errors
+            assert window.asset["revision"]==saved["revision"]+1
+            assert len(list_current(authority,session))==3
+            # The historical bundle remains exactly one selected policy.
+            with transaction(studio.db_path) as db:
+                bundle=db.execute("SELECT policies FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                  (identifier,window.asset["revision"])).fetchone()[0]
+                from backend.studio.training_class_mapping import json_object
+                assert set(json_object(bundle))=={sha}
+            before=studio.get_asset(identifier)
+            publish(authority,admin,policy("SEMANTIC_SEGMENTATION","tissue","2"),expected_sha=sha)
+            with pytest.raises(ValueError,match="ISTE_SAVE_POLICY"):
+                save_runtime_geometry_draft(studio,session,authority,identifier,before["revision"],
+                    copy.deepcopy(before["objects"]),facts,copy.deepcopy(c.geometry_intent),iste_policy_sha=sha)
+            assert studio.get_asset(identifier)==before
+        finally:close_test_editor(window)
