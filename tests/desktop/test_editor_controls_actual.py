@@ -1218,3 +1218,25 @@ def test_pending_mask_evidence_is_not_a_clean_saved_context(editor,monkeypatch):
     finally:
         window.canvas.mask_operation=None
         window.on_canvas_changed()
+
+
+def test_material_search_preserves_active_dirty_draft(editor):
+    from PySide6.QtWidgets import QListWidgetItem
+    window, errors = editor
+    rectangle(window)
+    original = copy.deepcopy(window.canvas.objects)
+    active = window.asset_list.currentItem()
+    assert active is not None
+    other = QListWidgetItem("Searchable OTHER material")
+    other.setData(Qt.ItemDataRole.UserRole, "search-test-only")
+    window.asset_list.addItem(other)
+    window.asset_search.setText("  other  ")
+    assert not other.isHidden() and not active.isHidden()
+    window.asset_search.setText("no-match-unique")
+    assert other.isHidden() and not active.isHidden()
+    assert window.asset_list.currentItem() == active
+    assert window.asset["id"] == "demo-image"
+    assert window.dirty and window.canvas.objects == original and not errors
+    window.asset_search.clear()
+    assert not other.isHidden()
+    window.asset_list.takeItem(window.asset_list.row(other))
