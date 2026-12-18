@@ -22,6 +22,7 @@ class WorkspaceContent:
         self.store = ContentStore(root)
         self.db_path = db_path
         self._publication_lock = Lock()
+        self._mirror_lock = Lock()
 
     def _state(self, sha, state):
         with transaction(self.db_path, write=True) as db:
