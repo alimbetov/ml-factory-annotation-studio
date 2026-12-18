@@ -910,7 +910,7 @@ def test_published_save_with_failed_list_refresh_stays_blocked(editor,monkeypatc
         assert window.asset is None and window.canvas.image.isNull()
         assert not window.canvas.objects and not window.canvas.isEnabled()
         assert not window.dirty and not window.save_btn.isEnabled()
-        assert len(errors)==1 and "Запись завершена" in errors[0] and "обновление списка" in errors[0]
+        assert len(errors)==1 and "Запись завершена" in errors[0] and "обновление редактора" in errors[0]
         window.save()
     durable=window.studio.get_asset(identifier)
     assert durable["revision"]==revision+1 and durable["objects"]==objects
