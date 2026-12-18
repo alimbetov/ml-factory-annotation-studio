@@ -145,3 +145,39 @@ def authority_inventory(authority,*,checkpoint=lambda:None):
             "logicalBlobBytes":logical,"otherRootFileBytes":other,"otherRootFiles":files,
             "excludedRootEntries":skipped,"totalRootFileBytes":sum(physical.values())+other,
             "purge":"BLOCKED"}
+
+
+def sqlite_health(db_path, *, checkpoint=lambda:None):
+    """Read-only SQLite diagnostics; no checkpoint, VACUUM or repair."""
+    from pathlib import Path
+    path=Path(db_path)
+    checkpoint()
+    with transaction(path) as db:
+        page_size=db.execute("PRAGMA page_size").fetchone()[0]
+        page_count=db.execute("PRAGMA page_count").fetchone()[0]
+        free_pages=db.execute("PRAGMA freelist_count").fetchone()[0]
+        states=dict(db.execute("SELECT state,COUNT(*) FROM content_publications GROUP BY state"))
+        checkpoint()
+        result={"pageSize":page_size,"pageCount":page_count,
+                "logicalBytes":page_size*page_count,"freePageBytes":page_size*free_pages,
+                "schemaVersion":db.execute("PRAGMA user_version").fetchone()[0],
+                "journalMode":db.execute("PRAGMA journal_mode").fetchone()[0],
+                "publicationStates":states,
+                "incompletePublications":sum(n for state,n in states.items() if state!="COMMITTED")}
+    files={}
+    for suffix in ("","-wal","-shm","-journal"):
+        checkpoint()
+        candidate=path.with_name(path.name+suffix)
+        if candidate.is_symlink() or getattr(candidate,"is_junction",lambda:False)():
+            raise ValueError("Unsafe SQLite sidecar")
+        try:
+            info=candidate.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Invalid SQLite sidecar")
+        files[candidate.name]=info.st_size
+    result.update({"databaseFiles":files,"physicalBytes":sum(files.values()),
+                   "disk":disk_pressure(path.parent),
+                   "scope":"READ_ONLY_DIAGNOSTICS_NOT_INTEGRITY_PROOF"})
+    return result
