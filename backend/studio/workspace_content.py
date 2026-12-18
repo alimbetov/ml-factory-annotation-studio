@@ -137,7 +137,8 @@ class WorkspaceContent:
                     failure_hook("WRITTEN")
                     checkpoint()
                 self.store.put_stream(stream,expected_sha=sha,expected_size=size,
-                                      checkpoint=checkpoint,on_written=written)
+                                      checkpoint=checkpoint,on_written=written,
+                                      legacy_mirror_scratch=True)
             self._state(sha,"PUBLISHED")
             failure_hook("PUBLISHED")
             self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
