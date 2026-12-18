@@ -48,11 +48,14 @@ class WorkspaceContent:
     def _mirror_blob(self, identifier, column, sha, seen, checkpoint, failure_hook):
         # The workspace writer boundary must remain held by the caller.
         with transaction(self.db_path) as db:
-            row=db.execute(f"SELECT rowid,length({column}) FROM assets WHERE id=? AND project_id=?",
+            hash_column={"source_blob":"source_sha","canonical_blob":"canonical_sha"}[column]
+            row=db.execute(f"SELECT rowid,length({column}),{hash_column} FROM assets WHERE id=? AND project_id=?",
                            (identifier,PROJECT_ID)).fetchone()
             if row is None or row[1] is None:
                 raise ValueError("Missing source BLOB")
-            rowid,size=row
+            rowid,size,current_sha=row
+            if current_sha!=sha:
+                raise ValueError("Source BLOB authority changed")
             if size>MAX_OBJECT_BYTES:
                 raise ValueError("Content object exceeds budget")
             with db.blobopen("assets",column,rowid,readonly=True) as stream:
