@@ -2081,15 +2081,11 @@ class ClientWindow(StudioWindow):
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
             if projection is not None and projection["taskProfile"] == "OBJECT_DETECTION":
-                fragment = json.loads(result["json"])
-                for annotation in fragment["annotations"]:
-                    annotation.pop("segmentation", None)
-                from backend.studio.export import json_bytes
-                result["json"] = json_bytes(fragment, ascii_only=True).decode("utf-8")
-                policy_note += "\nBBox-only preview; равенство с экспортом отдельно не подтверждено."
+                policy_note += "\nDetection: bbox; исходные COCO поля сохранены без преобразований."
             elif projection is not None and projection["taskProfile"] not in (
                     "OBJECT_DETECTION", "INSTANCE_SEGMENTATION"):
                 policy_note += "\n" + projection["limitation"] + " JSON ниже — исходный геометрический фрагмент."
+            policy_note += "\nРавенство ограничено одинаковым снимком, mapping, ID и путём; полный датасет не проверен."
             dialog = QDialog(self)
             dialog.setWindowTitle("Предпросмотр COCO")
             dialog.resize(800, 600)
