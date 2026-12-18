@@ -171,7 +171,7 @@ class WorkspaceRetention:
 
     def report(self,checkpoint=lambda:None,*,verify_backups=False):
         """Read inventory only, never rename/delete; logical BLOB bytes overlap DB bytes."""
-        from .storage_inventory import classify_workspace_file,disk_pressure,reference_graph
+        from .storage_inventory import classify_workspace_file,disk_pressure,reference_graph,sqlite_health
         policy=self.policy()
         categories={}
         candidates=[]
@@ -225,6 +225,7 @@ class WorkspaceRetention:
         managed=registry_report(self.db,now=self.clock(),verify=verify_backups,checkpoint=checkpoint)
         return {"policy":asdict(policy),"workspaceBytes":sum(x["bytes"] for x in categories.values()),
                 "disk":disk_pressure(self.root),"referenceGraph":graph,"schedule":self.schedule(),
+                "sqliteHealth":sqlite_health(self.db,checkpoint=checkpoint),
                 "managedFiles":managed,
                 "backupRetention":"PROTECTED_MANUAL_ONLY","exportRetention":"PROTECTED_MANUAL_ONLY",
                 "physicalFiles":categories,"logicalBlobBytes":logical,"sqliteReusableBytes":page_size*free_pages,
