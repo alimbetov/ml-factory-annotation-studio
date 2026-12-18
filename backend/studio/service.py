@@ -106,8 +106,11 @@ class Studio:
         self.close()
 
     @staticmethod
-    def _asset(db, identifier):
-        asset = db.execute("SELECT * FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
+    def _asset(db, identifier, *, metadata_only=False):
+        projection = ("id,project_id,name,kind,source_id,source_sha,source_format,"
+                      "canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at"
+                      if metadata_only else "*")
+        asset = db.execute(f"SELECT {projection} FROM assets WHERE id=? AND project_id=?", (identifier, PROJECT_ID)).fetchone()
         if not asset:
             raise ValueError("Изображение не найдено")
         if db.execute("SELECT 1 FROM discarded_derivatives WHERE asset_id=?",(identifier,)).fetchone():
@@ -265,7 +268,7 @@ class Studio:
 
     def get_asset(self, identifier):
         with transaction(self.db_path) as db:
-            return self._current(db, self._asset(db, identifier))
+            return self._current(db, self._asset(db, identifier, metadata_only=True))
 
     def get_image(self, identifier):
         with transaction(self.db_path) as db:
@@ -307,7 +310,7 @@ class Studio:
                  None, None, None, now))
             if on_import is not None:
                 on_import(db, identifier, decoded["sourceSha256"])
-            return self._current(db, self._asset(db, identifier))
+            return self._current(db, self._asset(db, identifier, metadata_only=True))
 
     def import_video(self, path: Path, interval_seconds: int, *, checkpoint=lambda: None,
                      progress=lambda message: None, before_commit=lambda: None, on_import=None):
@@ -385,7 +388,7 @@ class Studio:
                     db.execute("INSERT INTO video_frames VALUES (?,?,?,?,?,?)",
                                (frame_id, video_id, frame.index, decoded["sourceSha256"], frame_bytes,
                                 json.dumps(metadata, ensure_ascii=False)))
-                    imported.append(self._current(db, self._asset(db, frame_id)))
+                    imported.append(self._current(db, self._asset(db, frame_id, metadata_only=True)))
                 if on_import is not None:
                     on_import(db, video_id, sha, imported)
                 return imported
@@ -575,7 +578,7 @@ class Studio:
             db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
                        (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
             inherit_binding(db, identifier, child)
-            return self._current(db,self._asset(db,child))
+            return self._current(db,self._asset(db,child,metadata_only=True))
 
     def prepare_tiles(self, identifier, expected, size, overlap, *, checkpoint=lambda:None,
                       progress=lambda message:None, before_commit=lambda:None):
@@ -633,7 +636,7 @@ class Studio:
                 db.execute("INSERT INTO preparation_recipes VALUES (?,?,?)",
                            (child,identifier,json.dumps(metadata,sort_keys=True,allow_nan=False)))
                 inherit_binding(db,identifier,child)
-                children.append(self._current(db,self._asset(db,child)))
+                children.append(self._current(db,self._asset(db,child,metadata_only=True)))
             return children
 
     def segmentation_input(self, identifier):
@@ -832,7 +835,7 @@ class Studio:
             inherit_binding(db, identifier, child)
             attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,objects) if "sourceAware" in recipe else None
             self._insert_revision(db,child,1,"DRAFT",objects,"augmentation",attributes=attributes)
-            return self._current(db,self._asset(db,child))
+            return self._current(db,self._asset(db,child,metadata_only=True))
 
     def _rotation_plan(self,db,identifier,expected,profile,step,variants,legacy_expanded=False):
         from .rotation_augmentation import plan
@@ -925,7 +928,7 @@ class Studio:
                 attributes=typed_attributes.sara_inheritance(db,identifier,expected,child,changed) if "sourceAware" in recipe else None
                 self._insert_revision(db,child,1,"DRAFT",changed,"augmentation",attributes=attributes)
                 family.remember(key,child,w,h,digest(png))
-                results.append(self._current(db,self._asset(db,child)))
+                results.append(self._current(db,self._asset(db,child,metadata_only=True)))
             if not results:raise no_variants()
             before_commit()
             return results
@@ -975,7 +978,7 @@ class Studio:
                 inherit_binding(db, identifier, child)
                 self._insert_revision(db, child, 1, "DRAFT", changed, "augmentation")
                 family.remember(key,child,width,height,digest(png))
-                results.append(self._current(db, self._asset(db, child)))
+                results.append(self._current(db, self._asset(db, child, metadata_only=True)))
             if not results:raise no_variants()
             before_commit()
             return results
