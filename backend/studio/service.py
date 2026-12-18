@@ -178,17 +178,48 @@ class Studio:
             return catalog(db)
 
     def list_assets(self):
+        # Preserve the legacy full-list contract for existing consumers.
         with transaction(self.db_path) as db:
-            rows=db.execute("""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
-                r.revision,r.status,r.objects_json
-                FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
-                AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
-                WHERE a.project_id=? AND NOT EXISTS
-                (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
-                AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)
-                ORDER BY a.created_at,a.id""",(PROJECT_ID,))
-            return [self._current(db,row,revision_row=row if row["revision"] is not None else None,
-                                  prefetched=True) for row in rows]
+            return self._asset_page(db)
+
+    def list_assets_page(self, *, after=None, limit=128):
+        """Bounded page with an exclusive (created_at, id) cursor.
+
+        Each call is a separate read snapshot; refresh after workspace mutations.
+        """
+        if type(limit) is not int or not 1<=limit<=200:
+            raise ValueError("Invalid asset page limit")
+        if after is not None and (not isinstance(after,(tuple,list)) or
+                len(after)!=2 or not all(isinstance(x,str) for x in after)):
+            raise ValueError("Invalid asset page cursor")
+        with transaction(self.db_path) as db:
+            return self._asset_page(db,after=after,limit=limit)
+
+    def _asset_page(self, db, *, after=None, limit=None):
+        query="""SELECT a.id,a.name,a.kind,a.width,a.height,a.parent_id,a.operation,a.group_id,
+            a.created_at,r.revision,r.status,r.objects_json
+            FROM assets a LEFT JOIN annotation_revisions r ON r.asset_id=a.id
+            AND r.revision=(SELECT MAX(q.revision) FROM annotation_revisions q WHERE q.asset_id=a.id)
+            WHERE a.project_id=? AND NOT EXISTS
+            (SELECT 1 FROM discarded_derivatives d WHERE d.asset_id=a.id)
+            AND NOT EXISTS (SELECT 1 FROM discarded_assets x WHERE x.asset_id=a.id)"""
+        params=(PROJECT_ID,)
+        if after is not None:
+            query+=" AND (a.created_at,a.id)>(?,?)"
+            params+=tuple(after)
+        query+=" ORDER BY a.created_at,a.id"
+        if limit is not None:
+            query+=" LIMIT ?"
+            params+=(limit+1,)
+        rows=db.execute(query,params).fetchall()
+        more=limit is not None and len(rows)>limit
+        if more:
+            rows=rows[:limit]
+        items=[self._current(db,row,revision_row=row if row["revision"] is not None else None,
+                             prefetched=True) for row in rows]
+        if limit is None:
+            return items
+        return {"items":items,"nextCursor":(rows[-1]["created_at"],rows[-1]["id"]) if more else None}
 
     @staticmethod
     def _discard_derivative_reason(db,asset):
