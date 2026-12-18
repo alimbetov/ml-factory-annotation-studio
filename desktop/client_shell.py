@@ -1954,6 +1954,10 @@ class ClientWindow(StudioWindow):
             with transaction(self.studio.db_path) as db:
                 bound = binding(db, asset["id"])
                 categories = catalog(db) if bound is None else instance_rows(snapshot_for(db, bound))
+            target = copy.deepcopy(self.asset)
+            history = copy.deepcopy(self.canvas._history_state())
+            pending = copy.deepcopy(self.canvas.iste_pending_ai)
+            chain_required = self.canvas.iste_chain_required
             guard = self.canvas.iste_guard
             policies = list_current(self.authority, self.session) if bound is not None else []
             if guard is not None:
@@ -2012,8 +2016,34 @@ class ClientWindow(StudioWindow):
                     raise ValueError("Таксономия изменилась.")
                 evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
                     results, ensure_ascii=False, default=str)
-            if self.canvas.iste_chain_required:
-                evidence_note += "\\nISTE chain: отдельная проверка при сохранении."
+            if (self.asset != target or self.canvas._history_state() != history
+                    or self.canvas.iste_pending_ai != pending
+                    or self.canvas.iste_guard is not guard
+                    or self.canvas.iste_chain_required != chain_required
+                    or self._job is not None or self.canvas.has_unfinished_geometry()
+                    or self.canvas.edit_block_reason):
+                raise ValueError("ISTE: контекст предпросмотра изменился.")
+            if pending is not None and guard is None:
+                raise ValueError("ISTE: отсутствует Semantic Policy.")
+            if guard is not None:
+                from backend.studio.training_class_mapping import canonical, digest
+                if not policies or sha != guard.policy_sha or (sha, policy) not in list_current(self.authority, self.session):
+                    raise ValueError("ISTE: Semantic Policy изменилась.")
+                guard(objects, None, "SAVE")
+                if pending is not None and pending.get("schemaVersion") == "ISTE_OPERATION_CHAIN_CANDIDATE_1":
+                    intent = self._complete_intent_claims(copy.deepcopy(objects), copy.deepcopy(history[2]))
+                    guard.verify_chain(copy.deepcopy(pending), copy.deepcopy(objects), intent)
+                    evidence_note += "\nISTE: кандидатная цепочка проверена; SHA256=" + digest(canonical(pending))
+                elif chain_required:
+                    raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+                elif pending is not None:
+                    evidence_note += "\nISTE: legacy evidence не квалифицировано."
+                else:
+                    evidence_note += "\nISTE: геометрический guard пройден; цепочка не подтверждена."
+            elif chain_required:
+                raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+            else:
+                evidence_note += "\nISTE: не активирован."
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
