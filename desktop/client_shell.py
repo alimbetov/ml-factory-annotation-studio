@@ -973,7 +973,7 @@ class ClientWindow(StudioWindow):
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
                     evidence={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
         count=0
-        for item in self.studio.list_assets():
+        for item in self.studio.list_asset_metadata():
             if item["status"]!=("DRAFT" if mode=="CV2D" else "APPROVED"):continue
             if self.studio.material_binding(item["id"]) is None:continue
             if mode=="CV2D" and (item["kind"]!="CANONICAL_IMAGE" or item["operation"] not in (None,"PREPARE")):continue
@@ -1539,7 +1539,7 @@ class ClientWindow(StudioWindow):
         query = self.workspace_query.text().strip().casefold()
         mode = self.workspace_filter.currentData()
         matches = []
-        for asset in self.studio.list_assets():
+        for asset in self.studio.list_asset_metadata():
             bound = self.studio.material_binding(asset["id"])
             state = ("BOUND" if bound["sha"] == active.sha256 else "STALE") if bound else "UNBOUND"
             if mode not in ("ALL",state,asset["status"]):
@@ -1996,7 +1996,7 @@ class ClientWindow(StudioWindow):
     def refresh_qc(self):
         self.qc_items.clear()
         self.qc_checks.clear()
-        for asset in self.studio.list_assets():
+        for asset in self.studio.list_asset_metadata():
             item = QListWidgetItem(f"{asset['name']} | rev {asset['revision']} | {asset['status']}")
             item.setData(Qt.ItemDataRole.UserRole, (asset["id"], asset["revision"]))
             self.qc_items.addItem(item)
@@ -2175,7 +2175,7 @@ class ClientWindow(StudioWindow):
 
     def refresh_outbox(self):
         self.outbox_items.clear()
-        names={a["id"]:a["name"] for a in self.studio.list_assets()}
+        names={a["id"]:a["name"] for a in self.studio.list_asset_metadata()}
         for job in self.outbox.jobs():
             name=names.get(job["asset_id"],job["asset_id"])
             row = QListWidgetItem(f"{name} · rev {job['revision']}\n{job['state']} · {job['size_bytes']} bytes · {job['error_code'] or '—'}")
