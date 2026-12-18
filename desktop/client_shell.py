@@ -1961,7 +1961,25 @@ class ClientWindow(StudioWindow):
                 policies = [(sha, policy) for sha, policy in policies if sha == guard.policy_sha]
                 if not policies:
                     raise ValueError("ISTE: текущая Semantic Policy недоступна.")
-            policy_note = ", ".join(str(sha) for sha, _ in policies) or "нет"
+            policy_note = "Политика не выбрана; только геометрический фрагмент."
+            if policies:
+                labels = [f"{p['taskProfile']} · {p['domain']} · {sha[:12]}" for sha, p in policies]
+                selected, accepted = QInputDialog.getItem(
+                    self, "ML Task Policy", "Выберите профиль предпросмотра:",
+                    labels, 0, False)
+                if not accepted:
+                    return
+                sha, policy = policies[labels.index(selected)]
+                profile = policy["taskProfile"]
+                if profile in ("OBJECT_DETECTION", "INSTANCE_SEGMENTATION"):
+                    limitation = "Геометрический COCO-фрагмент; профильные факты и допуск не проверены."
+                else:
+                    limitation = "Стандартный COCO не представляет полный контракт этого профиля; показана только исходная геометрия."
+                policy_note = f"{profile} · {policy['domain']} · {sha}\\n{limitation}"
+                if self.asset is None or self.asset["id"] != asset["id"] or self.canvas.objects != objects:
+                    raise ValueError("Контекст редактора изменился; повторите предпросмотр.")
+                if (sha, policy) not in list_current(self.authority, self.session):
+                    raise ValueError("Task Policy изменилась; повторите предпросмотр.")
 
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
@@ -1971,7 +1989,7 @@ class ClientWindow(StudioWindow):
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
             note = QLabel("MOCK-фрагмент текущей геометрии. ID локальны; не являются ID полного датасета. Не подтверждает Task Policy, ISTE Evidence или допуск к экспорту. Несохранённые изменения включены; неподтверждённые AI-предложения не включаются.")
-            note.setText(note.text() + "\\nАктуальные политики (SHA): " + policy_note + "\\nТаксономия: " + ("проектная" if bound is not None else "локальная"))
+            note.setText(note.text() + "\\nВыбранный контекст: " + policy_note + "\\nТаксономия: " + ("проектная" if bound is not None else "локальная"))
             note.setWordWrap(True)
             layout.addWidget(note)
             layout.addWidget(QLabel(f"Объектов: {result['statistics']['annotations']}"))
