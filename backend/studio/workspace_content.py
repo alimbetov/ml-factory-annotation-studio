@@ -10,6 +10,7 @@ from threading import Lock
 from contextlib import ExitStack
 from .db import PROJECT_ID, transaction, utc_now
 from .images import digest
+from .storage_inventory import require_ingest_capacity
 from .content_store import ContentStore, CHUNK, MAX_OBJECT_BYTES
 
 
@@ -51,6 +52,8 @@ class WorkspaceContent:
         if digest(data) != sha:
             raise ValueError("Source BLOB checksum mismatch")
         checkpoint()
+        if not self.store.path_for(sha).exists():
+            require_ingest_capacity(self.store.root,estimated_bytes=len(data))
         # Existing objects are verified, not overwritten. The journal is durable
         # at every boundary; a replay after crash is safe even if file exists.
         self._state(sha,"INTENT")
@@ -84,6 +87,8 @@ class WorkspaceContent:
                 raise ValueError("Content object exceeds budget")
             stream=snapshot.enter_context(db.blobopen("assets",column,rowid,readonly=True))
             existing=self.store.path_for(sha).exists()
+            if sha not in seen and not existing:
+                require_ingest_capacity(self.store.root,estimated_bytes=size)
             if sha in seen or existing or size==0:
                 checksum=hashlib.sha256()
                 while True:
