@@ -2673,8 +2673,21 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
             dialog.accept();return QDialog.DialogCode.Accepted
         monkeypatch.setattr(TaskFactsDialog,"exec",facts_dialog)
         def idle():
-            deadline=time.monotonic()+30
-            while window._job is not None and time.monotonic()<deadline:
+            # The operation and its durable terminal journal commit are
+            # distinct phases. Give each its own bounded watchdog; a slow
+            # operation must not consume the journal's entire allowance.
+            started=time.monotonic()
+            deadline=started+30
+            journal_deadline=None
+            while window._job is not None:
+                now=time.monotonic()
+                if window._job.phase=="JOURNAL_FINISH":
+                    if journal_deadline is None:
+                        journal_deadline=min(window._job.phase_started+30,started+60)
+                    if now>=journal_deadline:
+                        break
+                elif now>=deadline:
+                    break
                 app.processEvents();QTest.qWait(10)
             if window._job is not None:
                 import sys, traceback
