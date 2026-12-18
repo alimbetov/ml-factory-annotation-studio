@@ -1947,12 +1947,22 @@ class ClientWindow(StudioWindow):
                 raise ValueError("Завершите текущую операцию редактора.")
             if self.canvas.edit_block_reason:
                 raise ValueError(self.canvas.edit_block_reason)
-            if self.studio.material_binding(self.asset["id"]) is not None:
-                raise ValueError("Для связанного материала требуется контекст ML Task Policy и экспортное сопоставление категорий; локальный MOCK COCO неприменим.")
+            from backend.studio.semantic_binding import binding, snapshot_for, instance_rows
+            from backend.studio.cv2d_policy_authority import list_current
             asset = {key: self.asset[key] for key in ("id", "width", "height")}
             objects = copy.deepcopy(self.canvas.objects)
             with transaction(self.studio.db_path) as db:
-                categories = catalog(db)
+                bound = binding(db, asset["id"])
+                categories = catalog(db) if bound is None else instance_rows(snapshot_for(db, bound))
+            guard = self.canvas.iste_guard
+            policies = list_current(self.authority, self.session) if bound is not None else []
+            if guard is not None:
+                guard(objects, None, "SAVE")
+                policies = [(sha, policy) for sha, policy in policies if sha == guard.policy_sha]
+                if not policies:
+                    raise ValueError("ISTE: текущая Semantic Policy недоступна.")
+            policy_note = ", ".join(str(sha) for sha, _ in policies) or "нет"
+
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
@@ -1960,7 +1970,8 @@ class ClientWindow(StudioWindow):
             dialog.setWindowTitle("Предпросмотр COCO")
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
-            note = QLabel("Локальный MOCK-фрагмент текущей геометрии. ID локальны; не являются ID полного датасета. Не подтверждает Task Policy, ISTE Evidence или допуск к экспорту. Несохранённые изменения включены; неподтверждённые AI-предложения не включаются.")
+            note = QLabel("MOCK-фрагмент текущей геометрии. ID локальны; не являются ID полного датасета. Не подтверждает Task Policy, ISTE Evidence или допуск к экспорту. Несохранённые изменения включены; неподтверждённые AI-предложения не включаются.")
+            note.setText(note.text() + "\\nАктуальные политики (SHA): " + policy_note + "\\nТаксономия: " + ("проектная" if bound is not None else "локальная"))
             note.setWordWrap(True)
             layout.addWidget(note)
             layout.addWidget(QLabel(f"Объектов: {result['statistics']['annotations']}"))
