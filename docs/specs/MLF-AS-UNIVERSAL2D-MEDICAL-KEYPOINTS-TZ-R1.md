@@ -1,15 +1,15 @@
-# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.0
-## DICOM Native 2D, DICOM SEG и последующее Universal Keypoints / Anatomy Landmarks
+# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.1
+## Единая Universal2D платформа: Native Pixels, DICOM SEG, Scientific Measurements и последующее Anatomy Keypoints
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
-| Редакция | v1.0 · 17.12.2026 |
+| Редакция | v1.1 · 18.12.2026 |
 | Репозиторий | alimbetov/ml-factory-annotation-studio |
 | Ветка проектирования | docs/universal2d-medical-scientific |
 | Исходный baseline main | 7574a78b6357734d5e4147c84e3db78a3f08396a |
 | Статус | FUTURE DIRECTION / DESIGN CANDIDATE / IMPLEMENTATION HOLD |
-| Решение владельца | Отдельная ветка ТЗ; приоритет DICOM Native + DICOM SEG, затем самостоятельное расширение Anatomy Keypoints |
+| Решение владельца | Согласована единая платформа 2D-аннотации для промышленности, Computer Vision, медицины и науки; DICOM Native + DICOM SEG первыми, научные измерения и применимые семантические политики ISTE на существующем ядре, затем самостоятельное Anatomy Keypoints |
 | Назначение | Research Use Only; Assisted Only; IMAGE_2D |
 | Допуск | Только документация; отдельное решение владельца после существующей квалификации |
 
@@ -17,9 +17,12 @@
 
 Подготовить профессиональное расширение Universal2D для медицинского, научного и промышленного Computer Vision: точные двумерные медицинские пиксели, разметка регионов, воспроизводимый обмен бинарными сегментациями и, следующим самостоятельным расширением, универсальные именованные точки/анатомические ориентиры.
 
+В v1.1 развитие определяется не количеством новых форматов, а четырьмя доказуемыми возможностями: Native/Quantitative Pixels, Spatial Geometry & Scientific Measurements, Medical Privacy & Semantic Authority (включая ISTE), Scientific Quality & Interoperable Dataset Exchange. Переиспользовать уже согласованные NP/SG/MP/SQ и MR requirements. Приоритет — измеряемые пользовательские сценарии и научная воспроизводимость, а не новый медицинский редактор. COCO остаётся основным внешним ML-форматом; DICOM SEG — специализированный дополнительный обмен масками, а не замена COCO.
+
 Не создавать отдельный продукт, новый Canvas, отдельный классификатор, хранилище, набор сервисов или дублирующий workflow. Сохраняются Python 3.12/PySide6, modular monolith, SQLite и действующие контракты; CAS и ML Data Factory только после ранее установленного допуска. KISS/YAGNI/DRY/SOLID. Инвентаризация и reuse до расширения.
 
 Нормативные предшественники (сохраняются без изменений):
+- [Medical Scientific v1.4 — NP/SG/MP/SQ, MR remediation](annotation-studio-universal2d-medical-scientific-v1.4.md), специализированные требования к native, geometry, privacy, scientific quality; их открытые gates не отменяются.
 - [Medical v1.2 — bounded 2D and transition TR.R0–R7](annotation-studio-universal2d-medical-v1.2.md)
 - [Medical v1.1 — MED.R1–R12, AT.01–50, ML.R01–15](annotation-studio-universal2d-medical-v1.1.md), только применимые требования с ограничениями v1.2.
 - [Product Direction v1.3 — PQ.01–08](annotation-studio-universal2d-product-direction-v1.3.md)
@@ -39,6 +42,8 @@
 | DICOM Native | Поддерживаемые single-frame 2D; начальная матрица grayscale, 8/16-bit signed/unsigned по SOP/transfer syntax | P0 / OPEN |
 | DICOM SEG | BINARY, независимые сегменты, exact source/frame/grid; импорт и экспорт | P0 / OPEN |
 | DICOM multiframe / OME-TIFF | Ограниченный выбор 2D кадра/plane, только после отдельной квалификации согласно MED.R10 | P1 / LATER; не отменяет применимые критерии MED.R12 |
+| Scientific Measurements | Дистанция, площадь, периметр, угол, Feret, центроид и статистика интенсивности на существующем Canvas, согласно SG.03–04/06/09 и SQ; только подтверждённая калибровка для физических единиц | P0 базовая калибровка; расширенные метрики candidate / OPEN, после native и SEG foundation, approval MED.R2 |
+| Medical ISTE Policies | Явная совместимость existing region operations с exclusive, overlapping, nested, protected и ignored territory; никаких скрытых split/union | P0 для корректности region/SEG; optional editing расширения только при доказанной необходимости и отдельном допуске |
 | Universal Keypoints | Именованные точки, visibility, instance identity, optional skeleton | FUTURE R9 / после medical qualification и отдельного допуска |
 | Anatomy Keypoints | Доменные шаблоны и валидированные 2D измерения поверх Universal Keypoints | FUTURE / после Universal Keypoints |
 | Heavy sources / 3D | NIfTI, NRRD, SVS, BigTIFF native, volumes, 3D reconstruction | DEFERRED / HOLD |
@@ -54,7 +59,7 @@ MATERIAL → Privacy/Admission → Native IMAGE_2D → Display/AI projection →
 - Native pixel values, quantitative values/units/validity, display pixels, model input и training projection — разные представления одного material identity. Display не является ground truth и не переписывает stored/quantitative arrays.
 - Polygon/RLE остаются единственной канонической region geometry. RLE приоритетен при двойном представлении. DICOM SEG — внешний адаптер, не второй источник истины. Keypoints потребует отдельно утверждённого versioned geometry extension; запрещено подменять точки вершинами Polygon, bbox, RLE или искусственными кругами.
 - Вся координатная математика наследует Universal2D pixel-edge convention; DICOM patient mapping использует pixel-center convention и явный перевод между ними. Масштабирование UI/HiDPI/windowing не меняет координаты. Только доказанная калибровка разрешает физические измерения; иначе px или N/A.
-- Единственный mlH915 authority (category_code/title), immutable revision, task-specific evidence, one logical mutation/undo, explicit AI acceptance, independent review. ISTE допустим лишь при принятом runtime и явно применимой exclusive semantic policy; overlapping anatomical instances и SEG masks нельзя принудительно разделять.
+- Единственный mlH915 authority (category_code/title), immutable revision, task-specific evidence, one logical mutation/undo, explicit AI acceptance, independent review. Territorial ISTE operations with exclusive ownership допустимы лишь при принятом runtime и явно применимой exclusive semantic policy; overlapping anatomical instances и SEG masks нельзя принудительно разделять. Остальные допустимые region edits и constraints — согласно §6.2, без смены authority.
 - Existing SQLite source/canonical semantics, historical reads, wire v2/v3.0/v3.1, COCO mapping и two-file dataset package не меняются скрыто. Не дублировать полный медицинский источник в каждом ROI/frame. Любой минимальный schema/DTO/versioned exchange change — отдельный review, version fence before mutable open, rollback/restore, old binary denial и independent consumer доказательства.
 - No automatic LIVE, trainingEligible, medical approval or clinical use. MOCK не доказывает серверную authority.
 
@@ -94,6 +99,42 @@ MATERIAL → Privacy/Admission → Native IMAGE_2D → Display/AI projection →
 
 Кандидаты для анализа в MED.R2: pydicom для parsing/pixel pipeline; decoder plugins только для approved syntax; независимый GDCM/DCMTK/reference fixtures. Не фиксировать зависимости/версии без license, security, wheels/packaging и exact-SHA review. Реальные медицинские файлы только по MED.R7 privacy boundary.
 
+### 6.1 Spatial & Scientific Measurements (SG.01–04/06/09; MR.R7, MED.R2/R4–R5)
+
+Один native grid и существующий Canvas/Inspector; ничего не хранить в viewport coordinates. Использовать существующий Spatial Geometry contract; формулы и виды измерений ниже — критерии проектирования и независимого oracle, не клинические допуски. Физические единицы только при VERIFIED применимой калибровке; UNKNOWN/UNSUPPORTED или конфликт — px/px² либо N/A с причиной, без универсального предположения о масштабе. Не переносить одну калибровку на несовместимый frame/region/derived image.
+
+| Измерение | Определение и критерий |
+|---|---|
+| Distance | Расстояние между двумя точками в native grid; для подтверждённого пространственного преобразования — евклидова длина в применимом физическом пространстве. Анизотропия учитывается по обеим осям. |
+| Area | Для RLE — число foreground pixels × применимая площадь пикселя; continuous polygon area — отдельный явно обозначенный метод, не выдавать за raster area. Holes/components учитываются. |
+| Perimeter | Явно выбрать и версионировать способ определения границы, raster estimator или continuous contour; калибровка по осям, holes/components и диагональные случаи; разные estimators не считать эквивалентными. |
+| Angle | Угол между двумя ненулевыми векторами в заявленном пространстве; единицы degrees, anisotropy-aware; вырожденная геометрия N/A. |
+| Feret Diameter | Максимальное/минимальное расстояние между параллельными опорными прямыми области, явно обозначать вид, метод boundary и единицы; независимый oracle на несимметричных и анизотропных фигурах. |
+| Centroid | Геометрический (не intensity-weighted) центр принятой region representation; явно различать raster pixel-center и continuous polygon estimator; координатная система указана. |
+| Intensity statistics | Count valid, min/max, mean, median, standard deviation по версии утверждённого определения; native stored или admitted quantitative representation явно маркировано; padding/invalid/unknown исключаются из статистики, но не изменяют geometry. Пустая valid область N/A, не ноль. |
+
+При native pixel-edge coordinate convention для row r, column c центр (c+0.5,r+0.5). Для применимой verified DICOM patient plane mapping candidate: P(x,y) = IPP + (x−0.5)·columnSpacing·rowDirection + (y−0.5)·rowSpacing·columnDirection (rowDirection = first IOP triplet, columnDirection = second). DICOM mapping проверяется в SG/MR.R7 по утверждённому PS3.3 и independent oracle, включая Pixel Spacing row/column order, anisotropy, orientation и half-pixel translation. Никакой привязки к viewport/DPR/window-level. Synthetic oracle: при spacing 2 mm на строку, 0.5 mm на столбец, применимой orthonormal calibration, смещение (4 columns, 3 rows) даёт sqrt(40) mm, а 10 mask pixels — 10 mm². Это математический пример, не медицинский tolerance.
+
+Воспроизводимость: результат связан с source/plane/grid identity, geometry revision/digest, calibration/quantitative transform version, методикой измерения и её параметрами, единицами, validity, точностью/округлением. При изменении любого authority input старый результат не используется как текущий; вычислять заново либо явно показывать stale evidence. Признание результата независимым review не вытекает из измерения. Переиспользовать существующие metadata/evidence/Inspector, не вводить новую таблицу, формат, отдельный Canvas или новый вид canonical geometry без отдельного согласования.
+
+Приёмка: независимая математическая реализация и golden fixtures (anisotropic, oblique, empty, holes, disconnected, negative/invalid intensities, missing calibration, ROI/native transform, save/reopen, zoom/HiDPI); заранее утверждённые absolute/relative tolerances по метрике и единицам. Не объявлять клиническую точность, не менять existing geometry thresholds. Extended measurement tools остаются OPEN до MED.R2 approval и applicable qualification; базовое пространственное отображение и length/area requirements SG сохраняются.
+
+### 6.2 Medical/scientific ISTE policy compatibility (SG.05/08, SQ.01, MED.R5/R6)
+
+Сохранить existing ISTE kernel, RLE interval algebra, Polygon/RLE, atomic evidence/history и explicit AI acceptance. Ни изменение алгоритма, ни отдельный medical ISTE engine не требуются только из-за появления медицинских форматов. Следующие имена — логические кандидаты для согласования на базе имеющегося semantic/task/authority contract, не новые enum/DTO/DB по умолчанию.
+
+| Политика | Семантика / критерий |
+|---|---|
+| EXCLUSIVE | В пределах явно заданного semantic domain допускается exclusive pixel ownership; existing admitted ISTE операции сохраняют partition, при конфликте применяют только утверждённый выбор пользователя. |
+| OVERLAP_ALLOWED | Независимые instance masks могут пересекаться; no implicit subtraction, union, reassignment или loss of instance identity при import/AI/edit/export. |
+| NESTED_ALLOWED | Разрешённые containment/overlap отношения сохраняются; region органа и вложенной области не превращаются автоматически в непересекающиеся маски. |
+| PROTECTED | Защищённый объект/территория не изменяется без явно допустимого действия и полномочия; конфликт reject/explicit resolution, без частичного commit. |
+| IGNORE | Неизвестная/исключённая область по утверждённому task contract не считается background, verified negative или foreground instance по умолчанию; export policy fail closed если представление не сохраняет семантику. |
+
+Exclusive/overlap/nested определяют допустимость отношений в конкретном domain; protected/ignore — дополнительные ограничения authority/coverage, не пять взаимоисключающих глобальных режимов. При неоднозначной или отсутствующей policy запрещено выполнять destructive territorial operations. Не навязывать exclusive policy стандартным independent instance segmentation/SEG. Existing Merge/Split, Brush/Eraser, boundary tools, AI acceptance и undo/redo допускаются только для proven applicable operations; неподдерживаемый инструмент блокируется, а не имитирует результат. No hidden conversion, no auto-review.
+
+Приёмка: adversarial overlap, same-class distinct instances, nested masks, protected and ignore interactions, multiple-object atomic mutation/undo/redo, save/reopen/recovery, stale AI acceptance, independent per-instance mask comparison and SEG round trip. Для разрешённого overlap/nesting неизменённые masks bit-exact; для rejected operation — draft/revision/evidence unchanged; для eligible exclusive edits — approved ownership invariant. Existing ISTE exact-SHA admission prerequisite, no transfer of historical PASS. Никакого расширения toolkit или нового физического policy schema без review MED.R2.
+
 ## 7. MED.R6 — DICOM SEG BINARY 2D Exchange
 
 Scope: отдельная исходная 2D grid, 1..N независимых бинарных segments (SEG object может содержать несколько frames для segments одной плоскости), точные masks. FRACTIONAL/LABELMAP, cross-grid resampling, cross-plane propagation и volumetric SEG — deferred. DICOM стандарт допускает иные grids при применимых условиях; данное ТЗ сознательно ограничивает реализацию exact-grid subset.
@@ -109,6 +150,8 @@ Scope: отдельная исходная 2D grid, 1..N независимых 
 | Independent round trip | source→import/edit→export→independent decoder→reopen: XOR=0 per representable mask, shape/grid/frame/UID/class/instance parity, overlap preserved, no false BACKGROUND/IGNORE; missing or mismatched evidence fails closed |
 | Recovery | Invalid object/reference/metadata or canceled writer leaves no published partial artifact; exact revision/export checksums; backup/restore and historical compatibility |
 
+Bit packing and consumer gate: test non-byte-aligned image sizes and multiple segment frames with reference vectors from the approved DICOM edition; verify frame order/packing and permitted final value padding against an independent decoder, not a frame-by-frame padding assumption. Verify declared overlap metadata against decoded masks; COCO crowd semantics never inferred from overlap or segment identity. Preserve separate instances sharing a category. No implicit fill of unobserved pixels.
+
 Independent interoperability: evaluate highdicom as candidate SEG writer/reader, separate DCMTK/dicom3tools validator and 3D Slicer + QuantitativeReporting or independently qualified reader. Same-library round trip alone insufficient. Pin versions/editions/fixtures and actual import/export behavior; no requirement to embed Slicer or implement 3D. SEG does not itself encode the full internal IGNORE/task/review/evidence contract: preserve in approved metadata/package, do not promise recovery from bare SEG. Clinical interoperability is not clinical certification.
 
 ## 8. MED.R7–R9 — Privacy, human quality and dataset engineering
@@ -118,6 +161,8 @@ Privacy applies before initial import into normal workspace/cache/outbox and bef
 ML quality: prespecify modality/task-specific annotation guideline and domain reference, blinded independent reviewers and adjudication; separate raw AI, manual and corrected assisted output. IoU/Dice, boundary error and instance matching where appropriate, uncertainty, per-stratum quality, reproducible time metrics, calibrated physical metrics only with valid geometry. No diagnostic claims or scientific superiority based on synthetic parity. Existing Human Quality protocol may be reused only where applicable; sample size, floors, acceptance CI and clinical/domain rights require approval before experiment.
 
 Dataset: reuse existing Recipe and review authority. Patient/specimen/session/source lineage groups, duplicate/near-duplicate review, all derivatives inherit same group, split before augmentation, SARA only approved TRAIN, exact source-aware ROI; no unapproved intensity mutation, flip/rotation or synthetic pixels. Dataset freeze pins source/revision/policy/taxonomy/projection/decoder versions, manifest checksums; no leakage or inferred negatives. External ML consumer reads actual targets/tensors; separately qualify training eligibility. Medical SEG exchange does not by itself qualify six-profile export.
+
+Scientific measurement records, if admitted, may supplement existing dataset provenance/quality evidence; they are not automatically training targets, class labels or DICOM SEG payload. Grouping includes patient/specimen/session/experiment as applicable, including multi-source and transitive duplicate dependencies under existing MP.06–08; unresolved group identity blocks affected recipe admission. Do not claim clinical or training readiness from native decoding, measurement correctness or SEG interoperability alone.
 
 ## 9. FUTURE R9 — Universal Keypoints, затем Anatomy Keypoints
 
@@ -148,11 +193,13 @@ Universal Keypoints may later serve industrial landmarks and biomechanics as wel
 | 4 | MED.R4–R5 | Single-frame DICOM Native + display/calibration | OPEN |
 | 5 | MED.R6 | Binary exact-grid DICOM SEG independent interchange | OPEN |
 | throughout / before real admission | MED.R7 | Privacy admission from first import, actual controls verified | OPEN |
-| 6 | MED.R8–R9 | Domain benchmark, approved SARA/data recipe, leakage and consumer evidence | OPEN |
+| 6 | MED.R5–R6 / MED.R8–R9 (within existing gates) | Qualified scientific measurement extension and applicable medical/scientific ISTE editing, domain benchmark, approved SARA/data recipe, leakage and independent consumer evidence | OPEN; no new numbered phase |
 | 7 | MED.R10 P1 | Bounded multiframe/OME only as separately approved; retain applicable MED.R12 criteria, no waiver from first-subset prioritization | LATER |
 | 8 | MED.R12 / PQ.01–08 | Final approved medical 2D scope and full applicable exact-SHA qualification, physical UAT, owner seal | OPEN |
 | 9 | GEO.R9 / COCO.12 | Universal Keypoints design/admission and qualification after separate owner approval | FUTURE |
 | 10 | Anatomy specialization of R9 | Domain templates and independent landmark qualification | FUTURE |
+
+Product sequencing: prioritize bounded TIFF/native pixels → DICOM Native + spatial calibration → exact-grid SEG → additional qualified scientific measurements/applicable ISTE policies → independently admitted Keypoints → optional expanded microscopy/OME. MED.R10 remains conditional on applicable governing MED.R12 criteria: if required for full medical seal, qualify it before R9; no silent waiver or acceleration of Keypoints. The above priorities do not change dependency gates or add implementation phases.
 
 MED.R11/R11A/R11B deferred as in Medical v1.2. First medical P0 subset may have separately reported qualification; cannot be labelled full MED.R12 PASS if remaining applicable criteria open. No automatic phase admission. Data Factory priority remains subject to existing owner decision; no server implementation inferred. Stop on compatibility, privacy, integrity, authority, resource or evidence failures.
 
@@ -163,6 +210,7 @@ Use existing requirement IDs MED, TR, AT, ML, PQ, FC and R9/COCO.12; this is a r
 Mandatory acceptance families (mapped to existing requirements):
 - PQ.01/07, TR.R1/R4/R7: legacy exact replay, unsupported input rejection, failure injection, crash/restore, 3 OS, native UI/packaging, actual peak RSS and p95.
 - PQ.02/03, MED.R3–R6: independent native stored/quantitative/display pixel oracle, signed/unsigned fixtures, non-square/aniso grid, source/frame/UID mismatch, padding/inversion, exact ROI, multiple SEG segments/overlap/non-byte-aligned mask, XOR=0, independent validator/reader.
+- SG.01–09 / MR.R7 / MED.R5–R6: calibrated and pixel-only measurement oracles (including method/units/validity and stale evidence), policy-safe overlapping/nested/protected/ignore and exclusive cases, multi-object atomicity, exact independent mask comparison. Map these predicates into existing RTM; no new parallel ID family.
 - PQ.04, MED.R7: privacy/admission, wrong role/project/revision, explicit reviewer, PHI and UID-chain tests, no approval on import.
 - PQ.05, MED.R9: patient/group split, near duplicates, exact lineage, TRAIN-only SARA, actual independent ML consumer, no implicit background.
 - PQ.06, MED.R8: real authorized domain data, reference/uncertainty/quality/time results and limitations.
@@ -175,7 +223,9 @@ Budget protocol MED.R2: freeze allowed bytes/pixels/pages/frames, decoded/scratc
 
 | Decision | Recommendation / open question |
 |---|---|
-| Scope / sequence | Owner requested DICOM Native + SEG first, then Anatomy Keypoints; docs-only branch authorized, coding HOLD |
+| Scope / sequence | Owner agreed 18.12.2026: unified industrial/medical/scientific 2D platform; native pixels/TIFF, DICOM Native + spatial calibration + SEG first, scientific measurements and applicable ISTE semantics on existing core, then independently admitted Keypoints; docs-only branch authorized, coding HOLD |
+| Scientific measurement scope | Logical tool candidates in §6.1; exact methods, units, tolerances, physical persistence and UI exposure still OPEN for MED.R2; no clinical use |
+| Medical ISTE policies | Logical compatibility rules §6.2; reuse existing authority, no default new schema, exact mapping and runtime qualification still OPEN |
 | Pixel/format allowlist | Approve specific SOP/syntax/dtype, TIFF codecs, actual reference fixtures; open |
 | Storage / wire / migration | Minimal existing-contract extension if necessary; approve exact version/fence/restore/consumers; open |
 | Calibration / metadata | Approved interpretation and display oracle, exact grid & ROI export rules; open |
@@ -191,8 +241,9 @@ No new release gate from documentation alone. Freeze approved contracts before r
 
 - [DICOM PS3.3 A.51 — Segmentation IOD](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.51.html) — segmentation SOP classes and spatial relationship; exact grid here is narrower than standard.
 - [DICOM PS3.3 C.7.6.2 — Image Plane Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html), [C.11 — LUT modules](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.11.html) — spatial and display conventions.
+- [DICOM PS3.3 C.8.20.2 — Segmentation Image Module](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.2.html), [PS3.5 chapter 8 — Pixel Data Encoding](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_8.html) — sources for SEG encoding and independent frame/padding tests.
 - [DICOM PS3.15 E.2](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_E.2.html) and [E.3](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_E.3.html) — confidentiality profile and options, including pixel/recognizable feature concerns.
 - [pydicom](https://pydicom.github.io/pydicom/), [highdicom](https://highdicom.readthedocs.io/), [3D Slicer documentation](https://slicer.readthedocs.io/) — candidates for investigation, not admitted dependencies or proven consumers.
 - [COCO data format](https://cocodataset.org/#format-data), [Ultralytics Pose dataset](https://docs.ultralytics.com/datasets/pose/) — future R9 reference formats; pin exact versions and verify actual consumers.
 
-Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This specification is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
+Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.1 specification captures the owner-approved product direction, but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
