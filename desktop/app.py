@@ -16,7 +16,7 @@ from pycocotools import mask as coco_mask
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut, QTransform
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                               QListWidget, QListWidgetItem, QLineEdit, QMainWindow, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
 
 from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
@@ -2268,6 +2268,13 @@ class StudioWindow(QMainWindow):
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         left_l.addWidget(tip)
+        self.asset_search = QLineEdit()
+        self.asset_search.setObjectName("asset_search")
+        self.asset_search.setAccessibleName("Поиск материалов")
+        self.asset_search.setPlaceholderText("Поиск материалов…")
+        self.asset_search.setClearButtonEnabled(True)
+        self.asset_search.setToolTip("Поиск по имени; текущий материал остаётся видимым")
+        left_l.addWidget(self.asset_search)
         self.asset_list = QListWidget()
         self.asset_list.setObjectName("asset_list")
         self.asset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -2275,6 +2282,8 @@ class StudioWindow(QMainWindow):
         self.asset_list.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Expanding)
         self.asset_list.currentItemChanged.connect(self.asset_selected)
         left_l.addWidget(self.asset_list, 1)
+        self.asset_search.textChanged.connect(self.filter_materials)
+        self.asset_list.currentItemChanged.connect(lambda *_: self.filter_materials())
         self.discard_derivative_btn=QPushButton("Убрать фото из списка")
         self.discard_derivative_btn.setObjectName("discard_derivative_photo")
         self.discard_derivative_btn.setEnabled(False)
@@ -2995,9 +3004,18 @@ class StudioWindow(QMainWindow):
                 self.asset_list.setCurrentRow(selected_row)
         finally:
             self._switching = switching
+        self.filter_materials()
         approved = sum(item["status"] == "APPROVED" for item in items)
         self.summary.setText(f"Подтверждено: {approved}\nЧерновиков: {len(items) - approved}")
         self.update_state()
+
+    def filter_materials(self):
+        """Presentation-only search; never switch or discard an active draft."""
+        query = self.asset_search.text().strip().casefold()
+        active = self.asset_list.currentItem()
+        for index in range(self.asset_list.count()):
+            row = self.asset_list.item(index)
+            row.setHidden(bool(query) and row is not active and query not in row.text().casefold())
 
     def asset_selected(self, current, previous):
         if self._switching or current is None:
