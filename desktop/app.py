@@ -2549,6 +2549,11 @@ class StudioWindow(QMainWindow):
         self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)
         self.canvas.objectSelected.connect(self.object_list.setCurrentRow)
         right_l.addWidget(self.object_list)
+        self.object_context=QLabel("Выберите объект для просмотра свойств")
+        self.object_context.setObjectName("object_context_summary")
+        self.object_context.setAccessibleName("Свойства выбранного объекта")
+        self.object_context.setWordWrap(True)
+        right_l.addWidget(self.object_context)
         if self.canvas.professional_box:
             self.box_info=QLabel()
             self.box_info.setObjectName("rectangle_inspector")
@@ -2747,6 +2752,16 @@ class StudioWindow(QMainWindow):
         splitter.addWidget(right)
         splitter.setStretchFactor(0,0);splitter.setStretchFactor(1,1);splitter.setStretchFactor(2,0)
         splitter.setSizes([160, 980, 240])
+        # Persist only user-adjusted, non-focus proportions; no hidden-panel zeros.
+        stored=self._ui_settings.value("editor/workspace_splitter_sizes")
+        if isinstance(stored,(list,tuple)) and len(stored)==3:
+            try:
+                sizes=[int(value) for value in stored]
+                if sizes[0]>=120 and sizes[1]>=300 and sizes[2]>=180:
+                    splitter.setSizes(sizes)
+            except (TypeError,ValueError):
+                pass
+        splitter.splitterMoved.connect(self._remember_workspace_splitter)
         self.status = StatusLabel("Готово")
         self.status.setText("Готово")
         self.status.setObjectName("status")
@@ -2823,6 +2838,13 @@ class StudioWindow(QMainWindow):
             button.setChecked(code==self.tool.currentData())
             allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
             button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)
+
+    def _remember_workspace_splitter(self,*_):
+        if self.focus_btn.isChecked() or not (self.left_panel.isVisible() and self.right_panel.isVisible()):
+            return
+        sizes=self.splitter.sizes()
+        if len(sizes)==3 and sizes[0]>=120 and sizes[1]>=300 and sizes[2]>=180:
+            self._ui_settings.setValue("editor/workspace_splitter_sizes",sizes)
 
     def set_materials_visible(self,enabled):
         if not self.focus_btn.isChecked():
@@ -4187,10 +4209,30 @@ class StudioWindow(QMainWindow):
             self.update_midpoints_action()
             self.update_object_actions()
 
+    def _refresh_object_context(self):
+        if not hasattr(self,"object_context"):
+            return
+        index=self.object_list.currentRow()
+        if not 0<=index<len(self.canvas.objects):
+            self.object_context.setText("Объект не выбран · "+str(len(self.canvas.objects))+" всего")
+            return
+        obj=self.canvas.objects[index]
+        category=self.category_display.get(obj["categoryId"],self.canvas.categories.get(obj["categoryId"],obj["categoryId"]))
+        geometry="MASK · RLE" if obj.get("geometryType")=="MASK" else "Polygon · "+str(len(obj.get("points",[])))+" точек"
+        flags=[]
+        if obj["id"] in self.canvas.hidden_objects:flags.append("скрыт")
+        if obj["id"] in self.canvas.locked_objects:flags.append("заблокирован")
+        self.object_context.setText(
+            f"{category}\\n{geometry} · ID: {obj['id']}"+
+            (" · "+", ".join(flags) if flags else "")+
+            ("\\nЧерновик изменён" if self.dirty else "")
+        )
+
     def update_object_actions(self):
         """One predicate for the current object, independent of overlay refresh order."""
         if not hasattr(self, "remove_btn"):
             return
+        self._refresh_object_context()
         index = self.object_list.currentRow()
         if hasattr(self,"box_info"):
             bounds=self.canvas.selected_box_bounds()
