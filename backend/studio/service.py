@@ -182,6 +182,21 @@ class Studio:
         with transaction(self.db_path) as db:
             return self._asset_page(db)
 
+    def list_asset_metadata(self):
+        """One consistent snapshot for existing full-list GUI consumers.
+
+        Read bounded pages without transferring geometry to Python.
+        """
+        with transaction(self.db_path) as db:
+            items=[]
+            cursor=None
+            while True:
+                page=self._asset_page(db,after=cursor,limit=128,metadata_only=True)
+                items.extend(page["items"])
+                cursor=page["nextCursor"]
+                if cursor is None:
+                    return items
+
     def list_assets_page(self, *, after=None, limit=128, metadata_only=False):
         """Bounded page with an exclusive (created_at, id) cursor.
 
