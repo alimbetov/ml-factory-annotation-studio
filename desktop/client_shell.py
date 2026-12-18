@@ -1937,6 +1937,11 @@ class ClientWindow(StudioWindow):
             self.show_error(exc)
 
     def open_coco_preview(self):
+        from backend.studio.db import preview_readonly_scope
+        with preview_readonly_scope():
+            self._open_coco_preview_readonly()
+
+    def _open_coco_preview_readonly(self):
         """Read-only local fragment; never claim dataset-wide export parity."""
         try:
             from backend.studio.coco_export_preview import preview_image

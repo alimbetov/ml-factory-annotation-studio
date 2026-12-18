@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
@@ -175,9 +176,37 @@ def _check_runtime_schema(db, name):
         _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
 
 
+_preview_readonly = ContextVar("preview_readonly", default=False)
+
+
+def preview_readonly_active():
+    return _preview_readonly.get()
+
+
+@contextmanager
+def preview_readonly_scope():
+    """Fail closed for nested Studio database consumers in this context."""
+    token = _preview_readonly.set(True)
+    try:
+        yield
+    finally:
+        _preview_readonly.reset(token)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path = Path(path)
     name = path.name
+    if preview_readonly_active():
+        db = sqlite3.connect(path.absolute().as_uri()+"?mode=ro",
+                             uri=True, timeout=10, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            _check_runtime_schema(db, name)
+            return db
+        except Exception:
+            db.close()
+            raise
     # Existing canonical DBs must pass a read-only SQLite view before any
     # read-write connection. Do not inspect only the file header or use
     # immutable=1: committed user_version may still reside in the WAL.
@@ -207,6 +236,8 @@ def connect(path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    if write and preview_readonly_active():
+        raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
     db = connect(path)
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
