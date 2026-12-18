@@ -6,6 +6,7 @@ phase. Each object is verified before publishing and after publication.
 from __future__ import annotations
 import hashlib
 import json
+from threading import Lock
 from contextlib import ExitStack
 from .db import PROJECT_ID, transaction, utc_now
 from .images import digest
@@ -19,6 +20,7 @@ class WorkspaceContent:
             raise ValueError("Symbolic link in content store root")
         self.store = ContentStore(root)
         self.db_path = db_path
+        self._mirror_lock = Lock()
 
     def _state(self, sha, state):
         with transaction(self.db_path, write=True) as db:
@@ -87,15 +89,22 @@ class WorkspaceContent:
                 if sha in seen:
                     return
                 snapshot.close()
-                if size==0:
-                    self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
-                    return
+
             checkpoint()
             if existing:
                 self._state(sha,"INTENT")
                 failure_hook("INTENT")
                 # Legacy API retains directory sync and existing-object verification.
                 self.store.finish_existing(sha,size,checkpoint=checkpoint)
+            elif size==0:
+                self._state(sha,"INTENT")
+                failure_hook("INTENT")
+                def empty_written():
+                    self._state(sha,"WRITTEN")
+                    failure_hook("WRITTEN")
+                    checkpoint()
+                if self.store.put(b"",on_written=empty_written)!=sha:
+                    raise ValueError("Publication checksum mismatch")
             else:
                 def written():
                     # put_stream has consumed, hashed and fsynced the staging file.
@@ -141,6 +150,14 @@ class WorkspaceContent:
 
     def mirror(self, *, checkpoint=lambda: None, progress=lambda message: None,
                failure_hook=lambda state: None):
+        if not self._mirror_lock.acquire(blocking=False):
+            raise RuntimeError("CAS mirror already running")
+        try:
+            return self._mirror(checkpoint,progress,failure_hook)
+        finally:
+            self._mirror_lock.release()
+
+    def _mirror(self, checkpoint, progress, failure_hook):
         # The caller must serialize with all writes (the native worker does).
         # Bound metadata batches without changing the journal or BLOB authority.
         total,inventory=self._inventory(checkpoint)
