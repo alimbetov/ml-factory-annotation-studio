@@ -910,7 +910,7 @@ def test_published_save_with_failed_list_refresh_stays_blocked(editor,monkeypatc
         assert window.asset is None and window.canvas.image.isNull()
         assert not window.canvas.objects and not window.canvas.isEnabled()
         assert not window.dirty and not window.save_btn.isEnabled()
-        assert len(errors)==1 and "Запись завершена" in errors[0] and "обновление списка" in errors[0]
+        assert len(errors)==1 and "Запись завершена" in errors[0] and "обновление редактора" in errors[0]
         window.save()
     durable=window.studio.get_asset(identifier)
     assert durable["revision"]==revision+1 and durable["objects"]==objects
@@ -1218,3 +1218,50 @@ def test_pending_mask_evidence_is_not_a_clean_saved_context(editor,monkeypatch):
     finally:
         window.canvas.mask_operation=None
         window.on_canvas_changed()
+
+
+def test_material_search_preserves_active_dirty_draft(editor):
+    from PySide6.QtWidgets import QListWidgetItem
+    window, errors = editor
+    rectangle(window)
+    original = copy.deepcopy(window.canvas.objects)
+    active = window.asset_list.currentItem()
+    assert active is not None
+    other = QListWidgetItem("Searchable OTHER material")
+    other.setData(Qt.ItemDataRole.UserRole, "search-test-only")
+    window.asset_list.addItem(other)
+    window.asset_search.setText("  other  ")
+    assert not other.isHidden() and not active.isHidden()
+    window.asset_search.setText("no-match-unique")
+    assert other.isHidden() and not active.isHidden()
+    assert window.asset_list.currentItem() == active
+    assert window.asset["id"] == "demo-image"
+    assert window.dirty and window.canvas.objects == original and not errors
+    window.asset_search.clear()
+    assert not other.isHidden()
+    window.asset_list.takeItem(window.asset_list.row(other))
+
+
+def test_context_inspector_tracks_selection_without_mutating_draft(editor):
+    window, errors = editor
+    rectangle(window)
+    before = copy.deepcopy(window.canvas.objects)
+    window.refresh_object_list()
+    assert window.object_context.objectName() == "object_context_summary"
+    assert "Polygon" in window.object_context.text()
+    assert before == window.canvas.objects
+    assert window.dirty and not errors
+    window.object_list.setCurrentRow(-1)
+    assert "Объект не выбран" in window.object_context.text()
+    assert before == window.canvas.objects
+
+
+def test_workspace_splitter_rejects_hidden_panel_sizes(editor):
+    window, errors = editor
+    window.splitter.setSizes([180, 600, 240])
+    window._remember_workspace_splitter()
+    before = window._ui_settings.value("editor/workspace_splitter_sizes")
+    window.focus_btn.setChecked(True)
+    window._remember_workspace_splitter()
+    assert window._ui_settings.value("editor/workspace_splitter_sizes") == before
+    assert not errors
