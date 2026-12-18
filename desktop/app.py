@@ -188,10 +188,10 @@ class Canvas(QWidget):
         self._paint_cache = {}
         self._polygon_render_cache = PolygonRenderCache()
         self._derived_view = None
-        self.professional_box=os.environ.get("MLF_DEV_RECTANGLE")=="1"
-        self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE")=="1"
-        self.freehand_enabled=os.environ.get("MLF_DEV_FREEHAND")=="1"
-        self.obb_enabled=os.environ.get("MLF_DEV_OBB")=="1"
+        self.professional_box=os.environ.get("MLF_DEV_RECTANGLE","1")=="1"
+        self.ellipse_enabled=os.environ.get("MLF_DEV_ELLIPSE","1")=="1"
+        self.freehand_enabled=os.environ.get("MLF_DEV_FREEHAND","1")=="1"
+        self.obb_enabled=os.environ.get("MLF_DEV_OBB","1")=="1"
         self._lasso_timer=QTimer(self)
         self._lasso_timer.setSingleShot(True)
         self._lasso_timer.timeout.connect(self._lasso_expired)
@@ -2369,10 +2369,10 @@ class StudioWindow(QMainWindow):
         self.overlay.addItem("Контуры + маска", "COMBINED")
         self.overlay.addItem("Все маски", "ALL_MASKS")
         self.overlay.addItem("Различия", "DIFF")
-        # Development copies only, no A2/B admission or release activation.
-        if os.environ.get("MLF_DEV_DERIVED_VIEWS")=="1":
-            for label,mode in (("AABB · DEV","AABB"),("OBB · DEV","OBB"),
-                               ("AABB + OBB · DEV","AABB_OBB"),("Semantic Map · DEV","SEMANTIC_MAP")):
+        # Expose derived views by default; existing workspace admission remains authoritative.
+        if os.environ.get("MLF_DEV_DERIVED_VIEWS","1")=="1":
+            for label,mode in (("AABB","AABB"),("OBB","OBB"),
+                               ("AABB + OBB","AABB_OBB"),("Semantic Map","SEMANTIC_MAP")):
                 self.overlay.addItem(label,mode)
         self.overlay.setToolTip("Различия: красный — контур, голубой — маска")
         self.overlay.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -2476,11 +2476,11 @@ class StudioWindow(QMainWindow):
                             ("Ластик маски", "ERASER"), ("SAM + точка","AI_POS"), ("SAM − точка","AI_NEG"), ("SAM box (2 угла)","AI_BOX")]:
             self.tool.addItem(label, mode)
         if self.canvas.ellipse_enabled:
-            self.tool.addItem("Эллипс / окружность (Shift) · DEV","ELLIPSE")
+            self.tool.addItem("Эллипс / окружность (Shift)","ELLIPSE")
         if self.canvas.freehand_enabled:
-            self.tool.addItem("Свободный контур / Lasso · DEV","FREEHAND")
+            self.tool.addItem("Свободный контур / Lasso","FREEHAND")
         if self.canvas.obb_enabled:
-            self.tool.addItem("Поворотный прямоугольник · OBB (Shift 15°) · DEV","OBB")
+            self.tool.addItem("Поворотный прямоугольник · OBB (Shift 15°)","OBB")
         self.tool.currentIndexChanged.connect(self.change_tool)
         # The rail is the visible selector; retain the single underlying combo model.
         common.addWidget(self.tool)
@@ -2848,6 +2848,11 @@ class StudioWindow(QMainWindow):
             button.setChecked(code==self.tool.currentData())
             allowed=code not in VERSIONED_TOOLS or self.canvas.intent_enabled
             button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)
+            if code in VERSIONED_TOOLS:
+                label,key=self.tool_labels[code]
+                tip=self.tool.itemText(self.tool.findData(code))+f" ({key})"
+                if not allowed:tip+=" — требуется совместимый Geometry Intent workspace (Task Evidence)."
+                button.setToolTip(tip)
 
     def _remember_workspace_splitter(self,*_):
         if self.focus_btn.isChecked() or not (self.left_panel.isVisible() and self.right_panel.isVisible()):
