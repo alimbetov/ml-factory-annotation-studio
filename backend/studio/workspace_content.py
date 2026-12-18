@@ -56,27 +56,29 @@ class WorkspaceContent:
             if size>MAX_OBJECT_BYTES:
                 raise ValueError("Content object exceeds budget")
             with db.blobopen("assets",column,rowid,readonly=True) as stream:
-                checksum=hashlib.sha256()
-                while True:
-                    checkpoint()
-                    chunk=stream.read(CHUNK)
-                    if not chunk:
-                        break
-                    checksum.update(chunk)
-                if checksum.hexdigest()!=sha:
-                    raise ValueError("Source BLOB checksum mismatch")
-                if sha in seen:
-                    return
-                if size==0:
-                    self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
-                    return
+                existing=self.store.path_for(sha).exists()
+                if sha in seen or existing or size==0:
+                    checksum=hashlib.sha256()
+                    while True:
+                        checkpoint()
+                        chunk=stream.read(CHUNK)
+                        if not chunk:
+                            break
+                        checksum.update(chunk)
+                    if checksum.hexdigest()!=sha:
+                        raise ValueError("Source BLOB checksum mismatch")
+                    if sha in seen:
+                        return
+                    if size==0:
+                        self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
+                        return
                 checkpoint()
                 self._state(sha,"INTENT")
                 failure_hook("INTENT")
-                if self.store.path_for(sha).exists():
-                    self.store._finish_object(sha,size,MAX_OBJECT_BYTES)
+                if existing:
+                    # Legacy API retains directory sync and existing-object verification.
+                    self.store.finish_existing(sha,size,checkpoint=checkpoint)
                 else:
-                    stream.seek(0)
                     def written():
                         self._state(sha,"WRITTEN")
                         failure_hook("WRITTEN")
