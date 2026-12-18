@@ -1,13 +1,15 @@
 """Actual Qt widget interactions on a bound MOCK project. No physical OS or ML accuracy claim."""
 import copy
+import time
 
 import numpy as np
 import pytest
+from PIL import Image
 from pycocotools import mask as coco_mask
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 
 from backend.studio.geometry import coco_stats
 from backend.studio.mock_catalog import MockCatalog, MockSession, workspace_for
@@ -1276,4 +1278,173 @@ def test_initial_material_selection_is_stable_after_window_construction(editor):
     assert window.asset is not None
     assert window.asset_list.currentItem() is not None
     assert window.asset_list.currentItem().data(Qt.ItemDataRole.UserRole) == window.asset["id"]
+    assert not errors
+
+
+@pytest.fixture
+def review_dialogs(editor):
+    """Drive the real preview dialogs without replacing the prediction worker."""
+    from desktop.app import RadialDirectionDialog
+
+    window, errors = editor
+    timer = QTimer(window)
+
+    def confirm():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, RadialDirectionDialog):
+            dialog.direction_buttons["INWARD"].click()
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+        elif isinstance(dialog, QMessageBox):
+            yes = dialog.button(QMessageBox.StandardButton.Yes)
+            if yes is None:
+                errors.append(dialog.text())
+                dialog.reject()
+            else:
+                yes.click()
+
+    timer.timeout.connect(confirm)
+    timer.start(20)
+    try:
+        yield
+    finally:
+        timer.stop()
+
+
+def wait_for_editor_job(window, errors):
+    deadline = time.monotonic() + 60
+    while window._job is not None and time.monotonic() < deadline:
+        QTest.qWait(10)
+    assert window._job is None and not errors, (errors, window.status.text())
+
+
+@pytest.mark.parametrize("mode", ["seeds", "box", "ai_contour", "contrast"])
+def test_rv01_real_segmentation_and_contours(editor, tmp_path, review_dialogs, mode):
+    window, errors = editor
+    pixels = np.full((600, 960, 3), 180, dtype=np.uint8)
+    pixels[190:370, 190:410] = [20, 80, 20]
+    path = tmp_path / "target.png"
+    Image.fromarray(pixels).save(path)
+    asset = window.studio.import_file(path)
+    descriptor, _ = fixture_snapshot(window.session)
+    window.studio.bind_project_taxonomy(window.taxonomy_cache, descriptor, asset["id"], ["PL-LEAF"])
+    window.load_asset(asset["id"])
+    window.category.setCurrentIndex(window.category.findData("PL-HEALTHY"))
+    window.ai_model.setCurrentIndex(window.ai_model.findData("grabcut"))
+    window.ai_smart_click.setChecked(False)
+    window.ai_roi.setChecked(False)
+    QApplication.processEvents()
+    canvas = window.canvas
+
+    def predict():
+        press(window.ai_run)
+        wait_for_editor_job(window, errors)
+        proposal = window.ai_proposal
+        assert proposal is not None and proposal.model == "grabcut", window.status.text()
+        mask = coco_mask.decode(coco_stats(proposal.object(), 960, 600)["rle"])
+        assert mask[260, 280] and not mask[20, 20] and not canvas.ai_preview.isNull()
+        return mask
+
+    if mode in ("seeds", "box"):
+        if mode == "seeds":
+            tool(window, "AI_POS")
+            vertex(window, (280, 260))
+            tool(window, "AI_NEG")
+            vertex(window, (80, 80))
+        else:
+            tool(window, "AI_BOX")
+            vertex(window, (150, 140))
+            vertex(window, (460, 420))
+        mask = predict()
+        assert mask[190:370, 190:410].sum() > 39000 and mask.sum() < 41000
+        if mode == "box":
+            # Preserve the positive anchor when comparing the two predictions.
+            tool(window, "AI_POS")
+            vertex(window, (280, 260))
+            mask = predict()
+            tool(window, "AI_NEG")
+            vertex(window, (355, 310))
+            x, y, label = canvas.ai_points[-1]
+            updated = predict()
+            assert label == 0 and mask[int(y), int(x)] and not updated[int(y), int(x)]
+            assert updated.sum() < mask.sum()
+            mask = updated
+        press(window.ai_accept)
+        wait_for_editor_job(window, errors)
+        assert len(canvas.objects) == 1 and window.asset["revision"] == 1, window.status.text()
+        np.testing.assert_array_equal(coco_mask.decode(coco_stats(canvas.objects[0], 960, 600)["rle"]), mask)
+    else:
+        rectangle(window)
+        before = copy.deepcopy(canvas.objects)
+        press(window.contour_ai_btn if mode == "ai_contour" else window.contour_contrast_btn)
+        wait_for_editor_job(window, errors)
+        assert canvas.objects != before and canvas.objects[0]["id"] == before[0]["id"]
+        np.testing.assert_allclose(canvas.objects[0]["points"], [[190,190],[410,190],[410,370],[190,370]], atol=5)
+        press(window.undo_btn)
+        assert canvas.objects == before
+        press(window.redo_btn)
+        press(window.save_btn)
+    assert not errors and not window.dirty
+    assert window.studio.get_asset(asset["id"])["objects"] == canvas.objects
+
+
+@pytest.mark.parametrize("operation", ["mask", "circle"])
+def test_rv01_mask_and_circle_pixels(editor, review_dialogs, operation):
+    window, errors = editor
+    canvas = window.canvas
+
+    def drag(start, end, modifier=Qt.KeyboardModifier.NoModifier):
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, modifier, point(window, start))
+        QTest.mouseMove(canvas, point(window, end))
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, modifier, point(window, end))
+        QApplication.processEvents()
+        wait_for_editor_job(window, errors)
+
+    def raster():
+        assert len(canvas.objects) == 1
+        return coco_mask.decode(coco_stats(canvas.objects[0], 960, 600)["rle"])
+
+    if operation == "mask":
+        tool(window, "BRUSH")
+        drag((200, 200), (300, 200))
+        original = raster()
+        drag((290, 200), (370, 200))
+        expanded = raster()
+        assert np.all(expanded >= original) and expanded.sum() > original.sum()
+        tool(window, "ERASER")
+        drag((330, 200), (360, 200))
+        final = raster()
+        assert np.all(final <= expanded) and final.sum() < expanded.sum()
+    else:
+        tool(window, "ELLIPSE")
+        drag((100, 100), (300, 250), Qt.KeyboardModifier.ShiftModifier)
+        final = raster()
+        y, x = np.where(final)
+        assert abs(int(np.ptp(x)) - int(np.ptp(y))) <= 1
+        assert 145 <= np.ptp(x) + 1 <= 155
+    press(window.save_btn)
+    assert not errors and not window.dirty
+    np.testing.assert_array_equal(raster(), final)
+
+
+def test_rv01_repeated_native_material_switch(editor, tmp_path):
+    window, errors = editor
+    window.focus_btn.setChecked(False)
+    path = tmp_path / "switch.png"
+    Image.new("RGB", (320, 240), (1, 2, 3)).save(path)
+    other = window.studio.import_file(path)
+    window.refresh_assets("demo-image")
+    listing = window.asset_list
+    for i in range(30):
+        key = other["id"] if i % 2 == 0 else "demo-image"
+        # Loading an asset rebuilds the list. Never cache native rows across clicks.
+        row = next(j for j in range(listing.count())
+                   if listing.item(j).data(Qt.ItemDataRole.UserRole) == key)
+        listing.scrollToItem(listing.item(row))
+        listing.setFocus()
+        pos = listing.visualItemRect(listing.item(row)).center()
+        QTest.mouseClick(listing.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.qWait(10)
+        assert window.asset["id"] == key, (i, window.status.text())
+        for code in ("ELLIPSE", "FREEHAND", "OBB"):
+            assert window.tool_buttons[code].isEnabled() == (key == "demo-image")
     assert not errors
