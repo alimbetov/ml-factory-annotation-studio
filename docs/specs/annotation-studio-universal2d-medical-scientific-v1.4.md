@@ -542,3 +542,81 @@ MED.R12 requires PQ.01–08 actual accepted for declared active scope, independe
 6. Independent reviewer records ACCEPTED/CHANGES_REQUIRED for MR.R5–R10; owner explicitly admits TR.R1 only after MR.R1 and all required architecture gates. This TZ is a candidate, not that decision.
 
 **Final status: v1.4 RQ-PREP.2 — 18 REVIEW FINDINGS ADDRESSED IN REQUIREMENTS / EXECUTABLE & INDEPENDENT QUALIFICATION OPEN / TR.R1 LOCKED / MEDICAL RUNTIME HOLD.**
+
+
+---
+
+## 13. Актуализация процесса разработки — v1.5 DRAFT (2026-12-18)
+
+**Статус:** DESIGN ONLY / OWNER REVIEW / IMPLEMENTATION HOLD. Данный раздел актуализирует последовательность работ по фактической архитектуре Universal2D, но не объявляет поддержку DICOM, DICOM SEG, clinical deployment или научную валидацию. Нормативные требования §§1–12 остаются действующими; при противоречии решение владельца обязательно. До утверждения раздела не расширять runtime и не менять main.
+
+### 13.1 Фактическая исходная точка и зависимости
+
+- Продукт — один Python 3.12 / PySide6 модульный монолит; действующие IMAGE_2D, Geometry Portfolio, ISTE, mlH915, revision/provenance, Work Registry, review, шесть ML task profiles и исторические COCO/ZIP контракты **переиспользуются**, а не реализуются заново.
+- Geometry Portfolio / ISTE: feature freeze; запрещены новая геометрическая платформа, параллельная история/редактор, повторная разработка инструментов и перенос экспериментальных возможностей в medical без сценария.
+- Хранение: существующие SQLite BLOB v7 и CAS-переход / streaming / crash recovery. CAS Primary и schema v8 нельзя считать квалифицированными по одному успешному unit test; использовать фактический exact-SHA storage gate. На 2026-12-18 отдельный PR #10 исправляет регрессии Desktop Mock/CAS; **не использовать его как medical baseline до полного CI и merge**.
+- Экспорт шести профилей и SQLite/CAS optimization развиваются отдельно; medical consumer должен зависеть от **принятого** контракта экспорта, а не дублировать export pipeline. Medical/Scientific не блокирует стабилизацию текущего продукта.
+- Baseline для нового этапа: зафиксировать main SHA, состояние CI, Storage R1.3, six-profile export, schema version, dependency lock, рабочие сценарии и негативные тесты. Все результаты ниже относятся только к проверенному SHA и scope.
+
+### 13.2 Две архитектурные альтернативы для каждой цепочки
+
+**Правило выбора:** вариант A — минимальный, обратимо внедряемый путь на существующем runtime; вариант B — более широкий путь при доказанной необходимости. Оба варианта обязаны проходить одинаковые privacy, authority, integrity и scientific gates. Решение «A» не означает автоматический допуск. Для каждой цепочки — design review, независимый oracle, негативные сценарии и явный rollback. Нельзя комбинировать A/B так, чтобы возникли две authoritative копии данных.
+
+| Цепочка / dependency | Вариант A — минимальная интеграция | Вариант B — расширенная интеграция | Рекомендуемое решение / причина |
+|---|---|---|---|
+| 01. Source admission / import | Restricted TIFF 8/16-bit, затем DICOM single-frame через versioned adapter и строгий allowlist | Универсальный медицинский ingestion framework с multiframe/многими codec | **A**: ограниченный decoder surface, меньше риск неявной потери значений; B только после modality matrix |
+| 02. Native pixel authority | Immutable raw source + typed Native Plane Manifest, CAS bytes и явная plane selection | Новый универсальный asset/plane registry с самостоятельным CRUD | **A**: сохраняет Material identity, source lineage, SQLite/CAS authority |
+| 03. Native storage / migration | Existing Storage R1.3: metadata SQLite + scoped CAS, staged dual-read/fenced cutover после квалификации | Полная одномоментная миграция BLOB→CAS и новый storage abstraction | **A**: bounded streaming, crash replay, rollback; никакого нового engine |
+| 04. Display / window-level | Отдельная derived display projection, не меняющая native values | Сохранение windowed PNG как authoritative canonical | **A**: B нарушает количественную точность; **B отклонён как недопустимый**, альтернативой при необходимости является versioned GPU display cache (только derived) |
+| 05. Spatial geometry / registration | Existing pixel-edge Polygon/RLE + проверенный pixel↔physical affine, отказ при неизвестной геометрии | Отдельное медицинское geometry engine с собственными масками | **A**: один источник истины; B допустим только как isolated transform oracle, не production engine |
+| 06. DICOM SEG | Single-frame binary SEG import/export по строгой source/grid/segment identity | Multiframe/multisegment SEG с frame references и sparse segmentation | **A** P0; B P1 после независимой квалификации и frame-selection |
+| 07. Annotation / AI-assisted | Существующий Qt/ISTE editor; display→native inverse transform, AI только advisory, explicit acceptance | Новый medical canvas и самостоятельный AI runtime | **A**: нет второго editor; B допускается лишь как исследовательский UI prototype вне production |
+| 08. Privacy / PHI | Local fail-closed metadata allowlist, de-identification/attestation before admission, no PHI in logs/export | Отдельный защищённый privacy gateway / enterprise service | **A** для локального research workflow; B только при реальной multi-site governance и отдельно утверждённом контуре |
+| 09. Identity / cohort split | Existing source groups + versioned patient/specimen pseudonymous grouping and split lock | Новый patient/study/specimen registry в SQLite | **A**: минимальное расширение relations после cardinality review; B только при доказанном BSR |
+| 10. Revision / review | Existing immutable revision, independent reviewer, exact plane/taxonomy/policy pin | Медицинский параллельный review lifecycle | **A**: сохраняет evidence chain и запрет self-review |
+| 11. QC / scientific reference | Task/modality-specific QC + независимый pixel/geometry/metric oracle | Единый глобальный medical quality score | **A**: B невалиден как универсальная метрика; возможен B как отдельный протокол нескольких валидированных метрик, без агрегированного допуска |
+| 12. SARA / augmentation | Только TRAIN, source-backed exact ROI, group inheritance, отдельный review потомка | Автоматическая medical augmentation с наследованием labels/approval | **A**; B запрещён без отдельного scientific/authority admission |
+| 13. Dataset / six ML profiles | Existing approved recipe → frozen group split → versioned native training projection → existing export contract | Новый medical exporter с отдельными split/class mapping | **A**: единый export truth, без leakage и несовместимых ZIP |
+| 14. Independent ML consumer | Reference Python/NumPy loader с byte→tensor/target oracle, без обучения по display PNG | Production training adapter для выбранного framework | **A** как обязательный gate; B после подтверждённого end-to-end consumer |
+| 15. Packaging / deployment | Локальный research-only desktop, synthetic fixtures, 3-OS CI, physical UAT отдельно | PACS/EHR/LIVE/clinical integration | **A**; B вне текущего scope, отдельная программа |
+| 16. Anatomy Keypoints | Следующее независимое расширение существующих geometry/task contracts, design only | Отдельный pose/landmark engine и task platform | **A** после MED RQ; B не допускать без отдельного бизнес-обоснования |
+
+**Обязательная корректировка альтернатив:** в цепочках 04 и 11 вариант B в первоначальной «наивной» форме противоречит инвариантам. Его допустимая проектная форма — *derived GPU cache* и *versioned multi-metric protocol* соответственно; ни один вариант не может подменять authoritative native pixels или независимые метрики.
+
+### 13.3 Процесс реализации: gates, входы, выходы, остановки
+
+| Порядок | Этап / существующие ID | Вход | Минимальный проверяемый выход | Stop / rollback |
+|---|---|---|---|---|
+| G0 | TR.R0 / TZ.RQ.1–9 — architecture admission | Exact main SHA; закрытые blocking regressions; storage/export status | Owner-approved A/B decisions, consumer inventory, RTM, threat model, dependency/codec allowlist | Любой неразрешённый authority conflict, открытый P0 CAS crash/recovery |
+| G1 | TR.R1 / MR.R1–R6 — legacy parity and storage | G0; baseline IMAGE_2D/COCO/SQLite | Byte-exact historical replay, version fence, crash/restore, resource budgets, 3-OS exact-SHA | Legacy export/backup/reopen изменён, native path обходит admission |
+| G2 | TR.R2 / MED.R3 — native plane and TIFF | G1; synthetic pixel oracles | Typed manifest, restricted NPY proof, TIFF allowlist, deterministic rejection, no lossy conversion | Pixel/endianness/validity mismatch; unbounded decode |
+| G3 | MED.R4–R5 — DICOM source and display | G2; SOP/TS/PHI matrix | Single-frame DICOM decode, explicit selection, window/level derived, calibration/affine with validity states | Unsupported TS, ambiguous grid, PHI leakage |
+| G4 | MED.R6 — SEG / geometry / editor | G3; geometry and provenance baseline | Binary 2D SEG round-trip, source/grid/segment binding, Qt reviewable annotation | SEG mismatch, silent resampling, stale AI/plane context |
+| G5 | MP / MED.R7–R9 — privacy, group and workflow | G4; trust boundaries, authorized source | Attestation, pseudonymous grouping, immutable revision, independent review, deny tests | Missing privacy authority, cross-patient split, self-review |
+| G6 | SQ / MED.R9–R10 — scientific QC and delivery | G5; approved six-profile export contract | Frozen TRAIN/VAL/TEST by group, TRAIN-only SARA, qualified projections, data card, independent consumer oracle | Leakage, unknown→negative, PNG-as-native, missing provenance |
+| G7 | MR.R7–R10 / RQ — qualification and pilot decision | G0–G6 evidence | Synthetic 3-OS exact-SHA, resource/fidelity, independent scientific protocol, physical GUI UAT; explicit owner sign-off | Any P0 FAIL, missing evidence, unreviewed clinical claims |
+
+**Не начинать G2–G7, пока G0/G1 не приняты.** Не переносить synthetic PASS на реальные medical datasets. CI offscreen не является physical UAT. Клинические применения и медицинские данные требуют отдельного юридического, privacy и operational допуска.
+
+### 13.4 Engineering workflow / branch governance
+
+1. **Design branch only:** `feature/universal2d-medical-scientific-tz-v1-5` — текст ТЗ, decision log, RTM; никаких runtime/dependency/schema изменений. `main` неизменён.
+2. **Architecture review:** владелец утверждает вариант A/B каждой цепочки, границы P0/P1, external dependency licensing/security, SOP/Transfer Syntax matrix, privacy data policy, бюджеты памяти/диска и критерии отказа.
+3. **Implementation branch (после G0/G1):** отдельная ветка от актуального main SHA, небольшие вертикальные срезы, без параллельного engine. Один slice = decoder/authority + Qt + save/reopen + review + export + consumer + negative tests, если соответствующие части находятся в его scope.
+4. **Quality gates:** unit + property/metamorphic + independent numeric oracle + malformed/PHI + migration/backup/restore + 3 OS + physical UAT; фиксировать actual SHA, test command, fixture hash, dependency versions, platform и evidence artifact.
+5. **PR/merge:** обязательные checks PASS, независимое review и explicit admission; HOLD при красном CI. Разрешённый scope одного PR не расширяется из-за смежного будущего требования. При отказе — rollback/fence, не silent fallback.
+6. **Release:** сначала Research Use Only / Assisted Only pilot на разрешённых данных, без диагностики и clinical claims. Feature freeze действующего Universal2D сохраняется до отдельного решения владельца.
+
+### 13.5 Definition of Ready / Done для каждого вертикального среза
+
+**Ready:** конкретный BSR, A/B decision, точная версия source/plane/schema/wire, privacy classification, approved sample/fixture, owner, consumer impact, migration strategy, stop conditions и независимый oracle.
+
+**Done:** positive/negative acceptance, source→native→display/AI→annotation→review→dataset→consumer traceability в применимой части, byte-exact replay, no cross-group leakage, crash/cancel/reopen/restore, bounded memory, 3-OS CI на exact SHA, human review там, где требуется, и запись evidence. **«Реализовано» не равно «квалифицировано»**.
+
+### 13.6 Открытые решения владельца
+
+- Подтвердить вариант **A** для цепочек 01–16 с указанными допустимыми эволюциями B, без включения B в P0.
+- Утвердить узкий TIFF/DICOM single-frame/SEG binary allowlist; OME/multiframe оставить P1, 3D/PACS/LIVE вне scope.
+- Зафиксировать политику PHI/de-identification, доступ к реальным данным и критерии scientific reference/human benchmark.
+- Подтвердить, что текущий экспорт шести профилей и CAS recovery должны быть квалифицированы **раньше** медицинской реализации.
+- Отдельно согласовать Anatomy Keypoints после медицинского baseline; Panoptic и Universal3D не входят в этот пакет.
