@@ -10,7 +10,7 @@ import sqlite3
 import time
 import uuid
 from .db import transaction
-from .content_store import ContentStore
+from .content_store import ContentStore, _publish_no_replace
 from .retention import ordinary,file_stat,DAY,WorkspaceRetention
 
 KINDS={"EXPORT":("export.zip",180),"BACKUP":("backup.sqlite3",90)}
@@ -40,11 +40,8 @@ def verify_backup_structure(path,*,checkpoint=lambda:None):
         except Exception as exc:cancelled.append(exc);return 1
     try:
         db.set_progress_handler(progress,10000)
-        if db.execute("PRAGMA user_version").fetchone()[0]!=7:raise ValueError("Backup schema mismatch")
-        if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise ValueError("Backup SQLite integrity failure")
-        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {"assets","annotation_revisions","projects"}<=tables:raise ValueError("Not a Studio backup")
+        from .workspace_restore import verify_database
+        verify_database(db,checkpoint=checkpoint,allow_candidate_v8=True,allow_candidate_v9=True)
     finally:
         db.close()
         if cancelled:raise cancelled[0]
@@ -138,7 +135,7 @@ class ManagedFileRegistry:
         writer(partial)
         sha,size=checksum(partial)
         if target.exists() or target.is_symlink():raise PermissionError("Managed destination occupied")
-        partial.rename(target)
+        _publish_no_replace(partial,target)
         ContentStore._sync_directory(folder)
         with transaction(self.studio.db_path,write=True) as db:
             if db.execute("UPDATE managed_files SET state='READY',sha=?,size=? WHERE id=? AND state='INTENT'",
@@ -156,9 +153,9 @@ class ManagedFileRegistry:
                 dest=sqlite3.connect(path)
                 try:
                     source.backup(dest)
-                    if dest.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or dest.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                        raise ValueError("Managed backup integrity failure")
                     dest.execute("PRAGMA journal_mode=DELETE")
+                    from .workspace_restore import verify_database
+                    verify_database(dest,allow_candidate_v8=True,allow_candidate_v9=True)
                 finally:dest.close()
             with path.open("r+b") as f:os.fsync(f.fileno())
         return self._create("BACKUP",write)
