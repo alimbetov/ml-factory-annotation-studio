@@ -1985,6 +1985,7 @@ class ClientWindow(StudioWindow):
                 if (sha, policy) not in list_current(self.authority, self.session):
                     raise ValueError("Task Policy изменилась; повторите предпросмотр.")
 
+            projection = None
             evidence_note = "Task Evidence: политика не выбрана."
             if bound is not None and policies:
                 from desktop.cv2d_task_dialog import TaskFactsDialog
@@ -2014,8 +2015,40 @@ class ClientWindow(StudioWindow):
                     verify_pins(db, self.session.project_id, descriptor.sha256, bundle, current=True)
                 if TaxonomyAuthority(self.authority).current(self.session) != (descriptor, taxonomy):
                     raise ValueError("Таксономия изменилась.")
+                facts = frozen[0][2]
+                outcome = results[sha]
+                projection = {
+                    "taskProfile": profile, "policySha256": sha,
+                    "facts": facts, "validation": outcome,
+                    "reviewVerified": False, "trainingEligible": False,
+                }
+                if profile == "CLASSIFICATION":
+                    projection["representation"] = "CLASS_STATES"
+                    projection["limitation"] = "COCO instances не содержит полного контракта классификации."
+                elif profile == "OBJECT_DETECTION":
+                    projection["representation"] = "COCO_BBOX"
+                elif profile == "INSTANCE_SEGMENTATION":
+                    projection["representation"] = "COCO_POLYGON_OR_RLE"
+                elif profile == "SEMANTIC_SEGMENTATION":
+                    projection["representation"] = "SEMANTIC_COVERAGE_DIAGNOSTICS"
+                    projection["limitation"] = "COCO instances не является semantic label map; background/ignore не кодируются."
+                elif profile == "ANOMALY_DETECTION":
+                    projection["representation"] = "ANOMALY_CONDITION_AND_PIXEL_TRUTH"
+                    projection["limitation"] = "COCO instances не кодирует condition status и pixel truth."
+                elif profile == "ORIENTED_BOUNDING_BOX":
+                    projection["representation"] = "ORIENTED_BOX_DIAGNOSTICS"
+                    projection["limitation"] = "Стандартный COCO bbox является AABB, а не OBB."
+                    if outcome["status"] == "CANDIDATE_READY":
+                        from backend.studio.cv2d_geometry import oriented_box
+                        indices = {row["id"]: row["coco_id"] for row in categories}
+                        projection["boxes"] = [
+                            {"objectId": obj["id"], "geometry": oriented_box(
+                                obj, asset["width"], asset["height"], indices)}
+                            for obj in objects]
+                else:
+                    raise ValueError("Unsupported ML Task Profile: " + profile)
                 evidence_note = "Prospective Task Evidence (не сохранён, не допущен): " + json.dumps(
-                    results, ensure_ascii=False, default=str)
+                    projection, ensure_ascii=False, default=str, indent=2)
             if (self.asset != target or self.canvas._history_state() != history
                     or self.canvas.iste_pending_ai != pending
                     or self.canvas.iste_guard is not guard
@@ -2047,6 +2080,16 @@ class ClientWindow(StudioWindow):
             result = preview_image(asset, objects, categories, image_id=1,
                                    first_annotation_id=1,
                                    image_path=f"images/{asset['id']}.png")
+            if projection is not None and projection["taskProfile"] == "OBJECT_DETECTION":
+                fragment = json.loads(result["json"])
+                for annotation in fragment["annotations"]:
+                    annotation.pop("segmentation", None)
+                from backend.studio.export import json_bytes
+                result["json"] = json_bytes(fragment, ascii_only=True).decode("utf-8")
+                policy_note += "\nBBox-only preview; равенство с экспортом отдельно не подтверждено."
+            elif projection is not None and projection["taskProfile"] not in (
+                    "OBJECT_DETECTION", "INSTANCE_SEGMENTATION"):
+                policy_note += "\n" + projection["limitation"] + " JSON ниже — исходный геометрический фрагмент."
             dialog = QDialog(self)
             dialog.setWindowTitle("Предпросмотр COCO")
             dialog.resize(800, 600)
