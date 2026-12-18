@@ -160,3 +160,41 @@ def test_corrupt_source_not_admitted_to_new_publication(tmp_path):
         with sqlite3.connect(studio.db_path) as db:
             assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
         assert not studio.content.store.path_for(sha).exists()
+
+
+@pytest.mark.parametrize("boundary",["WRITTEN","PUBLISHED"])
+def test_cancel_publication_and_replay(tmp_path,boundary):
+    class Cancelled(Exception):
+        pass
+    with Studio(tmp_path/"work") as studio:
+        original=studio.get_image("demo-image")
+        sha=digest(original)
+        cancelled=False
+        def hook(state):
+            nonlocal cancelled
+            if state==boundary:
+                cancelled=True
+        def checkpoint():
+            if cancelled:
+                raise Cancelled()
+        with pytest.raises(Cancelled):
+            studio.content.mirror(checkpoint=checkpoint,failure_hook=hook)
+        with sqlite3.connect(studio.db_path) as db:
+            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone()==(boundary,)
+        assert studio.content.store.path_for(sha).exists()==(boundary=="PUBLISHED")
+        assert studio.mirror_workspace()==1
+        assert studio.content.incomplete()==0
+        assert studio.content.store.read(sha)==original
+
+
+def test_mirror_detects_inventory_drift(tmp_path):
+    with Studio(tmp_path/"work") as studio:
+        changed=False
+        def hook(state):
+            nonlocal changed
+            if state=="COMMITTED" and not changed:
+                with sqlite3.connect(studio.db_path) as db:
+                    db.execute("UPDATE assets SET canonical_sha=? WHERE id='demo-image'",("0"*64,))
+                changed=True
+        with pytest.raises(ValueError,match="Source inventory changed|Source BLOB authority changed"):
+            studio.content.mirror(failure_hook=hook)
