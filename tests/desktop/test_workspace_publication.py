@@ -150,16 +150,32 @@ def test_publication_journal_rejects_invalid_transition(tmp_path):
         assert studio.content.incomplete()==0
 
 
-def test_corrupt_source_not_admitted_to_new_publication(tmp_path):
+@pytest.mark.parametrize("column",["source_blob","canonical_blob"])
+def test_corrupt_source_not_admitted_to_new_publication(tmp_path,column):
     with Studio(tmp_path/"work") as studio:
-        sha=digest(studio.get_image("demo-image"))
+        original=studio.get_image("demo-image")
+        sha=digest(original)
         with sqlite3.connect(studio.db_path) as db:
-            db.execute("UPDATE assets SET canonical_blob=? WHERE id='demo-image'",(b"corrupt",))
+            source_sha,canonical_sha=db.execute(
+                "SELECT source_sha,canonical_sha FROM assets WHERE id='demo-image'").fetchone()
+            assert source_sha==canonical_sha==sha
+            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
+            db.execute(f"UPDATE assets SET {column}=? WHERE id='demo-image'",(b"corrupt",))
+        assert not studio.content.store.path_for(sha).exists()
         with pytest.raises(ValueError,match="checksum"):
             studio.mirror_workspace()
         with sqlite3.connect(studio.db_path) as db:
-            assert db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone() is None
-        assert not studio.content.store.path_for(sha).exists()
+            state=db.execute("SELECT state FROM content_publications WHERE sha=?",(sha,)).fetchone()
+        if column=="source_blob":
+            assert state is None
+            assert not studio.content.store.path_for(sha).exists()
+        else:
+            # The valid source was published first; the duplicate canonical
+            # reference must still be checked and rejected independently.
+            assert state==("COMMITTED",)
+            assert studio.content.store.read(sha)==original
+            with pytest.raises(ValueError,match="Контрольная сумма"):
+                studio.get_image("demo-image")
 
 
 @pytest.mark.parametrize("boundary",["WRITTEN","PUBLISHED"])
