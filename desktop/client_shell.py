@@ -186,6 +186,10 @@ class ClientWindow(StudioWindow):
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
         self.family_editor_btn.clicked.connect(self.open_editor_family)
         self.discard_derivative_btn.parentWidget().layout().addWidget(self.family_editor_btn)
+        self.coco_preview_btn=QPushButton("Предпросмотр COCO")
+        self.coco_preview_btn.setObjectName("coco_preview")
+        self.coco_preview_btn.clicked.connect(self.open_coco_preview)
+        self.save_btn.parentWidget().layout().addWidget(self.coco_preview_btn)
         self.editor_task_btn=QPushButton("Задачи · Task Evidence")
         self.editor_task_btn.setObjectName("editor_task_evidence")
         self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
@@ -1929,6 +1933,49 @@ class ClientWindow(StudioWindow):
                 if self.reload_published_asset(result["asset"]):
                     self.status.setText("Geometry + Intent + Task Evidence сохранены. Не допущено к отправке.")
             self.start_job("Universal2D · Geometry Intent Save…",persist,saved)
+        except Exception as exc:
+            self.show_error(exc)
+
+    def open_coco_preview(self):
+        """Read-only local fragment; never claim dataset-wide export parity."""
+        try:
+            from backend.studio.coco_export_preview import preview_image
+            from backend.studio.taxonomy import catalog
+            if self.asset is None:
+                raise ValueError("Выберите изображение.")
+            if self._job is not None or self.canvas.has_unfinished_geometry():
+                raise ValueError("Завершите текущую операцию редактора.")
+            if self.canvas.edit_block_reason:
+                raise ValueError(self.canvas.edit_block_reason)
+            if self.studio.material_binding(self.asset["id"]) is not None:
+                raise ValueError("Для связанного материала требуется контекст ML Task Policy и экспортное сопоставление категорий; локальный MOCK COCO неприменим.")
+            asset = {key: self.asset[key] for key in ("id", "width", "height")}
+            objects = copy.deepcopy(self.canvas.objects)
+            with transaction(self.studio.db_path) as db:
+                categories = catalog(db)
+            result = preview_image(asset, objects, categories, image_id=1,
+                                   first_annotation_id=1,
+                                   image_path=f"images/{asset['id']}.png")
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Предпросмотр COCO")
+            dialog.resize(800, 600)
+            layout = QVBoxLayout(dialog)
+            note = QLabel("Локальный MOCK-фрагмент текущей геометрии. ID локальны; не являются ID полного датасета. Не подтверждает Task Policy, ISTE Evidence или допуск к экспорту. Несохранённые изменения включены; неподтверждённые AI-предложения не включаются.")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            layout.addWidget(QLabel(f"Объектов: {result['statistics']['annotations']}"))
+            view = QPlainTextEdit()
+            view.setObjectName("coco_preview_json")
+            view.setReadOnly(True)
+            view.setPlainText(result["json"])
+            layout.addWidget(view)
+            copy_btn = QPushButton("Копировать JSON")
+            copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(result["json"]))
+            layout.addWidget(copy_btn)
+            close_btn = QPushButton("Закрыть")
+            close_btn.clicked.connect(dialog.accept)
+            layout.addWidget(close_btn)
+            dialog.exec()
         except Exception as exc:
             self.show_error(exc)
 
