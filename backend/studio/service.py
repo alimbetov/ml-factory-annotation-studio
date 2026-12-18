@@ -1198,6 +1198,8 @@ class Studio:
             return db.execute("SELECT count(*) FROM desktop_jobs WHERE state='INTERRUPTED_UNVERIFIED'").fetchone()[0]
 
     def mirror_workspace(self, *, checkpoint=lambda: None, progress=lambda message: None):
+        if not self.lock.is_locked:
+            raise PermissionError("Workspace lock required")
         return self.content.mirror(checkpoint=checkpoint,progress=progress)
 
 
