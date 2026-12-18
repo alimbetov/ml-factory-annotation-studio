@@ -1356,18 +1356,25 @@ class Canvas(QWidget):
                 points = self.translation_preview
             if index == self.selected_index and self.preview_error:
                 painter.setPen(QPen(QColor("#ff5555"), 3))
-            painter.drawPolygon(QPolygonF([map_point(point) for point in points]))
+            mapped_points = [map_point(point) for point in points]
+            painter.drawPolygon(QPolygonF(mapped_points))
             if (index == self.selected_index and self.tool_mode in {"MOVE", "INSERT", "DELETE"}
                     and self.list_polygon_edit is not False and not self.edit_block_reason and not self.object_protected(index) and "maskRle" not in obj):
                 vertices_drawn=True
                 pen=painter.pen()
                 def draw_vertices(target):
                     target.setPen(pen)
-                    for i,point in enumerate(points):
-                        target.setBrush(QColor("#ffffff") if i != self.vertex_index else QColor("#ff5555"))
-                        center=map_point(point)
+                    normal = QColor("#ffffff")
+                    active = QColor("#ff5555")
+                    previous_active = None
+                    for i,center in enumerate(mapped_points):
+                        is_active = i == self.vertex_index
+                        if is_active != previous_active:
+                            target.setBrush(active if is_active else normal)
+                            previous_active = is_active
                         target.drawEllipse(center,4.5,4.5)
                         if self.show_coordinates:
+                            point = points[i]
                             target.drawText(center+QPointF(6,-6),f"{point[0]:.1f}, {point[1]:.1f}")
                 if len(points)>128:
                     key=(tuple(tuple(p) for p in points),left,top,scale_x,scale_y,
