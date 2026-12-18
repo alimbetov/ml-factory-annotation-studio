@@ -4,9 +4,10 @@ SQLite BLOBs remain authoritative for backup/legacy compatibility during this
 phase. Each object is verified before publishing and after publication.
 """
 from __future__ import annotations
+import hashlib
 from .db import PROJECT_ID, transaction, utc_now
 from .images import digest
-from .content_store import ContentStore
+from .content_store import ContentStore, CHUNK, MAX_OBJECT_BYTES
 
 
 class WorkspaceContent:
@@ -44,6 +45,50 @@ class WorkspaceContent:
         self._state(sha,"COMMITTED")
         failure_hook("COMMITTED")
 
+    def _mirror_blob(self, identifier, column, sha, seen, checkpoint, failure_hook):
+        # The workspace writer boundary must remain held by the caller.
+        with transaction(self.db_path) as db:
+            row=db.execute(f"SELECT rowid,length({column}) FROM assets WHERE id=? AND project_id=?",
+                           (identifier,PROJECT_ID)).fetchone()
+            if row is None or row[1] is None:
+                raise ValueError("Missing source BLOB")
+            rowid,size=row
+            if size>MAX_OBJECT_BYTES:
+                raise ValueError("Content object exceeds budget")
+            with db.blobopen("assets",column,rowid,readonly=True) as stream:
+                checksum=hashlib.sha256()
+                while True:
+                    checkpoint()
+                    chunk=stream.read(CHUNK)
+                    if not chunk:
+                        break
+                    checksum.update(chunk)
+                if checksum.hexdigest()!=sha:
+                    raise ValueError("Source BLOB checksum mismatch")
+                if sha in seen:
+                    return
+                if size==0:
+                    self.publish(b"",sha,checkpoint=checkpoint,failure_hook=failure_hook)
+                    return
+                checkpoint()
+                self._state(sha,"INTENT")
+                failure_hook("INTENT")
+                if self.store.path_for(sha).exists():
+                    self.store._finish_object(sha,size,MAX_OBJECT_BYTES)
+                else:
+                    stream.seek(0)
+                    def written():
+                        self._state(sha,"WRITTEN")
+                        failure_hook("WRITTEN")
+                        checkpoint()
+                    self.store.put_stream(stream,expected_sha=sha,expected_size=size,
+                                          checkpoint=checkpoint,on_written=written)
+                self._state(sha,"PUBLISHED")
+                failure_hook("PUBLISHED")
+                self.store.verify(sha,expected_size=size,checkpoint=checkpoint)
+                self._state(sha,"COMMITTED")
+                failure_hook("COMMITTED")
+
     def mirror(self, *, checkpoint=lambda: None, progress=lambda message: None,
                failure_hook=lambda state: None):
         # The caller must serialize with all writes (the native worker does).
@@ -78,14 +123,8 @@ class WorkspaceContent:
                         continue
                     # Check every BLOB independently even if the digest is shared.
                     column="source_blob" if kind=="source" else "canonical_blob"
-                    with transaction(self.db_path) as db:
-                        data=db.execute(f"SELECT {column} FROM assets WHERE id=? AND project_id=?",
-                                        (row["id"],PROJECT_ID)).fetchone()[0]
-                    if digest(data)!=sha:
-                        raise ValueError("Source BLOB checksum mismatch")
-                    if sha not in seen:
-                        self.publish(data,sha,checkpoint=checkpoint,failure_hook=failure_hook)
-                        seen.add(sha)
+                    self._mirror_blob(row["id"],column,sha,seen,checkpoint,failure_hook)
+                    seen.add(sha)
             last_id=rows[-1]["id"]
         return len(seen)
 
