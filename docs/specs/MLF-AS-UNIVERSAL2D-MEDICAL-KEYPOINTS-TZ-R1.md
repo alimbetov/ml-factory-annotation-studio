@@ -1,10 +1,10 @@
-# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.1
+# MLF-AS-UNIVERSAL2D-MEDICAL-KEYPOINTS — Техническое задание v1.2
 ## Единая Universal2D платформа: Native Pixels, DICOM SEG, Scientific Measurements и последующее Anatomy Keypoints
 
 | Атрибут | Значение |
 |---|---|
 | Продукт | ML Factory Annotation Studio Universal2D |
-| Редакция | v1.1 · 18.12.2026 |
+| Редакция | v1.2 · 18.12.2026 |
 | Репозиторий | alimbetov/ml-factory-annotation-studio |
 | Ветка проектирования | docs/universal2d-medical-scientific |
 | Исходный baseline main | 7574a78b6357734d5e4147c84e3db78a3f08396a |
@@ -63,6 +63,39 @@ MATERIAL → Privacy/Admission → Native IMAGE_2D → Display/AI projection →
 - Existing SQLite source/canonical semantics, historical reads, wire v2/v3.0/v3.1, COCO mapping и two-file dataset package не меняются скрыто. Не дублировать полный медицинский источник в каждом ROI/frame. Любой минимальный schema/DTO/versioned exchange change — отдельный review, version fence before mutable open, rollback/restore, old binary denial и independent consumer доказательства.
 - No automatic LIVE, trainingEligible, medical approval or clinical use. MOCK не доказывает серверную authority.
 
+### 3.1 Native Material: пять представлений и границы ответственности (NP.01–10, SG.01–09, TR.R1–R6)
+
+Это уточнение действующего Native Plane Manifest / MR.R5 и Spatial Geometry / MR.R7 из Medical Scientific v1.4, не новый storage или самостоятельная сущность Universal Native Material. Для одного admitted material/plane существует одна authority identity. Любое представление, которое может отличаться по bytes, dtype, shape или grid, связано с этой identity и проверяемым преобразованием. Не требуется сохранять пять физических копий.
+
+| Представление | Authority / разрешённое использование | Обязательная проверка |
+|---|---|---|
+| Original Source | Admitted immutable source bytes, SHA-256 и size; selection/provenance отдельно. De-identification changes produce explicitly linked admitted derivative; unauthorized original never published in normal workspace | Independent source digest; altered/unknown parent, unauthorized input and stale reference rejected |
+| Native Pixels | Точные decoded stored samples выбранной 2D плоскости, dtype/shape/channel order, validity отдельно; approved native encoding/manifest per MR.R5; ground truth для native pixel slice | Native sample/digest oracle independent of production decoder; exact ROI/reopen/restore; no hidden RGB8 conversion |
+| Quantitative Pixels | Явное применимое modality/calibration/units/validity transformation; вычисляется по approved version/params, may be derived on demand | Reference values including signed extrema/padding/unknown units; invalid not replaced with zero; missing calibration disables physical units |
+| Display Image | Window/level, LUT, tint, contrast, inversion, zoom/pan/DPR are non-authoritative presentation; existing Canvas and cache | Repeat display changes without native/geometry/measurement changes; exact view inverse mapping; stale cache rejected/invalidated |
+| AI / Training Projection | Explicit separate model/inference and training recipe projections; approved normalization, dtype/channel/order, coordinate transform, inverse/target mapping and validity/ignore semantics | Actual independent consumer, source→projection→target mapping; no reuse of display as undocumented input; unsupported projection denied |
+
+Identity and manifest grammar, NPY candidate, canonical encoding, storage roles and version fences remain governed by Medical Scientific v1.4 §§3.1–3.5, 7.1–7.2 and existing shared storage gates. Derived display/quantitative/model buffers are disposable/cacheable only within approved limits; persist only a demonstrated necessary existing-contract artifact or minimal approved delta. No new physical source/plane tables, services, classes, schema version or API inferred from logical layers. Crop and prepared source lineage use authoritative original-grid coordinates; no hidden interpolation, padding, normalization, mirroring or synthetic pixels for native ROI/SARA. Exact source identity + projection/calibration versions bind annotations, scientific evidence and approved revisions; stale worker results cannot mutate another plane/revision. User-supplied physical scale, if ever admitted, requires an explicit reviewed calibration provenance and applicable region, not automatic proof from file extension.
+
+### 3.2 MED.R2 architecture freeze — minimal change decisions
+
+The following decisions extend the existing MED.R2/MR.R5–R10/TZ.RQ.1–9 review checklist; they do not start TR.R1, add a backlog or waive prior gates.
+
+| Contract | What must be frozen before the affected implementation | Authority / evidence |
+|---|---|---|
+| Format admission | Exact TIFF photometric/codec/dtype/page limits and DICOM SOP+syntax+encoding allowlist, deterministic unsupported paths, known fixture inventory | MR.R5, MED.R2; default deny; first two business slices §4.1 are narrow, not full format claims |
+| Native storage & identity | Exact manifest grammar, physical encoding, source/plane/selection/ROI hashes, role-aware shared storage plan and historical consumer disposition | MR.R5/R6/R9; independent Java/Python/native byte-value oracles, no parallel pixel master |
+| Coordinates & measurements | Pixel-edge/native/ROI/viewport/physical mapping, calibration validity, units, metric definitions, precision and explicit unavailable outcomes | MR.R7, SG, §6.1; independent numeric reference, signed/anisotropic/uncalibrated fixtures |
+| Medical ISTE policy | Applicable project/category/coverage policy, protected/ignore authority, safe rejection or exact permitted mutation including overlapping instances | MR.R7/R10, SG.05/08, §6.2; native existing toolkit reuse, independent masks/history oracle |
+| Privacy & authority | Rights, deidentification evidence, trust boundaries/cache/log/CI/export, authority-supplied group/aliases, independent reviewer roles | MR.R8, MP, MED.R7; synthetic adversarial sentinels; no real-data admission from schema |
+| Exchange & recipe | Label/terminology version, distinct instance identity, exact SEG reference/bit/grid semantics; authoritative approved TRAIN cohort, leakage and task coverage, independent consumer projections | TR.R5–R7, MED.R6/R9, MP/SQ; no inferred negatives or training eligibility from import/SEG |
+| AI contract | Retain existing admitted portfolio; per-model input/version/coordinate inverse mapping, validity, provenance, stale result denial, explicit assisted acceptance | NP.07/09, SQ.02/05/08, MED.R5/R8; manual route remains independently usable |
+| Native resource / recovery | Source/decoded/temp/RSS/disk, max page/frame/segment/history, render/input and cancellation budgets, failure/reopen on all 3 OS, storage schema fences | MR.R9/R10, TR.R4/R7, retained ENG gates; approval based on new exact-SHA native pipeline results |
+| Scientific quality | Domain protocol, independent qualified reference, cohort and split, eligibility, uncertainty, metrics/units/thresholds/sample size predeclared, manual vs assisted | MR.R8, MED.R8/R9, SQ.01–10; no claim of scientific superiority from CI |
+| Keypoints | Stable template/visibility/source representation only as independently admitted R9 after applicable medical seal | Existing R9/COCO.12 remains FUTURE; no seventh active profile or fake region-based point truth |
+
+Owner has agreed the design direction and priority of these contract decisions. Their detailed physical schema, dependencies/versions, numeric limits, domain protocols, approved fixtures and actual implementation remain OPEN until MED.R2/MR review. Before implementation, refresh the baseline against the then-current approved Geometry/ISTE/Canvas and Foundation; lab/feature timings are not qualification of native medical decoding, measurements or storage.
+
 ## 4. MED.R2 / TR — инвентаризация и Native Pixel Foundation
 
 До реализации: инвентаризация действующих images.py, source_local.py, standardization.py, sara.py, storage/backup/restore, Qt Canvas/preview/worker, source provenance, revision/task/evidence, import/export, dataset consumer, wire schemas. Указанные имена — исходные anchors, сверить на новом SHA. Классифицировать все touchpoints reader/writer/authority/projection, не принимать grep за semantic closure. Зафиксировать минимальный design diff и матрицу разрешённых форматов.
@@ -79,6 +112,25 @@ MATERIAL → Privacy/Admission → Native IMAGE_2D → Display/AI projection →
 | TR.R7 | Exact-SHA transition seal on macOS/Windows/Ubuntu, native bundles, resource/cancel/recovery and historical regression |
 
 Переход сначала на synthetic arrays; native medical activation только после TR.R7 и необходимых MED gates. MED.R2 включает выбор зависимостей, numeric limits, risk/acceptance inventory и owner architecture freeze. Не создавать новые API/таблицы или компоненты без доказанной необходимости. TR.R5/R6 на synthetic/admitted fixtures не являются фактической квалификацией DICOM/SEG.
+
+### 4.1 First two vertical business scenarios (reuse MS.03–09 / AT / ML; not new stages)
+
+These are the first practical cross-contract acceptance routes within the already ordered MED/TR gates. Synthetic fixtures before transition admission; authorized independently verified deidentified scientific/medical references only after the privacy boundary is qualified. The routes complement, not replace, the applicable full MED.R12 criteria or existing six-profile recipe admission. Partial scope qualification must be explicitly labelled.
+
+| Contract / observable step | Scenario A — bounded scientific TIFF | Scenario B — single-frame DICOM |
+|---|---|---|
+| Material intake | Bounded admitted 16-bit 2D microscopy plane/page, explicit selection; verified calibration when provided by admitted source/authority; reject unsupported codec/layout/size before unsafe allocation | Authorized verified deidentified single-frame grayscale source in approved SOP/syntax/dtype matrix; UID/reference consistency; no normal cache/log/workspace before privacy admission |
+| Native projection | Exact source digest, typed decoded values, valid ROI; display contrast separated from native samples; no hidden conversion | Independent stored/quantitative/VOI/display oracle, signed/unsigned and padding cases; unknown units marked; no automatic modality/clinical inference |
+| Annotation | Existing Canvas, Polygon/RLE and applicable ISTE policy; optional approved assisted projection; full original-grid mapping and exact native ROI | Existing Canvas, independently overlapping/nested masks when permitted, approved terminology map, no exclusive forcing, no automatic AI/review; full exact source grid for first SEG export |
+| Measurement | Candidate distance/area with verified scale; otherwise px/px² or N/A; immutable measurement context, further metrics only if approved §6.1 | Verified applicable calibration with row/column and orientation oracle; physical measurements only in admitted region/space; missing calibration falls back to pixels/N/A |
+| Revision and review | Save/undo/redo/reopen exact geometry/native identity; independent reviewer returns/approves immutable revision; no acceptance on import | Same authority, revision/review and audit contract; source/frame/grid and distinct instance identity verified from draft to approved revision |
+| ML/export | Approved material enters deterministic eligible Recipe only after existing admission; TRAIN/VAL/TEST grouped; TRAIN-only exact SARA; COCO targets on declared projection grid + independent actual ML consumer with input tensor/target/manifest checks; COCO alone is not native quantitative data | BINARY exact-grid SEG from approved revision/qualified policy; independent decoder/validator resolves original admitted source/frame/segments and mask XOR=0; overlap/instance preserved. Native DICOM/SEG does not imply approved training export |
+| Negative/recovery | Corrupt/truncated/unsupported TIFF, wrong page, invalid calibration, wrong ROI, stale worker, unknown group, full disk/cancel/crash; no partial material/revision/export | Privacy failure, wrong source/frame/UID/grid, unsigned/signed mismatch, unsupported syntax/SEG packing, scope/reviewer failures, missing group, full disk/cancel/crash; no partial publication |
+| Evidence | MS.03, MS.04 measurement predicates where applicable, MS.07–09; NP/SG/MP/SQ with exact fixture/command/artifact/SHA and owner-approved independent reference | MS.04–09, NP/SG/MP/SQ with independent pixel and SEG oracles, real authorized reference and actual qualified consumer; mask/UID/policy evidence |
+
+Scenario A prioritizes a reproducible manual scientific workflow even if optional assisted models are not admitted. For first projection, choose no resize or other non-native change unless explicit, reversible where required, and independently verified; preserve training projection manifest and annotation coverage. Scenario B prioritizes medical research interoperability, not clinical use. For both, reviewer must evaluate the actual admitted material representation and annotation guideline; a measurement result or AI confidence is not an approval decision. Patient/specimen/session/experiment group relationships and verified duplicate/near-duplicate dependencies are authority-owned and must remain connected across derivatives; absent/ambiguous grouping blocks affected TRAIN/VAL/TEST admission.
+
+Qualification artifacts use the existing MS/AT/ML and RTM evidence: approved fixture rights/protocol, exact source and plane identities, native value oracle, geometry/measurement oracle, unchanged evidence across rejected operations, independent reviewer/consumer, manifest/checksums, JUnit/artifact identities and exact candidate SHA. Include legacy regression MS.01 and failure/recovery MS.09. No new registry, case-number family, or mandatory CI workflow solely for these routes; actual test commands and applicable fixtures determined at MED.R2. Successful parsing, synthetic-only execution or isolated export never constitutes complete medical/scientific admission.
 
 ## 5. MED.R3 — TIFF Native
 
@@ -223,7 +275,8 @@ Budget protocol MED.R2: freeze allowed bytes/pixels/pages/frames, decoded/scratc
 
 | Decision | Recommendation / open question |
 |---|---|
-| Scope / sequence | Owner agreed 18.12.2026: unified industrial/medical/scientific 2D platform; native pixels/TIFF, DICOM Native + spatial calibration + SEG first, scientific measurements and applicable ISTE semantics on existing core, then independently admitted Keypoints; docs-only branch authorized, coding HOLD |
+| Scope / sequence | Owner agreed 18.12.2026: unified industrial/medical/scientific 2D platform; native pixels/TIFF, DICOM Native + spatial calibration + SEG first, scientific measurements and applicable ISTE semantics on existing core, then independently admitted Keypoints; v1.2 contract decisions §3.1–3.2 and first two practical scenarios §4.1 approved as design priorities; docs-only branch authorized, coding HOLD |
+| Vertical business routes | Scenario A: bounded TIFF microscopy → native ROI/annotation → verified measurements → independent review → admitted COCO Recipe/consumer. Scenario B: admitted single-frame DICOM → display/calibration → independent masks/review → exact-grid binary SEG/independent validator; precise fixture/reference/protocol and actual implementation OPEN. No new stage or automatic MED.R12 PASS |
 | Scientific measurement scope | Logical tool candidates in §6.1; exact methods, units, tolerances, physical persistence and UI exposure still OPEN for MED.R2; no clinical use |
 | Medical ISTE policies | Logical compatibility rules §6.2; reuse existing authority, no default new schema, exact mapping and runtime qualification still OPEN |
 | Pixel/format allowlist | Approve specific SOP/syntax/dtype, TIFF codecs, actual reference fixtures; open |
@@ -246,4 +299,4 @@ No new release gate from documentation alone. Freeze approved contracts before r
 - [pydicom](https://pydicom.github.io/pydicom/), [highdicom](https://highdicom.readthedocs.io/), [3D Slicer documentation](https://slicer.readthedocs.io/) — candidates for investigation, not admitted dependencies or proven consumers.
 - [COCO data format](https://cocodataset.org/#format-data), [Ultralytics Pose dataset](https://docs.ultralytics.com/datasets/pose/) — future R9 reference formats; pin exact versions and verify actual consumers.
 
-Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.1 specification captures the owner-approved product direction, but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
+Pin standard editions and library versions at MED.R2/R9; references alone do not establish conformance. This v1.2 specification captures the owner-approved product direction and prioritizes the two existing-contract vertical business routes, but technical candidates and implementation admission remain OPEN/HOLD as stated. It is a document-only design candidate. No code, tests, model weights, schema, dependencies or runtime admission have been changed by its publication.
