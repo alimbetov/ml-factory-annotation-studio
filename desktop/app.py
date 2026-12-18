@@ -2171,7 +2171,17 @@ class StudioWindow(QMainWindow):
         self._build_ui()
         self.refresh_assets()
         if self.asset_list.count():
-            self.asset_list.setCurrentRow(0)
+            # Initial material admission must not be driven by a synchronous
+            # QListWidget selection signal while QMainWindow is constructing.
+            # Load once, then mirror the selection with signals blocked.
+            initial = self.asset_list.item(0)
+            initial_id = initial.data(Qt.ItemDataRole.UserRole)
+            self.load_asset(initial_id)
+            blocked = self.asset_list.blockSignals(True)
+            try:
+                self.asset_list.setCurrentRow(0)
+            finally:
+                self.asset_list.blockSignals(blocked)
         interrupted = self.studio.interrupted_job_count()
         if interrupted:
             self.status.setText(f"Непроверенных прерванных заданий: {interrupted}. Проверьте результаты перед повтором.")
