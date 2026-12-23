@@ -1,10 +1,10 @@
 # Техническое задание — Universal2D Keypoints & Landmark Engineering
 
 **ID:** MLF-AS-UNIVERSAL2D-KEYPOINTS-R1 (Geometry R9)  
-**Версия:** 1.1 — KD.01–KD.06 OWNER AGREED / G0 IN DEVELOPMENT · 23.12.2026  
+**Версия:** 1.2 — KD.01–KD.06 + KGD.01–KGD.02 OWNER AGREED / G0 IN DEVELOPMENT · 23.12.2026  
 **Репозиторий:** alimbetov/ml-factory-annotation-studio; единственная ветка main.  
 **Статический design baseline:** 3def3cc773e436f6009bfabd17c094efa822394f; tree 04a3fe3b3b7e75f5edcbadff5d983a7fc23ed7e2.  
-**Статус:** 23.12.2026 владелец согласовал KD.01–KD.06 и поручил проработку G0. Утверждён функциональный scope, а не физическая схема или новый wire. G0 IN DEVELOPMENT / exit BLOCKED (§11); G1 IMPLEMENTATION HOLD до прохождения G0. Никакого автоматического расширения runtime/Feature Freeze, новых публичных API, миграций или admission. Ни один существующий профиль не считается квалифицированным из этого документа.
+**Статус:** 23.12.2026 владелец согласовал KD.01–KD.06 и KGD.01–KGD.02 (конкретизация version fence, внутреннего MOCK wire, координат и бюджетов); G0 IN DEVELOPMENT / exit BLOCKED (§12); G1 IMPLEMENTATION HOLD до прохождения G0. Нет согласования публичного API, новых таблиц или расширения продуктового scope. Никакого автоматического расширения runtime/Feature Freeze, новых публичных API, миграций или admission. Ни один существующий профиль не считается квалифицированным из этого документа.
 
 ## 1. Цель и бизнес-результат
 
@@ -110,7 +110,7 @@ G3 RQ: KP.13 actual cross-platform exact SHA, human UAT, audit, independent revi
 | KD.05 | COCO Keypoints Import/Export + actual Preview + independent smoke, bbox-only not segmentation; YOLO Pose HOLD | Дополнительный exporter — change control. |
 | KD.06 | Geometry transforms with explicit schema permutation/affine oracle, unknown/NA semantics, approved-only group split | G0 approves coordinate convention, quantitative tolerances/point budget and evaluation sigmas or NOT_APPLICABLE before implementation. |
 
-**Решение владельца от 23.12.2026:** согласовать KD.01–KD.06, проработать и приступить к G0. Все шесть приняты как функциональные границы. Физический version fence, внутренний wire/mock exchange и количественные координатные решения G0 ниже — конкретизация на согласование; публичный API, DDL и runtime не утверждены автоматически. Design freeze/переход к G1 только после G0 exit. Согласование не означает наличие реализованного Keypoints или расширение других функций.
+**Решение владельца от 23.12.2026:** согласовать KD.01–KD.06, проработать и приступить к G0. Все шесть приняты как функциональные границы. Физический version fence, внутренний wire/mock exchange и количественные координатные решения согласованы в §12; публичный API, DDL и runtime не утверждены автоматически. Design freeze/переход к G1 только после G0 exit. Согласование не означает наличие реализованного Keypoints или расширение других функций.
 
 
 ## 11. G0 — Architecture Admission (рабочий baseline v1.1)
@@ -140,9 +140,9 @@ G3 RQ: KP.13 actual cross-platform exact SHA, human UAT, audit, independent revi
 | COCO & dataset | coco_import_preview.preview rejects keypoints/num_keypoints; coco_import_transaction, coco_export_preview, export.project_coco_image, cv2d_preview, mock_dataset recipe/export/delivery and training_class_mapping: new dispatch and loss report; preserve six legacy profile golden bytes. Existing approval/recipe checks remain; candidate snapshot trainingEligible=false not overridden. |
 | Resource/other | bounded package and metadata limits, worker cancellation, local/authority backup recovery, legacy/live transport reject unsupported capability; independent resource and consumer scripts need exact tests; no new AI/runtime dependency. |
 
-### 11.2. Минимальная модель, версии и доказательство необходимости (KD.02/03)
+### 11.2. Минимальная модель, версии и доказательство необходимости (KD.02/03; историческое предложение, принято в §12)
 
-**Утверждён принцип:** один object ID/region, одна taxonomy authority, один policy/revision/receipt pipeline. Рекомендуемая конкретизация (G0 decision KGD.01, requires explicit owner confirmation before code):
+**Утверждён принцип:** один object ID/region, одна taxonomy authority, один policy/revision/receipt pipeline. Рекомендуемая конкретизация (G0 decision KGD.01, принято владельцем 23.12.2026; G0 exit required before code):
 
 1. Policy: новая версия policy document только для KEYPOINT_DETECTION, same existing policy store (cv2d_policy_versions/current), schema definitions included by value in canonical pinned policy, ordered unique slot IDs, optional edges, per-class rules/flip map. Никакой отдельной таблицы schemas. Old policy bytes, digest, IDs and verify semantics unchanged.
 2. Revision: use existing cv2d_revision_drafts.evidence BLOB + evidence_sha and existing policies/provenance BLOBs; proposed new evidence-set version with one authoritative bounded landmarks payload per revision (sorted by stable instance ID, each slot in pinned order; references schema/policy SHA, region role, explicit visibility/coordinates). Do not duplicate coordinates per policy. Canonical content digest binds original revision content and complete landmark payload; each policy evaluation references same digest. Recompute from committed bytes before review/export/restore. Existing old evidence-set version and strict legacy objects/annotation schema remain unchanged. The exact candidate JSON keys/types and cross-authority dispatch require golden/negative specification before G1; no permissive fallback.
@@ -150,7 +150,7 @@ G3 RQ: KP.13 actual cross-platform exact SHA, human UAT, audit, independent revi
 4. Explicit workspace fence necessary: actual code accepts physical 0–12, maps 10→7, 11→8, 12→9; old software can mutate even if an unknown field is only inside a known BLOB. Candidate extend physical 13/14/15 for the corresponding 10/11/12 retained families (or minimal subset after compatibility proof), mark capability in version not a second mutable registry, preserve archive digest & intent/ISTE invariants, never migrate on open, one transaction explicit migration plus first typed revision. Old executable rejects before mutable open. No proposed new data table/column at this point; existing evidence table is reused, verify whether an authority/table migration is necessary separately. Existing MOCK authority currently supports physical version 0 only: candidate version 1 fence for new policy/archive capability, preserve old records/receipt digests, explicit isolated migration, older reader rejects; verify with actual old-reader startup, backup/restore and transaction interruption. New physical version IDs are reserved proposals, not implemented. Alternative storing raw points in old object JSON or silently extending old evidence schema rejected due to normalization/fence.
 5. Internal MOCK exchange: candidate new explicitly versioned CV2D submission envelope (proposed 3.2.0) with same artifact filenames, full point content once in task-evidence.json, annotation context binds it by digest, profile COCO projection. v3/v3.1 exact byte/strict field semantics preserved. New dispatch must require Keypoints capability and cross-check typed payload, policy, review receipt, source and SARA chain; existing blanket family≠7 restriction must NOT be removed for old formats. New format only after independent review and schema decision; any unsupported SARA/receipt/authority branch fails closed. Public API/LIVE/Data Factory formats NOT changed. This is necessary because current submission rejects intent families and strict old envelope cannot transport points. If no safe integration proof, G2 remains BLOCKED rather than bypassing authority. No approval of new DDL/API/wire by publication.
 
-### 11.3. Координаты, трансформации, бюджет (KD.06; KGD.02 proposal)
+### 11.3. Координаты, трансформации, бюджет (KD.06; KGD.02 принято владельцем; actual RQ pending)
 
 Для G0 предложена конкретизация предыдущей границы [0,W) [0,H): **pixel-center index coordinates**, 0≤x≤W−1, 0≤y≤H−1, finite float, origin (0,0) — центр первого пикселя. Это более узкое поддерживаемое подмножество COCO для R1; допустимые внешние субпиксельные координаты между последним центром и краем изображения явно отклоняются до commit, не округляются. COCO projection прямой, без scale/shift автоматически. Geometry polygon helpers operate on continuous boundary W-x and are NOT reused unmodified. Предлагаемый inverse/round-trip tolerance 1e−9 px для чистых discrete transforms (design oracle); ≤1e−6 px affine computation tolerance, not human label accuracy or existing raster SLA.
 
@@ -177,10 +177,153 @@ On source `dcf93ba599721f7a6a27af5c0380819c664532ac` queried push Actions runs (
 |---|---|
 | KD.01–KD.06 business scope | OWNER AGREED (23.12.2026); manual 2D seventh target, COCO-first, unified authority. |
 | KP.01 static runtime inventory | 147/147 Python modules read, textual consumer index and principal gaps documented; scripts/tests, actual call-graph/closure and fixtures still OPEN. |
-| KGD.01 storage and exchange concrete version design | Proposed §11.2, owner confirmation required for exact fenced version family + internal MOCK envelope; no public API or arbitrary DDL. |
-| KGD.02 coordinate/budget design | Proposed §11.3; owner confirmation of narrowed center coordinate domain, caps and tolerances; actual image/Qt transform oracle, selected independent ML consumer, real licensed fixture and domain review pending. |
+| KGD.01 storage and exchange concrete version design | OWNER AGREED §11.2 / §12; no public API or arbitrary DDL; actual compatibility proof pending. |
+| KGD.02 coordinate/budget design | OWNER AGREED §11.3 / §12; actual image/Qt transform oracle, real licensed fixture and domain review pending. |
 | Retained regressions baseline | BLOCKED by macOS FFmpeg environment, incomplete/cancelled jobs and strict supply-chain issue; record exact evidence after remediation. |
 | Existing review / recovery | BLOCKED for G1 exit until scope-specific independent design review and transitive compatibility proof; no reliance on SARA name or receipt alone. |
 | **G0 overall** | **IN DEVELOPMENT; G0 exit BLOCKED** — design freeze not final; G1 HOLD. |
 
-Next action within G0: approve KGD.01/KGD.02 (or adjust), close contract/consumer inventory and exact baseline environment, review payload/version golden vectors, select reviewed real examples and independent consumer. Do not add production feature code or mark KP.01 DONE until these exit predicates are evidenced. KP.02–KP.13 OPEN. Existing six profiles unchanged. 
+Next action within G0: KGD.01/KGD.02 agreed; close remaining exit predicates in §12. Do not add production feature code or mark KP.01 DONE until these exit predicates are evidenced. KP.02–KP.13 OPEN. Existing six profiles unchanged. 
+
+
+## 12. G0 продолжение — решения владельца и contract design baseline v1.2 (23.12.2026)
+
+Источник: `d16b709e0eee2e29dc508c01a881b7cc4d257df8`, tree `d39f11a7380ab199d898302a36891413679fb694`, main. Пользователь подтвердил KGD.01 и KGD.02 и направление G1 после выхода из G0. **OWNER AGREED** для обеих позиций, не для runtime admission. Никакой новой дорожной карты: это продолжение KP.01.
+
+### 12.1. Зафиксированные решения
+
+| Решение | Утверждённый design scope |
+|---|---|
+| KGD.01 | Existing revision-evidence BLOB + canonical digest; physical workspace 13/14/15 соответствуют 10/11/12 и сохраняют families 7/8/9 с отдельным capability fence; old reader before mutable open rejection; MOCK authority version 1; versioned internal submission 3.2.0 only; old 3.0/3.1 retain strict denial where applicable. No new table/column, public API, LIVE or Data Factory. Actual migration, exact wire schema and SARA admission proof remain required. |
+| KGD.02 | Pixel-center coordinate domain §11.3; formulas and hard caps 256 slots/class, 4096/image, 512 edges/schema, 8192/image, 1 MiB payload, existing caps; no rounding/cropping guess, no changed SLA. Actual native Qt/image/affine and reviewer qualification required. |
+
+Предложенные номера версий считаются выделенными в рамках R9, не deployed. Prior workspace versions untouched until explicit transactional migration; capability based rejection before mutation also covers old authority version 0. Older readers that cannot prove support reject; no downgrade and no exception to old package guards. No approval of a separate schema registry or additional runtime dependencies.
+
+### 12.2. Дополнение inventory scripts/tests
+
+Прочитаны 244/244 Python-файлов scripts/tests на source SHA (74 scripts, 170 tests, 0 fetch errors). Use same lexical queries as §11.1; categories overlap; static text scan is not complete dynamic call graph or actual test proof. In combination with §11.1, 391 files read across these two pinned trees; runtime code identity between design-only commits is expected, verify exact tree diffs when starting G1. New landmark terms in existing scripts/tests: 0. Remaining dynamic dispatch, native handling, file schema contracts and independent golden replay must be traced per affected predicate.
+
+- **geometry (31):** `scripts/qualify_ai_reference.py`, `scripts/qualify_cv2d_resources.py`, `scripts/qualify_sam_cpu.py`, `scripts/qualify_sam_qt.py`, `scripts/qualify_sara_real_photo.py`, `scripts/qualify_storage_design.py`, `tests/desktop/test_augmentation_dedup.py`, `tests/desktop/test_batch_augmentation.py`, `tests/desktop/test_continuous_masks.py`, `tests/desktop/test_cropmaster_donor_rq.py`, `tests/desktop/test_desktop_slice.py`, `tests/desktop/test_editor_controls_actual.py`, `tests/desktop/test_editor_r14_r15.py`, `tests/desktop/test_extended_augmentation.py`, `tests/desktop/test_geometry_tools_r14.py`, `tests/desktop/test_hybrid_vision_r0.py`, `tests/desktop/test_instance_separation.py`, `tests/desktop/test_mask_contract_r15.py`, `tests/desktop/test_professional_polygon_editor.py`, `tests/desktop/test_prompt_consistency_audit.py`, `tests/desktop/test_sara.py`, `tests/desktop/test_sara_contract.py`, `tests/desktop/test_sara_final_rq.py`, `tests/desktop/test_sara_manual_fixture.py`, `tests/desktop/test_smart_contour_native.py`, `tests/desktop/test_storage_consumer_inventory.py`, `tests/desktop/test_tile_boundary_audit.py`, `tests/desktop/test_universal2d_geometry_baseline.py`, `tests/desktop/test_universal2d_revision_draft.py`, `tests/desktop/test_universal2d_video_preview.py`, `tests/test_coco_preview_export_equality.py`.
+- **revision (8):** `scripts/qualify_storage_design.py`, `tests/desktop/test_material_firewall.py`, `tests/desktop/test_restore_provenance.py`, `tests/desktop/test_semantic_binding.py`, `tests/desktop/test_storage_consumer_inventory.py`, `tests/desktop/test_taxonomy_activation.py`, `tests/desktop/test_universal2d_revision_draft.py`, `tests/desktop/test_workspace_publication.py`.
+- **exchange (15):** `scripts/audit_dataset_leakage.py`, `scripts/qualify_sara_real_photo_pilot.py`, `scripts/qualify_storage_design.py`, `tests/contracts/test_universal2d_task_contracts.py`, `tests/desktop/test_cv2d_dataset_recipe.py`, `tests/desktop/test_cv2d_multi_policy_gui.py`, `tests/desktop/test_cv2d_native_exchange.py`, `tests/desktop/test_dataset_dual_delivery.py`, `tests/desktop/test_mock_dataset.py`, `tests/desktop/test_mock_dataset_export.py`, `tests/desktop/test_sara_four_origins.py`, `tests/desktop/test_source_family_submission.py`, `tests/desktop/test_universal2d_geometry_baseline.py`, `tests/desktop/test_universal2d_revision_draft.py`, `tests/desktop/test_universal2d_video_preview.py`.
+- **profile (13):** `scripts/benchmark_onnx_profiles.py`, `scripts/qualify_ui_final.py`, `scripts/smart_contour.py`, `scripts/smart_contour_v2.py`, `tests/contracts/test_mlh915.py`, `tests/contracts/test_mlh915_golden.py`, `tests/contracts/test_universal2d_task_contracts.py`, `tests/desktop/test_cropmaster_donor_rq.py`, `tests/desktop/test_cv2d_multi_policy_gui.py`, `tests/desktop/test_data_preparation_final.py`, `tests/desktop/test_smart_contour.py`, `tests/desktop/test_smart_contour_v2.py`, `tests/desktop/test_universal2d_preview.py`.
+- **mutation (4):** `scripts/qualify_storage_design.py`, `tests/desktop/test_universal2d_revision_draft.py`, `tests/desktop/test_workspace_r13.py`, `tests/desktop/test_workspace_schema_fence.py`.
+- **landmark (0):** нет совпадений.
+
+### 12.3. Versioned logical contract — design golden (not runtime wire/DDL)
+
+1. New policy variant only KEYPOINT_DETECTION with independently verified canonical definitions: shape of definition `{schemaVersion,categoryCode,definitionId,version,slots,edges,hflip,minSupervised}`; policy pins full taxonomy/project/domain/guidelines. Slots ordered, named IDs, required/allowNA strictly boolean; slot IDs unique and bounded, max 64 ASCII characters `[A-Za-z0-9._:-]`; names bounded by 128 Unicode codepoints; definition version positive integer. Edges undirected, normalize endpoints by slot ordinal, sorted unique, no self edge; HFLIP null or exact ordered involutive permutation. Unknown keys rejected in new serializers; old policy serializers unchanged.
+2. Canonical point content shape `{schemaVersion,baseRevisionContentSha256,instances}`; base digest refers to exact existing normalized revision content, NOT task-evidence itself. `instances` sorted unique by instance ID (existing canonical identifiers), exact associated object; each entry has `instanceId,definitionSha256,regionRole,points`. regionRole BBOX_SUPPORT_ONLY or TRUE_SEGMENTATION (latter requires independent actual geometry proof); points array exactly all slots in schema order, each `id,state,xy`, float normalized as Python float (normalize -0.0 to 0.0, reject bool/nonfinite; null for unlocated states). Multiple policies for same instance must resolve identical definition digest, region semantics and slot facts; incompatible requirements reject, no duplicate evidence. Policy hash itself pins the authorized definition; verify actual policy and contextual association, not just definition hash.
+3. Existing canonical encoder uses json.dumps ensure_ascii=False, sort_keys=True, separators=(',',':'), allow_nan=False with UTF-8 and SHA-256. One point payload stored once inside new evidence-set version; digest is independently checked by contextual reader. Submission annotation context binds point digest, evidence-set contains both canonical payload and reference and policy results link to same digest. Receipt includes exact archive and revision evidence through existing authority without circular hash; old format never admits new evidence. Actual new envelope/receipt golden and schema validator dispatch before G1 exit / G2 activation as appropriate.
+4. On draft editing UNKNOWN permitted; on Submit/approved positive training UNKNOWN forbidden, required slots cannot be NOT_LABELED, NOT_APPLICABLE allowed only by explicit schema, minimum supervised count enforced. Source outside crop becomes unlocated per crop provenance, not automatically valid required annotation. No-supervision/partial status not masquerading as negative. Recheck all consumers and avoid copying geometry region evidence as segmentation truth.
+
+Small synthetic design vector (7x3 image, one bbox support instance, placeholder base-revision digest **not** an actual stored revision or authority approval); canonical hashes calculated with exact existing Python encoder convention:
+
+Definition JSON:
+```json
+{
+  "schemaVersion": "CV2D_LANDMARK_DEFINITION_1",
+  "categoryCode": "001001001",
+  "definitionId": "demo-three",
+  "version": 1,
+  "slots": [
+    {
+      "id": "left",
+      "name": "Left",
+      "required": true,
+      "allowNA": false
+    },
+    {
+      "id": "right",
+      "name": "Right",
+      "required": true,
+      "allowNA": false
+    },
+    {
+      "id": "center",
+      "name": "Center",
+      "required": false,
+      "allowNA": true
+    }
+  ],
+  "edges": [
+    [
+      "left",
+      "right"
+    ]
+  ],
+  "hflip": [
+    "right",
+    "left",
+    "center"
+  ],
+  "minSupervised": 1
+}
+```
+SHA-256: `c4ac60d6707a1ed4d61099b16644fe56aaebdf75e14136e15f3a1a5ed431ce81`.
+
+Point content:
+```json
+{
+  "schemaVersion": "CV2D_LANDMARK_CONTENT_1",
+  "baseRevisionContentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "instances": [
+    {
+      "instanceId": "object-1",
+      "definitionSha256": "c4ac60d6707a1ed4d61099b16644fe56aaebdf75e14136e15f3a1a5ed431ce81",
+      "regionRole": "BBOX_SUPPORT_ONLY",
+      "points": [
+        {
+          "id": "left",
+          "state": "VISIBLE",
+          "xy": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "id": "right",
+          "state": "OCCLUDED_LABELED",
+          "xy": [
+            6.0,
+            2.0
+          ]
+        },
+        {
+          "id": "center",
+          "state": "NOT_APPLICABLE",
+          "xy": null
+        }
+      ]
+    }
+  ]
+}
+```
+Coordinate numbers are canonicalized to Python float: [0.0,0.0], [6.0,2.0]. SHA-256: `7cea6442759afd499c288910cc00d1ad9dcdcf91777da058c2ed0615e03e5489`. COCO projection [0.0,0.0,2,6.0,2.0,1,0,0,0]; count 2, skeleton [[1,2]], NOT_APPLICABLE projects v=0 with internal provenance preserved. Local Python design oracle 1 accepted / 9 rejected (UNKNOWN, negative x, outside x, bool, NaN, duplicate/wrong slot, wrong schema digest, NA with coords, required NOT_LABELED). This oracle is limited synthetic reference calculation, not project validation, not adversarial or independent reviewer, no runtime or storage test; required golden replay with actual product bytes and old readers remains OPEN.
+
+### 12.4. G2 independent consumer selected; fixture admission pending
+
+Reuse existing external test-only environment from .github/workflows/ml-expert-training.yml (torch 2.6.0 / torchvision 0.21.0 CPU, not Desktop dependencies); select torchvision Keypoint R-CNN with weights=None and weights_backbone=None, explicit num_keypoints=K and class mapping including background index. Reference [TorchVision Keypoint R-CNN contract](https://docs.pytorch.org/vision/main/models/generated/torchvision.models.detection.keypointrcnn_resnet50_fpn.html). Inputs exact independently parsed frozen COCO, positive boxes XYXY, labels rank+1, points float[N,K,3], visibility and required semantics, no background targets. Use one compatible schema per training recipe, finite keypoint/all losses, actual backward/optimizer parameter delta and prediction shape; test-only deterministic CPU settings and no inference weight download. Independent pycocotools reads actual exported archive. Reuse existing external smoke workflow rather than add mandatory job; no runtime PyTorch. Library/versions recheck at actual G2 run. No use of default human sigmas on arbitrary K.
+
+Real-fixture source candidate: official COCO 2017 person_keypoints val + image members, reuse source archive pin/license discipline from scripts/prepare_coco_photo_reference.py (existing fixture selections are segmentation categories, not Keypoints ground truth). Freeze image SHA, original annotation archive SHA, image license URL/attribution and permitted uses before import; use source-image groups; separate selected human/hand/industrial reviewed examples on explicit rights and independently checked point truth. Real fixtures not fetched/licensed/reviewed in this turn. Synthetic design vector above never substitutes for them. Domain thresholds and independent design reviewer remain OPEN.
+
+### 12.5. Retained CI prerequisite remediation
+
+Previous AS-DEF-036 confirmed source workflow .github/workflows/universal2d-kernels.yml installed video tools on Linux/Windows only and set MLF_REQUIRE_FFMPEG only on those runners. Correction: add conditional macOS Homebrew installation when either binary missing; Windows checks both commands; mandatory FFmpeg AND ffprobe executable/version preflight and MLF_REQUIRE_FFMPEG=1 on all 3 runners. Keep matrix, timeouts, pytest command and assertions unchanged. Local static validation: YAML parsed, matrix/timeout/pytest command unchanged, bash -n for macOS step, env check PASS. Actual macOS qualification pending; no test skip/xfail/relabel. Scope is existing qualification infrastructure, not runtime code.
+
+Source Actions snapshot (32 jobs, 23 successes, 4 queued, 3 in progress, 2 cancelled; no finished failures in this particular snapshot, not PASS): Desktop Windows/Ubuntu and geometry macOS active; macOS Desktop/ISTE/classical/mlH915 queued; macOS COCO and native bundle cancelled. New candidate commit requires its own evidence. AS-DEF-034 upstream supply-chain still OPEN; accepted operational tolerance does not mean strict admission PASS.
+
+### 12.6. Exit status and next actual work
+
+| G0 predicate | Status |
+|---|---|
+| KD.01–06 + KGD.01–02 | OWNER AGREED |
+| Runtime and scripts/tests source inventory | IMPL inventory read; remaining semantic/dynamic contract and schema closure OPEN |
+| Canonical design vector | Reference computation 1 + 9 / 10 PASS; actual product bytes/old-reader proof OPEN |
+| External ML consumer selection | DESIGN SELECTED; actual license-reviewed fixtures and independent real data admission OPEN |
+| FFmpeg prerequisite | Correction authored, actual CI IN QUALIFICATION |
+| Retained regressions/security/recovery | BLOCKED pending current exact-SHA gates, AS-DEF-009/010/034/036 still OPEN as applicable |
+| Independent design reviewer | OPEN |
+| **G0 exit / KP.01** | **BLOCKED** by remaining predicates; G1 HOLD, KP.02–13 OPEN |
+
+No G1 feature implementation admitted from this design or infrastructure change. Once G0 predicates pass, sequential G1 model/validation → shared policy/revision + version fence/storage → actual Qt/HISTORY/quality integration. No need for further owner approval of KGD.01/02 unless a change to their chosen scope is required; no bypass of independent review or required qualification.
