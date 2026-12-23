@@ -161,7 +161,12 @@ class DisabledActionFeedback(QObject):
             message = self.reason(button)
             if not message:
                 return False
-            # Do not mutate widgets or create a tooltip during mouse dispatch.
+            # Preserve synchronous status feedback; defer tooltip creation.
+            if not isValid(self.status):
+                return False
+            self.status.setText(message)
+            if not isValid(self) or not isValid(button) or not isValid(self.root):
+                return True
             self._pending = (button, pos, message)
             self._feedback_timer.start(0)
             return True
@@ -179,7 +184,6 @@ class DisabledActionFeedback(QObject):
             return
         self._handling = True
         try:
-            self.status.setText(message)
             if isValid(button) and isValid(self.root) and self.root.isVisible():
                 QToolTip.showText(pos, message, button)
         finally:
