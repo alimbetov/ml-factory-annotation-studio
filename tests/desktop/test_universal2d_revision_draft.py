@@ -2114,6 +2114,19 @@ def test_rq_restore_trusted_backup_digest_rejects_removed_intent(tmp_path):
     assert not target.exists()
     valid=restore_workspace(backup,tmp_path/"valid-restore",trusted,allow_candidate_v8=True)
     assert valid["backupSha256"]==trusted and valid["status"]=="SQLITE_V8_RESTORED_LOCAL_ONLY"
+    # Even if a new digest is supplied for the damaged standalone copy, the
+    # physical schema cannot be presented to the restore path as legacy v7.
+    downgraded=tmp_path/"downgraded-v7.sqlite3"
+    shutil.copyfile(backup,downgraded)
+    with closing(sqlite3.connect(downgraded)) as db:
+        db.execute("PRAGMA user_version=7");db.commit()
+    damaged_sha=digest(downgraded.read_bytes())
+    target=tmp_path/"downgraded-v7-restore"
+    with pytest.raises(ValueError,match="Geometry Intent schema/version mismatch"):
+        restore_workspace(downgraded,target,damaged_sha,allow_candidate_v8=True)
+    assert not target.exists()
+    assert digest(downgraded.read_bytes())==damaged_sha
+    assert digest(backup.read_bytes())==trusted
 
 
 @pytest.mark.parametrize("mode,expected_a,expected_b", [("Protect",100,50),("Transfer",50,100),("AutoProtect",100,50)])
@@ -2961,6 +2974,22 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
         dest=tmp_path/"iste-restored"
         report=restore_workspace(backup,dest,trusted,allow_candidate_v9=True)
         assert report["status"]=="SQLITE_V9_RESTORED_LOCAL_ONLY"
+        # A standalone copy with intact v9 chain bytes but a v8 header must
+        # not become a restored v8 workspace even with its own exact digest.
+        import shutil
+        from contextlib import closing
+        downgraded=tmp_path/"downgraded-v8.sqlite3"
+        shutil.copyfile(backup,downgraded)
+        with closing(sqlite3.connect(downgraded)) as db:
+            db.execute("PRAGMA user_version=8");db.commit()
+        damaged_sha=digest(downgraded.read_bytes())
+        rejected=tmp_path/"downgraded-v8-restore"
+        with pytest.raises(ValueError,match="ISTE revision schema/version mismatch"):
+            restore_workspace(downgraded,rejected,damaged_sha,
+                              allow_candidate_v8=True,allow_candidate_v9=True)
+        assert not rejected.exists()
+        assert digest(downgraded.read_bytes())==damaged_sha
+        assert digest(backup.read_bytes())==trusted
         with Studio(dest) as recovered:
             assert recovered.get_asset(identifier)==saved
             with transaction(recovered.db_path) as db:

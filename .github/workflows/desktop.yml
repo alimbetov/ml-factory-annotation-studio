@@ -70,6 +70,7 @@ jobs:
           tests/desktop/test_universal2d_geometry_baseline.py
           tests/desktop/test_professional_polygon_editor.py
           tests/desktop/test_workspace_r13.py
+          tests/desktop/test_workspace_schema_fence.py
           tests/desktop/test_restore_provenance.py
       - name: ENG.R2 evidence identity and no skipped targeted cases
         if: ${{ !cancelled() }}

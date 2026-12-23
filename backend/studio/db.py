@@ -168,6 +168,10 @@ def _check_runtime_schema(db, name):
         if version in (8,9):
             verify_geometry_intent_schema(db)
             require_geometry_intent_anchor(db)
+        elif db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone():
+            # A legacy version must not hide committed v8/v9 evidence.
+            # Reject before mutable open, as the restore verifier already does.
+            raise ValueError("GEOMETRY_INTENT_SCHEMA_VERSION")
         if version==9:
             verify_iste_revision_schema(db)
         elif db.execute("SELECT 1 FROM sqlite_master WHERE name='iste_revision_evidence'").fetchone():
