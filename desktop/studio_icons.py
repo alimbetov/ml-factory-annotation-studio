@@ -1,7 +1,8 @@
 """Original vector toolbar icons, drawn locally using Qt; no font or asset dependency."""
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QApplication, QToolTip, QWidget
+from shiboken6 import isValid
 
 BUTTON_SIZE = 36
 ICON_SIZE = 20
@@ -128,28 +129,58 @@ class DisabledActionFeedback(QObject):
     def __init__(self, root, reason, status):
         super().__init__(root)
         self.root, self.reason, self.status = root, reason, status
+        self._handling = False
+        self._pending = None
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self._show_feedback)
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
+        if self._handling or not isValid(self.root):
+            return False
         if (event.type() != QEvent.Type.MouseButtonPress
                 or event.button() != Qt.MouseButton.LeftButton
                 or not isinstance(watched, QWidget)
-                or watched.window() is not self.root
+                or not isValid(watched)
                 or not self.root.isVisible()):
             return False
-        # A delivered press on an enabled control must never be redirected.
-        # For a disabled control Qt may deliver the press to an ancestor instead.
-        if isinstance(watched, QAbstractButton) and watched.isEnabled():
-            return False
-        pos = event.globalPosition().toPoint()
-        button = self.root.childAt(self.root.mapFromGlobal(pos))
-        if not isinstance(button, QAbstractButton) or button.isEnabled() or not button.isVisible():
-            return False
-        if watched is not button and not watched.isAncestorOf(button):
-            return False
-        message = self.reason(button)
-        if not message:
-            return False
-        self.status.setText(message)
-        QToolTip.showText(pos, message, button)
-        return True
+        self._handling = True
+        try:
+            if watched.window() is not self.root:
+                return False
+            if isinstance(watched, QAbstractButton) and watched.isEnabled():
+                return False
+            pos = event.globalPosition().toPoint()
+            button = self.root.childAt(self.root.mapFromGlobal(pos))
+            if (not isinstance(button, QAbstractButton) or not isValid(button)
+                    or button.isEnabled() or not button.isVisible()):
+                return False
+            if watched is not button and not watched.isAncestorOf(button):
+                return False
+            message = self.reason(button)
+            if not message:
+                return False
+            # Do not mutate widgets or create a tooltip during mouse dispatch.
+            self._pending = (button, pos, message)
+            self._feedback_timer.start(0)
+            return True
+        finally:
+            self._handling = False
+
+    def _show_feedback(self):
+        pending, self._pending = self._pending, None
+        if pending is None or not isValid(self.root) or not isValid(self.status):
+            return
+        button, pos, message = pending
+        if (not self.root.isVisible() or not isValid(button)
+                or not button.isVisible() or button.isEnabled()
+                or button.window() is not self.root):
+            return
+        self._handling = True
+        try:
+            self.status.setText(message)
+            if isValid(button) and isValid(self.root) and self.root.isVisible():
+                QToolTip.showText(pos, message, button)
+        finally:
+            self._handling = False
