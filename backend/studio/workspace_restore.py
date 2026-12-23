@@ -155,6 +155,14 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_c
                                       ("video_sources","source_blob","size_bytes")):
         if table in tables and db.execute(f"SELECT 1 FROM {table} WHERE length({column})!={size_column} LIMIT 1").fetchone():
             raise ValueError("Backup BLOB size descriptor mismatch: "+table)
+    # Legacy archives have no independent persisted whole-archive digest.
+    # Verify the existing internal inventory and per-member checksums before
+    # accepting either a backup or a restored copy; do not regenerate history.
+    if "mock_submissions" not in tables:
+        raise ValueError("Invalid legacy MOCK archive: missing archive table")
+    from .export import verify_legacy_mock_archive
+    for rowid, in db.execute("SELECT rowid FROM mock_submissions"):
+        verify_legacy_mock_archive(db,rowid,checkpoint=checkpoint)
     from .restore_provenance import verify
     verify(db,tables,checkpoint)
     if has_iste:

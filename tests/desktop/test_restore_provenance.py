@@ -393,3 +393,223 @@ def test_restore_rejects_invalid_historical_source_family(
         verify_backup_structure(damaged)
     assert digest_file(damaged) == checksum
     assert digest_file(backup) == trusted
+
+
+@pytest.fixture
+def legacy_mock_backup(tmp_path):
+    """Create a real legacy submission, not a synthetic receipt/ZIP row."""
+    backup = tmp_path / "mock.sqlite3"
+    work = tmp_path / "mock-work"
+    with Studio(work) as studio:
+        objects = [{"id": "obj", "categoryId": "class-1",
+                    "points": [[10, 10], [50, 10], [50, 50], [10, 50]]}]
+        draft = studio.save("demo-image", 0, objects)
+        studio.approve_mock("demo-image", draft["revision"])
+        receipt = studio.mock_submit("audit-key")
+        studio.backup_workspace(backup)
+    with sqlite3.connect(backup) as conn:
+        row = conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchone()
+    return backup, work, receipt, row
+
+
+def _damaged_mock_archive(raw, damage):
+    import io
+    import warnings
+    import zipfile
+
+    if damage == "zeroed":
+        return bytes(len(raw))
+    if damage == "empty":
+        return b""
+    if damage == "text":
+        return "not a BLOB"
+    if damage == "crc":
+        result = bytearray(raw)
+        offset = raw.rfind(b"PK\x01\x02")
+        assert offset >= 0
+        result[offset + 16] ^= 1  # corrupt central-directory CRC
+        return bytes(result)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        payload = {name: archive.read(name) for name in archive.namelist()}
+    if damage == "payload":
+        payload["instances.json"] += b" "
+    elif damage == "missing":
+        del payload["instances.json"]
+    elif damage == "extra":
+        payload["extra.bin"] = b"extra"
+    elif damage == "ledger":
+        payload["checksums.sha256"] = b"invalid\n"
+    elif damage in ("manifest", "project"):
+        manifest = json.loads(payload["manifest.json"])
+        if damage == "manifest":
+            manifest["files"][0]["sizeBytes"] += 1
+        else:
+            manifest["projectId"] = "foreign-project"
+        payload["manifest.json"] = encoded(manifest)
+        # Even recomputing the in-package checksums cannot fix a manifest
+        # descriptor/authority mismatch.
+        payload["checksums.sha256"] = "".join(
+            f"{hashlib.sha256(value).hexdigest()}  {name}\n"
+            for name, value in sorted(payload.items()) if name != "checksums.sha256"
+        ).encode("utf-8")
+    elif damage != "duplicate":
+        raise AssertionError(damage)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, value in payload.items():
+            archive.writestr(name, value)
+        if damage == "duplicate":
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                archive.writestr("instances.json", payload["instances.json"])
+    return output.getvalue()
+
+
+def test_restore_retains_legacy_mock_archive_and_receipt(tmp_path, legacy_mock_backup):
+    from backend.studio.managed_files import ManagedFileRegistry, verify_backup_structure
+
+    backup, work, receipt, row = legacy_mock_backup
+    trusted = digest_file(backup)
+    dest = tmp_path / "mock-restored"
+    report = restore_workspace(backup, dest, trusted)
+    assert report["legacyArchiveCountWithoutIndependentStoredDigest"] == 1
+    with Studio(dest) as studio:
+        assert studio.mock_submit("audit-key") == receipt
+        with sqlite3.connect(studio.db_path) as conn:
+            assert conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchone() == row
+        # A later draft must not invalidate the historic archive or receipt.
+        current = studio.get_asset("demo-image")
+        studio.save("demo-image", current["revision"], current["objects"])
+        result = ManagedFileRegistry(studio).create_backup()
+        managed = studio.workspace / result["path"]
+        verify_backup_structure(managed)
+        stale = tmp_path / "stale-restored"
+        restore_workspace(managed, stale, digest_file(managed))
+        with sqlite3.connect(stale / "studio.sqlite3") as conn:
+            assert conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchone() == row
+    assert digest_file(backup) == trusted
+
+
+@pytest.mark.parametrize("damage", [
+    "zeroed", "empty", "text", "crc", "payload", "missing", "extra",
+    "ledger", "manifest", "project", "duplicate", "table",
+])
+def test_restore_rejects_damaged_legacy_mock_archive(tmp_path, legacy_mock_backup, damage):
+    import shutil
+    from contextlib import closing
+    from backend.studio.managed_files import verify_backup_structure
+
+    backup, _, _, row = legacy_mock_backup
+    trusted = digest_file(backup)
+    damaged = tmp_path / "damaged-mock.sqlite3"
+    shutil.copyfile(backup, damaged)
+    with closing(sqlite3.connect(damaged)) as conn:
+        if damage == "table":
+            conn.execute("DROP TABLE mock_submissions")
+        else:
+            conn.execute("UPDATE mock_submissions SET archive=?", (_damaged_mock_archive(row[2], damage),))
+        conn.commit()
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
+    checksum = digest_file(damaged)
+    dest = tmp_path / "rejected-mock-restore"
+    with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+        restore_workspace(damaged, dest, checksum)
+    assert not dest.exists()
+    with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+        verify_backup_structure(damaged)
+    assert digest_file(damaged) == checksum
+    assert digest_file(backup) == trusted
+
+
+def test_mock_archive_corruption_blocks_replay_and_backup(tmp_path, legacy_mock_backup):
+    from contextlib import closing
+    from backend.studio.managed_files import ManagedFileRegistry
+
+    _, work, _, row = legacy_mock_backup
+    damaged = (row[0], row[1], bytes(len(row[2])))
+    with closing(sqlite3.connect(work / "studio.sqlite3")) as conn:
+        conn.execute("UPDATE mock_submissions SET archive=?", (damaged[2],))
+        conn.commit()
+    with Studio(work) as studio:
+        with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+            studio.mock_submit("audit-key")
+        result = tmp_path / "rejected-backup.sqlite3"
+        with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+            studio.backup_workspace(result)
+        assert not result.exists()
+        with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+            ManagedFileRegistry(studio).create_backup()
+        with closing(sqlite3.connect(studio.db_path)) as conn:
+            assert conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchall() == [damaged]
+            assert conn.execute("SELECT COUNT(*) FROM managed_files WHERE state='READY'").fetchone() == (0,)
+
+
+def test_mock_archive_readback_failure_rolls_back_new_receipt(tmp_path, monkeypatch):
+    import backend.studio.service as service
+
+    actual = service.build_dataset
+
+    def damaged_writer(*args, output, **kwargs):
+        actual(*args, output=output, **kwargs)
+        output.seek(0)
+        output.write(b"broken")
+        output.seek(0, 2)
+
+    with Studio(tmp_path / "work") as studio:
+        objects = [{"id": "obj", "categoryId": "class-1",
+                    "points": [[10, 10], [50, 10], [50, 50], [10, 50]]}]
+        draft = studio.save("demo-image", 0, objects)
+        approved = studio.approve_mock("demo-image", draft["revision"])
+        monkeypatch.setattr(service, "build_dataset", damaged_writer)
+        with pytest.raises(ValueError, match="Invalid legacy MOCK archive"):
+            studio.mock_submit("new-key")
+        with sqlite3.connect(studio.db_path) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM mock_submissions").fetchone() == (0,)
+        assert studio.get_asset("demo-image") == approved
+        monkeypatch.setattr(service, "build_dataset", actual)
+        assert studio.mock_submit("new-key")["status"] == "MOCK_ACCEPTED"
+
+
+def test_legacy_mock_archive_bounded_reads_and_cancellation(tmp_path, monkeypatch):
+    from PIL import Image
+    from contextlib import closing
+    from backend.studio import export
+
+    # Real, incompressible PNG makes the stored compressed archive larger
+    # than the ZIP-index bound; it must not be loaded in a single read.
+    image = tmp_path / "noise.png"
+    pixels = np.random.default_rng(41).integers(0, 256, size=(2600, 2304, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(image)
+    reads = []
+    actual = export._MockArchiveReader.read
+
+    def observe(self, size=-1):
+        value = actual(self, size)
+        reads.append(len(value))
+        return value
+
+    monkeypatch.setattr(export._MockArchiveReader, "read", observe)
+    with Studio(tmp_path / "work") as studio:
+        identifier = studio.import_file(image)["id"]
+        objects = [{"id": "obj", "categoryId": "class-1",
+                    "points": [[10, 10], [50, 10], [50, 50], [10, 50]]}]
+        draft = studio.save(identifier, 0, objects)
+        studio.approve_mock(identifier, draft["revision"])
+        receipt = studio.mock_submit("large-key")
+        with closing(sqlite3.connect(studio.db_path)) as conn:
+            rowid, length = conn.execute("SELECT rowid,length(archive) FROM mock_submissions").fetchone()
+            assert length > export.MAX_MOCK_INDEX_BYTES
+            assert len(reads) > 16 and max(reads) <= 1024*1024
+            before = conn.execute("SELECT snapshot_hash,receipt FROM mock_submissions").fetchone()
+            reads.clear()
+
+            def cancel():
+                if sum(reads) >= 4*1024*1024:
+                    raise InterruptedError("cancel archive verification")
+
+            with pytest.raises(InterruptedError, match="cancel archive verification"):
+                export.verify_legacy_mock_archive(conn, rowid, checkpoint=cancel)
+            assert 4*1024*1024 <= sum(reads) < length
+            assert conn.execute("SELECT snapshot_hash,receipt FROM mock_submissions").fetchone() == before
+        assert studio.mock_submit("large-key") == receipt

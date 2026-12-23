@@ -4,13 +4,21 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import sqlite3
+import struct
 import uuid
 import zipfile
+import zlib
 
 MAX_METADATA_BYTES=64*1024*1024
 MAX_LEGACY_BYTES=128*1024*1024
 MAX_ASSETS=10000
+MAX_MOCK_ARCHIVE_BYTES=512*1024*1024
+# Two members per asset plus four package members. The existing producer
+# uses short generated asset IDs; 16 MiB comfortably bounds its ZIP
+# directory, manifest and checksum ledger without buffering payloads.
+MAX_MOCK_INDEX_BYTES=MAX_METADATA_BYTES//4
 from fractions import Fraction
 
 from .db import latest_revision, utc_now
@@ -195,6 +203,120 @@ def build_dataset(project_id: str, approved, skipped: int, categories=None, *, o
     if output is None:
         if out.tell()>MAX_LEGACY_BYTES:raise ValueError("In-memory export limit; use file export")
         return out.getvalue()
+
+class _MockArchiveReader:
+    """Seekable SQLite BLOB reader with a bounded ZIP metadata read."""
+    def __init__(self, blob):
+        self.blob = blob
+
+    def tell(self):
+        return self.blob.tell()
+
+    def seekable(self):
+        return True
+
+    def seek(self, offset, whence=0):
+        try:
+            self.blob.seek(offset, whence)
+        except ValueError as exc:
+            raise OSError("Invalid ZIP seek") from exc
+        return self.tell()
+
+    def read(self, size=-1):
+        if size < 0:
+            size = len(self.blob) - self.tell()
+        if size > MAX_MOCK_INDEX_BYTES:
+            raise ValueError("Invalid legacy MOCK archive: oversized ZIP index")
+        return self.blob.read(size)
+
+
+def verify_legacy_mock_archive(db, rowid, *, checkpoint=lambda:None):
+    """Verify the persisted legacy ZIP without regenerating its old snapshot.
+
+    The manifest and checksum ledger are the existing internal integrity
+    authority. They do not supply an independently stored archive digest.
+    """
+    row = db.execute("SELECT project_id,typeof(archive),length(archive) "
+                     "FROM mock_submissions WHERE rowid=?", (rowid,)).fetchone()
+    if row is None or row[1] != "blob" or not 0 < row[2] <= MAX_MOCK_ARCHIVE_BYTES:
+        raise ValueError("Invalid legacy MOCK archive: BLOB descriptor")
+
+    def require(condition, detail):
+        if not condition:
+            raise ValueError("Invalid legacy MOCK archive: " + detail)
+
+    def index_bytes(archive, info):
+        require(0 < info.file_size <= MAX_MOCK_INDEX_BYTES, "index size")
+        data = bytearray()
+        with archive.open(info) as stream:
+            while chunk := stream.read(1024*1024):
+                checkpoint()
+                data.extend(chunk)
+                require(len(data) <= MAX_MOCK_INDEX_BYTES, "index size")
+        require(len(data) == info.file_size, "index length")
+        return bytes(data)
+
+    checkpoint()
+    try:
+        with db.blobopen("mock_submissions", "archive", rowid, readonly=True) as blob, \
+                zipfile.ZipFile(_MockArchiveReader(blob)) as archive:
+            infos = archive.infolist()
+            by_name = {info.filename: info for info in infos}
+            require(len(by_name) == len(infos) <= 2*MAX_ASSETS+4, "ZIP inventory")
+            for info in infos:
+                name = info.filename
+                require(name == info.orig_filename and 0 < len(name) <= 512
+                        and not info.is_dir() and not info.flag_bits & 1
+                        and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        and not {"", ".", ".."} & set(name.split("/"))
+                        and "\\" not in name and not re.match(r"^[A-Za-z]:", name)
+                        and all(ord(c) >= 32 for c in name)
+                        and info.file_size > 0, "ZIP member descriptor")
+            require({"manifest.json", "checksums.sha256", "instances.json", "qc-report.json"}
+                    <= set(by_name), "missing required member")
+            raw = index_bytes(archive, by_name["manifest.json"])
+            from .mock_submission import strict_json
+            try:
+                manifest = strict_json(raw)
+            except (ValueError, RecursionError) as exc:
+                raise ValueError("Invalid legacy MOCK archive: manifest JSON") from exc
+            require(isinstance(manifest, dict)
+                    and manifest.get("schemaVersion") in ("1.0.0", "2.0.0")
+                    and manifest.get("packageType") == "DATASET_EXPORT"
+                    and manifest.get("projectId") == row[0], "manifest identity")
+            files = manifest.get("files")
+            require(isinstance(files, list) and len(files) == len(infos)-2, "manifest inventory")
+            hashes = {"manifest.json": digest(raw)}
+            for entry in files:
+                require(isinstance(entry, dict), "manifest entry")
+                name, sha, size = entry.get("path"), entry.get("sha256"), entry.get("sizeBytes")
+                require(isinstance(name, str) and name in by_name and name not in hashes
+                        and name != "checksums.sha256" and isinstance(sha, str)
+                        and re.fullmatch(r"[0-9a-f]{64}", sha)
+                        and type(size) is int and size == by_name[name].file_size,
+                        "manifest entry")
+                hashes[name] = sha
+            require(set(hashes) == set(by_name)-{"checksums.sha256"}, "manifest inventory")
+            ledger = "".join(f"{hashes[name]}  {name}\n"
+                             for name in sorted(hashes, key=lambda name:name.encode("utf-8"))).encode("utf-8")
+            require(index_bytes(archive, by_name["checksums.sha256"]) == ledger, "checksum ledger")
+            for name, expected in hashes.items():
+                if name == "manifest.json":
+                    continue
+                checkpoint()
+                sha = hashlib.sha256()
+                size = 0
+                with archive.open(by_name[name]) as stream:
+                    while chunk := stream.read(1024*1024):
+                        checkpoint()
+                        sha.update(chunk)
+                        size += len(chunk)
+                require(size == by_name[name].file_size and sha.hexdigest() == expected,
+                        "payload checksum")
+    except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeError, struct.error,
+            NotImplementedError, OverflowError) as exc:
+        raise ValueError("Invalid legacy MOCK archive: ZIP integrity") from exc
+
 
 def project_coco_image(asset, objects, category_ids, *, image_id, first_annotation_id, image_path):
     """Pure per-image projection shared by dataset export and prospective preview.

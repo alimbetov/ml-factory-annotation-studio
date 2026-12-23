@@ -13,7 +13,7 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 from .db import PROJECT_ID, initialize, latest_revision, transaction, utc_now
-from .export import build_dataset, collect_snapshot
+from .export import build_dataset, collect_snapshot, verify_legacy_mock_archive, MAX_MOCK_ARCHIVE_BYTES
 from .geometry import OPERATIONS, transform_objects, validate_objects
 from .images import MAX_BYTES, digest, import_image, transpose_png
 from .segmentation import ImageIdentity
@@ -1107,11 +1107,12 @@ class Studio:
             # A repeated UI submit of the same immutable snapshot reuses its receipt.
             if idempotency_key is None:
                 idempotency_key = "snapshot:" + fingerprint
-            stored = db.execute("SELECT snapshot_hash,receipt FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
+            stored = db.execute("SELECT rowid,snapshot_hash,receipt FROM mock_submissions WHERE project_id=? AND idempotency_key=?",
                                 (PROJECT_ID, idempotency_key)).fetchone()
             if stored:
                 if stored["snapshot_hash"] != fingerprint:
                     raise ConflictError("Этот ключ уже использован для другого набора данных")
+                verify_legacy_mock_archive(db,stored["rowid"])
                 return json.loads(stored["receipt"])
             from .storage_inventory import require_ingest_capacity
             from .storage_budget import sqlite_write_budget
@@ -1120,7 +1121,7 @@ class Studio:
                 build_dataset(PROJECT_ID,approved,skipped,catalog(db),output=archive,db=db,stale_count=len(stale))
                 size=archive.tell()
                 # SQLite's BLOB limit is finite; do not attempt an oversized insert.
-                if size>512*1024**2:raise ValueError("MOCK archive exceeds 512 MiB; export to file instead")
+                if size>MAX_MOCK_ARCHIVE_BYTES:raise ValueError("MOCK archive exceeds 512 MiB; export to file instead")
                 sqlite_write_budget(self.workspace,size)
                 receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
                            "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped-len(stale), "excludedStaleAugmentations":len(stale)}
@@ -1129,6 +1130,7 @@ class Studio:
                 archive.seek(0)
                 with db.blobopen("mock_submissions","archive",cursor.lastrowid,readonly=False) as blob:
                     while chunk:=archive.read(1024*1024):blob.write(chunk)
+                verify_legacy_mock_archive(db,cursor.lastrowid)
                 return receipt
 
     def _external_destination(self, path: Path, *, suffix=".zip") -> Path:
