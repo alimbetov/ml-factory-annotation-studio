@@ -233,13 +233,27 @@ class _MockArchiveReader:
 def verify_legacy_mock_archive(db, rowid, *, checkpoint=lambda:None):
     """Verify the persisted legacy ZIP without regenerating its old snapshot.
 
-    The manifest and checksum ledger are the existing internal integrity
-    authority. They do not supply an independently stored archive digest.
+    Return True only if the independent stored whole-archive SHA also matches.
+    Historical NULL digest rows remain explicitly unverified.
     """
     row = db.execute("SELECT project_id,typeof(archive),length(archive) "
                      "FROM mock_submissions WHERE rowid=?", (rowid,)).fetchone()
     if row is None or row[1] != "blob" or not 0 < row[2] <= MAX_MOCK_ARCHIVE_BYTES:
         raise ValueError("Invalid legacy MOCK archive: BLOB descriptor")
+
+    from .db import verify_mock_archive_schema
+    extended = verify_mock_archive_schema(db,db.execute("PRAGMA user_version").fetchone()[0])
+    archive_sha = db.execute("SELECT archive_sha FROM mock_submissions WHERE rowid=?",(rowid,)).fetchone()[0] if extended else None
+    if archive_sha is not None:
+        if not isinstance(archive_sha,str) or not re.fullmatch(r"[0-9a-f]{64}",archive_sha):
+            raise ValueError("Invalid legacy MOCK archive: independent SHA-256 descriptor")
+        sha = hashlib.sha256()
+        with db.blobopen("mock_submissions","archive",rowid,readonly=True) as blob:
+            while chunk:=blob.read(1024*1024):
+                checkpoint()
+                sha.update(chunk)
+        if sha.hexdigest()!=archive_sha:
+            raise ValueError("Invalid legacy MOCK archive: independent SHA-256 mismatch")
 
     def require(condition, detail):
         if not condition:
@@ -316,6 +330,7 @@ def verify_legacy_mock_archive(db, rowid, *, checkpoint=lambda:None):
     except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeError, struct.error,
             NotImplementedError, OverflowError) as exc:
         raise ValueError("Invalid legacy MOCK archive: ZIP integrity") from exc
+    return archive_sha is not None
 
 
 def project_coco_image(asset, objects, category_ids, *, image_id, first_annotation_id, image_path):

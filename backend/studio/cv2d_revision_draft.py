@@ -4,7 +4,7 @@ Explicit developer integration entry point only. No approval, submission or
 policy publication. SARA remains blocked until parent review and lineage contracts are integrated.
 """
 import copy
-from .db import (transaction, utc_now, protect_cv2d_drafts,
+from .db import (workspace_schema_family, set_workspace_schema_family, transaction, utc_now, protect_cv2d_drafts,
                  geometry_intent_schema_statements,verify_geometry_intent_schema,
                  verify_geometry_intent_lifecycle,iste_revision_schema_statements,verify_iste_revision_schema)
 from .images import digest, import_image
@@ -155,7 +155,7 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
     descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     bundle,frozen_claims=_policy_bundle(claims)
     with transaction(studio.db_path,write=True) as db:
-        require(db.execute("PRAGMA user_version").fetchone()[0]==7,"GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
+        require(workspace_schema_family(db)==7,"GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
         asset,old=_current_draft(studio,db,session,identifier,expected)
         _,objects,_,attributes,disposition=_saved_fields(db,identifier,old)
         # Re-read actual inserted bytes; only one source decode. All failures
@@ -229,7 +229,7 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
 # Revision-bound Geometry Intent storage. The same transaction kernel is
 # used by the explicit versioned runtime save and disposable-copy fixtures.
 def _intent_candidate_boundary(db, *, write=False):
-    require(db.execute("PRAGMA user_version").fetchone()[0] in (8,9),
+    require(workspace_schema_family(db) in (8,9),
             "GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
     if write:
         require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
@@ -252,7 +252,7 @@ def _migrate_intent_candidate_copy(db,*,checkpoint=lambda:None):
     """
     require(db.in_transaction and db.execute("PRAGMA foreign_keys").fetchone()[0]==1,
             "GEOMETRY_INTENT_TRANSACTION_REQUIRED")
-    require(db.execute("PRAGMA user_version").fetchone()[0]==7,
+    require(workspace_schema_family(db)==7,
             "GEOMETRY_INTENT_MIGRATION_REQUIRES_V7")
     require(db.execute("SELECT 1 FROM sqlite_master WHERE name='geometry_intent_evidence'").fetchone()
             is None,"GEOMETRY_INTENT_MIGRATION_UNEXPECTED_TABLE")
@@ -262,7 +262,7 @@ def _migrate_intent_candidate_copy(db,*,checkpoint=lambda:None):
     db.execute("SAVEPOINT geometry_intent_migration")
     try:
         checkpoint()
-        db.execute("PRAGMA user_version=8")
+        set_workspace_schema_family(db,8)
         _ensure_intent_candidate_table(db)
         checkpoint()
         require(db.execute("PRAGMA foreign_key_check").fetchone() is None,
@@ -408,7 +408,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
                 and isinstance(iste_chain[0],bytes) and isinstance(iste_chain[1],str)
                 and mutation is None and frozen_mask is None and frozen_iste is None
                 and iste_policy_sha is not None,"ISTE_CHAIN_SAVE_CONTEXT")
-    version=db.execute("PRAGMA user_version").fetchone()[0]
+    version=workspace_schema_family(db)
     if version==9:
         verify_iste_revision_schema(db)
         if db.execute("SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(identifier,)).fetchone():
@@ -551,7 +551,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         if iste_chain is not None:
             if version==8:
                 for sql in iste_revision_schema_statements().values():db.execute(sql)
-                db.execute("PRAGMA user_version=9")
+                set_workspace_schema_family(db,9)
             db.execute("INSERT INTO iste_revision_evidence VALUES (?,?,?,?)",
                        (identifier,number,*iste_chain))
         # Capture the exact published operation sidecar, if present.
@@ -605,7 +605,7 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
         verify_geometry_intent_schema(db)
         verify_geometry_intent_lifecycle(db,identifier)
         if iste_chain is not None:
-            require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+            require(workspace_schema_family(db)==9,"ISTE_CHAIN_VERSION_FENCE")
             verify_iste_revision_schema(db)
             stored=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
                               (identifier,number)).fetchone()
@@ -630,7 +630,7 @@ def runtime_geometry_state(studio,session,authority,identifier,expected,*,includ
     inferred origin; absence is allowed only before an asset enters v8 intent.
     """
     with transaction(studio.db_path) as db:
-        version=db.execute("PRAGMA user_version").fetchone()[0]
+        version=workspace_schema_family(db)
         asset=studio._asset(db,identifier)
         studio._expect(db,asset,expected)
         if version==7:
@@ -665,7 +665,7 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
     require((iste_pending is None and iste_chain is None) or iste_policy_sha is not None,"ISTE_AI_SAVE_POLICY")
     with transaction(studio.db_path,write=True) as db:
         source,_=_current_draft(studio,db,session,identifier,expected)
-        version=db.execute("PRAGMA user_version").fetchone()[0]
+        version=workspace_schema_family(db)
         if iste_policy_sha is not None:
             from .cv2d_policy_authority import list_current
             from .cv2d_geometry import iste_validate_draft
@@ -837,7 +837,7 @@ def _verify_iste_revision_rows(db,*,identifier=None,checkpoint=lambda:None):
     """Historical local replay. Caller owns the snapshot and backup trust anchor."""
     from .segmentation import ImageIdentity
     import sqlite3
-    require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+    require(workspace_schema_family(db)==9,"ISTE_CHAIN_VERSION_FENCE")
     verify_iste_revision_schema(db)
     old_factory=db.row_factory
     db.row_factory=sqlite3.Row
@@ -905,7 +905,7 @@ def read_runtime_iste_chain(studio,session,authority,identifier,expected):
     _scope(studio,session,authority)
     with transaction(studio.db_path) as db:
         _current_draft(studio,db,session,identifier,expected)
-        require(db.execute("PRAGMA user_version").fetchone()[0]==9,"ISTE_CHAIN_VERSION_FENCE")
+        require(workspace_schema_family(db)==9,"ISTE_CHAIN_VERSION_FENCE")
         _verify_iste_revision_rows(db,identifier=identifier)
         row=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
                        (identifier,expected)).fetchone()

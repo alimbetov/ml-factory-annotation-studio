@@ -55,7 +55,7 @@ def test_workspace_migration_and_interruption(tmp_path):
 
 
 @pytest.mark.parametrize("name,version,message", [
-    ("studio.sqlite3", 10, "новее"),
+    ("studio.sqlite3", 13, "новее"),
     ("mock-authority.sqlite3", 1, "Unsupported MOCK authority"),
     ("mock-authority.sqlite3", 7, "Unsupported MOCK authority"),
 ])
@@ -114,7 +114,7 @@ def test_schema_guard_preserves_current_creation_and_version_ranges(tmp_path, na
 
 
 @pytest.mark.parametrize("name,current,future,message", [
-    ("studio.sqlite3", 7, 10, "новее"),
+    ("studio.sqlite3", 7, 13, "новее"),
     ("mock-authority.sqlite3", 0, 1, "Unsupported MOCK authority"),
 ])
 def test_schema_guard_reads_committed_wal_version(tmp_path, monkeypatch, name, current, future, message):
@@ -170,7 +170,7 @@ def test_schema_guard_rechecks_after_readonly_probe(tmp_path,monkeypatch):
         modes.append(mode)
         if not mode:
             with closing(real_connect(path)) as raw:
-                raw.execute("PRAGMA user_version=10")
+                raw.execute("PRAGMA user_version=13")
                 raw.commit()
         return real_connect(*args,**kwargs)
     monkeypatch.setattr(sqlite3,"connect",traced)

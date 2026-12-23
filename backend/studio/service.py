@@ -12,7 +12,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from .db import PROJECT_ID, initialize, latest_revision, transaction, utc_now
+from .db import migrate_mock_archive_digest, workspace_schema_family, PROJECT_ID, initialize, latest_revision, transaction, utc_now
 from .export import build_dataset, collect_snapshot, verify_legacy_mock_archive, MAX_MOCK_ARCHIVE_BYTES
 from .geometry import OPERATIONS, transform_objects, validate_objects
 from .images import MAX_BYTES, digest, import_image, transpose_png
@@ -470,10 +470,10 @@ class Studio:
     def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
         # All existing revision writers share this boundary. An intent-bearing
         # asset cannot escape the versioned workflow by appending a legacy row.
-        if db.execute("PRAGMA user_version").fetchone()[0] in (8,9) and not intent_write:
+        if workspace_schema_family(db) in (8,9) and not intent_write:
             if db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
                 raise ValueError("GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
-        if db.execute("PRAGMA user_version").fetchone()[0]==9 and db.execute(
+        if workspace_schema_family(db)==9 and db.execute(
                 "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
             if not (intent_write and iste_chain_write):
                 raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
@@ -1112,7 +1112,8 @@ class Studio:
             if stored:
                 if stored["snapshot_hash"] != fingerprint:
                     raise ConflictError("Этот ключ уже использован для другого набора данных")
-                verify_legacy_mock_archive(db,stored["rowid"])
+                if not verify_legacy_mock_archive(db,stored["rowid"]):
+                    raise ValueError("LEGACY_MOCK_ARCHIVE_UNVERIFIED: historical receipt has no independent SHA-256")
                 return json.loads(stored["receipt"])
             from .storage_inventory import require_ingest_capacity
             from .storage_budget import sqlite_write_budget
@@ -1125,8 +1126,14 @@ class Studio:
                 sqlite_write_budget(self.workspace,size)
                 receipt = {"mode": "MOCK", "status": "MOCK_ACCEPTED", "receiptId": str(uuid.uuid4()),
                            "createdAt": utc_now(), "includedImages": len(approved), "excludedDrafts": skipped-len(stale), "excludedStaleAugmentations":len(stale)}
-                cursor=db.execute("INSERT INTO mock_submissions VALUES (?,?,?,?,zeroblob(?),?)",(PROJECT_ID,idempotency_key,
-                    fingerprint,json.dumps(receipt,ensure_ascii=False),size,receipt["createdAt"]))
+                sha=hashlib.sha256()
+                archive.seek(0)
+                while chunk:=archive.read(1024*1024):sha.update(chunk)
+                migrate_mock_archive_digest(db)
+                cursor=db.execute("""INSERT INTO mock_submissions
+                    (project_id,idempotency_key,snapshot_hash,receipt,archive,created_at,archive_sha)
+                    VALUES (?,?,?,?,zeroblob(?),?,?)""",(PROJECT_ID,idempotency_key,
+                    fingerprint,json.dumps(receipt,ensure_ascii=False),size,receipt["createdAt"],sha.hexdigest()))
                 archive.seek(0)
                 with db.blobopen("mock_submissions","archive",cursor.lastrowid,readonly=False) as blob:
                     while chunk:=archive.read(1024*1024):blob.write(chunk)

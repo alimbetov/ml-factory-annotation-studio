@@ -139,3 +139,61 @@ def test_role_summary_distinguishes_lineage_and_materialized_bytes(tmp_path):
         assert roles["assets.canonical_blob"]["logicalBytes"]==len(raw)
         assert roles["mock_submissions.archive"]["withoutStoredDigest"]==1
         assert report["publishedObjectPurge"]==report["roleSummary"]["purge"]=="BLOCKED"
+
+
+@pytest.mark.parametrize("failure",["owner","online","unknown-scope","checksum","cancel-backup","cancel-restore","sidecar","foreign-destination"])
+def test_authority_backup_restore_fails_closed(tmp_path,failure):
+    from backend.studio.authority_recovery import backup_authority,restore_authority
+    from backend.studio.mock_catalog import workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.db import transaction
+    from backend.studio.project_taxonomy import TaxonomyAuthority
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=authority.session("annotator-a","plants")
+    scope=workspace_for(authority.root,session)
+    with Studio(scope) as studio:
+        MockIntake(studio,session,authority)
+    bundle=tmp_path/"bundle"
+    dest=tmp_path/"restored"
+    def cancel():raise InterruptedError("cancel recovery")
+    if failure=="owner":
+        with pytest.raises(ValueError,match="owner"):
+            backup_authority(authority.root,bundle,owner="",offline=True)
+    elif failure=="online":
+        with pytest.raises(ValueError,match="stop all"):
+            backup_authority(authority.root,bundle,owner="owner",offline=False)
+    elif failure=="unknown-scope":
+        (authority.root/"scopes"/"unknown").mkdir()
+        with pytest.raises(ValueError,match="Unknown authority scope"):
+            backup_authority(authority.root,bundle,owner="owner",offline=True)
+    elif failure=="checksum":
+        TaxonomyAuthority(authority)
+        with transaction(authority.db,write=True) as db:
+            db.execute("UPDATE authority_taxonomy_versions SET payload=zeroblob(length(payload))")
+        with pytest.raises(ValueError,match="Authority BLOB SHA-256 mismatch"):
+            backup_authority(authority.root,bundle,owner="owner",offline=True)
+    elif failure=="cancel-backup":
+        with pytest.raises(InterruptedError,match="cancel recovery"):
+            backup_authority(authority.root,bundle,owner="owner",offline=True,checkpoint=cancel)
+    else:
+        backup=backup_authority(authority.root,bundle,owner="owner",offline=True)
+        trusted=backup["manifestSha256"]
+        if failure=="cancel-restore":
+            # Cancel only after staging has begun, not in initial preflight.
+            def staged_cancel():
+                if list(tmp_path.glob(".mock-restore-*")):cancel()
+            with pytest.raises(InterruptedError,match="cancel recovery"):
+                restore_authority(bundle,dest,trusted,owner="owner",checkpoint=staged_cancel)
+        elif failure=="sidecar":
+            (bundle/"mock-authority.sqlite3-wal").write_bytes(b"uncovered wal")
+            with pytest.raises(ValueError,match="inventory"):
+                restore_authority(bundle,dest,trusted,owner="owner")
+        else:
+            with pytest.raises(ValueError,match="inside application storage"):
+                restore_authority(bundle,scope/"other",trusted,owner="owner")
+    assert not dest.exists() and not (scope/"other").exists()
+    assert not list(tmp_path.glob(".mock-backup-*")) and not list(tmp_path.glob(".mock-restore-*"))
+    if failure in {"owner","online","unknown-scope","checksum","cancel-backup"}:
+        assert not bundle.exists()
+    with Studio(scope) as studio:
+        assert studio.get_image("demo-image")

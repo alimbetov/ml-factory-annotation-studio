@@ -324,6 +324,15 @@ def test_restore_retains_valid_historical_source_family(tmp_path, source_family_
             assert stale_reason(conn, row).startswith("STALE_AUGMENTATION")
             assert conn.execute("SELECT parent_id FROM preparation_recipes WHERE asset_id=?",
                                 (second,)).fetchone()[0] == first
+            refs={}
+            for column,sha_col in (("source_blob","source_sha"),("canonical_blob","canonical_sha")):
+                refs.update(conn.execute(f"SELECT {sha_col},length({column}) FROM assets WHERE {column} IS NOT NULL"))
+        assert studio.mirror_workspace()==len(refs)
+        assert {p.name for p in studio.content.store.root.glob("*/*")}==set(refs)
+        for sha,size in refs.items():
+            studio.content.store.verify(sha,expected_size=size)
+        with transaction(studio.db_path) as conn:
+            assert {r[0] for r in conn.execute("SELECT sha FROM content_publications WHERE state='COMMITTED'")}==set(refs)
     assert digest_file(backup) == trusted
 
 
@@ -406,6 +415,14 @@ def legacy_mock_backup(tmp_path):
         draft = studio.save("demo-image", 0, objects)
         studio.approve_mock("demo-image", draft["revision"])
         receipt = studio.mock_submit("audit-key")
+        # Represent the actual pre-extension v7 layout, using the real writer's
+        # unchanged ZIP/receipt bytes. Never infer an independent historical SHA.
+        from backend.studio.db import mock_archive_schema_statements
+        with sqlite3.connect(studio.db_path) as conn:
+            for name in mock_archive_schema_statements():
+                conn.execute(f"DROP TRIGGER {name}")
+            conn.execute("ALTER TABLE mock_submissions DROP COLUMN archive_sha")
+            conn.execute("PRAGMA user_version=7")
         studio.backup_workspace(backup)
     with sqlite3.connect(backup) as conn:
         row = conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchone()
@@ -474,7 +491,8 @@ def test_restore_retains_legacy_mock_archive_and_receipt(tmp_path, legacy_mock_b
     report = restore_workspace(backup, dest, trusted)
     assert report["legacyArchiveCountWithoutIndependentStoredDigest"] == 1
     with Studio(dest) as studio:
-        assert studio.mock_submit("audit-key") == receipt
+        with pytest.raises(ValueError, match="LEGACY_MOCK_ARCHIVE_UNVERIFIED"):
+            studio.mock_submit("audit-key")
         with sqlite3.connect(studio.db_path) as conn:
             assert conn.execute("SELECT snapshot_hash,receipt,archive FROM mock_submissions").fetchone() == row
         # A later draft must not invalidate the historic archive or receipt.
@@ -566,6 +584,8 @@ def test_mock_archive_readback_failure_rolls_back_new_receipt(tmp_path, monkeypa
             studio.mock_submit("new-key")
         with sqlite3.connect(studio.db_path) as conn:
             assert conn.execute("SELECT COUNT(*) FROM mock_submissions").fetchone() == (0,)
+            assert conn.execute("PRAGMA user_version").fetchone() == (7,)
+            assert "archive_sha" not in {r[1] for r in conn.execute("PRAGMA table_info(mock_submissions)")}
         assert studio.get_asset("demo-image") == approved
         monkeypatch.setattr(service, "build_dataset", actual)
         assert studio.mock_submit("new-key")["status"] == "MOCK_ACCEPTED"
@@ -613,3 +633,76 @@ def test_legacy_mock_archive_bounded_reads_and_cancellation(tmp_path, monkeypatc
             assert 4*1024*1024 <= sum(reads) < length
             assert conn.execute("SELECT snapshot_hash,receipt FROM mock_submissions").fetchone() == before
         assert studio.mock_submit("large-key") == receipt
+
+
+def test_independent_mock_archive_digest_migration_and_restore(tmp_path, legacy_mock_backup):
+    from backend.studio.storage_inventory import _role_summary
+    from backend.studio.db import mock_archive_schema_statements
+    from backend.studio.managed_files import verify_backup_structure
+    import io
+    import zipfile
+    from contextlib import closing
+
+    _, work, _, historical = legacy_mock_backup
+    with Studio(work) as studio:
+        receipt = studio.mock_submit("new-key")
+        assert studio.mock_submit("new-key") == receipt
+        with closing(sqlite3.connect(studio.db_path)) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()==(10,)
+            old,new = conn.execute("SELECT snapshot_hash,receipt,archive,archive_sha FROM mock_submissions ORDER BY rowid").fetchall()
+            assert old == (*historical,None)
+            assert new[3] == hashlib.sha256(new[2]).hexdigest()
+            roles = _role_summary(conn,checkpoint=lambda:None)["roles"]["mock_submissions.archive"]
+            assert roles["materialized"]==2 and roles["withoutStoredDigest"]==1 and roles["invalidDescriptor"]==0
+            for sql in ("UPDATE mock_submissions SET archive_sha=NULL",
+                        "DELETE FROM mock_submissions",
+                        "INSERT OR REPLACE INTO mock_submissions SELECT * FROM mock_submissions",
+                        """INSERT INTO mock_submissions SELECT project_id,'without-sha',snapshot_hash,receipt,archive,created_at,NULL FROM mock_submissions LIMIT 1"""):
+                with pytest.raises(sqlite3.IntegrityError):
+                    conn.execute(sql)
+        backup=tmp_path/"verified.sqlite3"
+        studio.backup_workspace(backup)
+    report=restore_workspace(backup,tmp_path/"verified",digest_file(backup))
+    assert report["legacyArchiveCountWithoutIndependentStoredDigest"]==1
+    assert report["verifiedLegacyArchiveCount"]==1
+    with Studio(tmp_path/"verified") as restored:
+        assert restored.mock_submit("new-key")==receipt
+        with pytest.raises(ValueError,match="LEGACY_MOCK_ARCHIVE_UNVERIFIED"):
+            restored.mock_submit("audit-key")
+        with closing(sqlite3.connect(restored.db_path)) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()==(10,)
+    # Simulate coherent replacement of the ZIP, including the manifest and
+    # checksum ledger, by an external writer. It still cannot match the
+    # independently persisted digest. Retain the exact original trigger.
+    with zipfile.ZipFile(io.BytesIO(new[2])) as archive:
+        payload={name:archive.read(name) for name in archive.namelist()}
+    payload["instances.json"]+=b" "
+    manifest=json.loads(payload["manifest.json"])
+    for entry in manifest["files"]:
+        if entry["path"]=="instances.json":
+            entry["sizeBytes"]=len(payload["instances.json"])
+            entry["sha256"]=hashlib.sha256(payload["instances.json"]).hexdigest()
+    payload["manifest.json"]=encoded(manifest)
+    payload["checksums.sha256"]="".join(
+        f"{hashlib.sha256(value).hexdigest()}  {name}\n"
+        for name,value in sorted(payload.items()) if name!="checksums.sha256").encode()
+    output=io.BytesIO()
+    with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+        for name,value in payload.items():archive.writestr(name,value)
+    from backend.studio.export import verify_legacy_mock_archive
+    with closing(sqlite3.connect(backup)) as conn:
+        trigger="mock_submissions_archive_no_update"
+        conn.execute(f"DROP TRIGGER {trigger}")
+        conn.execute("UPDATE mock_submissions SET archive=? WHERE idempotency_key='new-key'",(output.getvalue(),))
+        # The historical row demonstrates that the altered ZIP is internally
+        # consistent even though its bytes no longer match the new digest.
+        conn.execute("UPDATE mock_submissions SET archive=? WHERE idempotency_key='audit-key'",(output.getvalue(),))
+        conn.execute(mock_archive_schema_statements()[trigger])
+        conn.commit()
+        old_id=conn.execute("SELECT rowid FROM mock_submissions WHERE idempotency_key='audit-key'").fetchone()[0]
+        assert verify_legacy_mock_archive(conn,old_id) is False
+    with pytest.raises(ValueError,match="independent SHA-256 mismatch"):
+        verify_backup_structure(backup)
+    with pytest.raises(ValueError,match="independent SHA-256 mismatch"):
+        restore_workspace(backup,tmp_path/"rejected",digest_file(backup))
+    assert not (tmp_path/"rejected").exists()

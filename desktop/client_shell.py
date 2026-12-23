@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Qt, QSize, QStandardPaths
 from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
-from backend.studio.db import PROJECT_ID, transaction
+from backend.studio.db import ARCHIVE_SCHEMA_FAMILIES, workspace_schema_family, PROJECT_ID, transaction
 from desktop.studio_icons import icon_button
 from backend.studio.mock_catalog import (MockSession, MockCatalog, open_mock_catalog, MEMBERS, PROJECTS, projects_for,
     workspace_for)
@@ -50,8 +50,11 @@ from backend.studio.mock_submission import geometry_local
 def mock_receipts(studio):
     """Read existing committed legacy Mock receipts, not server review records."""
     with transaction(studio.db_path) as db:
-        return [json.loads(row["receipt"]) for row in db.execute(
-            "SELECT receipt FROM mock_submissions WHERE project_id=? ORDER BY created_at DESC",
+        digest_column=("archive_sha" if db.execute("PRAGMA user_version").fetchone()[0] in ARCHIVE_SCHEMA_FAMILIES else "NULL")
+        return [dict(json.loads(row["receipt"]),archiveDigestStatus=(
+                    "SHA-256 RECORDED / NOT RECHECKED" if row["archive_sha"] is not None
+                    else "HISTORICAL SHA-256 UNVERIFIED")) for row in db.execute(
+            f"SELECT receipt,{digest_column} AS archive_sha FROM mock_submissions WHERE project_id=? ORDER BY created_at DESC",
             (PROJECT_ID,),
         )]
 
@@ -994,7 +997,7 @@ class ClientWindow(StudioWindow):
         if mode=="CV2D":
             # Inventory only; full policy/source replay is the existing stage gate.
             with transaction(self.studio.db_path) as db:
-                cv2d_blocked=db.execute("PRAGMA user_version").fetchone()[0]!=7
+                cv2d_blocked=workspace_schema_family(db)!=7
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2d_revision_drafts'").fetchone():
                     evidence={(r["asset_id"],r["revision"]) for r in db.execute("SELECT asset_id,revision FROM cv2d_revision_drafts")}
         count=0
@@ -1170,7 +1173,7 @@ class ClientWindow(StudioWindow):
                 augmentation="BLOCKED" if asset and asset["operation"]=="PREPARE" else "NOT_APPLICABLE"))
         for receipt in mock_receipts(self.studio):
             text=(f"LEGACY LOCAL MOCK | {receipt['status']} | {receipt['createdAt']} | "
-                  f"images={receipt['includedImages']} | {receipt['receiptId']}")
+                  f"images={receipt['includedImages']} | {receipt['receiptId']} | {receipt['archiveDigestStatus']}")
             items.append(dict(key="legacy:"+receipt["receiptId"],name="LEGACY LOCAL MOCK",date=receipt["createdAt"],
                 revision=0,review="LEGACY",local="LEGACY",text=text,detail=text,search=text))
         return items

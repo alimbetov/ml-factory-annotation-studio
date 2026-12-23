@@ -3142,9 +3142,9 @@ class StudioWindow(QMainWindow):
 
     def _read_geometry_state(self,asset):
         # Standalone editor has no project authority to verify saved intent.
-        from backend.studio.db import transaction
+        from backend.studio.db import transaction, workspace_schema_family
         with transaction(self.studio.db_path) as db:
-            version=db.execute("PRAGMA user_version").fetchone()[0]
+            version=workspace_schema_family(db)
             if version in (8,9) and db.execute(
                 "SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",(asset["id"],)).fetchone():
                 raise ValueError("Geometry Intent требует проектного редактора MOCK")

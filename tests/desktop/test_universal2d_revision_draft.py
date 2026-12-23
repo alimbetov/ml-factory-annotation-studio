@@ -2888,8 +2888,9 @@ def test_iste_ordered_chain_split_roundtrip_and_cancel():
         build_iste_operation_chain(*args,ops,checkpoint=cancel)
     assert len(base)==1 and claims["a"]["sourceTool"]=="DRAW"
 
+@pytest.mark.parametrize("archive_extended",[False,True])
 @pytest.mark.parametrize("failure",[False,True])
-def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failure):
+def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failure,archive_extended):
     import numpy as np
     from backend.studio.segmentation import Proposal,Prompts
     from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
@@ -2902,6 +2903,10 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
     session=MockSession("annotator-a","plants")
     workspace=workspace_for(authority.root,session)
     with Studio(workspace) as studio:
+        if archive_extended:
+            from backend.studio.db import migrate_mock_archive_digest
+            with transaction(studio.db_path,write=True) as db:
+                migrate_mock_archive_digest(db)
         identifier,draft,_=setup(tmp_path,studio,session,authority)
         d,t=TaxonomyAuthority(authority).current(session)
         p=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="iste-chain",
@@ -2931,7 +2936,7 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
             with pytest.raises(RuntimeError,match="chain publication fault"):save()
             assert studio.get_asset(identifier)==base
             with transaction(studio.db_path) as db:
-                assert db.execute("PRAGMA user_version").fetchone()[0]==8
+                assert db.execute("PRAGMA user_version").fetchone()[0]==(11 if archive_extended else 8)
                 assert db.execute("SELECT 1 FROM sqlite_master WHERE name='iste_revision_evidence'").fetchone() is None
             return
         result=save();saved=result["asset"]
@@ -2943,13 +2948,13 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
         with pytest.raises(ValueError,match="ISTE_CHAIN_VERSIONED_SAVE_REQUIRED"):
             save_runtime_geometry_draft(studio,session,authority,identifier,saved["revision"],final,facts,intent)
         with transaction(studio.db_path) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0]==9
+            assert db.execute("PRAGMA user_version").fetchone()[0]==(12 if archive_extended else 9)
             with pytest.raises(ValueError,match="Restore requires schema v7"):
                 verify_database(db,allow_candidate_v8=True)
             verify_database(db,allow_candidate_v9=True)
         from backend.studio import db as schema
         with monkeypatch.context() as legacy:
-            legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(9)))
+            legacy.setattr(schema,"WORKSPACE_SCHEMA_VERSIONS",tuple(range(10)) if archive_extended else tuple(range(9)))
             with pytest.raises(ValueError,match="новее"):
                 with transaction(studio.db_path,write=True):pytest.fail("v9 reached v8 writer")
         first_saved=saved
@@ -2981,7 +2986,7 @@ def test_iste_chain_atomic_v9_save_reopen_and_restore(tmp_path,monkeypatch,failu
         downgraded=tmp_path/"downgraded-v8.sqlite3"
         shutil.copyfile(backup,downgraded)
         with closing(sqlite3.connect(downgraded)) as db:
-            db.execute("PRAGMA user_version=8");db.commit()
+            db.execute(f"PRAGMA user_version={11 if archive_extended else 8}");db.commit()
         damaged_sha=digest(downgraded.read_bytes())
         rejected=tmp_path/"downgraded-v8-restore"
         with pytest.raises(ValueError,match="ISTE revision schema/version mismatch"):

@@ -199,3 +199,114 @@ def test_v31_replayable_origins(tmp_path,origin,prepared):
         review.claim("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],cv2d=True)
         assert review.decide("reviewer-plants",session.user_id,job["id"],receipt["receiptId"],
                              "APPROVED","",cv2d=True)["decision"]=="APPROVED"
+
+
+def test_offline_shared_authority_and_cas_isolated_recovery(tmp_path):
+    """Actual policy, receipt, independent review, local image and video scope."""
+    import sqlite3
+    from backend.studio.authority_recovery import backup_authority,restore_authority
+    from backend.studio.team_lead import TeamLead
+    from backend.studio.mock_dataset import MockDatasetRegistry
+    from backend.studio.cv2d_dataset_recipe import recipe
+    from backend.studio.images import digest as bytes_digest
+    from backend.studio.mock_submission import strict_json
+
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    a=authority.session("annotator-a","plants")
+    b=authority.session("annotator-b","plants")
+    a_scope=workspace_for(authority.root,a)
+    b_scope=workspace_for(authority.root,b)
+    owner="local test owner"
+    with Studio(a_scope) as studio:
+        identifier,rev,p,admin=make(tmp_path,studio,a,authority)
+        policy_sha=publish(authority,admin,p)
+        out=MockOutbox(studio,a,authority)
+        job=out.stage_cv2d(identifier,rev)
+        receipt=out.send(job["id"])
+        reviewer="reviewer-plants"
+        review=MockReview(authority)
+        review.claim(reviewer,a.user_id,job["id"],receipt["receiptId"],cv2d=True)
+        result=review.decide(reviewer,a.user_id,job["id"],receipt["receiptId"],"APPROVED","",cv2d=True)
+        assert result["decision"]=="APPROVED"
+        reviewed=review.preview(reviewer,a.user_id,job["id"],cv2d=True)
+        asset=studio.get_asset(identifier)
+        canonical=studio.get_image(identifier)
+        studio.mirror_workspace()
+        # Source CAS corruption is recoverable from the verified SQLite authority.
+        studio.content.store.path_for(bytes_digest(canonical)).write_bytes(b"damaged mirror")
+        with pytest.raises(TimeoutError):
+            backup_authority(authority.root,tmp_path/"locked",owner=owner,offline=True)
+        assert not (tmp_path/"locked").exists()
+    with Studio(b_scope) as studio:
+        intake=MockIntake(studio,b,authority)
+        video=next(source for source in authority.list_sources(b) if source.media_type.startswith("video/"))
+        authority.change_lease(b,video.task_id,0,"claim")
+        frames=intake.receive(video,interval=1)
+        with transaction(studio.db_path) as db:
+            video_rows=[tuple(row) for row in db.execute("SELECT id,source_sha,size_bytes FROM video_sources")]
+            frame_rows=[tuple(row) for row in db.execute("SELECT asset_id,frame_sha FROM video_frames ORDER BY asset_id")]
+        assert video_rows and frame_rows
+    lead=TeamLead(authority,"reviewer-plants")
+    lead.set_member("annotator-b",False)
+    with pytest.raises(PermissionError):authority.session("annotator-b","plants")
+    registry=MockDatasetRegistry(authority)
+    original_pool=registry.preview_recipe(reviewer,"recovery",recipe(),policy_sha)
+    bundle=tmp_path/"bundle"
+    backup=backup_authority(authority.root,bundle,owner=owner,offline=True)
+    assert backup["scopeCount"]==2
+    trusted=backup["manifestSha256"]
+    original_authority=authority.db.read_bytes()
+    with pytest.raises(ValueError,match="owner"):
+        restore_authority(bundle,tmp_path/"wrong-owner",trusted,owner="different owner")
+    with pytest.raises(ValueError,match="new"):
+        restore_authority(bundle,authority.root,trusted,owner=owner)
+    dest=tmp_path/"recovered"
+    report=restore_authority(bundle,dest,trusted,owner=owner)
+    assert report["status"]=="MOCK_AUTHORITY_AND_REFERENCED_CAS_RESTORED_ISOLATED"
+    manifest=strict_json((bundle/"manifest.json").read_bytes())
+    assert set(report["scopes"])=={a_scope.name,b_scope.name}
+    recovered=MockCatalog(dest)
+    sa=recovered.session(a.user_id,a.project_id)
+    with pytest.raises(PermissionError):recovered.session(b.user_id,b.project_id)
+    with Studio(workspace_for(recovered.root,sa)) as studio:
+        assert studio.get_asset(identifier)==asset
+        assert studio.get_image(identifier)==canonical
+        out=MockOutbox(studio,sa,recovered)
+        assert out.send(job["id"])==receipt
+        assert MockReview(recovered).preview(reviewer,sa.user_id,job["id"],cv2d=True)==reviewed
+        assert MockDatasetRegistry(recovered).preview_recipe(reviewer,"recovery",recipe(),policy_sha)==original_pool
+    # The revoked scope is still preserved; no permission bypass on session
+    # open, and only the owner-directed isolated data copy is inspected here.
+    with transaction(dest/"scopes"/b_scope.name/"studio.sqlite3") as db:
+        assert [tuple(row) for row in db.execute("SELECT id,source_sha,size_bytes FROM video_sources")]==video_rows
+        assert [tuple(row) for row in db.execute("SELECT asset_id,frame_sha FROM video_frames ORDER BY asset_id")]==frame_rows
+    from backend.studio.content_store import ContentStore
+    for key,entry in manifest["scopes"].items():
+        store=ContentStore(dest/"scopes"/key/"objects")
+        assert {p.name for p in store.root.glob("*/*")}==set(entry["cas"])
+        for sha,size in entry["cas"].items():store.verify(sha,expected_size=size)
+    assert authority.db.read_bytes()==original_authority
+    assert (a_scope/"objects"/bytes_digest(canonical)[:2]/bytes_digest(canonical)).read_bytes()==b"damaged mirror"
+    assert not (tmp_path/"wrong-owner").exists()
+    # External manifest anchor detects a coherent change to the DB and
+    # recomputed per-file and internal manifest checksums.
+    import hashlib
+    authority_backup=bundle/"mock-authority.sqlite3"
+    with sqlite3.connect(authority_backup) as conn:
+        conn.execute("UPDATE team_membership SET active=1")
+    manifest["authority"]["sha256"]=hashlib.sha256(authority_backup.read_bytes()).hexdigest()
+    manifest["authority"]["sizeBytes"]=authority_backup.stat().st_size
+    (bundle/"manifest.json").write_bytes(json.dumps(manifest,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode())
+    with pytest.raises(ValueError,match="manifest SHA-256 mismatch"):
+        restore_authority(bundle,tmp_path/"tampered",trusted,owner=owner)
+    assert not (tmp_path/"tampered").exists()
+    # A missing local scope cannot be called a complete authority snapshot
+    # merely because the shared database and receipt archive still exist.
+    missing=tmp_path/"missing-scope"
+    a_scope.rename(missing)
+    try:
+        with pytest.raises(ValueError,match="missing local scope"):
+            backup_authority(authority.root,tmp_path/"incomplete",owner=owner,offline=True)
+        assert not (tmp_path/"incomplete").exists()
+    finally:
+        missing.rename(a_scope)

@@ -20,7 +20,10 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-WORKSPACE_SCHEMA_VERSIONS = tuple(range(10))
+WORKSPACE_SCHEMA_VERSIONS = tuple(range(13))
+# Physical versions 10/11/12 retain the geometry families 7/8/9
+# with independent legacy MOCK archive digests. Older binaries fence them.
+ARCHIVE_SCHEMA_FAMILIES = {10:7,11:8,12:9}
 AUTHORITY_SCHEMA_VERSIONS = (0,)
 
 
@@ -29,6 +32,68 @@ def _require_schema_version(db, supported, message):
     if version not in supported:
         raise ValueError(message)
     return version
+
+
+def workspace_schema_family(db):
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    return ARCHIVE_SCHEMA_FAMILIES.get(version,version)
+
+
+def set_workspace_schema_family(db, family):
+    if family not in (7,8,9):
+        raise ValueError("Unsupported workspace schema family")
+    current = db.execute("PRAGMA user_version").fetchone()[0]
+    db.execute(f"PRAGMA user_version={family+3 if current in ARCHIVE_SCHEMA_FAMILIES else family}")
+
+
+def mock_archive_schema_statements():
+    return {
+        **{f"mock_submissions_archive_no_{action.lower()}":f"""CREATE TRIGGER mock_submissions_archive_no_{action.lower()}
+            BEFORE {action} ON mock_submissions
+            BEGIN SELECT RAISE(ABORT,'Immutable MOCK archive'); END""" for action in ("UPDATE","DELETE")},
+        "mock_submissions_archive_no_replace": """CREATE TRIGGER mock_submissions_archive_no_replace
+            BEFORE INSERT ON mock_submissions WHEN EXISTS(
+                SELECT 1 FROM mock_submissions WHERE project_id=NEW.project_id AND idempotency_key=NEW.idempotency_key)
+            BEGIN SELECT RAISE(ABORT,'Immutable MOCK archive'); END""",
+        "mock_submissions_archive_require_sha": """CREATE TRIGGER mock_submissions_archive_require_sha
+            BEFORE INSERT ON mock_submissions WHEN NEW.archive_sha IS NULL OR
+                typeof(NEW.archive_sha)!='text' OR length(NEW.archive_sha)!=64 OR NEW.archive_sha GLOB '*[^0-9a-f]*'
+            BEGIN SELECT RAISE(ABORT,'MOCK archive SHA-256 required'); END""",
+    }
+
+
+def verify_mock_archive_schema(db, version):
+    """Reject a missing or downgraded extension before mutable open."""
+    columns = {r[1]:tuple(r[2:]) for r in db.execute("PRAGMA table_info(mock_submissions)")}
+    triggers = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='mock_submissions'"))
+    expected = mock_archive_schema_statements()
+    extended = version in ARCHIVE_SCHEMA_FAMILIES
+    if not extended:
+        if "archive_sha" in columns or set(expected)&set(triggers):
+            raise ValueError("MOCK_ARCHIVE_SCHEMA_VERSION")
+        return False
+    def normalized(sql):return " ".join(sql.strip().rstrip(";").split())
+    if (columns.get("archive_sha") != ("TEXT",0,None,0)
+            or set(triggers)!=set(expected)
+            or any(not triggers[name] or normalized(triggers[name])!=normalized(sql) for name,sql in expected.items())):
+        raise ValueError("MOCK_ARCHIVE_SCHEMA_INCOMPLETE")
+    return True
+
+
+def migrate_mock_archive_digest(db):
+    """Caller owns the write transaction; do not attest historical archives."""
+    if not db.in_transaction:
+        raise ValueError("MOCK archive migration requires transaction")
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if verify_mock_archive_schema(db,version):
+        return
+    if version not in (7,8,9):
+        raise ValueError("MOCK_ARCHIVE_SCHEMA_VERSION")
+    db.execute("ALTER TABLE mock_submissions ADD COLUMN archive_sha TEXT")
+    for sql in mock_archive_schema_statements().values():
+        db.execute(sql)
+    db.execute(f"PRAGMA user_version={version+3}")
+    verify_mock_archive_schema(db,version+3)
 
 
 def geometry_intent_schema_statements():
@@ -133,7 +198,7 @@ def verify_geometry_intent_lifecycle(db,identifier=None):
     missing record with no surviving earlier anchor. Restore must also pin
     the independent expected backup SHA.
     """
-    if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):
+    if workspace_schema_family(db) not in (8,9):
         raise ValueError("GEOMETRY_INTENT_CANDIDATE_REQUIRES_V8")
     params=() if identifier is None else (identifier,)
     scope="" if identifier is None else " WHERE asset_id=?"
@@ -157,14 +222,16 @@ def verify_geometry_intent_lifecycle(db,identifier=None):
 
 
 def has_geometry_intent(db,identifier):
-    return (db.execute("PRAGMA user_version").fetchone()[0] in (8,9)
+    return (workspace_schema_family(db) in (8,9)
             and db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? LIMIT 1",
                            (identifier,)).fetchone() is not None)
 
 
 def _check_runtime_schema(db, name):
     if name == "studio.sqlite3":
-        version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        physical=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        verify_mock_archive_schema(db,physical)
+        version=ARCHIVE_SCHEMA_FAMILIES.get(physical,physical)
         if version in (8,9):
             verify_geometry_intent_schema(db)
             require_geometry_intent_anchor(db)
@@ -290,12 +357,12 @@ def initialize(path: Path) -> None:
     db = connect(path)
     try:
         version=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
-        if version in (8,9):
-            # Never run the legacy bootstrap (which sets user_version=7).
+        if version in (8,9,11,12):
+            # Never run the legacy geometry-family bootstrap.
             db.execute("BEGIN IMMEDIATE")
             _check_runtime_schema(db,path.name)
-            if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):
-                raise ValueError("GEOMETRY_INTENT_SCHEMA_CHANGED")
+            if db.execute("PRAGMA user_version").fetchone()[0]!=version:
+                raise ValueError("WORKSPACE_SCHEMA_CHANGED")
             db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'",(utc_now(),))
             db.commit()
             return
@@ -445,8 +512,8 @@ def initialize(path: Path) -> None:
             CREATE TRIGGER IF NOT EXISTS mask_operation_events_no_delete
                 BEFORE DELETE ON mask_operation_events
                 BEGIN SELECT RAISE(ABORT,'Immutable mask operation evidence'); END;
-            PRAGMA user_version=7;
         """)
+        set_workspace_schema_family(db,7)
         protect_cv2d_drafts(db)
         now = utc_now()
         db.execute("UPDATE desktop_jobs SET state='INTERRUPTED_UNVERIFIED',finished_at=? WHERE state='RUNNING'", (now,))

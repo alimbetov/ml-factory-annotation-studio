@@ -131,3 +131,31 @@ class WorkspaceSchemaFenceTests(unittest.TestCase):
                     self.assertEqual(int.from_bytes(path.read_bytes()[60:64], "big"), actual)
                     self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], declared)
                     self._reject_all_open_paths(path, message, wal=wal)
+
+    def test_archive_extension_preserves_geometry_families_and_attests_physical_schema(self):
+        for version in (7,8,9):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
+                path=self._workspace(folder,version)
+                with db.transaction(path,write=True) as conn:
+                    db.migrate_mock_archive_digest(conn)
+                    self.assertEqual(db.workspace_schema_family(conn),version)
+                db.initialize(path)
+                with db.transaction(path) as conn:
+                    self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0],version+3)
+                with closing(sqlite3.connect(path)) as raw:
+                    raw.execute(f"PRAGMA user_version={version}")
+                    raw.commit()
+                self._reject_all_open_paths(path,"MOCK_ARCHIVE_SCHEMA_VERSION")
+
+    def test_archive_schema_missing_or_noop_trigger_rejects_before_mutable_open(self):
+        for change in ("missing","noop"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                path=self._workspace(folder,7)
+                with db.transaction(path,write=True) as conn:
+                    db.migrate_mock_archive_digest(conn)
+                with closing(sqlite3.connect(path)) as raw:
+                    raw.execute("DROP TRIGGER mock_submissions_archive_no_update")
+                    if change=="noop":
+                        raw.execute("CREATE TRIGGER mock_submissions_archive_no_update BEFORE UPDATE ON mock_submissions BEGIN SELECT 1; END")
+                    raw.commit()
+                self._reject_all_open_paths(path,"MOCK_ARCHIVE_SCHEMA_INCOMPLETE")

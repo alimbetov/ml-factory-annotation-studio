@@ -40,6 +40,8 @@ def _role_summary(db,*,checkpoint):
         if table not in tables:continue
         result={"materialized":0,"logicalBytes":0,"provenanceOnly":0,
                 "missingRequired":0,"invalidDescriptor":0,"withoutStoredDigest":0}
+        if table=="mock_submissions" and any(r[1]=="archive_sha" for r in db.execute("PRAGMA table_info(mock_submissions)")):
+            sha="archive_sha"
         column=sha if sha is not None else "NULL"
         for size,declared,kind in db.execute(f"SELECT length({blob}),{column},typeof({blob}) FROM {table}"):
             checkpoint()
@@ -49,10 +51,10 @@ def _role_summary(db,*,checkpoint):
                 continue
             result["materialized"]+=1
             result["logicalBytes"]+=size
-            if kind!="blob" or size<=0 or (sha is not None and
+            if kind!="blob" or size<=0 or (sha is not None and not (table=="mock_submissions" and declared is None) and
                     (not isinstance(declared,str) or not SHA.fullmatch(declared))):
                 result["invalidDescriptor"]+=1
-            if sha is None:result["withoutStoredDigest"]+=1
+            if sha is None or (table=="mock_submissions" and declared is None):result["withoutStoredDigest"]+=1
         roles[table+"."+blob]=result
     return {"scope":"DECLARED_ROLE_PRESENCE_NOT_VERIFIED_CAS_REFERENCES","roles":roles,
             "purge":"BLOCKED"}

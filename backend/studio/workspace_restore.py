@@ -63,7 +63,9 @@ def _verify_source_family(db,tables,checkpoint):
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
     # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
     # qualification and admission to submission/training remain separate.
-    version=db.execute("PRAGMA user_version").fetchone()[0]
+    from .db import workspace_schema_family, verify_mock_archive_schema
+    verify_mock_archive_schema(db,db.execute("PRAGMA user_version").fetchone()[0])
+    version=workspace_schema_family(db)
     if version!=7 and not (allow_candidate_v8 is True and version==8) and not (allow_candidate_v9 is True and version==9):
         raise ValueError("Restore requires schema v7")
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
@@ -213,7 +215,9 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,a
             db.execute("PRAGMA foreign_keys=ON")
             tables,count,total=verify_database(db,checkpoint=checkpoint,
                                                allow_candidate_v8=allow_candidate_v8,allow_candidate_v9=allow_candidate_v9)
-            version=db.execute("PRAGMA user_version").fetchone()[0]
+            from .db import workspace_schema_family, ARCHIVE_SCHEMA_FAMILIES
+            physical=db.execute("PRAGMA user_version").fetchone()[0]
+            version=workspace_schema_family(db)
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("BEGIN IMMEDIATE")
             now=time.time()
@@ -232,7 +236,8 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,a
             # current remote authority. Do not replay or downgrade accepted jobs.
             semantic_packages=db.execute("SELECT COUNT(*) FROM semantic_outbox").fetchone()[0] if "semantic_outbox" in tables else 0
             taxonomy_snapshots=db.execute("SELECT COUNT(*) FROM project_taxonomy_snapshots").fetchone()[0] if "project_taxonomy_snapshots" in tables else 0
-            legacy_archives=db.execute("SELECT COUNT(*) FROM mock_submissions").fetchone()[0] if "mock_submissions" in tables else 0
+            legacy_archives=db.execute("SELECT COUNT(*) FROM mock_submissions"+(" WHERE archive_sha IS NULL" if physical in ARCHIVE_SCHEMA_FAMILIES else "")).fetchone()[0]
+            verified_archives=db.execute("SELECT COUNT(*) FROM mock_submissions").fetchone()[0]-legacy_archives
             scope=db.execute("SELECT project_id,user_id FROM project_workflow_scope WHERE singleton=1").fetchone() if "project_workflow_scope" in tables else None
             db.execute("""CREATE TABLE IF NOT EXISTS restore_evidence (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT, backup_sha TEXT NOT NULL,
@@ -259,6 +264,7 @@ def restore_workspace(backup,destination,expected_sha,*,checkpoint=lambda:None,a
                 "verifiedSemanticArchiveCount":semantic_packages,
                 "verifiedTaxonomySnapshotCount":taxonomy_snapshots,
                 "legacyArchiveCountWithoutIndependentStoredDigest":legacy_archives,
+                "verifiedLegacyArchiveCount":verified_archives,
                 "sharedAuthorityRestored":False,"remoteReceiptRevalidationRequired":True}
     finally:
         partial.unlink(missing_ok=True)

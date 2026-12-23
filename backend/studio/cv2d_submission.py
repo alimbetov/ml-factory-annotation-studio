@@ -2,7 +2,7 @@
 from datetime import datetime
 import io
 import zipfile
-from .db import transaction
+from .db import workspace_schema_family, transaction
 from .images import digest,import_image
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
 from .source_local import is_local,raw_bytes
@@ -82,7 +82,7 @@ def is_v3(raw):
 def require_submission_schema(db):
     # Existing v3/v3.1 wire cannot carry Geometry Intent. Keep the approved
     # whole-workspace v8 denial, including the archive freeze boundary.
-    require(db.execute("PRAGMA user_version").fetchone()[0]==7,
+    require(workspace_schema_family(db)==7,
             "GEOMETRY_INTENT_SUBMISSION_NOT_ADMITTED")
 
 

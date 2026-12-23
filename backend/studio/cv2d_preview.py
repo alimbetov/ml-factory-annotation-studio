@@ -6,7 +6,7 @@ are never changed. The existing worker owns cancellation/publication.
 import io
 import numpy as np
 from PIL import Image,ImageDraw
-from .db import transaction
+from .db import workspace_schema_family, transaction
 from .project_taxonomy import TaxonomyAuthority,parse_snapshot
 from .cv2d_revision_draft import _scope,_context,_policy_bundle,_current_draft,_read_intent_candidate
 from .cv2d_policy_authority import verify_pins
@@ -28,7 +28,7 @@ def preview_tasks(studio,session,authority,identifier,number,claims,*,checkpoint
         checkpoint()
         _,results=build_evidence_set(d,t,rev,frozen,checkpoint=checkpoint)
         png=asset["canonical_blob"]
-        version=db.execute("PRAGMA user_version").fetchone()[0]
+        version=workspace_schema_family(db)
         intent_checks=None
         if version in (8,9) or preview_intent:
             saved={}
@@ -143,7 +143,7 @@ def derived_background_confirmed(studio,session,authority,identifier,number,obje
     d,t=TaxonomyAuthority(authority).current(session)
     if parse_snapshot(d,t)!=snapshot:return False
     with transaction(studio.db_path) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] not in (8,9):return False
+        if workspace_schema_family(db) not in (8,9):return False
         if not db.execute("SELECT 1 FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
                           (identifier,number)).fetchone():return False
         _,rev,provenance=_context(studio,db,session,authority,identifier,number,d,t)
