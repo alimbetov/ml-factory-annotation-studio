@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'docs/specs/annotation-studio-universal2d-medical-scientific-v1.4.md'
       - 'scripts/qualify_native_npy.py'
       - 'scripts/qualify_native_plane.py'
       - 'scripts/NativePlaneOracle.java'

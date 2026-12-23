@@ -2,7 +2,7 @@ name: COCO Preview exact-SHA qualification
 
 on:
   push:
-    branches: [feature/coco-preview-r1]
+    branches: [main, feature/coco-preview-r1]
   pull_request:
     branches: [main]
     paths:
