@@ -174,3 +174,111 @@ def test_restore_empty_optional_cv2d_table_keeps_legacy_workspace(tmp_path):
     restore_workspace(backup,dest,digest_file(backup))
     with Studio(dest) as studio:
         assert studio.get_asset("demo-image")==expected
+
+
+@pytest.mark.parametrize("format", ["PNG", "JPEG"])
+def test_restore_rejects_missing_root_photo_original(tmp_path, format):
+    """A fresh backup digest cannot substitute for missing source bytes."""
+    from contextlib import closing
+    from PIL import Image
+    from backend.studio.managed_files import verify_backup_structure
+    from backend.studio.preparation import Recipe
+
+    source = tmp_path / ("source.png" if format == "PNG" else "source.jpg")
+    Image.new("RGB", (128, 96), (20, 100, 220)).save(source, format=format)
+    original = source.read_bytes()
+    backup = tmp_path / "backup.sqlite3"
+    with Studio(tmp_path / "work") as studio:
+        root = studio.import_file(source)
+        child = studio.prepare_image(root["id"], 0, Recipe(crop=(16, 8, 64, 48)))
+        child_image = studio.get_image(child["id"])
+        studio.backup_workspace(backup)
+    trusted = digest_file(backup)
+    restored = tmp_path / "valid-restore"
+    restore_workspace(backup, restored, trusted)
+    with Studio(restored) as studio:
+        assert studio.get_image(child["id"]) == child_image
+        with closing(sqlite3.connect(studio.db_path)) as raw:
+            assert raw.execute("SELECT source_blob FROM assets WHERE id=?",
+                               (root["id"],)).fetchone() == (original,)
+            # PREPARE descendants intentionally have no duplicate original.
+            assert raw.execute("SELECT source_blob FROM assets WHERE id=?",
+                               (child["id"],)).fetchone() == (None,)
+
+    import shutil
+    damaged = tmp_path / "damaged.sqlite3"
+    shutil.copyfile(backup, damaged)
+    with closing(sqlite3.connect(damaged)) as raw:
+        raw.execute("UPDATE assets SET source_blob=NULL WHERE id=?", (root["id"],))
+        raw.commit()
+    checksum = digest_file(damaged)
+    dest = tmp_path / "rejected-restore"
+    with pytest.raises(ValueError, match="Missing authoritative photo source"):
+        restore_workspace(damaged, dest, checksum)
+    assert not dest.exists()
+    with pytest.raises(ValueError, match="Missing authoritative photo source"):
+        verify_backup_structure(damaged)
+    assert digest_file(damaged) == checksum
+    assert digest_file(backup) == trusted
+
+
+@pytest.mark.parametrize("damage", ["missing_frame", "wrong_source_id", "wrong_source_sha",
+                                      "wrong_group", "wrong_project"])
+def test_restore_requires_root_video_frame_source(tmp_path, damage):
+    """Missing frame linkage is not a valid optional source BLOB."""
+    import os
+    import shutil
+    from contextlib import closing
+    from backend.studio.managed_files import verify_backup_structure
+    from backend.studio.mock_video import demo_video
+    from backend.studio.preparation import Recipe
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        if os.environ.get("MLF_REQUIRE_FFMPEG") == "1":
+            pytest.fail("FFmpeg/ffprobe are required in this CI job")
+        pytest.skip("FFmpeg and ffprobe are not installed")
+    video = tmp_path / "source.mp4"
+    video.write_bytes(demo_video())
+    backup = tmp_path / "backup.sqlite3"
+    with Studio(tmp_path / "work") as studio:
+        frames = studio.import_video(video, 1)
+        root = frames[0]
+        child = studio.prepare_image(root["id"], 0, Recipe(crop=(0, 0, 32, 24)))
+        child_image = studio.get_image(child["id"])
+        studio.backup_workspace(backup)
+    trusted = digest_file(backup)
+    restored = tmp_path / "valid-restore"
+    restore_workspace(backup, restored, trusted)
+    with Studio(restored) as studio:
+        assert studio.get_image(child["id"]) == child_image
+        with closing(sqlite3.connect(studio.db_path)) as raw:
+            assert raw.execute("SELECT a.source_blob, v.source_blob FROM assets a "
+                               "JOIN video_frames f ON f.asset_id=a.id "
+                               "JOIN video_sources v ON v.id=f.video_id WHERE a.id=?",
+                               (root["id"],)).fetchone() == (None, video.read_bytes())
+
+    damaged = tmp_path / "damaged.sqlite3"
+    shutil.copyfile(backup, damaged)
+    with closing(sqlite3.connect(damaged)) as raw:
+        if damage == "missing_frame":
+            raw.execute("DELETE FROM video_frames WHERE asset_id=?", (root["id"],))
+        elif damage == "wrong_source_id":
+            raw.execute("UPDATE assets SET source_id='unknown-video' WHERE id=?", (root["id"],))
+        elif damage == "wrong_source_sha":
+            raw.execute("UPDATE assets SET source_sha=? WHERE id=?", ("0"*64, root["id"]))
+        elif damage == "wrong_group":
+            raw.execute("UPDATE assets SET group_id='foreign-group' WHERE id=?", (root["id"],))
+        else:
+            raw.execute("INSERT INTO projects VALUES ('foreign-project','foreign','2026-01-01')")
+            raw.execute("UPDATE video_sources SET project_id='foreign-project' WHERE id="
+                        "(SELECT video_id FROM video_frames WHERE asset_id=?)", (root["id"],))
+        raw.commit()
+    checksum = digest_file(damaged)
+    dest = tmp_path / "rejected-restore"
+    with pytest.raises(ValueError, match="Missing or inconsistent authoritative video source"):
+        restore_workspace(damaged, dest, checksum)
+    assert not dest.exists()
+    with pytest.raises(ValueError, match="Missing or inconsistent authoritative video source"):
+        verify_backup_structure(damaged)
+    assert digest_file(damaged) == checksum
+    assert digest_file(backup) == trusted

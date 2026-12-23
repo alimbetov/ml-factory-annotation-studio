@@ -25,6 +25,23 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_c
     if not {"projects","assets","annotation_revisions","video_sources","video_frames","desktop_jobs","content_publications"}<=tables:
         raise ValueError("Not a Studio workspace backup")
     if not db.execute("SELECT 1 FROM assets LIMIT 1").fetchone():raise ValueError("Empty workspace backup")
+    # Original photo bytes are required at the root; PREPARE/augmentation
+    # descendants intentionally reference their parent instead of duplicating
+    # the BLOB. VIDEO_FRAME roots instead reference an authoritative frame
+    # and its source video. A digest scan of non-NULL BLOBs alone misses loss
+    # of either of these required source roles.
+    checkpoint()
+    if db.execute("""SELECT 1 FROM assets
+        WHERE parent_id IS NULL AND source_format IS NOT 'VIDEO_FRAME'
+        AND source_blob IS NULL LIMIT 1""").fetchone():
+        raise ValueError("Missing authoritative photo source")
+    checkpoint()
+    if db.execute("""SELECT 1 FROM assets a
+        WHERE a.parent_id IS NULL AND a.source_format='VIDEO_FRAME'
+        AND NOT EXISTS (SELECT 1 FROM video_frames f JOIN video_sources v ON v.id=f.video_id
+            WHERE f.asset_id=a.id AND v.id=a.source_id AND v.project_id=a.project_id
+            AND v.source_sha=a.source_sha AND v.group_id=a.group_id) LIMIT 1""").fetchone():
+        raise ValueError("Missing or inconsistent authoritative video source")
     has_intent="geometry_intent_evidence" in tables
     if has_intent!=(version in (8,9)):
         raise ValueError("Geometry Intent schema/version mismatch")
