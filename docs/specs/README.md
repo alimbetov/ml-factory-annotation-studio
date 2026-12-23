@@ -49,4 +49,4 @@ Universal2D R0.3 supersedes R0.2 and conflicting candidate semantics: [consolida
 
 ## Universal2D — Keypoints & Landmark Engineering R1 (2026-12-23)
 
-[MLF-AS-UNIVERSAL2D-KEYPOINTS — ТЗ v1.0](MLF-AS-UNIVERSAL2D-KEYPOINTS-TZ-R1.md) — DESIGN CANDIDATE / OWNER APPROVAL OPEN / IMPLEMENTATION HOLD; Geometry R9, proposed seventh target profile KEYPOINT_DETECTION, six existing profiles and historical contracts unchanged. KD.01–KD.06 and G0 required before code; no runtime admission.
+[MLF-AS-UNIVERSAL2D-KEYPOINTS — ТЗ v1.1](MLF-AS-UNIVERSAL2D-KEYPOINTS-TZ-R1.md) — KD.01–KD.06 OWNER AGREED / G0 IN DEVELOPMENT (exit BLOCKED) / G1 HOLD; Geometry R9, seventh target profile KEYPOINT_DETECTION, six existing profiles and historical contracts unchanged. Concrete KGD.01–KGD.02, transitive contract inventory, retained regression evidence and independent design review required; no runtime admission.
