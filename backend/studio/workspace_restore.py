@@ -13,6 +13,53 @@ SHA=re.compile(r"[0-9a-f]{64}")
 BLOBS=(("assets","canonical_blob","canonical_sha"),("assets","source_blob","source_sha"),
        ("video_sources","source_blob","source_sha"),("video_frames","frame_blob","frame_sha"))
 
+def _verify_source_family(db,tables,checkpoint):
+    """Historical reference integrity, not current export or replay admission."""
+    checkpoint()
+    if db.execute("""SELECT 1 FROM assets
+        WHERE parent_id IS NULL AND (kind!='CANONICAL_IMAGE'
+        OR parent_revision IS NOT NULL OR operation IS NOT NULL) LIMIT 1""").fetchone():
+        raise ValueError("Invalid historical source root")
+    if not db.execute("SELECT 1 FROM assets WHERE parent_id IS NOT NULL LIMIT 1").fetchone():
+        return
+    checkpoint()
+    if db.execute("""SELECT 1 FROM assets a LEFT JOIN assets p ON p.id=a.parent_id
+        WHERE a.parent_id IS NOT NULL AND (p.id IS NULL
+        OR p.project_id IS NOT a.project_id OR p.source_id IS NOT a.source_id
+        OR p.source_sha IS NOT a.source_sha OR p.source_format IS NOT a.source_format
+        OR p.group_id IS NOT a.group_id) LIMIT 1""").fetchone():
+        raise ValueError("Invalid historical source edge")
+    checkpoint()
+    # Each asset has at most one parent. Following children from the roots
+    # visits each rooted asset exactly once, without fetching pixel BLOBs.
+    # A disconnected cycle cannot be reached and therefore fails the count.
+    if not db.execute("""WITH RECURSIVE rooted(id,project_id) AS (
+        SELECT id,project_id FROM assets WHERE parent_id IS NULL
+        UNION ALL
+        SELECT a.id,a.project_id FROM rooted p JOIN assets a
+            ON a.project_id=p.project_id AND a.parent_id=p.id)
+        SELECT (SELECT count(*) FROM rooted)=(SELECT count(*) FROM assets)""").fetchone()[0]:
+        raise ValueError("Source lineage has no root or contains a cycle")
+    checkpoint()
+    if db.execute("""SELECT 1 FROM assets WHERE parent_id IS NOT NULL
+        AND kind='CANONICAL_IMAGE' LIMIT 1""").fetchone():
+        if "preparation_recipes" not in tables or db.execute("""SELECT 1 FROM assets a
+            LEFT JOIN preparation_recipes r ON r.asset_id=a.id
+            WHERE a.parent_id IS NOT NULL AND a.kind='CANONICAL_IMAGE'
+            AND (a.operation IS NOT 'PREPARE' OR a.parent_revision IS NOT NULL
+            OR r.asset_id IS NULL OR r.parent_id IS NOT a.parent_id) LIMIT 1""").fetchone():
+            raise ValueError("Invalid historical PREPARE edge")
+    checkpoint()
+    # Check the exact pinned approval, not the latest revision. A valid
+    # historical derivative may be stale and ineligible for current export.
+    if db.execute("""SELECT 1 FROM assets a WHERE a.kind='AUGMENTED_IMAGE'
+        AND (a.parent_revision IS NULL OR typeof(a.parent_revision)!='integer'
+        OR a.parent_revision<1 OR NOT EXISTS (SELECT 1 FROM annotation_revisions r
+            WHERE r.asset_id=a.parent_id AND r.revision=a.parent_revision
+            AND r.status='APPROVED')) LIMIT 1""").fetchone():
+        raise ValueError("Invalid historical augmentation parent")
+
+
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
     # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
     # qualification and admission to submission/training remain separate.
@@ -42,6 +89,7 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_c
             WHERE f.asset_id=a.id AND v.id=a.source_id AND v.project_id=a.project_id
             AND v.source_sha=a.source_sha AND v.group_id=a.group_id) LIMIT 1""").fetchone():
         raise ValueError("Missing or inconsistent authoritative video source")
+    _verify_source_family(db,tables,checkpoint)
     has_intent="geometry_intent_evidence" in tables
     if has_intent!=(version in (8,9)):
         raise ValueError("Geometry Intent schema/version mismatch")

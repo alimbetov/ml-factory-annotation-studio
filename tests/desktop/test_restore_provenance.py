@@ -282,3 +282,114 @@ def test_restore_requires_root_video_frame_source(tmp_path, damage):
         verify_backup_structure(damaged)
     assert digest_file(damaged) == checksum
     assert digest_file(backup) == trusted
+
+
+@pytest.fixture
+def source_family_backup(tmp_path):
+    """Actual PREPARE chain and an augmentation of a historical approval."""
+    from backend.studio.preparation import Recipe
+
+    backup = tmp_path / "family.sqlite3"
+    with Studio(tmp_path / "work") as studio:
+        first = studio.prepare_image("demo-image", 0, Recipe(crop=(0, 0, 128, 96)))
+        second = studio.prepare_image(first["id"], 0, Recipe(crop=(0, 0, 64, 48)))
+        objects = [{"id": "obj", "categoryId": "class-1",
+                    "points": [[10, 10], [50, 10], [50, 50], [10, 50]]}]
+        draft = studio.save("demo-image", 0, objects)
+        approved = studio.approve_mock("demo-image", draft["revision"])
+        augmented = studio.augment("demo-image", approved["revision"], "HFLIP")
+        # The older approval remains a valid historical reference, even after
+        # a later draft makes the augmentation stale for export.
+        studio.save("demo-image", approved["revision"], objects)
+        ids = (first["id"], second["id"], augmented["id"])
+        images = {identifier: studio.get_image(identifier) for identifier in ids}
+        studio.backup_workspace(backup)
+    return backup, ids, images, approved["revision"]
+
+
+def test_restore_retains_valid_historical_source_family(tmp_path, source_family_backup):
+    from backend.studio.augmentation_lineage import stale_reason
+    from backend.studio.db import transaction
+
+    backup, (first, second, augmented), images, approved = source_family_backup
+    trusted = digest_file(backup)
+    dest = tmp_path / "restored"
+    restore_workspace(backup, dest, trusted)
+    with Studio(dest) as studio:
+        for identifier, raw in images.items():
+            assert studio.get_image(identifier) == raw
+        with transaction(studio.db_path) as conn:
+            row = conn.execute("SELECT * FROM assets WHERE id=?", (augmented,)).fetchone()
+            assert row["parent_revision"] == approved
+            assert stale_reason(conn, row).startswith("STALE_AUGMENTATION")
+            assert conn.execute("SELECT parent_id FROM preparation_recipes WHERE asset_id=?",
+                                (second,)).fetchone()[0] == first
+    assert digest_file(backup) == trusted
+
+
+@pytest.mark.parametrize("damage,reason", [
+    ("source_id", "Invalid historical source edge"),
+    ("source_sha", "Invalid historical source edge"),
+    ("source_format", "Invalid historical source edge"),
+    ("group", "Invalid historical source edge"),
+    ("project", "Invalid historical source edge"),
+    ("cycle", "Source lineage has no root or contains a cycle"),
+    ("missing_preparation", "Invalid historical PREPARE edge"),
+    ("wrong_preparation_parent", "Invalid historical PREPARE edge"),
+    ("prepared_parent_revision", "Invalid historical PREPARE edge"),
+    ("missing_augmentation_revision", "Invalid historical augmentation parent"),
+    ("draft_augmentation_revision", "Invalid historical augmentation parent"),
+    ("orphan_augmentation", "Invalid historical source root"),
+])
+def test_restore_rejects_invalid_historical_source_family(
+        tmp_path, source_family_backup, damage, reason):
+    import shutil
+    from contextlib import closing
+    from backend.studio.managed_files import verify_backup_structure
+
+    backup, (first, second, augmented), _, _ = source_family_backup
+    trusted = digest_file(backup)
+    damaged = tmp_path / "damaged.sqlite3"
+    shutil.copyfile(backup, damaged)
+    with closing(sqlite3.connect(damaged)) as conn:
+        if damage in ("source_id", "source_sha", "source_format", "group"):
+            column, value = {
+                "source_id": ("source_id", "other-source"),
+                "source_sha": ("source_sha", "0"*64),
+                "source_format": ("source_format", "JPEG"),
+                "group": ("group_id", "other-group"),
+            }[damage]
+            conn.execute(f"UPDATE assets SET {column}=? WHERE id=?", (value, second))
+        elif damage == "project":
+            conn.execute("INSERT INTO projects VALUES ('foreign-project','foreign','2026-01-01')")
+            conn.execute("UPDATE assets SET project_id='foreign-project' WHERE id=?", (second,))
+        elif damage == "cycle":
+            # Both edges retain the same source and group, and all FKs and
+            # recipe-parent pointers still resolve; neither reaches a root.
+            conn.execute("UPDATE assets SET parent_id=? WHERE id=?", (second, first))
+            conn.execute("UPDATE preparation_recipes SET parent_id=? WHERE asset_id=?", (second, first))
+        elif damage == "missing_preparation":
+            conn.execute("DELETE FROM preparation_recipes WHERE asset_id=?", (second,))
+        elif damage == "wrong_preparation_parent":
+            conn.execute("UPDATE preparation_recipes SET parent_id='demo-image' WHERE asset_id=?", (second,))
+        elif damage == "prepared_parent_revision":
+            conn.execute("UPDATE assets SET parent_revision=1 WHERE id=?", (second,))
+        elif damage in ("missing_augmentation_revision", "draft_augmentation_revision"):
+            conn.execute("UPDATE assets SET parent_revision=? WHERE id=?",
+                         (999 if damage == "missing_augmentation_revision" else 1, augmented))
+        else:
+            conn.execute("UPDATE assets SET parent_id=NULL, parent_revision=NULL, "
+                         "source_blob=(SELECT source_blob FROM assets WHERE id='demo-image') "
+                         "WHERE id=?", (augmented,))
+        conn.commit()
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
+    checksum = digest_file(damaged)
+    dest = tmp_path / "rejected-restore"
+    with pytest.raises(ValueError, match=reason):
+        restore_workspace(damaged, dest, checksum)
+    assert not dest.exists()
+    with pytest.raises(ValueError, match=reason):
+        verify_backup_structure(damaged)
+    assert digest_file(damaged) == checksum
+    assert digest_file(backup) == trusted
