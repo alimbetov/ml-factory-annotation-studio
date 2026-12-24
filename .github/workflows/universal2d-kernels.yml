@@ -46,6 +46,6 @@ jobs:
       - name: Require FFmpeg and ffprobe on every runner
         run: python -c "import shutil,subprocess; tools=[shutil.which(n) for n in ('ffmpeg','ffprobe')]; assert all(tools), 'FFmpeg and ffprobe are required in PATH'; [subprocess.run([p,'-version'],check=True) for p in tools]"
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
-      - run: python -m pytest -q -rs tests/desktop/test_universal2d_geometry_baseline.py tests/desktop/test_universal2d_geometry_kernels.py tests/desktop/test_geometry_tools_r14.py tests/contracts/test_universal2d_task_contracts.py tests/contracts/test_training_class_mapping.py tests/desktop/test_mock_dataset.py tests/desktop/test_cross_origin_dataset.py tests/desktop/test_universal2d_revision_draft.py tests/desktop/test_universal2d_submission.py tests/desktop/test_universal2d_preview.py
+      - run: python -m pytest -q -rs tests/desktop/test_universal2d_geometry_baseline.py tests/desktop/test_universal2d_geometry_kernels.py tests/desktop/test_cv2d_keypoints.py tests/desktop/test_geometry_tools_r14.py tests/contracts/test_universal2d_task_contracts.py tests/contracts/test_training_class_mapping.py tests/desktop/test_mock_dataset.py tests/desktop/test_cross_origin_dataset.py tests/desktop/test_universal2d_revision_draft.py tests/desktop/test_universal2d_submission.py tests/desktop/test_universal2d_preview.py
       - if: runner.os == 'Linux'
         run: python scripts/qualify_cv2d_resources.py

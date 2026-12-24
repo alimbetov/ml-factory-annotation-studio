@@ -1,5 +1,6 @@
 """Real SQLite local root -> existing outbox/receipt -> independent review."""
 import json
+from pathlib import Path
 import pytest
 from PIL import Image
 from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
@@ -315,7 +316,7 @@ def test_offline_shared_authority_and_cas_isolated_recovery(tmp_path):
 @pytest.mark.parametrize("mutation", [
     "unsupported_version", "point_field", "sara_lineage", "point_evidence", "training_flag",
 ])
-def test_legacy_cv2d_rejects_rehashed_cross_contract_evidence_without_mutation(tmp_path, mutation):
+def test_legacy_cv2d_rejects_rehashed_cross_contract_evidence_without_mutation(tmp_path, mutation, monkeypatch):
     """Retained v3 contract must never silently admit future fields or trainability.
 
     Use an intentionally unsupported version, not a version reserved for R9.
@@ -335,12 +336,22 @@ def test_legacy_cv2d_rejects_rehashed_cross_contract_evidence_without_mutation(t
             # Logical state, not transient SQLite WAL/SHM metadata.
             with transaction(studio.db_path) as local, transaction(authority.db) as remote:
                 db_state = (tuple(local.iterdump()), tuple(remote.iterdump()))
+            # Windows FileLock locks the first byte exclusively. The active
+            # lock is a coordination sentinel, not revision/receipt evidence;
+            # verify its own identity/metadata and held state without opening it.
+            # Every other non-database file is still compared byte-for-byte.
+            active_lock = studio.workspace / ".studio.lock"
+            assert studio.lock.is_locked and active_lock.is_file() and not active_lock.is_symlink()
+            st = active_lock.stat()
+            lock_state = (str(active_lock.relative_to(authority.root)), st.st_dev,
+                          st.st_ino, st.st_size, st.st_mtime_ns)
             file_state = tuple(sorted(
                 (str(p.relative_to(authority.root)), digest(p.read_bytes()))
                 for p in authority.root.rglob("*")
-                if p.is_file() and not p.name.endswith((".sqlite3", "-wal", "-shm", "-journal"))
+                if p.is_file() and p != active_lock
+                and not p.name.endswith((".sqlite3", "-wal", "-shm", "-journal"))
             ))
-            return db_state, file_state
+            return db_state, file_state, lock_state
 
         payload = wire._read(raw)
         manifest = json.loads(payload.pop("manifest.json"))
@@ -368,6 +379,14 @@ def test_legacy_cv2d_rejects_rehashed_cross_contract_evidence_without_mutation(t
         tampered = wire._pack(payload)
         assert wire._read(tampered)["manifest.json"] == payload["manifest.json"]
 
+        # Exercise the Windows locked-sentinel invariant on all runners:
+        # no reader in this validation path may open/read the active lock.
+        original_read_bytes = Path.read_bytes
+        def reject_active_lock_read(path):
+            if path == studio.workspace / ".studio.lock":
+                raise PermissionError("active workspace lock is not readable")
+            return original_read_bytes(path)
+        monkeypatch.setattr(Path, "read_bytes", reject_active_lock_read)
         before = snapshot()
         with pytest.raises(ValueError):
             wire.validate(tampered, session, authority)
