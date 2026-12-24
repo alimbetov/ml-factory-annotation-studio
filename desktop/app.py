@@ -848,7 +848,9 @@ class Canvas(KeypointCanvasMixin, QWidget):
 
     def _history_payload(self):
         state=self._history_state()
-        if self.landmarks is not None:return (*state,self.iste_pending_ai,self._local_handles,self.landmarks)
+        if self.landmarks is not None:
+            payload=(*state,self.iste_pending_ai,self._local_handles,self.landmarks)
+            return (*payload,self.observations) if self.observations is not None else payload
         if self._local_handles:return (*state,None,self._local_handles)
         return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
 
@@ -899,7 +901,8 @@ class Canvas(KeypointCanvasMixin, QWidget):
         """Same stack, including the pending AI record when present."""
         state=(*self._copy_geometry_state(self._history_state()),size)
         if self.landmarks is not None:
-            return (*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),json.loads(json.dumps(self.landmarks,ensure_ascii=False,allow_nan=False)))
+            snapshot=(*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),json.loads(json.dumps(self.landmarks,ensure_ascii=False,allow_nan=False)))
+            return (*snapshot,copy.deepcopy(self.observations)) if self.observations is not None else snapshot
         if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
@@ -917,12 +920,18 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 self.iste_guard(source[-1][0],None,"HISTORY")
             target_pending=source[-1][4] if len(source[-1])>4 else None
             target_landmarks=source[-1][6] if len(source[-1])>6 else None
+            target_observations=source[-1][7] if len(source[-1])>7 else None
             if self.landmarks is not None:
                 from backend.studio.cv2d_keypoints import normalize_content
                 if (target_landmarks is None or source[-1][0]!=self.objects or source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
                         or not self.history_preserves_locks(source)):
                     raise ValueError("KEYPOINT_HISTORY_CONTEXT")
                 normalize_content(target_landmarks,**self.keypoint_context)
+                if (self.observations is None)!=(target_observations is None):
+                    raise ValueError("KEYPOINT_HISTORY_CONTEXT")
+                if target_observations is not None:
+                    from backend.studio.typed_attributes import check_observation_transition
+                    check_observation_transition(**self.observation_context,before=self.observations,after=target_observations)
             elif target_landmarks is not None:
                 raise ValueError("KEYPOINT_HISTORY_CONTEXT")
             if self.iste_chain_required:
@@ -957,6 +966,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         self.iste_seed_request=None
         self.iste_pending_ai=target_pending
         self.landmarks=target_landmarks
+        self.observations=target_observations
         return True
 
     def _commit_shape(self,objects,*,intent_updates,iste_tool=None):
@@ -966,7 +976,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         return self._commit_draft(objects,intent_updates=intent_updates,iste_tool=iste_tool)
 
     def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,
-                      iste_tool=None,iste_pending=None,local_grips=None,landmarks=None):
+                      iste_tool=None,iste_pending=None,local_grips=None,landmarks=None,observations=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
@@ -990,10 +1000,23 @@ class Canvas(KeypointCanvasMixin, QWidget):
                     for old,new in zip(before[identifier]["points"],row["points"]):
                         if old!=new and self.keypoint_selection!=(identifier,new["id"]):
                             raise ValueError("KEYPOINT_EDIT_CONTEXT")
-            if normalized==self.landmarks:return False
+            next_observations=self.observations
+            if observations is not None:
+                from backend.studio.typed_attributes import check_observation_transition
+                from backend.studio.training_class_mapping import canonical
+                if self.observation_context is None:raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
+                check_observation_transition(**self.observation_context,before=self.observations,after=observations)
+                before_instances=self.observations["instances"];after_instances=observations["instances"]
+                for identifier in before_instances.keys()|after_instances.keys():
+                    if canonical(before_instances.get(identifier))!=canonical(after_instances.get(identifier)):
+                        self._check_keypoint_edit(identifier)
+                        if not self.keypoint_selection or self.keypoint_selection[0]!=identifier:
+                            raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
+                next_observations=copy.deepcopy(observations)
+            if normalized==self.landmarks and next_observations==self.observations:return False
             return self._commit_history(objects,self.mask_operation,self.geometry_intent,
-                                        self.iste_pending_ai,self._local_handles,normalized)
-        if landmarks is not None:
+                                        self.iste_pending_ai,self._local_handles,normalized,next_observations)
+        if landmarks is not None or observations is not None:
             raise ValueError("KEYPOINT_CANVAS_CONTEXT")
         if self.iste_chain_required and self.iste_guard is None:
             raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
@@ -1050,13 +1073,15 @@ class Canvas(KeypointCanvasMixin, QWidget):
             return False
         return self._commit_history(objects,mask,claims,iste_pending,handles,None)
 
-    def _commit_history(self,objects,mask,claims,iste_pending,handles,landmarks):
+    def _commit_history(self,objects,mask,claims,iste_pending,handles,landmarks,observations=None):
         # Keep existing 50-entry retention. Byte overflow rejects the new
         # operation instead of silently discarding additional valid history.
         # Check all reachable Undo/Redo positions before any deep copies.
         before_size=self._history_size(self._history_payload())
         payload=(objects,mask,claims)
-        if landmarks is not None:payload=(*payload,iste_pending,handles,landmarks)
+        if landmarks is not None:
+            payload=(*payload,iste_pending,handles,landmarks)
+            if observations is not None:payload=(*payload,observations)
         elif handles:payload=(*payload,None,handles)
         elif iste_pending is not None:payload=(*payload,iste_pending)
         next_size=self._history_size(payload)
@@ -1077,6 +1102,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         self._local_handles=handles
         self.iste_pending_ai=next_pending
         self.landmarks=next_landmarks
+        self.observations=observations
         return True
 
     def history_preserves_locks(self, history):
@@ -1088,8 +1114,13 @@ class Canvas(KeypointCanvasMixin, QWidget):
         if self.landmarks is not None:
             protected=self.locked_objects|self.hidden_objects
             target=history[-1][6] if len(history[-1])>6 else None
-            return target is not None and ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
-                == {r["instanceId"]:r for r in target["instances"] if r["instanceId"] in protected})
+            if target is None or ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
+                != {r["instanceId"]:r for r in target["instances"] if r["instanceId"] in protected}):return False
+            attrs=history[-1][7] if len(history[-1])>7 else None
+            if self.observations is not None:
+                if attrs is None:return False
+                return all(self.observations["instances"].get(i)==attrs["instances"].get(i) for i in protected)
+            return attrs is None
         return True
 
     def can_undo(self):
@@ -3661,7 +3692,7 @@ class StudioWindow(QMainWindow):
                                           or self.canvas.mask_operation is not None
                                           or self.canvas.iste_pending_ai is not None
                                           or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent
-                                          or self.canvas.landmarks!=self.canvas.saved_landmarks)
+                                          or self.canvas.keypoint_dirty())
 
     def on_canvas_changed(self):
         self.canvas._derived_view=None

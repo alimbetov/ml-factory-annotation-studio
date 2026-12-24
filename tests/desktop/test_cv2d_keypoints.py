@@ -1181,6 +1181,18 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                                (legacy,number)).fetchall()
             assert json_object(old[0])["objects"]==json_object(new[0])["objects"]
             assert digest(new[0])==carried["geometryIntentSha256"]
+        if target_family==9:
+            from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+            view=read_keypoint_editor(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
+            assert not view["observationContext"]["instance_ids"]
+            attrs=deepcopy(view["attributes"])
+            point_id=view["landmarks"]["instances"][0]["instanceId"]
+            attrs["instances"][point_id]={"AU-demo":"PRESENT"}
+            with closing(sqlite3.connect(carried_db)) as db:before_observations=list(db.iterdump())
+            with pytest.raises(ValueError,match="Foreign or inapplicable attribute"):
+                save_keypoint_revision(carried_dest,session,legacy,number+1,carried["evidenceSha256"],
+                                       view["landmarks"],attributes=attrs)
+            with closing(sqlite3.connect(carried_db)) as db:assert list(db.iterdump())==before_observations
         final=_exercise_persistent_history(carried_dest,session,legacy,carried)
         if target_family==9:
             # The R9 terminal gap cannot be authorized by a self-rehashed
@@ -1592,3 +1604,166 @@ def test_native_schema_driven_toolkit_cardinalities(k,instances):
         canvas._install_asset_image(image,objects)
         assert not canvas._keypoint_render_rows and canvas._keypoint_render_source is None
     finally:canvas.close()
+
+
+@pytest.mark.parametrize("family",[7,8])
+def test_native_observation_points_atomic_revision_history_restore(tmp_path,family):
+    """Synthetic administrator-defined observable enum; no anatomical/FACS admission."""
+    import sqlite3
+    from contextlib import closing
+    from PIL import Image
+    from PySide6.QtWidgets import QApplication
+    from backend.studio.db import transaction,preview_readonly_scope
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache,snapshot_bytes
+    from backend.studio.service import Studio
+    from backend.studio.source_local import register
+    from backend.studio.cv2d_revision_draft import _context,save_runtime_geometry_draft
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.authority_recovery import backup_authority
+    from backend.studio.cv2d_keypoint_storage import (persist_keypoint_snapshot,read_keypoint_editor,
+        save_keypoint_revision,restore_keypoint_revision,read_keypoint_history,backup_keypoint_authority,
+        restore_keypoint_authority)
+    from backend.studio.typed_attributes import OBSERVATION_STATES
+    from desktop.app import StudioWindow
+
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    admin="taxonomy-admin-plants"
+    registry=TaxonomyAuthority(authority)
+    row,(_,raw)=registry.admin_current(admin)
+    taxonomy=json_object(raw);taxonomy["taxonomyVersion"]="2.0.0"
+    def field(key,options,categories,policy="REVIEW"):
+        return dict(attributeId=key,name=key,scope="INSTANCE",categoryIds=categories,
+                    type="ENUM",required=False,constraints={"options":list(options)},augmentationPolicy=policy)
+    taxonomy["attributeDefinitions"]=[
+        field("AU-demo",OBSERVATION_STATES,["PL-DAMAGE","PL-HEALTHY"]),
+        field("invariant",OBSERVATION_STATES,["PL-DAMAGE"],"INHERIT"),
+        field("other",["A","B"],["PL-DAMAGE"]),
+        dict(attributeId="stage",name="stage",scope="MATERIAL",categoryIds=["PL-LEAF"],
+             type="ENUM",required=False,constraints={"options":["A","B"]}),
+    ]
+    registry.activate(admin,row["generation"],snapshot_bytes(taxonomy))
+    workspace=workspace_for(authority.root,session)
+    objects=[{"id":"face-a","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]},
+             {"id":"face-b","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]},
+             {"id":"outside","categoryId":"PL-HEALTHY","points":[[0,0],[7,0],[7,3],[0,3]]}]
+    initial_attrs={"material":{"stage":"A"},"instances":{"face-a":{"AU-demo":"UNKNOWN","invariant":"ABSENT","other":"A"},
+                                            "face-b":{"AU-demo":"NOT_ASSESSABLE"},"outside":{"AU-demo":"ABSENT"}}}
+    with Studio(workspace) as studio:
+        MockIntake(studio,session,authority)
+        d,t=registry.current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
+        path=tmp_path/"root.png";Image.new("RGB",(7,3),(10,20,30)).save(path)
+        identifier=studio.import_file(path)["id"]
+        studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
+        register(studio,session,authority,identifier,confirmed=True)
+        draft=studio.save(identifier,0,objects)
+        draft=studio.set_semantic_attributes(identifier,draft["revision"],initial_attrs)
+        if family==8:
+            legacy=build_policy(d,t,"OBJECT_DETECTION",domain="obs-legacy",guideline_version="1",guideline_text="Verify region.")
+            sha=publish(authority,admin,legacy)
+            draft=save_runtime_geometry_draft(studio,session,authority,identifier,draft["revision"],draft["objects"],
+                [(legacy,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})],
+                {o["id"]:{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"} for o in objects},migrate=True)["asset"]
+        expected=draft["revision"]
+        policy=kp_policy(d,t)
+        with preview_readonly_scope(),transaction(studio.db_path) as db:
+            _,revision,_=_context(studio,db,session,authority,identifier,expected,d,t)
+        assert revision["attributes"]==initial_attrs
+        content=revision_content(d,t,revision,policy)
+    backup=tmp_path/"backup"
+    anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
+    root=tmp_path/"r9"
+    first=persist_keypoint_snapshot(backup,root,anchor,owner="qualification",session=session,
+        identifier=identifier,expected=expected,claims=[claim(policy)],content=content)
+    n,sha=first["revision"],first["evidenceSha256"]
+    view=read_keypoint_editor(root,session,identifier,n,sha)
+    assert view["attributes"]==initial_attrs
+    db_path=root/"scopes"/workspace.name/"studio.sqlite3"
+    def dump():
+        with closing(sqlite3.connect(db_path)) as db:return list(db.iterdump())
+    before=dump()
+    candidate=deepcopy(initial_attrs);candidate["instances"]["face-a"]["AU-demo"]="PRESENT"
+    landmarks=deepcopy(view["landmarks"]);landmarks["instances"][0]["points"][0]["xy"]=[2.,1.]
+    for key,value in (("other","B"),("invariant","PRESENT"),("AU-demo","INVALID")):
+        bad=deepcopy(initial_attrs);bad["instances"]["face-a"][key]=value
+        with pytest.raises(ValueError):
+            save_keypoint_revision(root,session,identifier,n,sha,landmarks,attributes=bad)
+        assert dump()==before
+    bad=deepcopy(initial_attrs);bad["material"]["stage"]="B"
+    with pytest.raises(ValueError,match="KEYPOINT_ATTRIBUTE_MATERIAL"):
+        save_keypoint_revision(root,session,identifier,n,sha,landmarks,attributes=bad)
+    assert dump()==before
+    bad=deepcopy(initial_attrs);bad["instances"]["outside"]["AU-demo"]="PRESENT"
+    with pytest.raises(ValueError,match="KEYPOINT_ATTRIBUTE_SCOPE"):
+        save_keypoint_revision(root,session,identifier,n,sha,landmarks,attributes=bad)
+    assert dump()==before
+    def fail(_):raise RuntimeError("atomic attributes rollback")
+    with pytest.raises(RuntimeError,match="atomic attributes rollback"):
+        save_keypoint_revision(root,session,identifier,n,sha,landmarks,attributes=candidate,checkpoint=fail)
+    assert dump()==before
+
+    app=QApplication.instance() or QApplication([])
+    window=StudioWindow(keypoint=(root,session,identifier,n,sha));editor=window.keypoint_panel
+    try:
+        window.show();app.processEvents()
+        assert editor.observation_field.count()==1 and editor.observation_field.currentData()=="AU-demo"
+        assert editor.observation_state.currentData()=="UNKNOWN"
+        editor.observation_apply.click()
+        assert not editor.canvas._undo and not editor.canvas.keypoint_dirty()
+        with pytest.raises(ValueError):
+            editor.canvas.edit_observation("face-b","AU-demo","PRESENT")
+        editor.x.setText("2");editor.y.setText("1");editor.apply.click()
+        assert editor.canvas.landmarks==landmarks and len(editor.canvas._undo)==1
+        editor.observation_state.setCurrentIndex(editor.observation_state.findData("PRESENT"))
+        editor.observation_apply.click()
+        assert editor.canvas.observations==candidate and len(editor.canvas._undo)==2
+        editor.canvas.locked_objects.add("face-a");assert not editor.canvas.can_undo()
+        editor.canvas.locked_objects.clear()
+        editor.undo.click();assert editor.canvas.observations==initial_attrs and editor.canvas.landmarks==landmarks
+        editor.undo.click();assert editor.canvas.landmarks==view["landmarks"]
+        editor.redo.click();editor.redo.click();assert editor.canvas.observations==candidate
+        editor.save.click()
+        assert editor.revision==n+1,editor.status.text()
+        assert not editor.canvas.keypoint_dirty()
+        saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
+        assert saved["attributes"]==candidate and saved["objects"]==view["objects"]
+        assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]
+    finally:
+        editor.canvas.saved_landmarks=deepcopy(editor.canvas.landmarks)
+        editor.canvas.saved_observations=deepcopy(editor.canvas.observations)
+        window.close()
+    assert saved["evidenceSha256"]!=sha
+    assert set(before)<=set(dump())
+    undo=restore_keypoint_revision(root,session,identifier,saved["revision"],saved["evidenceSha256"],
+                                  target_revision=n,target_evidence_sha=sha)
+    assert read_keypoint_editor(root,session,identifier,undo["revision"],undo["evidenceSha256"])["attributes"]==initial_attrs
+    redo=restore_keypoint_revision(root,session,identifier,undo["revision"],undo["evidenceSha256"],
+                                  target_revision=saved["revision"],target_evidence_sha=saved["evidenceSha256"])
+    assert read_keypoint_editor(root,session,identifier,redo["revision"],redo["evidenceSha256"])["attributes"]==candidate
+    assert len(read_keypoint_history(root,session,identifier,redo["revision"],redo["evidenceSha256"])["entries"])==4
+    latest=read_keypoint_editor(root,session,identifier,redo["revision"],redo["evidenceSha256"])
+    unset=deepcopy(candidate);unset["instances"]["face-a"].pop("AU-demo")
+    updated=save_keypoint_revision(root,session,identifier,redo["revision"],redo["evidenceSha256"],
+                                  latest["landmarks"],attributes=unset)
+    observed=read_keypoint_editor(root,session,identifier,updated["revision"],updated["evidenceSha256"])
+    assert observed["attributes"]==unset and observed["landmarks"]["instances"]==latest["landmarks"]["instances"]
+    redo=restore_keypoint_revision(root,session,identifier,updated["revision"],updated["evidenceSha256"],
+                                  target_revision=redo["revision"],target_evidence_sha=redo["evidenceSha256"])
+    destination=tmp_path/"recovery"
+    manifest=backup_keypoint_authority(root,destination,owner="qualification",offline=True)["manifestSha256"]
+    reopened=tmp_path/"reopened"
+    restore_keypoint_authority(destination,reopened,manifest,owner="qualification")
+    assert read_keypoint_editor(reopened,session,identifier,redo["revision"],redo["evidenceSha256"])["attributes"]==candidate
+    # Alter a valid, eligible value without changing the independently pinned
+    # revision evidence. The revision digest must still detect the mutation.
+    import json
+    tampered=deepcopy(candidate);tampered["instances"]["face-a"]["AU-demo"]="ABSENT"
+    with closing(sqlite3.connect(reopened/"scopes"/workspace.name/"studio.sqlite3")) as db:
+        db.execute("UPDATE revision_attributes SET payload=? WHERE asset_id=? AND revision=?",
+                   (json.dumps(tampered),identifier,redo["revision"]))
+        db.commit()
+    with pytest.raises(ValueError,match="KEYPOINT_BASE_REVISION_MISMATCH|GEOMETRY_INTENT"):
+        read_keypoint_editor(reopened,session,identifier,redo["revision"],redo["evidenceSha256"])

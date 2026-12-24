@@ -99,6 +99,40 @@ def check_payload(snapshot, labels, objects, payload, *, complete=False):
     return payload
 
 
+OBSERVATION_STATES = ("PRESENT","ABSENT","UNKNOWN","NOT_ASSESSABLE")
+
+
+def observation_definitions(snapshot, objects, instance_ids):
+    """Existing administrator-defined independent observed attributes only.
+
+    No inference from names, geometry, model output, or a presumed face class.
+    This is a restricted R9 editor capability, not a new taxonomy contract.
+    """
+    return {obj["id"]:[d for d in applicable(snapshot,"INSTANCE",[obj["categoryId"]])
+                       if d["type"]=="ENUM" and set(d["constraints"]["options"])==set(OBSERVATION_STATES)
+                       and d.get("augmentationPolicy","REVIEW")=="REVIEW"]
+            for obj in objects if obj["id"] in instance_ids}
+
+
+def check_observation_transition(snapshot, labels, objects, before, after, instance_ids):
+    """Validate complete existing payload and restrict differences to the admitted scope."""
+    from .training_class_mapping import canonical, require
+    check_payload(snapshot,labels,objects,before,complete=True)
+    check_payload(snapshot,labels,objects,after,complete=True)
+    require(canonical(before["material"])==canonical(after["material"]),"KEYPOINT_ATTRIBUTE_MATERIAL")
+    allowed=observation_definitions(snapshot,objects,instance_ids)
+    for identifier in before["instances"].keys()|after["instances"].keys():
+        old=before["instances"].get(identifier,{})
+        new=after["instances"].get(identifier,{})
+        keys={d["attributeId"] for d in allowed.get(identifier,[])}
+        require(canonical({k:v for k,v in old.items() if k not in keys})==
+                canonical({k:v for k,v in new.items() if k not in keys}),"KEYPOINT_ATTRIBUTE_SCOPE")
+        if not keys:
+            require((identifier in before["instances"])==(identifier in after["instances"]),
+                    "KEYPOINT_ATTRIBUTE_SCOPE")
+    return after
+
+
 def read(db, identifier, revision, *, required_record=False):
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revision_attributes'").fetchone()
     row = db.execute("SELECT payload FROM revision_attributes WHERE asset_id=? AND revision=?",(identifier,revision)).fetchone() if exists else None

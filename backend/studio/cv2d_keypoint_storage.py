@@ -1,4 +1,4 @@
-"""Isolated R9 revision storage and point-only history, not production migration.
+"""Isolated R9 point and observed-attribute revision history, not production migration.
 
 The existing recovery bundle and independent manifest digest are the source.
 The staged pair is never published until both version fences and exact evidence
@@ -36,7 +36,8 @@ from .cv2d_keypoint_policy import (build_keypoint_evidence_set, _verify_keypoint
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .cv2d_policy_authority import verify_pins
 from .mock_catalog import MockCatalog, MockSession, workspace_for
-from .project_taxonomy import TaxonomyAuthority
+from .project_taxonomy import TaxonomyAuthority, parse_snapshot
+from .typed_attributes import check_observation_transition
 from .service import Studio
 from .training_class_mapping import canonical, digest, json_object, require
 
@@ -131,11 +132,15 @@ def _verify_recovery_pair(root,*,checkpoint):
                                     (identifier,)).fetchone()[0]
                     with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
                         _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy)
+                        head_row=_task_evidence_row(db,identifier,head,provenance)
+                        verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                                       descriptor,taxonomy,head_row["evidence_sha"])
+                        observations=_observation_context(descriptor,taxonomy,revision,verified)
                         previous=None
                         for _,number,sha in history:
                             checkpoint()
                             require(previous is None or number==previous+1,"KEYPOINT_RECOVERY_HISTORY_GAP")
-                            historical=_historical_revision(db,identifier,revision,number)
+                            historical=_historical_revision(db,identifier,revision,number,observations)
                             _verified_revision(db,session,authority,identifier,historical,provenance,
                                                descriptor,taxonomy,sha)
                             previous=number
@@ -283,6 +288,21 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
              **({"isteAncestor":ancestor} if ancestor is not None else {})},pins,intent)
 
 
+def _observation_context(descriptor,taxonomy,revision,verified):
+    snapshot=parse_snapshot(descriptor,taxonomy)
+    ids={row["instanceId"] for row in json_object(verified["evidence"])["landmarkContent"]["instances"]}
+    if verified.get("isteAncestor") is not None:
+        ids=set()  # the existing ISTE ancestor remains strictly attribute-identical
+    return {"snapshot":snapshot,"labels":revision["materialCategoryIds"],"objects":revision["objects"],
+            "instance_ids":sorted(ids)}
+
+
+def _check_observations(context,before,after):
+    if canonical(before)!=canonical(after):
+        check_observation_transition(**context,before=before,after=after)
+    return after
+
+
 def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha):
     """Exact isolated editor input; derive schema and geometry from verified evidence."""
     root=_directory(root)
@@ -293,20 +313,23 @@ def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha)
             result,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
                                            descriptor,taxonomy,expected_evidence_sha,for_editor=True)
             return {**result,"image":asset["canonical_blob"],"objects":revision["objects"],
-                    "landmarks":json_object(result["evidence"])["landmarkContent"]}
+                    "landmarks":json_object(result["evidence"])["landmarkContent"],
+                    "attributes":revision["attributes"],
+                    "observationContext":_observation_context(descriptor,taxonomy,revision,result)}
 
 
-def _historical_revision(db,identifier,revision,number):
+def _historical_revision(db,identifier,revision,number,observation_context):
     require(type(number) is int and 0<number<=revision["annotationRevision"],"KEYPOINT_HISTORY_REVISION")
     saved=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
                      (identifier,number)).fetchone()
     require(saved is not None and saved["status"]=="DRAFT","KEYPOINT_HISTORY_REVISION")
     pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,saved)
     require(pinned["sha"]==revision["taxonomySha256"] and
-            canonical([objects,labels,attributes,disposition])==
-            canonical([revision["objects"],revision["materialCategoryIds"],revision["attributes"],
-                       revision["imageDisposition"]]),"KEYPOINT_HISTORY_CONTEXT_CHANGED")
-    return dict(revision,annotationRevision=number)
+            canonical([objects,labels,disposition])==
+            canonical([revision["objects"],revision["materialCategoryIds"],revision["imageDisposition"]]),
+            "KEYPOINT_HISTORY_CONTEXT_CHANGED")
+    _check_observations(observation_context,revision["attributes"],attributes)
+    return dict(revision,annotationRevision=number,attributes=attributes)
 
 
 def read_keypoint_history_revision(root,session,identifier,expected,expected_evidence_sha,
@@ -317,9 +340,10 @@ def read_keypoint_history_revision(root,session,identifier,expected,expected_evi
     with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
         with transaction(studio.db_path) as db:
             _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
+            verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
                                expected_evidence_sha)
-            historical=_historical_revision(db,identifier,revision,target_revision)
+            observations=_observation_context(descriptor,taxonomy,revision,verified)
+            historical=_historical_revision(db,identifier,revision,target_revision,observations)
             result,_,_=_verified_revision(db,session,authority,identifier,historical,provenance,
                                           descriptor,taxonomy,target_evidence_sha)
             return result
@@ -335,8 +359,9 @@ def read_keypoint_history(root,session,identifier,expected,expected_evidence_sha
     with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
         with transaction(studio.db_path) as db:
             _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
+            verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
                                expected_evidence_sha)
+            observations=_observation_context(descriptor,taxonomy,revision,verified)
             entries=[]
             number=(before if before is not None else expected+1)-1
             while number>0 and len(entries)<=limit:
@@ -348,7 +373,7 @@ def read_keypoint_history(root,session,identifier,expected,expected_evidence_sha
                 if json_object(row["evidence"]).get("schemaVersion") not in (
                     EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION):
                     break
-                historical=_historical_revision(db,identifier,revision,number)
+                historical=_historical_revision(db,identifier,revision,number,observations)
                 proof,_,_=_verified_revision(db,session,authority,identifier,historical,provenance,
                                               descriptor,taxonomy,stored[0])
                 entries.append({"revision":number,"evidenceSha256":proof["evidenceSha256"],
@@ -358,21 +383,21 @@ def read_keypoint_history(root,session,identifier,expected,expected_evidence_sha
 
 
 def save_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,content,
-                           *,checkpoint=lambda phase:None):
-    """Append a point-only DRAFT to the isolated fenced workspace atomically."""
+                           *,attributes=None,checkpoint=lambda phase:None):
+    """Append points and allowed manual observed attributes in one DRAFT."""
     return _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,
-                                     content=content,checkpoint=checkpoint)
+                                     content=content,attributes=attributes,checkpoint=checkpoint)
 
 
 def restore_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
                               target_revision,target_evidence_sha,checkpoint=lambda phase:None):
-    """Persistent undo/redo: append verified historical points, never rewrite history."""
+    """Persistent undo/redo: append verified historical points and attributes, never rewrite history."""
     return _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,
         target=(target_revision,target_evidence_sha),checkpoint=checkpoint)
 
 
 def _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
-                              content=None,target=None,checkpoint):
+                              content=None,target=None,attributes=None,checkpoint):
     if preview_readonly_active():
         raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
     root=_directory(root)
@@ -388,26 +413,29 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                 _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
                 current,pins,intent=_verified_revision(db,session,authority,identifier,revision,provenance,
                                                       descriptor,taxonomy,expected_evidence_sha)
+                observations=_observation_context(descriptor,taxonomy,revision,current)
                 value=json_object(current["evidence"])
                 claims=[(raw,sha,value["entries"][sha]["evidence"]["facts"]) for sha,raw in pins.items()]
                 bundle,claims=_policy_bundle(claims,keypoint_candidate=True)
                 if target is not None:
-                    historical=_historical_revision(db,identifier,revision,target[0])
+                    historical=_historical_revision(db,identifier,revision,target[0],observations)
                     past,past_pins,_=_verified_revision(db,session,authority,identifier,historical,provenance,
                                                        descriptor,taxonomy,target[1])
                     past_value=json_object(past["evidence"])
                     require(past_pins==pins and canonical({k:v["evidence"]["facts"] for k,v in past_value["entries"].items()})==
                             canonical({k:v["evidence"]["facts"] for k,v in value["entries"].items()}),
                             "KEYPOINT_HISTORY_POLICY_CHANGED")
+                    attributes=historical["attributes"]
                     content=past_value["landmarkContent"]
                     content["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,revision)[3]
+                attributes=revision["attributes"] if attributes is None else _check_observations(observations,revision["attributes"],attributes)
                 ancestor=current.get("isteAncestor")
                 raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,claims,content,
                                                  geometry_intent=intent,iste_ancestor=ancestor)
                 points=json_object(raw)["landmarkContent"]
                 number=expected+1
                 studio._insert_revision(db,identifier,number,"DRAFT",revision["objects"],"local-annotator",
-                     disposition=revision["imageDisposition"],attributes=revision["attributes"],
+                     disposition=revision["imageDisposition"],attributes=attributes,
                      intent_write=intent is not None,keypoint_iste_ancestor=ancestor)
                 _,new_revision,new_provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
                 require(new_provenance==provenance,"KEYPOINT_HISTORY_CONTEXT_CHANGED")

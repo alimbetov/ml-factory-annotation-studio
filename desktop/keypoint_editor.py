@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox,QComboBox,QHBoxLayout,QLabel,QLineEdit,
                                QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget)
 from backend.studio.cv2d_keypoints import LABELED, UNLOCATED, normalize_content
+from backend.studio.typed_attributes import OBSERVATION_STATES, observation_definitions
 from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
 from backend.studio.mock_catalog import MockSession
 from desktop.studio_icons import icon_button
@@ -35,6 +36,14 @@ class KeypointPanel(QWidget):
         self.validate=QPushButton("Проверить точки")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
+        self.observation_title=QLabel("Наблюдаемые атрибуты / AU")
+        self.observation_hint=QLabel();self.observation_hint.setWordWrap(True)
+        self.observation_field,self.observation_state=QComboBox(),QComboBox()
+        self.observation_field.setAccessibleName("Наблюдаемый атрибут экземпляра")
+        self.observation_field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.observation_field.setMinimumContentsLength(12)
+        self.observation_state.setAccessibleName("Состояние наблюдаемого атрибута")
+        self.observation_apply=QPushButton("Применить атрибут")
         self.status=QLabel();self.status.setWordWrap(True)
         self.add.setCheckable(True);self.move.setCheckable(True)
         for button,code in ((self.add,"INSERT"),(self.move,"MOVE"),(self.reset,"reset"),
@@ -53,7 +62,8 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.issues,self.status):side.addWidget(widget)
+                       self.show_labels,self.validate,self.issues,self.observation_title,self.observation_hint,
+                       self.observation_field,self.observation_state,self.observation_apply,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
         scroll.setMinimumWidth(290);body.addWidget(scroll)
@@ -68,6 +78,8 @@ class KeypointPanel(QWidget):
         self.validate.clicked.connect(self._validate)
         self.issues.activated.connect(self._jump_issue)
         self.apply.clicked.connect(self._apply)
+        self.observation_field.currentIndexChanged.connect(self._observation_selected)
+        self.observation_apply.clicked.connect(self._apply_observation)
         self.undo.clicked.connect(lambda:host.history_action(self.canvas.undo))
         self.redo.clicked.connect(lambda:host.history_action(self.canvas.redo))
         self.save.clicked.connect(self._save)
@@ -90,7 +102,11 @@ class KeypointPanel(QWidget):
         self.canvas.colors={k:QColor("#65ae91") for k in self.canvas.categories}
         self.canvas.set_asset(view["image"],view["objects"])
         self.canvas.edit_block_reason=""
-        self.canvas.install_keypoints(view["landmarks"],view["editorContext"])
+        context=view["observationContext"]
+        fields=observation_definitions(context["snapshot"],context["objects"],context["instance_ids"])
+        enabled=any(fields.values())
+        self.canvas.install_keypoints(view["landmarks"],view["editorContext"],
+            attributes=view["attributes"] if enabled else None,observation_context=context if enabled else None)
         self.instance.blockSignals(True);self.instance.clear()
         objects={o["id"]:o for o in view["objects"]}
         for row in self.canvas.keypoint_rows():
@@ -162,7 +178,41 @@ class KeypointPanel(QWidget):
                 edit.setText("" if coordinate is None else str(coordinate))
         else:
             self.schema.clear();self.progress.clear()
+        self._refresh_observations()
         self._sync()
+
+    def _refresh_observations(self):
+        identifier=self.canvas.keypoint_selection[0] if self.canvas.keypoint_selection else None
+        current=self.observation_field.currentData()
+        fields=self.canvas.observation_fields(identifier)
+        self.observation_field.blockSignals(True)
+        self.observation_field.clear()
+        for field in fields:
+            self.observation_field.addItem(f'{field["name"]} · {field["attributeId"]}',field["attributeId"])
+        index=self.observation_field.findData(current)
+        if index>=0:self.observation_field.setCurrentIndex(index)
+        self.observation_field.blockSignals(False)
+        self.observation_hint.setText("Ручная разметка видимого действия. UNKNOWN и NOT_ASSESSABLE не означают ABSENT."
+            if fields else "Нет допущенных атрибутов для выбранного экземпляра.")
+        self._observation_selected()
+
+    def _observation_selected(self,*_):
+        identifier=self.canvas.keypoint_selection[0] if self.canvas.keypoint_selection else None
+        field_id=self.observation_field.currentData()
+        field=next((d for d in self.canvas.observation_fields(identifier) if d["attributeId"]==field_id),None)
+        self.observation_state.clear()
+        if field is not None:
+            if not field["required"]:self.observation_state.addItem("Не задано",None)
+            for state in OBSERVATION_STATES:self.observation_state.addItem(state,state)
+            value=self.canvas.observations["instances"].get(identifier,{}).get(field_id)
+            self.observation_state.setCurrentIndex(self.observation_state.findData(value))
+
+    def _apply_observation(self):
+        if not self.observation_apply.isEnabled():return
+        try:
+            self.canvas.edit_observation(self.canvas.keypoint_selection[0],
+                self.observation_field.currentData(),self.observation_state.currentData())
+        except (ValueError,MemoryError) as exc:self.status.setText(str(exc))
 
     def _changed(self):
         self.issues.clear()
@@ -179,7 +229,9 @@ class KeypointPanel(QWidget):
         self.add.setChecked(self.canvas.tool_mode=="KP_ADD");self.move.setChecked(self.canvas.tool_mode=="KP_MOVE")
         self.issues.setEnabled(idle and self.issues.count()>0)
         self.undo.setEnabled(self.canvas.can_undo());self.redo.setEnabled(self.canvas.can_redo())
-        self.save.setEnabled(idle and self.canvas.landmarks!=self.canvas.saved_landmarks)
+        for widget in (self.observation_field,self.observation_state,self.observation_apply):
+            widget.setEnabled(editable and self.observation_field.count()>0)
+        self.save.setEnabled(idle and self.canvas.keypoint_dirty())
 
     def _tool_changed(self,mode):
         try:self.canvas.set_tool(mode);self.canvas.setFocus()
@@ -256,7 +308,7 @@ class KeypointPanel(QWidget):
     def _save(self):
         if not self.save.isEnabled():return
         try:result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
-                                          self.evidence_sha,self.canvas.landmarks)
+                                          self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations)
         except Exception as exc:
             self.status.setText(str(exc));return
         self.revision,self.evidence_sha=result["revision"],result["evidenceSha256"]
@@ -266,7 +318,7 @@ class KeypointPanel(QWidget):
             self.status.setText(f"{self.canvas.edit_block_reason}: {exc}");self._sync()
 
     def confirm_close(self):
-        if self.canvas.landmarks!=self.canvas.saved_landmarks and QMessageBox.question(self,"Несохранённые изменения",
+        if self.canvas.keypoint_dirty() and QMessageBox.question(self,"Несохранённые изменения",
                 "Закрыть без сохранения?")!=QMessageBox.StandardButton.Yes:
             return False
         self.canvas.cancel_geometry_gesture();return True

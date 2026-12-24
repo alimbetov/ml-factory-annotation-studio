@@ -3,6 +3,7 @@ from copy import deepcopy
 from PySide6.QtCore import QLineF, QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QTransform
 from backend.studio.cv2d_keypoints import UNLOCATED, normalize_content, read_definition
+from backend.studio.typed_attributes import observation_definitions, check_observation_transition
 
 KEYPOINT_TOOLS = frozenset(("KP_ADD", "KP_MOVE"))
 
@@ -11,13 +12,14 @@ class KeypointCanvasMixin:
     def _reset_keypoints(self):
         if getattr(self,"tool_mode",None) in KEYPOINT_TOOLS:self.tool_mode="DRAW"
         self.keypoint_context = self.landmarks = self.saved_landmarks = None
+        self.observation_context=self.observations=self.saved_observations=None
         self._keypoint_definitions = {}
         self.keypoint_selection = self._keypoint_gesture = self._keypoint_preview = None
         self.keypoint_show_points, self.keypoint_show_edges, self.keypoint_show_labels = True, True, False
         self._keypoint_render_source = None
         self._keypoint_render_rows = {}
 
-    def install_keypoints(self, content, context):
+    def install_keypoints(self, content, context, *, attributes=None, observation_context=None):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
                 or self.mask_operation is not None or self.iste_pending_ai is not None
                 or self.keypoint_context is not None):
@@ -28,6 +30,16 @@ class KeypointCanvasMixin:
             raise ValueError("KEYPOINT_CANVAS_CONTEXT")
         normalized=normalize_content(content,**context)
         self._keypoint_definitions={sha:read_definition(raw,sha) for sha,raw in context["definitions"].items()}
+        if (attributes is None)!=(observation_context is None):
+            raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
+        if observation_context is not None:
+            observation_context=deepcopy(observation_context)
+            if (observation_context["objects"]!=self.objects or
+                    not set(observation_context["instance_ids"])<=set(context["bindings"])):
+                raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
+            check_observation_transition(**observation_context,before=attributes,after=attributes)
+            self.observation_context=observation_context
+            self.observations=deepcopy(attributes);self.saved_observations=deepcopy(attributes)
         self.keypoint_context=context
         self.landmarks=normalized
         self.saved_landmarks=deepcopy(normalized)
@@ -75,6 +87,31 @@ class KeypointCanvasMixin:
             self.changed.emit()
             self.update()
         return changed
+
+    def observation_fields(self,identifier):
+        if self.observation_context is None:return []
+        c=self.observation_context
+        return observation_definitions(c["snapshot"],c["objects"],c["instance_ids"]).get(identifier,[])
+
+    def edit_observation(self,identifier,attribute,state):
+        self._check_keypoint_edit(identifier)
+        if (self.observations is None or self.has_unfinished_geometry() or
+                not self.keypoint_selection or self.keypoint_selection[0]!=identifier or
+                attribute not in {d["attributeId"] for d in self.observation_fields(identifier)}):
+            raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
+        candidate=deepcopy(self.observations)
+        values=candidate["instances"].setdefault(identifier,{})
+        if state is None:
+            if attribute not in values:return False
+            values.pop(attribute)
+            if not values:candidate["instances"].pop(identifier)
+        else:values[attribute]=state
+        changed=self._commit_draft(self.objects,landmarks=self.landmarks,observations=candidate)
+        if changed:self.changed.emit();self.update()
+        return changed
+
+    def keypoint_dirty(self):
+        return self.landmarks!=self.saved_landmarks or self.observations!=self.saved_observations
 
     def _keypoint_coordinate(self, position):
         xy=[v-0.5 for v in self.raw_image_point(position)]
