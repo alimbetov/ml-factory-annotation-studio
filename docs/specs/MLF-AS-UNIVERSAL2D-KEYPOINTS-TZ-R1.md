@@ -1,9 +1,11 @@
 # Техническое задание — Universal2D Keypoints & Landmark Engineering
 
 **ID:** MLF-AS-UNIVERSAL2D-KEYPOINTS-R1 (Geometry R9)  
-**Версия:** 1.4 — KD.01–KD.06 + KGD.01–KGD.02 OWNER AGREED / G0 IN DEVELOPMENT · 24.12.2026
+**Версия:** 1.4 — FUNCTIONAL SCOPE FROZEN / KD.01–KD.06 + KGD.01–KGD.02 OWNER AGREED / G0 IN DEVELOPMENT · 24.12.2026
 **Уточнение области 24.12.2026:** владелец согласовал проработку графических инструментов, Facial Landmarks / Face Mesh и ручной разметки наблюдаемых мимических движений; §13 является нормативной конкретизацией §4, KP.02–KP.05, KP.08–KP.13. Не отдельный профиль или этап. Профильные лимиты §13.4 заменяют только противоречащий предел K предыдущей редакции для проектной проверки; плотная топология сверх прежнего лимита — кандидат G0, не runtime approval.  
 **Инженерное ревью v1.4:** §14 — нормативная конкретизация действующих KP.01–13 и G0–G3, при расхождении с предыдущими формулировками применять §14; исторические KD/KGD и результаты тестов сохранены. Ревью draft/runtime, хранения, authority, UI и COCO проведено на pinned SHA `d8c41bcecaf88919031783c10031e4b6f20483a8`; tree `7acadd60df6cdec028870b5ad4847b54ef16b3bc`. Новые ограничения ниже — консервативные проектные решения, подлежащие проверке G0, не утверждение runtime.
+
+**Решение владельца 24.12.2026:** функциональный объём v1.4 зафиксирован, без расширения; завершить KP.01/G0 и последовательно приступить к G1 после подтверждения exit criteria. Это scope freeze, не подмена independent Architecture Admission; §14.8 фиксирует прогресс G0.
 
 **Репозиторий:** alimbetov/ml-factory-annotation-studio; единственная ветка main.  
 **Статический design baseline:** 3def3cc773e436f6009bfabd17c094efa822394f; tree 04a3fe3b3b7e75f5edcbadff5d983a7fc23ed7e2.  
@@ -476,3 +478,16 @@ Local design byte calculation (synthetic Python canonical JSON, 8 instances ×51
 Local v1.4 standalone Python reference check: 24/24 expected cases (COCO visibility and numeric types, pixel domain, bbox bounds, digest-change and slot ordering, image coverage, monotonic fence mapping). Not actual app, SQLite migration, Qt, authority or independent qualification; no gate closure.
 
 For deterministic cases require 100% expected accept/reject, zero unauthorized/partial mutations, exact canonical digest replay and existing governing numeric tolerance only; no invented loosened tolerance or success percentage. Each test case maps to existing KP ID, fixture digest, exact source SHA, platform, observed vs expected, result and failure evidence. Negative tests must assert no DB/CAS/revision/history side effects, not only error text. Test names in defect register are planned scenarios, not claims of existing test files. G0/1/2/3 status remains as previously defined: KP.01 IN DEVELOPMENT, G0 exit BLOCKED; G1 HOLD. This revision is design remediation and does not change runtime or CI configuration.
+
+
+**G0 checkpoint — functional scope freeze, 24.12.2026.** Owner confirmed v1.4, no new requirements or stages. Exact inspected main `df142dc8016b29abafb2b90fb87d05886cc3fcfc`, tree `b3d395cb0b3b06ac4fdf82b81d74a0b75f6e2f73`. Executed existing source modules in an isolated Linux Python/Pillow 13.0.0 / SQLite 3.55.0 environment; no edits to runtime or retained tests.
+
+| Existing G0 predicate | Evidence and residual work |
+|---|---|
+| Workspace and MOCK authority fence baseline | 26/26 local actual calls to unchanged `db.connect`, `transaction(write=True)`, `preview_readonly_scope` with physical workspace 13/14/15 and MOCK authority 1, both committed DB and WAL scenarios (24 rejects before writable open, unchanged DB/WAL bytes; 2 positive version-0 reads). Existing `tests/desktop/test_workspace_schema_fence.py`: 5/5 unittest methods PASS (including version/table mismatch, WAL, archive extension/downgrade, missing/no-op triggers). Actual module source SHA-256 `3d300d5ce06aee7b7df059fa80451bbcbd516d6b2a3b93ae3a4b3e424d23a3fe`. Synthetic DB fixtures, not historical executable or R9 migration qualification. |
+| Canonical image coordinate baseline | 39/39 local actual `images.import_image` / `transpose_png` cases PASS: synthetic 1×1, 3×2 and 2×5 exact distinct pixel fixtures, EXIF orientations 1–8, 5 H/V/90/180/270 transforms each. All actual output pixel positions checked against explicit reference mappings; canonical dimensions and import SHA verified. Source SHA-256 `b59353284bd5324a639b71ac1400132423dd6a1e8b94dae0c194df23d49adc91`. Not native Qt hit-testing or full semantic transformation. |
+| Current CI | Snapshot on inspected SHA: 21 successful, 5 running, 6 queued (32 jobs across 14 runs); no failed at observation. Not a complete qualification; evidence cannot transfer as exact-SHA PASS to later commits. Standalone supply-chain admission not inferred from this snapshot. |
+| Remaining design evidence | Exact consumer/authority dispatch and schema mapping closure, supported old reader/transition and restore protocol confirmation, reviewed licensed ordered schema definitions and real fixture manifest, actual native Qt/near-cap feasibility probe under governing limits and human protocol, independent design review. Local executor lacks PySide6/PyQt and full desktop dependencies; no real human/domain review performed. |
+| Decision | OWNER SCOPE FROZEN; KP.01 IN DEVELOPMENT, G0 exit BLOCKED, G1 HOLD until applicable mandatory G0 predicates pass. Previously recorded design choices and budgets unchanged. Do not open new functional scope, new roadmap or implement production R9 before Architecture Admission. |
+
+No defect register closure based on these probes. Repeat applicable retained cases on the eventual exact candidate SHA. Next work is evidence closure within KP.01, not further feature specification or a new approval cycle for already frozen scope.
