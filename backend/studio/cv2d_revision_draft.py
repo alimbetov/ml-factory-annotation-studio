@@ -231,6 +231,50 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
         _current_draft(studio,db,session,identifier,expected)
     return value
 
+def _keypoint_intent_context(db,session,authority,identifier,number,descriptor,taxonomy,
+                             revision,provenance,claims):
+    """Derive immutable legacy claims from the actual current revision.
+
+    Never let a point caller replace or silently omit the existing facts.
+    This first carry path supports explicit bounding regions only; no
+    operation-chain or segmentation semantics are synthesized.
+    """
+    from .db import has_geometry_intent
+    from .cv2d_policy_authority import verify_pins
+    from .cv2d_keypoint_policy import PROFILE
+    if not has_geometry_intent(db,identifier):
+        return claims,None,{},{}
+    if workspace_schema_family(db)==9:
+        require(not db.execute("SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",
+                               (identifier,)).fetchone(),"KEYPOINT_INTENT_ASSET_CARRY_PENDING")
+    verify_geometry_intent_lifecycle(db,identifier)
+    row=_task_evidence_row(db,identifier,number,provenance)
+    with transaction(authority.db) as remote:
+        authority.check_member(session,remote)
+        pins=verify_pins(remote,session.project_id,descriptor.sha256,row["policies"],current=True)
+    verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,taxonomy,revision,pins)
+    require(all(json_object(raw)["taskProfile"] in ("CLASSIFICATION","OBJECT_DETECTION")
+                for raw in pins.values()),"KEYPOINT_INTENT_ASSET_CARRY_PENDING")
+    intent=_intent_payload_row(db,identifier,number)
+    pair=(intent["payload"],intent["payload_sha"])
+    verified=verify_geometry_intent(*pair,descriptor,taxonomy,revision,pins)
+    hints={key:{"intent":entry["intent"],"sourceTool":entry["sourceTool"]}
+           for key,entry in verified["objects"].items()}
+    require(all(h["intent"]=="AXIS_ALIGNED_BOUND" for h in hints.values()),
+            "KEYPOINT_INTENT_ASSET_CARRY_PENDING")
+    entries=json_object(row["evidence"])["entries"]
+    carried={sha:(raw,sha,entries[sha]["evidence"]["facts"]) for sha,raw in pins.items()}
+    for raw,sha,facts in claims:
+        if json_object(raw).get("taskProfile")!=PROFILE:
+            require(sha in carried and carried[sha][0]==raw
+                    and canonical(carried[sha][2])==canonical(facts),"KEYPOINT_LEGACY_CLAIM_REPLACEMENT")
+        else:
+            require(sha not in carried,"KEYPOINT_DUPLICATE_POLICY")
+            carried[sha]=(raw,sha,facts)
+    _,frozen=_policy_bundle(list(carried.values()),keypoint_candidate=True)
+    return frozen,pair,hints,pins
+
+
 def prepare_keypoint_task_draft(studio,session,authority,identifier,expected,claims,content):
     """Read-only R9 draft candidate bound to the actual current Studio revision.
 
@@ -242,22 +286,30 @@ def prepare_keypoint_task_draft(studio,session,authority,identifier,expected,cla
     """
     from .db import preview_readonly_scope
     from .cv2d_keypoint_policy import build_keypoint_evidence_set
+    from .cv2d_policy_authority import verify_pins
     bundle,frozen_claims=_policy_bundle(claims,keypoint_candidate=True)
 
-    def current():
+    def current(legacy_pins=None):
         with transaction(authority.db) as db:
             authority.check_member(session,db)
             active=TaxonomyAuthority.current_row(db,session.project_id)
+            if legacy_pins:
+                verify_pins(db,session.project_id,active["sha"],
+                            canonical({sha:json_object(raw) for sha,raw in legacy_pins.items()}),current=True)
             return TaxonomyAuthority._verified(db,session.project_id,active["sha"])
 
     with preview_readonly_scope():
         _scope(studio,session,authority)
         descriptor,taxonomy=current()
         with transaction(studio.db_path) as db:
-            _,revision,_=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-            raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen_claims,content)
+            _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            merged,intent,_,legacy_pins=_keypoint_intent_context(db,session,authority,identifier,expected,
+                descriptor,taxonomy,revision,provenance,frozen_claims)
+            bundle,merged=_policy_bundle(merged,keypoint_candidate=True)
+            raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,merged,content,
+                                                  geometry_intent=intent)
         _scope(studio,session,authority)
-        require(current()==(descriptor,taxonomy),"CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
+        require(current(legacy_pins)==(descriptor,taxonomy),"CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
         with transaction(studio.db_path) as db:
             _current_draft(studio,db,session,identifier,expected)
     return {"evidence":raw,"evidenceSha256":digest(raw),"policies":bundle,

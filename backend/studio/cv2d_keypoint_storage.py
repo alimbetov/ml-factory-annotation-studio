@@ -3,9 +3,9 @@
 The existing recovery bundle and independent manifest digest are the source.
 The staged pair is never published until both version fences and exact evidence
 have committed and been reopened. Normal Studio/MockCatalog paths still reject
-R9. Every restored scope receives its corresponding sticky fence. New point
-revisions are restricted to assets without existing intent/ISTE ancestry;
-other assets retain their original immutable evidence.
+R9. Every restored scope receives its corresponding sticky fence. Explicit
+axis-aligned intent can be carried with exact legacy policy facts, while
+segmentation/ISTE asset mutations remain denied pending their own proof.
 """
 from pathlib import Path
 import tempfile
@@ -22,9 +22,11 @@ from .db import (
 from .cv2d_revision_draft import (
     _context, _current_draft, _saved_fields, _scope, _policy_bundle,
     _insert_task_evidence, _task_evidence_row, _verify_iste_revision_rows,
+    _keypoint_intent_context, _intent_payload_row,
 )
-from .cv2d_keypoint_policy import build_keypoint_evidence_set, verify_keypoint_evidence_set
-from .cv2d_task_policy import _revision
+from .cv2d_keypoint_policy import build_keypoint_evidence_set, verify_keypoint_evidence_set, PROFILE
+from .cv2d_task_policy import _revision, build_geometry_intent
+from .cv2d_policy_authority import verify_pins
 from .mock_catalog import MockCatalog, workspace_for
 from .project_taxonomy import TaxonomyAuthority
 from .service import Studio
@@ -107,11 +109,20 @@ def _read_selected(root,session,identifier,expected,expected_evidence_sha):
                 require(row["evidence_sha"]==expected_evidence_sha,"KEYPOINT_EXPECTED_EVIDENCE")
                 policies=json_object(row["policies"])
                 pins={sha:canonical(value) for sha,value in policies.items()}
+                intent=None
+                if has_geometry_intent(db,identifier):
+                    stored=_intent_payload_row(db,identifier,expected)
+                    intent=(stored["payload"],stored["payload_sha"])
+                    legacy={sha:value for sha,value in policies.items() if value.get("taskProfile")!=PROFILE}
+                    with transaction(authority.db) as remote:
+                        authority.check_member(session,remote)
+                        verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
                 result=verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
-                    descriptor,taxonomy,revision,pins)
+                    descriptor,taxonomy,revision,pins,geometry_intent=intent)
                 return {"evidence":row["evidence"],"evidenceSha256":row["evidence_sha"],
                         "results":result,"policyAuthority":"UNAPPROVED_DRAFT",
-                        "reviewVerified":False,"trainingEligible":False}
+                        "reviewVerified":False,"trainingEligible":False,
+                        **({"geometryIntentSha256":intent[1]} if intent is not None else {})}
 
 
 def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,session,
@@ -146,22 +157,35 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                 require(workspace_schema_family(db) in (7,8,9),"KEYPOINT_WORKSPACE_FAMILY")
                 _integrity(db)
                 _,old=_current_draft(studio,db,session,identifier,expected)
-                require(not has_geometry_intent(db,identifier),"KEYPOINT_INTENT_ASSET_CARRY_PENDING")
                 with preview_readonly_scope():
-                    _,revision,_=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-                    current_raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen,content)
+                    _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+                    merged,old_intent,hints,legacy_pins=_keypoint_intent_context(db,session,authority,identifier,
+                        expected,descriptor,taxonomy,revision,provenance,frozen)
+                    policy_bundle,merged=_policy_bundle(merged,keypoint_candidate=True)
+                    current_raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,merged,content,
+                                                            geometry_intent=old_intent)
                 # Reuse the existing immutable revision writer. No geometry
                 # remap, no additional store, no profile or approval mutation.
                 _,objects,_,attributes,disposition=_saved_fields(db,identifier,old)
                 number=expected+1
                 studio._insert_revision(db,identifier,number,"DRAFT",objects,
-                    "local-annotator",disposition=disposition,attributes=attributes)
+                    "local-annotator",disposition=disposition,attributes=attributes,
+                    intent_write=old_intent is not None)
                 with preview_readonly_scope():
                     _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
                     points=json_object(current_raw)["landmarkContent"]
                     points["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,revision)[3]
-                    raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen,points)
+                    new_intent=None
+                    if old_intent is not None:
+                        intent_raw=build_geometry_intent(descriptor,taxonomy,revision,legacy_pins,hints)
+                        new_intent=(intent_raw,digest(intent_raw))
+                    raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,merged,points,
+                                                           geometry_intent=new_intent)
                 _insert_task_evidence(db,identifier,number,raw,policy_bundle,provenance)
+                if new_intent is not None:
+                    db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
+                               (identifier,number,*new_intent))
+                    verify_geometry_intent_lifecycle(db,identifier)
                 checkpoint("BEFORE_AUTHORITY_FENCE")
                 with transaction(authority.db,write=True) as remote:
                     require(_version(remote)==0,"KEYPOINT_AUTHORITY_VERSION")
@@ -169,6 +193,9 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                     active=TaxonomyAuthority.current_row(remote,session.project_id)
                     require(TaxonomyAuthority._verified(remote,session.project_id,active["sha"])==
                             (descriptor,taxonomy),"KEYPOINT_TAXONOMY_CHANGED")
+                    if legacy_pins:
+                        verify_pins(remote,session.project_id,descriptor.sha256,
+                                    canonical({sha:json_object(raw) for sha,raw in legacy_pins.items()}),current=True)
                     _integrity(remote)
                     remote.execute(f"PRAGMA user_version={AUTHORITY_FENCE}")
                 checkpoint("AFTER_AUTHORITY_FENCE")
@@ -194,4 +221,5 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                 "workspaceVersion":workspace_version,"authorityVersion":AUTHORITY_FENCE,
                 "scopeVersions":versions,
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
-                "reviewVerified":False,"trainingEligible":False}
+                "reviewVerified":False,"trainingEligible":False,
+                **({"geometryIntentSha256":new_intent[1]} if new_intent is not None else {})}

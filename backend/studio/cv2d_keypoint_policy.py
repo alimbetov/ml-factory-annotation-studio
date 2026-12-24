@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .cv2d_task_policy import (
     _policy_document, _revision, _evidence_for_revision, verify_policy,
-    REVISION_SERIALIZATION, MAX_BYTES, MAX_POLICIES, MAX_SET_BYTES,
+    REVISION_SERIALIZATION, MAX_BYTES, MAX_POLICIES, MAX_SET_BYTES, verify_geometry_intent,
 )
 from .cv2d_keypoints import InstanceBinding, normalize_definition, normalize_content
 from .training_class_mapping import SHA, canonical, digest, json_object, require
@@ -17,6 +17,8 @@ PROFILE = "KEYPOINT_DETECTION"
 POLICY_VERSION = "CV2D_KEYPOINT_POLICY_CANDIDATE_1"
 EVIDENCE_SET_VERSION = "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_1"
 COMBINED_SERIALIZATION = "CV2D_REVISION_WITH_LANDMARKS_1"
+INTENT_EVIDENCE_VERSION = "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_2"
+INTENT_COMBINED_SERIALIZATION = "CV2D_REVISION_WITH_LANDMARKS_AND_INTENT_1"
 SUPERVISION_BLOCKS = {
     "KEYPOINT_OUTSIDE_SUPPORT", "KEYPOINT_UNKNOWN_VISIBILITY",
     "KEYPOINT_REQUIRED_UNLABELED", "KEYPOINT_INSUFFICIENT_SUPERVISION",
@@ -93,7 +95,7 @@ def _rectangle(obj):
     return (x0,y0,x1-x0,y1-y0)
 
 
-def _parse_claims(descriptor,taxonomy_raw,claims):
+def _parse_claims(descriptor,taxonomy_raw,claims,*,with_intent=False):
     require(type(claims) is list and 1<=len(claims)<=MAX_POLICIES,"KEYPOINT_POLICY_COUNT")
     policies={}
     size=0
@@ -110,7 +112,9 @@ def _parse_claims(descriptor,taxonomy_raw,claims):
             policy=verify_policy(raw,sha,descriptor,taxonomy_raw)
             # Until region role dispatch is qualified, do not permit a mixed
             # legacy object/mask/anomaly path to reinterpret bbox support.
-            require(policy["taskProfile"]=="CLASSIFICATION","KEYPOINT_LEGACY_PROFILE_BLOCKED")
+            require(policy["taskProfile"]=="CLASSIFICATION"
+                    or (with_intent and policy["taskProfile"]=="OBJECT_DETECTION"),
+                    "KEYPOINT_LEGACY_PROFILE_BLOCKED")
         require(type(facts) is dict,"KEYPOINT_POLICY_FACTS")
         size+=len(raw)+len(canonical(facts))
         require(size<=MAX_SET_BYTES,"KEYPOINT_POLICY_BUNDLE_SIZE")
@@ -189,19 +193,35 @@ def _keypoint_result(policy,facts,ids,normalized,context,revision,missing_materi
             "details":{"objectCount":len(ids)},"reviewVerified":False,"trainingEligible":False}
 
 
-def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content):
+def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,*,geometry_intent=None):
     """Compile one revision-bound point payload shared by all policy entries.
 
     All policies are candidates until publication in a fenced authority.
     Explicit bbox support is validated from actual normalized region geometry;
     it is not mask truth. Existing unqualified legacy consumers stay blocked.
     """
-    policies=_parse_claims(descriptor,taxonomy_raw,claims)
+    policies=_parse_claims(descriptor,taxonomy_raw,claims,with_intent=geometry_intent is not None)
     prepared=_revision(descriptor,taxonomy_raw,revision)
+    if geometry_intent is not None:
+        require(type(geometry_intent) is tuple and len(geometry_intent)==2,
+                "KEYPOINT_INTENT_PROOF")
+        legacy={sha:canonical(p) for sha,(p,_) in policies.items() if p["taskProfile"]!=PROFILE}
+        require(bool(legacy),"KEYPOINT_INTENT_LEGACY_POLICY_REQUIRED")
+        proof=verify_geometry_intent(*geometry_intent,descriptor,taxonomy_raw,revision,legacy)
+        require(all(row["intent"]=="AXIS_ALIGNED_BOUND" for row in proof["objects"].values()),
+                "KEYPOINT_INTENT_ASSET_CARRY_PENDING")
+        # A declared intent alone is not enough; check all legacy detection
+        # support regions, not only those selected by the point policy.
+        for obj in prepared[2]:
+            _rectangle(obj)
     normalized,context,scope=_bind_content(policies,prepared,content,revision)
     point_sha=digest(canonical(normalized))
-    combined=digest(canonical({"serialization":COMBINED_SERIALIZATION,
-        "baseRevisionContentSha256":prepared[3],"landmarkContentSha256":point_sha}))
+    serialization=INTENT_COMBINED_SERIALIZATION if geometry_intent is not None else COMBINED_SERIALIZATION
+    identity={"serialization":serialization,
+        "baseRevisionContentSha256":prepared[3],"landmarkContentSha256":point_sha}
+    if geometry_intent is not None:
+        identity["geometryIntentSha256"]=geometry_intent[1]
+    combined=digest(canonical(identity))
     entries,results={},{}
     for sha,(policy,facts) in sorted(policies.items()):
         if policy["taskProfile"]==PROFILE:
@@ -212,17 +232,22 @@ def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content)
                "landmarkContentSha256":point_sha,"facts":facts}
         entries[sha]={"evidenceSha256":digest(canonical(entry)),"evidence":entry}
         results[sha]=result
-    raw=canonical({"schemaVersion":EVIDENCE_SET_VERSION,
-        "revisionSerialization":COMBINED_SERIALIZATION,"baseRevisionSerialization":REVISION_SERIALIZATION,
+    value={"schemaVersion":INTENT_EVIDENCE_VERSION if geometry_intent is not None else EVIDENCE_SET_VERSION,
+        "revisionSerialization":serialization,"baseRevisionSerialization":REVISION_SERIALIZATION,
         "baseRevisionContentSha256":prepared[3],"revisionContentSha256":combined,
-        "landmarkContentSha256":point_sha,"landmarkContent":normalized,"entries":entries})
+        "landmarkContentSha256":point_sha,"landmarkContent":normalized,"entries":entries}
+    if geometry_intent is not None:
+        value["geometryIntentSha256"]=geometry_intent[1]
+    raw=canonical(value)
     require(len(raw)<=MAX_SET_BYTES,"KEYPOINT_EVIDENCE_SET_SIZE")
     return raw,results
 
 
-def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies):
+def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,*,geometry_intent=None):
     value=_read(raw,sha,MAX_SET_BYTES)
-    require(value.get("schemaVersion")==EVIDENCE_SET_VERSION,"KEYPOINT_EVIDENCE_SET_VERSION")
+    require(value.get("schemaVersion")==
+            (INTENT_EVIDENCE_VERSION if geometry_intent is not None else EVIDENCE_SET_VERSION),
+            "KEYPOINT_EVIDENCE_SET_VERSION")
     entries=value.get("entries")
     require(type(entries) is dict and type(pinned_policies) is dict and
             1<=len(entries)<=MAX_POLICIES and set(entries)==set(pinned_policies),
@@ -234,6 +259,6 @@ def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned
                 "KEYPOINT_EVIDENCE_SET_ENTRY")
         claims.append((pinned_policies[policy_sha],policy_sha,entry["evidence"]["facts"]))
     expected,results=build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,
-        claims,value.get("landmarkContent"))
+        claims,value.get("landmarkContent"),geometry_intent=geometry_intent)
     require(raw==expected,"KEYPOINT_EVIDENCE_SET_MISMATCH")
     return results
