@@ -133,10 +133,16 @@ class KeypointCanvasMixin:
                 state="VISIBLE"
             else:
                 candidates=[]
+                rect=self.image_rect()
+                left,top,width,height=rect.left(),rect.top(),rect.width(),rect.height()
+                iw,ih=self.image.width(),self.image.height()
+                px,py=position.x(),position.y()
                 for i,p in enumerate(self._keypoint_row(identifier)["points"]):
                     if p["xy"] is not None:
-                        diff=self.keypoint_map_point(p["xy"])-position
-                        distance=diff.x()**2+diff.y()**2
+                        x,y=p["xy"]
+                        dx=left+(x+0.5)*width/iw-px
+                        dy=top+(y+0.5)*height/ih-py
+                        distance=dx**2+dy**2
                         if distance<=12**2:candidates.append((distance,p["id"]!=slot,i,p))
                 if not candidates:return
                 point=min(candidates,key=lambda entry:entry[:3])[3]

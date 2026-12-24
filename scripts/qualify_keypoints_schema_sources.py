@@ -3,7 +3,11 @@ import argparse
 import ast
 import hashlib
 import json
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 PINS = {
     "mmpose-300w.py": "a811ec73feb48056350a47655598adc588ec98cdbc69ce4af7678af511e8a0f3",
@@ -133,11 +137,55 @@ def rejected(action, expected):
     return expected
 
 
+def body_reference(whole, graph):
+    record = json.loads((ROOT / "docs/qualification/keypoints-g0-reference-candidates.json").read_text())
+    schema = record["sourceSchema"]
+    sha = digest(json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+    require(sha == record["sourceSchemaSha256"] == "7760052210ae2007c4db4e30bb731a3d49ca2dc7f9b1dddd82a3930fefa21c22",
+            "COCO source schema digest")
+    names, flip = slots({i: whole[i] for i in range(17)})
+    edges = normalize([(a-1,b-1) for a,b in schema["skeletonOneBased"]],17)
+    other = normalize([(names.index(a),names.index(b)) for r in graph.values()
+                       for a,b in [r["link"]] if a in names and b in names],17)
+    require(names == schema["orderedNames"] and flip == schema["hflipZeroBased"]
+            and edges == other and len(edges) == 19, "COCO WholeBody body cross-check")
+    validate_flip(flip, edges)
+    return {"sourceSchemaSha256":sha,"slots":names,"edges":edges,"flip":flip,
+            "wholeBodyMatches":True,"domainReviewRequired":True}
+
+
+def runtime_candidates(report):
+    """Test fixtures only: never register or admit an anatomical policy."""
+    from backend.studio.cv2d_keypoints import DEFINITION_VERSION, normalize_definition, read_definition
+    from backend.studio.training_class_mapping import canonical
+    definitions = {}
+    for key, row, flip in [
+        ("body17",report["body17"],report["body17"]["flip"]),
+        ("hand21-mmpose",report["hand21"]["mmpose"],None),
+        ("hand21-mediapipe",report["hand21"]["mediapipe"],None),
+        ("face68",report["face68"],report["face68"]["flip"]),
+        ("face468",report["face468"],None),
+        ("face478",report["face478"],None),
+    ]:
+        names = row["slots"] if "slots" in row else [str(i) for i in range(row["count"])]
+        ids = [str(i) for i in range(len(names))]
+        definition = normalize_definition({
+            "schemaVersion":DEFINITION_VERSION,"categoryCode":"001001001",
+            "definitionId":key+"-source-candidate","version":1,"minSupervised":1,
+            "slots":[{"id":i,"name":name,"required":False,"allowNA":False} for i,name in zip(ids,names)],
+            "edges":[[ids[a],ids[b]] for a,b in row["edges"]],
+            "hflip":None if flip is None else [ids[i] for i in flip]})
+        raw = canonical(definition)
+        require(read_definition(raw,digest(raw)) == definition, "runtime codec mismatch")
+        definitions[key]=definition
+    return definitions
+
+
 def qualify(root):
     s = read_sources(root)
     face, graph = metadata(s["mmpose-300w.py"])
     names68, flip68 = slots(face)
-    whole, _ = metadata(s["mmpose-coco_wholebody.py"])
+    whole, whole_graph = metadata(s["mmpose-coco_wholebody.py"])
     _, whole_flip = slots({i: whole[i] for i in range(23,91)}, 23)
     require(len(names68) == 68 and flip68 == whole_flip and not graph, "face cross-check")
     broken, _ = metadata(s["mmpose-coco_wholebody_face.py"])
@@ -172,8 +220,9 @@ def qualify(root):
                   rejected(lambda: normalize([(0,1),(1,0)],21), "duplicate undirected edge"),
                   rejected(lambda: validate_flip([0,0],[]), "flip not bijective"),
                   rejected(lambda: validate_flip([1,2,0],[]), "flip not involutive")]
-    return {
+    report = {
         "status":"SOURCE_VALIDATION_ONLY_NOT_ADMITTED",
+        "body17":body_reference(whole, whole_graph),
         "pins":{"mmpose":{"revision":"5408bc76f5b848cf925a0d1857899011d8c5b497","license":"Apache-2.0"},
                 "mediapipe":{"revision":"cad7f3ab99ebf175947e40c5252c642612aae927","license":"Apache-2.0"}},
         "sourceSha256":PINS,
@@ -192,6 +241,14 @@ def qualify(root):
                        "No dense flip inferred; no silent graph reduction or schema remapping.",
                        "Code license does not license datasets, photos, model weights or personal likeness.",
                        "Face/hand real labels and independent review remain open."]}
+    from backend.studio.training_class_mapping import canonical
+    report["runtimeQualification"] = {
+        "status":"STRUCTURAL_RUNTIME_CANDIDATES_ONLY",
+        "fixtureRules":"Synthetic category and supervision policy; no registry or training admission.",
+        "definitions":{key:{"sha256":digest(canonical(d)),"slots":len(d["slots"]),
+                            "edges":len(d["edges"]),"hflipPresent":d["hflip"] is not None}
+                       for key,d in runtime_candidates(report).items()}}
+    return report
 
 
 def main():

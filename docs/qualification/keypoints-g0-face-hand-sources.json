@@ -1,4 +1,125 @@
 {
+  "body17": {
+    "domainReviewRequired": true,
+    "edges": [
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        4
+      ],
+      [
+        3,
+        5
+      ],
+      [
+        4,
+        6
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        5,
+        7
+      ],
+      [
+        5,
+        11
+      ],
+      [
+        6,
+        8
+      ],
+      [
+        6,
+        12
+      ],
+      [
+        7,
+        9
+      ],
+      [
+        8,
+        10
+      ],
+      [
+        11,
+        12
+      ],
+      [
+        11,
+        13
+      ],
+      [
+        12,
+        14
+      ],
+      [
+        13,
+        15
+      ],
+      [
+        14,
+        16
+      ]
+    ],
+    "flip": [
+      0,
+      2,
+      1,
+      4,
+      3,
+      6,
+      5,
+      8,
+      7,
+      10,
+      9,
+      12,
+      11,
+      14,
+      13,
+      16,
+      15
+    ],
+    "slots": [
+      "nose",
+      "left_eye",
+      "right_eye",
+      "left_ear",
+      "right_ear",
+      "left_shoulder",
+      "right_shoulder",
+      "left_elbow",
+      "right_elbow",
+      "left_wrist",
+      "right_wrist",
+      "left_hip",
+      "right_hip",
+      "left_knee",
+      "right_knee",
+      "left_ankle",
+      "right_ankle"
+    ],
+    "sourceSchemaSha256": "7760052210ae2007c4db4e30bb731a3d49ca2dc7f9b1dddd82a3930fefa21c22",
+    "wholeBodyMatches": true
+  },
   "denseTessellation": {
     "admitted": false,
     "limit": 512,
@@ -1479,6 +1600,48 @@
       "license": "Apache-2.0",
       "revision": "5408bc76f5b848cf925a0d1857899011d8c5b497"
     }
+  },
+  "runtimeQualification": {
+    "definitions": {
+      "body17": {
+        "edges": 19,
+        "hflipPresent": true,
+        "sha256": "0b5e7f87979fed68f162725c75b5522377378f592056254c82a0f1103ed2616c",
+        "slots": 17
+      },
+      "face468": {
+        "edges": 124,
+        "hflipPresent": false,
+        "sha256": "8c4d9dfe49587bc6496c1c1425c1abe0b307acbfc96ad4e55e052ed42b1912a3",
+        "slots": 468
+      },
+      "face478": {
+        "edges": 132,
+        "hflipPresent": false,
+        "sha256": "e78fd166488389e8bbca26e945e91a9661864b7891903dda867a9b3ed0ee0cc5",
+        "slots": 478
+      },
+      "face68": {
+        "edges": 0,
+        "hflipPresent": true,
+        "sha256": "0aefbd2850304fabd175d7c67c891bd9c795edd5e3b31c6f6e7ba1e839c3ba7f",
+        "slots": 68
+      },
+      "hand21-mediapipe": {
+        "edges": 21,
+        "hflipPresent": false,
+        "sha256": "620b4bb15c0897e033e6bcd1c7a35ebbe48948c7a4b15ca1c8a7687735fef145",
+        "slots": 21
+      },
+      "hand21-mmpose": {
+        "edges": 20,
+        "hflipPresent": false,
+        "sha256": "4c0e42dc9a13393169ac34d970e2b5155deedab866efd90aec1bc9d00a29fbe1",
+        "slots": 21
+      }
+    },
+    "fixtureRules": "Synthetic category and supervision policy; no registry or training admission.",
+    "status": "STRUCTURAL_RUNTIME_CANDIDATES_ONLY"
   },
   "sourceSha256": {
     "mediapipe-LICENSE": "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8",

@@ -1476,6 +1476,23 @@ class Canvas(KeypointCanvasMixin, QWidget):
             self._paint_cache.pop(slot,None)
             painter.drawImage(rect,source)
             return
+        # At fit scale R9 can translate the exact existing bounded source
+        # viewport cache rather than resample the 60 MP source on every pan.
+        # Only integer physical-pixel offsets are reusable, and only when the
+        # centered rect contains the entire source inside the cached viewport.
+        # A fractional offset or larger zoom uses the original exact path.
+        if self.landmarks is not None and slot=="source" and rect.width()<=self.width() and rect.height()<=self.height():
+            base=QRectF((self.width()-rect.width())/2,(self.height()-rect.height())/2,rect.width(),rect.height())
+            dx,dy=rect.x()-base.x(),rect.y()-base.y()
+            dpr=self.devicePixelRatioF()
+            if dx*dpr==round(dx*dpr) and dy*dpr==round(dy*dpr):
+                key=(source.cacheKey(),base.x(),base.y(),base.width(),base.height())
+                painter.save()
+                try:
+                    painter.translate(dx,dy)
+                    self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(base,source))
+                finally:painter.restore()
+                return
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())
         self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(rect,source))
 

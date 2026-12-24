@@ -43,6 +43,11 @@ class InstanceBinding:
     bbox: tuple[float, float, float, float]
 
 
+# These field sets are immutable and used for every point in a dense draft.
+# Keep exact-key validation but do not split/allocate a new set 4096 times.
+_POINT_FIELDS = frozenset(("id", "state", "xy"))
+
+
 def _fields(value, names, error):
     require(type(value) is dict and value.keys() == set(names.split()), error)
 
@@ -143,18 +148,21 @@ def _dimensions(width, height):
 
 
 def _number(value):
-    require(type(value) in (int, float), "KEYPOINT_COORDINATE_TYPE")
-    try:
-        number = float(value)
-    except OverflowError as exc:
-        raise ValueError("KEYPOINT_COORDINATE_NONFINITE") from exc
+    if type(value) is float:
+        number = value
+    else:
+        require(type(value) is int, "KEYPOINT_COORDINATE_TYPE")
+        try:
+            number = float(value)
+        except OverflowError as exc:
+            raise ValueError("KEYPOINT_COORDINATE_NONFINITE") from exc
     require(math.isfinite(number), "KEYPOINT_COORDINATE_NONFINITE")
     return 0.0 if number == 0 else number
 
 
 def _xy(value, width, height):
     require(type(value) is list and len(value) == 2, "KEYPOINT_COORDINATE_SHAPE")
-    x, y = map(_number, value)
+    x, y = _number(value[0]), _number(value[1])
     require(0 <= x <= width - 1 and 0 <= y <= height - 1, "KEYPOINT_COORDINATE_DOMAIN")
     return [x, y]
 
@@ -226,7 +234,7 @@ def normalize_content(value, *, base_sha, definitions, bindings, width, height,
         x,y,w,h = _bbox(bindings[row["instanceId"]].bbox,width,height)
         normalized, supervised = [], 0
         for point, slot in zip(row["points"],schema["slots"]):
-            _fields(point, "id state xy", "KEYPOINT_POINT_FIELDS")
+            require(type(point) is dict and point.keys() == _POINT_FIELDS, "KEYPOINT_POINT_FIELDS")
             require(point["id"] == slot["id"], "KEYPOINT_SLOT_ORDER")
             state = point["state"]
             require(state in LABELED + UNLOCATED, "KEYPOINT_VISIBILITY")

@@ -1767,3 +1767,79 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         db.commit()
     with pytest.raises(ValueError,match="KEYPOINT_BASE_REVISION_MISMATCH|GEOMETRY_INTENT"):
         read_keypoint_editor(reopened,session,identifier,redo["revision"],redo["evidenceSha256"])
+
+
+@pytest.mark.parametrize("key",["body17","hand21-mmpose","hand21-mediapipe","face68","face468","face478"])
+def test_native_pinned_source_candidate(key):
+    """Actual source topology through the existing codec and Canvas; not anatomical admission."""
+    import json
+    from pathlib import Path
+    from scripts.qualify_keypoints_schema_sources import runtime_candidates
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    report=json.loads((Path(__file__).resolve().parents[2]/
+                       "docs/qualification/keypoints-g0-face-hand-sources.json").read_text())
+    candidates=runtime_candidates(report)
+    assert len({digest(canonical(d)) for d in candidates.values()})==len(candidates)
+    schema=candidates[key]
+    evidence=report["runtimeQualification"]["definitions"][key]
+    assert digest(canonical(schema))==evidence["sha256"]
+    assert len(schema["slots"])==evidence["slots"]
+    assert len(schema["edges"])==evidence["edges"]
+    app=QApplication.instance() or QApplication([])
+    canvas=Canvas();canvas.resize(800,600)
+    image=QImage(100,100,QImage.Format.Format_RGB32);image.fill(0)
+    value,context=example(schema,dims=(100,100))
+    for i,p in enumerate(value["instances"][0]["points"]):
+        p.update(xy=[float(i%99),float(i*7%99)])
+    objects=[{"id":"object-1","categoryId":"class-1",
+              "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]}]
+    canvas._install_asset_image(image,objects);canvas.install_keypoints(value,context)
+    last=schema["slots"][-1]["id"]
+    canvas.select_keypoint("object-1",last)
+    canvas.show();app.processEvents()
+    try:
+        assert not canvas.grab().isNull()
+        assert canvas.edit_keypoint("object-1",last,"OCCLUDED_LABELED",[98.,98.])
+        edited=deepcopy(canvas.landmarks)
+        assert [p["id"] for p in edited["instances"][0]["points"]]==[s["id"] for s in schema["slots"]]
+        raw=canonical(edited)
+        assert read_content(raw,digest(raw),**context)==edited
+        canvas.undo();assert canvas.landmarks==value
+        canvas.redo();assert canvas.landmarks==edited
+    finally:canvas.close()
+
+
+@pytest.mark.parametrize("dpr",[1.,2.])
+def test_keypoint_fit_pan_source_cache_pixels(monkeypatch,dpr):
+    """Check original raster path against reused viewport for nonuniform source."""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QColor,QImage,QPainter
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    app=QApplication.instance() or QApplication([])
+    canvas=Canvas();canvas.resize(320,200)
+    monkeypatch.setattr(canvas,"devicePixelRatioF",lambda:dpr)
+    source=QImage(1600,1000,QImage.Format.Format_RGB32);source.fill(QColor("#549183"))
+    p=QPainter(source)
+    for i in range(0,1600,47):
+        p.fillRect(i,i%700,31,210,QColor(i%255,200,i%127))
+    p.end()
+    canvas._install_asset_image(source,[])
+    def render(rect,active):
+        target=QImage(int(320*dpr),int(200*dpr),QImage.Format.Format_RGB32)
+        target.setDevicePixelRatio(dpr);target.fill(QColor("#123345"))
+        canvas.landmarks={} if active else None
+        painter=QPainter(target);painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        try:canvas._draw_view_image(painter,"source",rect,source)
+        finally:painter.end()
+        return target
+    try:
+        base=canvas.image_rect()
+        for dx,dy in [(0,0),(4,-3),(40,-21),(0.25,0.25),(-3,4)]:
+            shifted=QRectF(base);shifted.translate(dx,dy)
+            expected=render(shifted,False)
+            render(base,True)
+            assert render(shifted,True)==expected
+    finally:canvas.close()
