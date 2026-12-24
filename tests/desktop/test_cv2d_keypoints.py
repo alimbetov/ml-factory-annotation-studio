@@ -1574,8 +1574,14 @@ def _exercise_native_keypoint_editor(root,session,identifier,head):
         assert editor.undo.isEnabled() and editor.save.isEnabled()
         editor.undo.click();assert editor.canvas.landmarks==initial
         editor.redo.click();assert editor.canvas.landmarks==after
+        editor.slot.setCurrentIndex(editor.slot.count()-1)
+        selection=editor.canvas.keypoint_selection
+        assert selection[1]!=editor.canvas.keypoint_rows()[0]["points"][0]["id"]
+        editor.filter.setText("no matching slot")
         editor.save.click()
         assert editor.revision==head["revision"]+1,editor.status.text()
+        assert editor.canvas.keypoint_selection==selection
+        assert editor.slot.currentData()==selection[1] and editor.filter.text()=="no matching slot"
         assert not editor.save.isEnabled() and editor.canvas.objects==objects
         snapshot=read_keypoint_snapshot(root,session,identifier,editor.revision,editor.evidence_sha)
         assert json_object(snapshot["evidence"])["landmarkContent"]["instances"]==after["instances"]
@@ -1633,12 +1639,14 @@ def test_native_schema_driven_toolkit_cardinalities(k,instances):
 
 
 @pytest.mark.parametrize("family",[7,8])
-def test_native_observation_points_atomic_revision_history_restore(tmp_path,family):
+def test_native_observation_points_atomic_revision_history_restore(tmp_path,family,monkeypatch):
     """Synthetic administrator-defined observable enum; no anatomical/FACS admission."""
     import sqlite3
     from contextlib import closing
     from PIL import Image
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication,QMessageBox
     from backend.studio.db import transaction,preview_readonly_scope
     from backend.studio.mock_catalog import MockCatalog,workspace_for
     from backend.studio.mock_intake import MockIntake
@@ -1737,6 +1745,30 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         window.show();app.processEvents()
         assert editor.observation_field.count()==1 and editor.observation_field.currentData()=="AU-demo"
         assert editor.observation_state.currentData()=="UNKNOWN"
+        selected=editor.canvas.keypoint_selection
+        calls=[]
+        def deny(*args,**kwargs):
+            calls.append(args)
+            return QMessageBox.StandardButton.No
+        monkeypatch.setattr(QMessageBox,"question",deny)
+        QTest.keyClick(editor.canvas,Qt.Key.Key_Delete)
+        assert len(calls)==1 and editor.canvas.landmarks==view["landmarks"]
+        assert not editor.canvas._undo and not editor.canvas.keypoint_dirty()
+        def allow(*args,**kwargs):
+            calls.append(args)
+            return QMessageBox.StandardButton.Yes
+        monkeypatch.setattr(QMessageBox,"question",allow)
+        QTest.keyClick(editor.canvas,Qt.Key.Key_Delete)
+        assert len(calls)==2 and len(editor.canvas._undo)==1
+        assert editor.canvas._keypoint_slot(*selected)["state"]=="NOT_LABELED"
+        assert editor.canvas._keypoint_slot(*selected)["xy"] is None
+        assert editor.canvas.observations==initial_attrs
+        editor.undo.click()
+        assert editor.canvas.landmarks==view["landmarks"] and not editor.canvas.keypoint_dirty()
+        editor.show_points.setChecked(False)
+        QTest.keyClick(editor.canvas,Qt.Key.Key_Delete)
+        assert len(calls)==2 and not editor.canvas._undo and not editor.canvas.keypoint_dirty()
+        editor.show_points.setChecked(True)
         editor.observation_apply.click()
         assert not editor.canvas._undo and not editor.canvas.keypoint_dirty()
         with pytest.raises(ValueError):
@@ -1751,9 +1783,15 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         editor.undo.click();assert editor.canvas.observations==initial_attrs and editor.canvas.landmarks==landmarks
         editor.undo.click();assert editor.canvas.landmarks==view["landmarks"]
         editor.redo.click();editor.redo.click();assert editor.canvas.observations==candidate
+        selection=("face-b",editor.canvas._keypoint_row("face-b")["points"][-1]["id"])
+        editor.canvas.select_keypoint(*selection)
+        editor.filter.setText("no matching slot")
         editor.save.click()
         assert editor.revision==n+1,editor.status.text()
-        assert not editor.canvas.keypoint_dirty()
+        assert editor.canvas.keypoint_selection==selection
+        assert editor.instance.currentData()==selection[0] and editor.slot.currentData()==selection[1]
+        assert editor.filter.text()=="no matching slot" and editor.observation_state.currentData()=="NOT_ASSESSABLE"
+        assert not editor.canvas.keypoint_dirty() and not editor.canvas._undo and not editor.canvas._redo
         saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
         assert saved["attributes"]==candidate and saved["objects"]==view["objects"]
         assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]

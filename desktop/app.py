@@ -173,6 +173,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
     PAINT_CACHE_BYTES = 32 * 1024 * 1024
     changed = Signal()
     keypointSelected = Signal(str,str)
+    keypointResetRequested = Signal()
     pendingChanged = Signal()
     promptChanged = Signal()
     editBlocked = Signal(str)
@@ -1900,7 +1901,9 @@ class Canvas(KeypointCanvasMixin, QWidget):
             return
         if self.landmarks is not None and event.key()==Qt.Key.Key_Delete and self.keypoint_selection is not None:
             if not event.isAutoRepeat() and not self.pointer_capture_active():
-                try:self.edit_keypoint(*self.keypoint_selection,"NOT_LABELED",None)
+                try:
+                    self._check_keypoint_edit(self.keypoint_selection[0])
+                    self.keypointResetRequested.emit()
                 except (ValueError,MemoryError) as exc:self.editBlocked.emit(str(exc))
             event.accept()
             return

@@ -85,6 +85,7 @@ class KeypointPanel(QWidget):
         self.save.clicked.connect(self._save)
         for toggle in (self.show_points,self.show_edges,self.show_labels):toggle.toggled.connect(self._overlay_changed)
         self.canvas.keypointSelected.connect(self._selected)
+        self.canvas.keypointResetRequested.connect(self._reset_slot)
         self.canvas.changed.connect(self._changed);self.canvas.pendingChanged.connect(self._sync)
         self.canvas.editBlocked.connect(self.status.setText)
         self._shortcuts=[]
@@ -96,7 +97,7 @@ class KeypointPanel(QWidget):
             self._shortcuts.append(shortcut)
         self._load()
 
-    def _load(self):
+    def _load(self,selection=None,query=""):
         view=read_keypoint_editor(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
         self.canvas.categories={o["categoryId"]:o["categoryId"] for o in view["objects"]}
         self.canvas.colors={k:QColor("#65ae91") for k in self.canvas.categories}
@@ -113,8 +114,16 @@ class KeypointPanel(QWidget):
             definition=self.canvas._keypoint_definitions[row["definitionSha256"]]
             identifier=row["instanceId"]
             self.instance.addItem(f'{objects[identifier]["categoryId"]} · {definition["definitionId"]} · {identifier}',identifier)
+        if selection is not None:self.instance.setCurrentIndex(self.instance.findData(selection[0]))
         self.instance.blockSignals(False)
-        self._instance_changed();self._overlay_changed();self._changed()
+        if selection is None:self._instance_changed()
+        else:
+            if self.instance.currentData()!=selection[0]:raise ValueError("KEYPOINT_REOPEN_SELECTION")
+            self.filter.blockSignals(True);self.filter.setText(query);self.filter.blockSignals(False)
+            self._populate_slots(selection[1])
+            if self.slot.currentData()!=selection[1]:raise ValueError("KEYPOINT_REOPEN_SELECTION")
+            self._slot_changed()
+        self._overlay_changed();self._changed()
         self.status.setText(f"Ревизия {self.revision} · Черновик, не допущен к обучению")
 
     def _definition(self,identifier):
@@ -285,6 +294,7 @@ class KeypointPanel(QWidget):
         if target is not None:self.canvas.select_keypoint(*target)
 
     def _reset_slot(self):
+        if not self.reset.isEnabled():return
         self.visibility.setCurrentIndex(self.visibility.findData("NOT_LABELED"))
         self._apply()
 
@@ -307,12 +317,13 @@ class KeypointPanel(QWidget):
 
     def _save(self):
         if not self.save.isEnabled():return
+        selection,query=self.canvas.keypoint_selection,self.filter.text()
         try:result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
                                           self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations)
         except Exception as exc:
             self.status.setText(str(exc));return
         self.revision,self.evidence_sha=result["revision"],result["evidenceSha256"]
-        try:self._load()
+        try:self._load(selection,query)
         except Exception as exc:
             self.canvas.edit_block_reason="Ревизия сохранена, повторное открытие не удалось"
             self.status.setText(f"{self.canvas.edit_block_reason}: {exc}");self._sync()
