@@ -228,7 +228,7 @@ def _keypoint_result(policy,facts,ids,normalized,context,revision,missing_materi
             "details":{"objectCount":len(ids)},"reviewVerified":False,"trainingEligible":False}
 
 
-def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,*,geometry_intent=None,iste_ancestor=None):
+def _compile_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,*,geometry_intent=None,iste_ancestor=None):
     """Compile one revision-bound point payload shared by all policy entries.
 
     All policies are candidates until publication in a fenced authority.
@@ -291,10 +291,16 @@ def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,
         value["isteAncestor"]=iste_ancestor
     raw=canonical(value)
     require(len(raw)<=MAX_SET_BYTES,"KEYPOINT_EVIDENCE_SET_SIZE")
+    return raw,results,context
+
+
+def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,*,geometry_intent=None,iste_ancestor=None):
+    raw,results,_=_compile_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,
+        geometry_intent=geometry_intent,iste_ancestor=iste_ancestor)
     return raw,results
 
 
-def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,*,geometry_intent=None,iste_ancestor=None):
+def _verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,*,geometry_intent=None,iste_ancestor=None):
     value=_read(raw,sha,MAX_SET_BYTES)
     versions=(INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION) if geometry_intent is not None else (EVIDENCE_SET_VERSION,)
     require(value.get("schemaVersion") in versions,"KEYPOINT_EVIDENCE_SET_VERSION")
@@ -308,7 +314,13 @@ def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned
                 type(entry["evidence"]) is dict and "facts" in entry["evidence"],
                 "KEYPOINT_EVIDENCE_SET_ENTRY")
         claims.append((pinned_policies[policy_sha],policy_sha,entry["evidence"]["facts"]))
-    expected,results=build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,
+    expected,results,context=_compile_keypoint_evidence_set(descriptor,taxonomy_raw,revision,
         claims,value.get("landmarkContent"),geometry_intent=geometry_intent,iste_ancestor=iste_ancestor)
     require(raw==expected,"KEYPOINT_EVIDENCE_SET_MISMATCH")
+    return results,context
+
+
+def verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,*,geometry_intent=None,iste_ancestor=None):
+    results,_=_verify_keypoint_evidence_set(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,
+        geometry_intent=geometry_intent,iste_ancestor=iste_ancestor)
     return results

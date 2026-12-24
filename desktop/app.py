@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
 from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import DesktopStudio, Studio
 from desktop.jobs import StudioJob
+from desktop.keypoint_canvas import KeypointCanvasMixin, KEYPOINT_TOOLS
 from desktop.studio_theme import studio_style
 from desktop.studio_icons import BUTTON_SIZE, DisabledActionFeedback, icon_button, refresh_icons
 from desktop.taxonomy_picker import CategoryPicker, category_label
@@ -163,7 +164,7 @@ class PolygonRenderCache:
         return mapped
 
 
-class Canvas(QWidget):
+class Canvas(KeypointCanvasMixin, QWidget):
     # TZ.05: serialized history only; process heap/RSS is a separate gate.
     HISTORY_BYTE_LIMIT = 256 * 1024 * 1024
     OVERLAY_BYTE_LIMIT = 512 * 1024 * 1024
@@ -171,6 +172,7 @@ class Canvas(QWidget):
     # At higher DPR/viewport sizes use the original uncached painting path.
     PAINT_CACHE_BYTES = 32 * 1024 * 1024
     changed = Signal()
+    keypointSelected = Signal(str,str)
     pendingChanged = Signal()
     promptChanged = Signal()
     editBlocked = Signal(str)
@@ -245,6 +247,7 @@ class Canvas(QWidget):
         self.sara_area_visible = False
         self._undo = []
         self._redo = []
+        self._reset_keypoints()
         self.mask_operation=None
         self.geometry_intent={}
         self.saved_geometry_intent={}
@@ -286,6 +289,7 @@ class Canvas(QWidget):
         self.clear_ai()
         self._undo.clear()
         self._redo.clear()
+        self._reset_keypoints()
         self.mask_operation=None
         self.geometry_intent={}
         self.saved_geometry_intent={}
@@ -314,7 +318,8 @@ class Canvas(QWidget):
         self.pendingChanged.emit()
 
     def geometry_gesture_active(self):
-        return self._vertex_drag is not None or self.translation is not None or self._box_gesture is not None
+        return (self._vertex_drag is not None or self.translation is not None
+                or self._box_gesture is not None or self._keypoint_gesture is not None)
 
     def pointer_capture_active(self):
         """Existing one-button vertex, translation or raster stroke capture."""
@@ -332,6 +337,7 @@ class Canvas(QWidget):
         active = self.pointer_capture_active()
         self._lasso_timer.stop()
         self._box_gesture=self._box_preview=None
+        self._keypoint_gesture=self._keypoint_preview=None
         self.stroke = []
         self._vertex_drag = self._drag_preview = None
         self._magnetic_drag_context=self._magnetic_drag_edge=None
@@ -507,7 +513,11 @@ class Canvas(QWidget):
 
     def set_tool(self, mode):
         self.iste_seed_request=None
-        if mode not in ({"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
+        if self.keypoint_context is not None and mode not in KEYPOINT_TOOLS:
+            raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+        if mode in KEYPOINT_TOOLS and self.keypoint_context is None:
+            raise ValueError("KEYPOINT_CANVAS_CONTEXT")
+        if mode not in (KEYPOINT_TOOLS | {"DRAW", "MOVE", "INSERT", "DELETE", "BOX", "BRUSH", "ERASER", "AI_POS", "AI_NEG", "AI_BOX"}
                         | ({"ELLIPSE"} if self.ellipse_enabled else set())
                         | ({"FREEHAND"} if self.freehand_enabled else set())
                         | ({"OBB"} if self.obb_enabled else set())):
@@ -834,6 +844,7 @@ class Canvas(QWidget):
 
     def _history_payload(self):
         state=self._history_state()
+        if self.landmarks is not None:return (*state,self.iste_pending_ai,self._local_handles,self.landmarks)
         if self._local_handles:return (*state,None,self._local_handles)
         return state if self.iste_pending_ai is None else (*state,self.iste_pending_ai)
 
@@ -883,6 +894,8 @@ class Canvas(QWidget):
     def _history_snapshot(self,size):
         """Same stack, including the pending AI record when present."""
         state=(*self._copy_geometry_state(self._history_state()),size)
+        if self.landmarks is not None:
+            return (*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),copy.deepcopy(self.landmarks))
         if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
@@ -899,6 +912,15 @@ class Canvas(QWidget):
             if self.iste_guard is not None:
                 self.iste_guard(source[-1][0],None,"HISTORY")
             target_pending=source[-1][4] if len(source[-1])>4 else None
+            target_landmarks=source[-1][6] if len(source[-1])>6 else None
+            if self.landmarks is not None:
+                from backend.studio.cv2d_keypoints import normalize_content
+                if (target_landmarks is None or source[-1][0]!=self.objects or source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
+                        or not self.history_preserves_locks(source)):
+                    raise ValueError("KEYPOINT_HISTORY_CONTEXT")
+                normalize_content(target_landmarks,**self.keypoint_context)
+            elif target_landmarks is not None:
+                raise ValueError("KEYPOINT_HISTORY_CONTEXT")
             if self.iste_chain_required:
                 verify_base=getattr(self.iste_guard,"verify_base",None)
                 if not callable(verify_base) or source[-1][1] is not None:
@@ -930,6 +952,7 @@ class Canvas(QWidget):
         self._local_handles=entry[5] if len(entry)>5 else {}
         self.iste_seed_request=None
         self.iste_pending_ai=target_pending
+        self.landmarks=target_landmarks
         return True
 
     def _commit_shape(self,objects,*,intent_updates,iste_tool=None):
@@ -939,13 +962,35 @@ class Canvas(QWidget):
         return self._commit_draft(objects,intent_updates=intent_updates,iste_tool=iste_tool)
 
     def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,
-                      iste_tool=None,iste_pending=None,local_grips=None):
+                      iste_tool=None,iste_pending=None,local_grips=None,landmarks=None):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
         coverage from the selected tool. Existing intent, when present in a
         development snapshot, is invalidated on geometry/class/delete changes.
         """
+        if self.keypoint_context is not None:
+            from backend.studio.cv2d_keypoints import normalize_content
+            if (landmarks is None or objects!=self.objects or replace_mask or mask_operation is not None
+                    or intent_updates is not None or iste_tool is not None or iste_pending is not None
+                    or local_grips is not None or self.edit_block_reason or self.has_unfinished_geometry()
+                    or not self.overlays_visible or self.overlay_mode!="POLYGON"
+                    or self.tool_mode not in KEYPOINT_TOOLS):
+                raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+            normalized=normalize_content(landmarks,**self.keypoint_context)
+            before={r["instanceId"]:r for r in self.keypoint_rows()}
+            for row in normalized["instances"]:
+                identifier=row["instanceId"]
+                if row!=before[identifier]:
+                    self._check_keypoint_edit(identifier)
+                    for old,new in zip(before[identifier]["points"],row["points"]):
+                        if old!=new and self.keypoint_selection!=(identifier,new["id"]):
+                            raise ValueError("KEYPOINT_EDIT_CONTEXT")
+            if normalized==self.landmarks:return False
+            return self._commit_history(objects,self.mask_operation,self.geometry_intent,
+                                        self.iste_pending_ai,self._local_handles,normalized)
+        if landmarks is not None:
+            raise ValueError("KEYPOINT_CANVAS_CONTEXT")
         if self.iste_chain_required and self.iste_guard is None:
             raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
         manual=getattr(self.iste_guard,"prepare_manual",None)
@@ -999,17 +1044,21 @@ class Canvas(QWidget):
             iste_pending=self.iste_guard.extend_chain(self.iste_pending_ai,iste_pending,objects,claims,kind=kind)
         if (objects,mask,claims)==(self.objects,self.mask_operation,self.geometry_intent):
             return False
+        return self._commit_history(objects,mask,claims,iste_pending,handles,None)
+
+    def _commit_history(self,objects,mask,claims,iste_pending,handles,landmarks):
         # Keep existing 50-entry retention. Byte overflow rejects the new
         # operation instead of silently discarding additional valid history.
         # Check all reachable Undo/Redo positions before any deep copies.
         before_size=self._history_size(self._history_payload())
         payload=(objects,mask,claims)
-        if handles:payload=(*payload,None,handles)
+        if landmarks is not None:payload=(*payload,iste_pending,handles,landmarks)
+        elif handles:payload=(*payload,None,handles)
         elif iste_pending is not None:payload=(*payload,iste_pending)
         next_size=self._history_size(payload)
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
-        next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
+        next_objects,next_mask,next_claims,next_pending,next_landmarks=self._copy_geometry_state((objects,mask,claims,iste_pending,landmarks))
         snapshot=self._history_snapshot(before_size)
         self._undo.append(snapshot)
         if len(self._undo)>50:
@@ -1020,6 +1069,7 @@ class Canvas(QWidget):
         self.iste_seed_request=None
         self._local_handles=handles
         self.iste_pending_ai=next_pending
+        self.landmarks=next_landmarks
         return True
 
     def history_preserves_locks(self, history):
@@ -1027,7 +1077,13 @@ class Canvas(QWidget):
             return True
         before = {o["id"]: o for o in self.objects if o["id"] in (self.locked_objects | self.hidden_objects)}
         after = {o["id"]: o for o in history[-1][0] if o["id"] in (self.locked_objects | self.hidden_objects)}
-        return before == after
+        if before!=after:return False
+        if self.landmarks is not None:
+            protected=self.locked_objects|self.hidden_objects
+            target=history[-1][6] if len(history[-1])>6 else None
+            return target is not None and ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
+                == {r["instanceId"]:r for r in target["instances"] if r["instanceId"] in protected})
+        return True
 
     def can_undo(self):
         return (not self.edit_block_reason and not self.pointer_capture_active()
@@ -1659,6 +1715,7 @@ class Canvas(QWidget):
         if self.preview_error:
             painter.setPen(QColor("#ff7777"))
             painter.drawText(QPointF(12, 22), self.preview_error)
+        self._paint_keypoints(painter,map_point)
         if self.magnifier and self.cursor_point is not None and rect.contains(self.cursor_point):
             x,y = self.canonical_point(self.cursor_point)
             source = self.magnifier_source(x,y)
@@ -1758,6 +1815,16 @@ class Canvas(QWidget):
         return super().event(event)
 
     def keyPressEvent(self,event):
+        if self.landmarks is not None and event.key()==Qt.Key.Key_Escape and self._keypoint_gesture is not None:
+            self.cancel_geometry_gesture()
+            event.accept()
+            return
+        if self.landmarks is not None and event.key()==Qt.Key.Key_Delete and self.keypoint_selection is not None:
+            if not event.isAutoRepeat() and not self.pointer_capture_active():
+                try:self.edit_keypoint(*self.keypoint_selection,"NOT_LABELED",None)
+                except (ValueError,MemoryError) as exc:self.editBlocked.emit(str(exc))
+            event.accept()
+            return
         if event.key()==Qt.Key.Key_Escape and self.iste_seed_request is not None:
             self.iste_seed_request=None
             self.pendingChanged.emit()
@@ -1817,6 +1884,11 @@ class Canvas(QWidget):
 
     def mouseMoveEvent(self, event):
         self.cursor_point = event.position()
+        if self._keypoint_gesture is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:self._move_keypoint_preview(event.position())
+            else:self.cancel_geometry_gesture()
+            event.accept()
+            return
         if self._box_gesture is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self._box_move(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
@@ -1863,6 +1935,10 @@ class Canvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if self._keypoint_gesture is not None and event.button()==Qt.MouseButton.LeftButton:
+            self._finish_keypoint(event.position())
+            event.accept()
+            return
         if self._box_gesture is not None and event.button()==Qt.MouseButton.LeftButton:
             self._box_release(event.position(),circle=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
@@ -2006,6 +2082,10 @@ class Canvas(QWidget):
             return
         if self.overlay_mode in DERIVED_OVERLAYS:
             self.editBlocked.emit("Производное представление: только просмотр. Выберите инструмент или режим контуров.")
+            return
+        if self.landmarks is not None:
+            self._start_keypoint(point)
+            event.accept()
             return
         if self.iste_seed_request is not None:
             callback=self.iste_seed_request
@@ -3551,7 +3631,8 @@ class StudioWindow(QMainWindow):
         return self.asset is not None and (self.canvas.objects != self.asset["objects"]
                                           or self.canvas.mask_operation is not None
                                           or self.canvas.iste_pending_ai is not None
-                                          or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent)
+                                          or self.canvas.geometry_intent!=self.canvas.saved_geometry_intent
+                                          or self.canvas.landmarks!=self.canvas.saved_landmarks)
 
     def on_canvas_changed(self):
         self.canvas._derived_view=None
@@ -4875,6 +4956,8 @@ class StudioWindow(QMainWindow):
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
+            if self.canvas.landmarks is not None:
+                raise ValueError("KEYPOINT_VERSIONED_SAVE_REQUIRED")
             if self.canvas.geometry_intent:
                 raise ValueError("Geometry Intent требует версионного маршрута сохранения; v7 не может отбросить Evidence.")
             result = self.studio.save(self.asset["id"], self.asset["revision"], self.canvas.objects,mask_operation=self.canvas.mask_operation)
@@ -5121,8 +5204,12 @@ def main():
     app.setApplicationName("ML Factory Annotation Studio")
     workspace = Path(os.environ.get("MLF_WORKSPACE", str(Path.home() / "MLF_Annotation_Studio")))
     try:
-        studio = DesktopStudio(workspace)
-        window = StudioWindow(studio)
+        if "--keypoint" in sys.argv[1:]:
+            from desktop.keypoint_editor import open_keypoint_editor
+            window=open_keypoint_editor(sys.argv[1:])
+        else:
+            studio = DesktopStudio(workspace)
+            window = StudioWindow(studio)
         window.show()
         return app.exec()
     except Exception as exc:

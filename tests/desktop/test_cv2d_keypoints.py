@@ -724,7 +724,8 @@ def test_isolated_keypoint_snapshot_first_atomic_revision_and_failure_boundaries
         with pytest.raises(ValueError):
             Studio(copied.parent)
         assert not sentinel.exists()
-    _exercise_persistent_history(destination,session,identifier,result)
+    head=_exercise_persistent_history(destination,session,identifier,result)
+    _exercise_native_keypoint_editor(destination,session,identifier,head)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)["revision"]==expected
     assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
@@ -1428,3 +1429,104 @@ def test_keypoint_true_segmentation_coco_support_and_boundary(kind,monkeypatch):
     monkeypatch.setattr(geometry,"coco_stats",bad_area)
     with pytest.raises(ValueError,match="KEYPOINT_MASK_AREA"):
         build_keypoint_evidence_set(d,t,revision,claims,content,geometry_intent=proof)
+
+def test_native_canvas_keypoint_gestures_share_history_and_guard_context():
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    app=QApplication.instance() or QApplication([])
+    canvas=Canvas()
+    canvas.resize(830,830)
+    canvas.image=QImage(100,100,QImage.Format.Format_RGB32)
+    canvas.image.fill(0)
+    value,context=example(instances=2,dims=(100,100))
+    for row in value["instances"]:
+        row["points"][0]["xy"]=[20.,20.]
+        row["points"][1]["xy"]=[60.,60.]
+        row["points"][2].update(state="UNKNOWN",xy=None)
+    canvas.objects=[{"id":row["instanceId"],"categoryId":"class-1",
+                     "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
+    canvas.show();canvas.setFocus();app.processEvents()
+    try:
+        canvas.install_keypoints(value,context)
+        canvas.select_keypoint("object-1","left")
+        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([0.,0.]))==pytest.approx([0.,0.])
+        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([99.,99.]))==pytest.approx([99.,99.])
+        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([3.25,4.75]))==pytest.approx([3.25,4.75])
+        source=canvas.keypoint_map_point([20.,20.]).toPoint()
+        end=canvas.keypoint_map_point([30.,30.]).toPoint()
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
+        QTest.mouseMove(canvas,end,20)
+        assert canvas._keypoint_gesture is not None and not canvas._undo
+        QTest.keyClick(canvas,Qt.Key.Key_Escape)
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+        assert canvas.landmarks==value and not canvas._undo
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
+        QTest.mouseMove(canvas,end,20)
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+        assert len(canvas._undo)==1
+        assert canvas._keypoint_slot("object-1","left")["xy"]==pytest.approx([30.,30.])
+        assert canvas.keypoint_rows()[1]==value["instances"][1]
+        after=deepcopy(canvas.landmarks)
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=end)
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=canvas.map_point([100.,50.]).toPoint())
+        assert canvas.landmarks==after and len(canvas._undo)==1
+        QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=end)
+        canvas.select_keypoint("object-2","left")
+        QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=source)
+        assert canvas.landmarks==after and len(canvas._undo)==1
+        canvas.select_keypoint("object-1","left")
+        canvas.zoom_by(1.5)
+        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([33.25,41.75]))==pytest.approx([33.25,41.75])
+        canvas.reset_view()
+        canvas.locked_objects.add("object-1")
+        assert not canvas.can_undo()
+        canvas.undo();assert canvas.landmarks==after
+        canvas.locked_objects.clear()
+        canvas.undo();assert canvas.landmarks==value
+        canvas.redo();assert canvas.landmarks==after
+        assert not canvas.edit_keypoint("object-1","left","VISIBLE",[30.,30.])
+        with pytest.raises(ValueError):canvas.edit_keypoint("object-1","left","NOT_APPLICABLE",None)
+        with pytest.raises(ValueError):canvas.set_tool("DRAW")
+        with pytest.raises(ValueError):canvas._commit_draft([])
+        canvas.select_keypoint("object-1","center");canvas.set_tool("KP_ADD")
+        QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=canvas.keypoint_map_point([40.,40.]).toPoint())
+        assert canvas._keypoint_slot("object-1","center")["xy"]==pytest.approx([40.,40.])
+        assert len(canvas._undo)==2
+        assert not canvas.grab().isNull()
+        before=deepcopy(canvas.landmarks)
+        canvas.HISTORY_BYTE_LIMIT=1
+        with pytest.raises(ValueError):canvas.edit_keypoint("object-1","center","VISIBLE",[41.,41.])
+        assert canvas.landmarks==before and len(canvas._undo)==2
+        canvas._install_asset_image(canvas.image,deepcopy(canvas.objects))
+        assert canvas.tool_mode=="DRAW" and canvas.landmarks is None and not canvas._undo
+    finally:canvas.close()
+
+
+def _exercise_native_keypoint_editor(root,session,identifier,head):
+    from PySide6.QtWidgets import QApplication
+    from desktop.keypoint_editor import KeypointEditor
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_snapshot
+    app=QApplication.instance() or QApplication([])
+    editor=KeypointEditor(root,session,identifier,head["revision"],head["evidenceSha256"])
+    try:
+        editor.show();app.processEvents()
+        initial=deepcopy(editor.canvas.landmarks)
+        objects=deepcopy(editor.canvas.objects)
+        editor.x.setText("3");editor.y.setText("1");editor.apply.click()
+        after=deepcopy(editor.canvas.landmarks)
+        assert after!=initial,editor.status.text()
+        assert editor.undo.isEnabled() and editor.save.isEnabled()
+        editor.undo.click();assert editor.canvas.landmarks==initial
+        editor.redo.click();assert editor.canvas.landmarks==after
+        editor.save.click()
+        assert editor.revision==head["revision"]+1,editor.status.text()
+        assert not editor.save.isEnabled() and editor.canvas.objects==objects
+        snapshot=read_keypoint_snapshot(root,session,identifier,editor.revision,editor.evidence_sha)
+        assert json_object(snapshot["evidence"])["landmarkContent"]["instances"]==after["instances"]
+        assert not snapshot["trainingEligible"]
+    finally:
+        editor.canvas.saved_landmarks=deepcopy(editor.canvas.landmarks)
+        editor.close()

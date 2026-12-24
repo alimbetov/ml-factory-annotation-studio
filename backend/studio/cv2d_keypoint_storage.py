@@ -31,7 +31,7 @@ from .cv2d_revision_draft import (
     _insert_task_evidence, _task_evidence_row, _verify_iste_revision_rows,
     _keypoint_intent_context, _intent_payload_row, _keypoint_iste_ancestor,
 )
-from .cv2d_keypoint_policy import (build_keypoint_evidence_set, verify_keypoint_evidence_set, PROFILE,
+from .cv2d_keypoint_policy import (build_keypoint_evidence_set, _verify_keypoint_evidence_set, PROFILE,
     EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION)
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .cv2d_policy_authority import verify_pins
@@ -255,7 +255,7 @@ def _read_selected(root,session,identifier,expected,expected_evidence_sha):
             return result
 
 
-def _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,expected_sha):
+def _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,expected_sha,*,for_editor=False):
     number=revision["annotationRevision"]
     row=_task_evidence_row(db,identifier,number,provenance)
     require(row["evidence_sha"]==expected_sha,"KEYPOINT_EXPECTED_EVIDENCE")
@@ -273,13 +273,27 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
             legacy_pins=verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
         ancestor=_keypoint_iste_ancestor(db,identifier,number-1,descriptor,taxonomy,revision,
             provenance,legacy_pins,intent,successor_evidence=row["evidence"])
-    result=verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
+    result,context=_verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
         descriptor,taxonomy,revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
     return ({"revision":number,"evidence":row["evidence"],"evidenceSha256":row["evidence_sha"],
              "results":result,"policyAuthority":"UNAPPROVED_DRAFT",
              "reviewVerified":False,"trainingEligible":False,
+             **({"editorContext":context} if for_editor else {}),
              **({"geometryIntentSha256":intent[1]} if intent is not None else {}),
              **({"isteAncestor":ancestor} if ancestor is not None else {})},pins,intent)
+
+
+def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha):
+    """Exact isolated editor input; derive schema and geometry from verified evidence."""
+    root=_directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            result,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                           descriptor,taxonomy,expected_evidence_sha,for_editor=True)
+            return {**result,"image":asset["canonical_blob"],"objects":revision["objects"],
+                    "landmarks":json_object(result["evidence"])["landmarkContent"]}
 
 
 def _historical_revision(db,identifier,revision,number):
