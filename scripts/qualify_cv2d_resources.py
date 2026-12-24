@@ -65,13 +65,13 @@ def measure_editor(output):
             self.history_size_ms=[]
             self.history_snapshot_ms=[]
             self.mutation_ms=[]
-        def _history_size(self,state):
+        def _history_size(self,state,**kwargs):
             begin=time.perf_counter()
-            try:return super()._history_size(state)
+            try:return super()._history_size(state,**kwargs)
             finally:self.history_size_ms.append((time.perf_counter()-begin)*1000)
-        def _history_snapshot(self,size):
+        def _history_snapshot(self,size,**kwargs):
             begin=time.perf_counter()
-            try:return super()._history_snapshot(size)
+            try:return super()._history_snapshot(size,**kwargs)
             finally:self.history_snapshot_ms.append((time.perf_counter()-begin)*1000)
         def _commit_draft(self,*args,**kwargs):
             begin=time.perf_counter()

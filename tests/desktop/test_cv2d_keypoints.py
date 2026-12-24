@@ -970,9 +970,27 @@ restore_keypoint_revision(root,MockSession(u,p),aid,int(n),sha,target_revision=i
         manifest["scopes"][key].update(sha256=digest(path.read_bytes()),sizeBytes=path.stat().st_size)
         raw=canonical(manifest)
         (forged/"manifest.json").write_bytes(raw)
-        with pytest.raises(ValueError,match="KEYPOINT_RECOVERY_HISTORY_GAP"):
-            restore_keypoint_authority(forged,refused,digest(raw),owner="qualification")
+        verify_pair=storage._verify_recovery_pair
+        prior_staging=set(parent.glob(".keypoint-recovery-*"))
+        def check_rejected_pair(staging,*,checkpoint):
+            try:
+                return verify_pair(staging,checkpoint=checkpoint)
+            except ValueError as exc:
+                if str(exc)=="KEYPOINT_RECOVERY_HISTORY_GAP":
+                    # Keep the exception (and its traceback) alive. A leaked
+                    # SQLite statement retains a read lock despite connection
+                    # close; Windows also prevents staging-file deletion.
+                    for database in staging.rglob("*.sqlite3"):
+                        with closing(sqlite3.connect(database,timeout=0)) as probe:
+                            probe.execute("BEGIN EXCLUSIVE")
+                            probe.rollback()
+                raise
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(storage,"_verify_recovery_pair",check_rejected_pair)
+            with pytest.raises(ValueError,match="KEYPOINT_RECOVERY_HISTORY_GAP"):
+                restore_keypoint_authority(forged,refused,digest(raw),owner="qualification")
         assert not refused.exists()
+        assert set(parent.glob(".keypoint-recovery-*"))==prior_staging
 
 
 @pytest.mark.parametrize("physical,family",[(13,7),(14,8),(15,9)])

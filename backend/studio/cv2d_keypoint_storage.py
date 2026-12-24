@@ -10,7 +10,7 @@ claims a new geometry operation.
 """
 from pathlib import Path
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import groupby
 
 from filelock import FileLock
@@ -123,29 +123,29 @@ def _verify_recovery_pair(root,*,checkpoint):
                 if "cv2d_revision_drafts" not in tables:
                     continue
                 session=MockSession(identity["userId"],identity["projectId"])
-                rows=db.execute("""SELECT asset_id,revision,evidence_sha FROM cv2d_revision_drafts
+                with closing(db.execute("""SELECT asset_id,revision,evidence_sha FROM cv2d_revision_drafts
                     WHERE json_extract(CAST(evidence AS TEXT),'$.schemaVersion') IN (?,?,?)
-                    ORDER BY asset_id,revision""",(EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION))
-                for identifier,history in groupby(rows,key=lambda row:row[0]):
-                    checkpoint()
-                    head=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
-                                    (identifier,)).fetchone()[0]
-                    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
-                        _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy)
-                        head_row=_task_evidence_row(db,identifier,head,provenance)
-                        verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
-                                                       descriptor,taxonomy,head_row["evidence_sha"])
-                        observations=_observation_context(descriptor,taxonomy,revision,verified)
-                        previous=None
-                        for _,number,sha in history:
-                            checkpoint()
-                            require(previous is None or number==previous+1,"KEYPOINT_RECOVERY_HISTORY_GAP")
-                            historical=_historical_revision(db,identifier,revision,number,observations)
-                            _verified_revision(db,session,authority,identifier,historical,provenance,
-                                               descriptor,taxonomy,sha)
-                            previous=number
-                            count+=1
-                        require(previous==head,"KEYPOINT_RECOVERY_HISTORY_GAP")
+                    ORDER BY asset_id,revision""",(EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION))) as rows:
+                    for identifier,history in groupby(rows,key=lambda row:row[0]):
+                        checkpoint()
+                        head=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
+                                        (identifier,)).fetchone()[0]
+                        with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+                            _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy)
+                            head_row=_task_evidence_row(db,identifier,head,provenance)
+                            verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                                           descriptor,taxonomy,head_row["evidence_sha"])
+                            observations=_observation_context(descriptor,taxonomy,revision,verified)
+                            previous=None
+                            for _,number,sha in history:
+                                checkpoint()
+                                require(previous is None or number==previous+1,"KEYPOINT_RECOVERY_HISTORY_GAP")
+                                historical=_historical_revision(db,identifier,revision,number,observations)
+                                _verified_revision(db,session,authority,identifier,historical,provenance,
+                                                   descriptor,taxonomy,sha)
+                                previous=number
+                                count+=1
+                            require(previous==head,"KEYPOINT_RECOVERY_HISTORY_GAP")
     require(count>0,"KEYPOINT_RECOVERY_NO_EVIDENCE")
     return versions,count
 
@@ -162,16 +162,17 @@ def _rebuild_recovery_cas(workspace,db,refs,checkpoint):
     store=ContentStore(workspace/"objects")
     seen=set()
     for column,hash_column in (("source_blob","source_sha"),("canonical_blob","canonical_sha")):
-        for rowid,sha,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM assets WHERE {column} IS NOT NULL"):
-            checkpoint()
-            require(refs.get(sha)==size,"KEYPOINT_RECOVERY_CAS_INVENTORY")
-            if sha in seen:
-                continue
-            with db.blobopen("assets",column,rowid,readonly=True) as blob:
-                require(store.put_stream(blob,expected_sha=sha,expected_size=size,checkpoint=checkpoint)==(sha,size),
-                        "KEYPOINT_RECOVERY_CAS_DIGEST")
-            store.verify(sha,expected_size=size,checkpoint=checkpoint)
-            seen.add(sha)
+        with closing(db.execute(f"SELECT rowid,{hash_column},length({column}) FROM assets WHERE {column} IS NOT NULL")) as rows:
+            for rowid,sha,size in rows:
+                checkpoint()
+                require(refs.get(sha)==size,"KEYPOINT_RECOVERY_CAS_INVENTORY")
+                if sha in seen:
+                    continue
+                with db.blobopen("assets",column,rowid,readonly=True) as blob:
+                    require(store.put_stream(blob,expected_sha=sha,expected_size=size,checkpoint=checkpoint)==(sha,size),
+                            "KEYPOINT_RECOVERY_CAS_DIGEST")
+                store.verify(sha,expected_size=size,checkpoint=checkpoint)
+                seen.add(sha)
     require(seen==set(refs),"KEYPOINT_RECOVERY_CAS_INVENTORY")
     return len(seen)
 
