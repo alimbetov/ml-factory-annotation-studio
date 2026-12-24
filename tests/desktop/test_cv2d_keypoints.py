@@ -1482,6 +1482,14 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context():
         assert canvas._keypoint_slot("object-1","left")["xy"]==pytest.approx([30.,30.])
         assert canvas.keypoint_rows()[1]==value["instances"][1]
         after=deepcopy(canvas.landmarks)
+        # The transient dense snapshot is immutable canonical bytes. Restore
+        # must reject malformed snapshots without moving either stack.
+        good_entry=canvas._undo[-1]
+        assert good_entry[6]==canonical(value)
+        canvas._undo[-1]=(*good_entry[:6],b'{"invalid":true}',*good_entry[7:])
+        canvas.undo()
+        assert canvas.landmarks==after and len(canvas._undo)==1 and not canvas._redo
+        canvas._undo[-1]=good_entry
         QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=end)
         QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=canvas.map_point([100.,50.]).toPoint())
         assert canvas.landmarks==after and len(canvas._undo)==1
@@ -1843,3 +1851,92 @@ def test_keypoint_fit_pan_source_cache_pixels(monkeypatch,dpr):
             render(base,True)
             assert render(shifted,True)==expected
     finally:canvas.close()
+
+
+@pytest.mark.parametrize("dpr",[1.,2.])
+def test_dense_keypoint_static_layers_reuse_and_invalidation(monkeypatch,dpr):
+    """Dense static groups preserve z-order and geometry; only display pixels are cached."""
+    import numpy as np
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor,QImage,QPainter
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    app=QApplication.instance() or QApplication([])
+    c=Canvas();c.resize(320,200)
+    monkeypatch.setattr(c,"devicePixelRatioF",lambda:dpr)
+    im=QImage(1600,1000,QImage.Format.Format_RGB32);im.fill(0xff123345)
+    value,context=example(wide_schema(256,512),3,dims=(1600,1000))
+    for j,row in enumerate(value["instances"]):
+        for i,point in enumerate(row["points"]):
+            point.update(state="VISIBLE" if i%3 else "OCCLUDED_LABELED",
+                         xy=[float(30+(i*47+j*17)%1500),float(30+(i*31+j*23)%900)])
+    objects=[{"id":row["instanceId"],"categoryId":"class-1",
+              "points":[[0.,0.],[1600.,0.],[1600.,1000.],[0.,1000.]]} for row in value["instances"]]
+    c._install_asset_image(im,objects);c.install_keypoints(value,context)
+    c.select_keypoint("object-2","p0")
+    def render(cached):
+        q=QImage(int(320*dpr),int(200*dpr),QImage.Format.Format_RGB32)
+        q.setDevicePixelRatio(dpr);q.fill(QColor("#123345"))
+        p=QPainter(q);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        try:
+            if cached:c._paint_keypoints(p,None)
+            else:c._paint_keypoint_rows(p,c.image_rect(),[r for r in c.keypoint_rows() if r["instanceId"] not in c.hidden_objects])
+        finally:p.end()
+        return np.frombuffer(q.constBits(),dtype=np.uint8).copy().reshape(-1,4).astype(np.int16)
+    def compare():
+        fast=render(True);direct=render(False)
+        # Qt's RGB32 and premultiplied raster engines can round cosmetic
+        # dashed boundaries differently. Require bidirectional coverage
+        # within one physical pixel, no lost/extra stroke, and low color error.
+        error=np.abs(fast-direct)
+        assert error.mean()<0.7
+        shape=(int(200*dpr),int(320*dpr))
+        def coverage(pixels):
+            return np.any(pixels[:,:3]!=[69,51,18],axis=1).reshape(shape)
+        def dilated(mask):
+            h,w=mask.shape
+            padded=np.pad(mask,1,constant_values=False)
+            return np.logical_or.reduce([padded[y:y+h,x:x+w] for y in range(3) for x in range(3)])
+        a,b=coverage(fast),coverage(direct)
+        assert np.all(~a | dilated(b)) and np.all(~b | dilated(a))
+    try:
+        compare()
+        before=c._paint_cache["keypoints-before"][1].cacheKey()
+        after=c._paint_cache["keypoints-after"][1].cacheKey()
+        for x,y in [(4,-3),(-6,5)]:
+            c.pan=QPointF(x,y);compare()
+            assert c._paint_cache["keypoints-before"][1].cacheKey()==before
+            assert c._paint_cache["keypoints-after"][1].cacheKey()==after
+        assert c.edit_keypoint("object-2","p0","VISIBLE",[800.,500.])
+        compare()
+        assert c._paint_cache["keypoints-before"][1].cacheKey()==before
+        assert c._paint_cache["keypoints-after"][1].cacheKey()==after
+        c.undo();compare();c.redo();compare()
+        c.hidden_objects.add("object-1");compare()
+        assert "keypoints-before" not in c._paint_cache
+        c.hidden_objects.clear();c.keypoint_show_edges=False;compare()
+        c.pan=QPointF(.25,.25);compare()
+        c.keypoint_show_labels=True;compare()
+        assert not any(k.startswith("keypoints-") for k in c._paint_cache)
+        c.keypoint_show_labels=False
+        c._paint_cache.clear();monkeypatch.setattr(c,"PAINT_CACHE_BYTES",0);compare()
+        assert not any(k.startswith("keypoints-") for k in c._paint_cache)
+        assert c.landmarks is not None and len(c._undo)==1
+        c._install_asset_image(im,objects)
+        assert not c._paint_cache and not c._keypoint_render_tokens
+    finally:c.close()
+
+
+def test_keypoint_normalization_size_is_exact_compact_utf8():
+    import json
+    from backend.studio.cv2d_keypoints import normalize_content_with_size
+    value,context=example(instances=2,dims=(100,100))
+    row=value["instances"][0]
+    binding=context["bindings"].pop(row["instanceId"])
+    row["instanceId"]="человек-一"
+    context["bindings"][row["instanceId"]]=binding
+    row["points"][0]["xy"]=[-0.,1.23456789]
+    normalized,size=normalize_content_with_size(value,**context)
+    assert normalized==normalize_content(value,**context)
+    assert size==len(json.dumps(normalized,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+    assert size==len(canonical(normalized))

@@ -804,7 +804,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         self.changed.emit()
         self.update()
 
-    def _history_size(self, state):
+    def _history_size(self, state, *, normalized_landmark_size=None):
         """Exact compact UTF-8 JSON size, bounded per geometry object."""
         encoder=json.JSONEncoder(ensure_ascii=False,separators=(",",":"),allow_nan=False)
         size=0
@@ -839,7 +839,8 @@ class Canvas(KeypointCanvasMixin, QWidget):
             # Landmarks at index 5 are normalized, bounded to 1 MiB by
             # the shared value contract; use the same exact compact encoder.
             if index==5 and self.keypoint_context is not None:
-                add(len(encoder.encode(item).encode("utf-8")))
+                add(normalized_landmark_size if normalized_landmark_size is not None
+                    else len(encoder.encode(item).encode("utf-8")))
             else:stream(item)
         return size
 
@@ -897,14 +898,22 @@ class Canvas(KeypointCanvasMixin, QWidget):
 
         return copy.deepcopy(state, memo)
 
-    def _history_snapshot(self,size):
-        """Same stack, including the pending AI record when present."""
+    def _history_snapshot(self,size,*,landmark_raw=None):
+        """Snapshot a state without retaining a mutable dense point graph."""
         state=(*self._copy_geometry_state(self._history_state()),size)
         if self.landmarks is not None:
-            snapshot=(*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),json.loads(json.dumps(self.landmarks,ensure_ascii=False,allow_nan=False)))
+            from backend.studio.training_class_mapping import canonical
+            raw=canonical(self.landmarks) if landmark_raw is None else landmark_raw
+            snapshot=(*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),raw)
             return (*snapshot,copy.deepcopy(self.observations)) if self.observations is not None else snapshot
         if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
+
+    def _decode_history_landmarks(self,raw):
+        from backend.studio.cv2d_keypoints import read_content
+        from backend.studio.training_class_mapping import digest
+        if type(raw) is not bytes:raise ValueError("KEYPOINT_HISTORY_CONTEXT")
+        return read_content(raw,digest(raw),**self.keypoint_context)
 
     def _history_preflight(self,sizes,live_size):
         # Any reachable Undo/Redo position excludes exactly one live state.
@@ -922,11 +931,10 @@ class Canvas(KeypointCanvasMixin, QWidget):
             target_landmarks=source[-1][6] if len(source[-1])>6 else None
             target_observations=source[-1][7] if len(source[-1])>7 else None
             if self.landmarks is not None:
-                from backend.studio.cv2d_keypoints import normalize_content
-                if (target_landmarks is None or source[-1][0]!=self.objects or source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
-                        or not self.history_preserves_locks(source)):
+                target_landmarks=self._decode_history_landmarks(target_landmarks)
+                if (source[-1][0]!=self.objects or source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
+                        or not self.history_preserves_locks(source,decoded_landmarks=target_landmarks)):
                     raise ValueError("KEYPOINT_HISTORY_CONTEXT")
-                normalize_content(target_landmarks,**self.keypoint_context)
                 if (self.observations is None)!=(target_observations is None):
                     raise ValueError("KEYPOINT_HISTORY_CONTEXT")
                 if target_observations is not None:
@@ -951,11 +959,13 @@ class Canvas(KeypointCanvasMixin, QWidget):
                     self.iste_guard.verify_chain(target_pending,source[-1][0],source[-1][2])
                 elif digest(encoded(source[-1][0]))!=target_pending["afterSha256"]:
                     raise ValueError("ISTE_AI_HISTORY_CONTEXT")
-            size=self._history_size(self._history_payload())
+            from backend.studio.training_class_mapping import canonical
+            raw=canonical(self.landmarks) if self.landmarks is not None else None
+            size=self._history_size(self._history_payload(),normalized_landmark_size=None if raw is None else len(raw))
             sizes=[entry[3] for entry in self._undo+self._redo]
             if sum(sizes)-source[-1][3]+size>self.HISTORY_BYTE_LIMIT:
                 raise ValueError("История геометрии: превышен бюджет 256 MiB")
-            snapshot=self._history_snapshot(size)
+            snapshot=self._history_snapshot(size,landmark_raw=raw)
         except (ValueError,MemoryError) as exc:
             self.editBlocked.emit(str(exc) or "Недостаточно памяти для истории")
             return False
@@ -984,14 +994,14 @@ class Canvas(KeypointCanvasMixin, QWidget):
         development snapshot, is invalidated on geometry/class/delete changes.
         """
         if self.keypoint_context is not None:
-            from backend.studio.cv2d_keypoints import normalize_content
+            from backend.studio.cv2d_keypoints import normalize_content_with_size
             if (landmarks is None or objects!=self.objects or replace_mask or mask_operation is not None
                     or intent_updates is not None or iste_tool is not None or iste_pending is not None
                     or local_grips is not None or self.edit_block_reason or self.has_unfinished_geometry()
                     or not self.overlays_visible or self.overlay_mode!="POLYGON"
                     or self.tool_mode not in KEYPOINT_TOOLS):
                 raise ValueError("KEYPOINT_GEOMETRY_FENCED")
-            normalized=normalize_content(landmarks,**self.keypoint_context)
+            normalized,normalized_size=normalize_content_with_size(landmarks,**self.keypoint_context)
             before={r["instanceId"]:r for r in self.keypoint_rows()}
             for row in normalized["instances"]:
                 identifier=row["instanceId"]
@@ -1015,7 +1025,8 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 next_observations=copy.deepcopy(observations)
             if normalized==self.landmarks and next_observations==self.observations:return False
             return self._commit_history(objects,self.mask_operation,self.geometry_intent,
-                                        self.iste_pending_ai,self._local_handles,normalized,next_observations)
+                                        self.iste_pending_ai,self._local_handles,normalized,next_observations,
+                                        normalized_landmark_size=normalized_size)
         if landmarks is not None or observations is not None:
             raise ValueError("KEYPOINT_CANVAS_CONTEXT")
         if self.iste_chain_required and self.iste_guard is None:
@@ -1073,25 +1084,28 @@ class Canvas(KeypointCanvasMixin, QWidget):
             return False
         return self._commit_history(objects,mask,claims,iste_pending,handles,None)
 
-    def _commit_history(self,objects,mask,claims,iste_pending,handles,landmarks,observations=None):
+    def _commit_history(self,objects,mask,claims,iste_pending,handles,landmarks,observations=None,
+                        *,normalized_landmark_size=None):
         # Keep existing 50-entry retention. Byte overflow rejects the new
         # operation instead of silently discarding additional valid history.
         # Check all reachable Undo/Redo positions before any deep copies.
-        before_size=self._history_size(self._history_payload())
+        from backend.studio.training_class_mapping import canonical
+        raw=canonical(self.landmarks) if self.landmarks is not None else None
+        before_size=self._history_size(self._history_payload(),normalized_landmark_size=None if raw is None else len(raw))
         payload=(objects,mask,claims)
         if landmarks is not None:
             payload=(*payload,iste_pending,handles,landmarks)
             if observations is not None:payload=(*payload,observations)
         elif handles:payload=(*payload,None,handles)
         elif iste_pending is not None:payload=(*payload,iste_pending)
-        next_size=self._history_size(payload)
+        next_size=self._history_size(payload,normalized_landmark_size=normalized_landmark_size)
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
         next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
         # Only _commit_draft passes landmarks, already freshly normalized.
         # No caller/previous history references survive normalization.
         next_landmarks=landmarks
-        snapshot=self._history_snapshot(before_size)
+        snapshot=self._history_snapshot(before_size,landmark_raw=raw)
         self._undo.append(snapshot)
         if len(self._undo)>50:
             self._undo.pop(0)
@@ -1105,7 +1119,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         self.observations=observations
         return True
 
-    def history_preserves_locks(self, history):
+    def history_preserves_locks(self, history,*,decoded_landmarks=None):
         if not history:
             return True
         before = {o["id"]: o for o in self.objects if o["id"] in (self.locked_objects | self.hidden_objects)}
@@ -1114,8 +1128,13 @@ class Canvas(KeypointCanvasMixin, QWidget):
         if self.landmarks is not None:
             protected=self.locked_objects|self.hidden_objects
             target=history[-1][6] if len(history[-1])>6 else None
-            if target is None or ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
-                != {r["instanceId"]:r for r in target["instances"] if r["instanceId"] in protected}):return False
+            if type(target) is not bytes:return False
+            if protected:
+                try:
+                    decoded=self._decode_history_landmarks(target) if decoded_landmarks is None else decoded_landmarks
+                except (ValueError,MemoryError):return False
+                if ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
+                    != {r["instanceId"]:r for r in decoded["instances"] if r["instanceId"] in protected}):return False
             attrs=history[-1][7] if len(history[-1])>7 else None
             if self.observations is not None:
                 if attrs is None:return False
@@ -1426,6 +1445,11 @@ class Canvas(KeypointCanvasMixin, QWidget):
             self.pendingChanged.emit()
             self.update()
 
+    def _paint_cache_budget(self):
+        # R9 may need source plus the two static groups around the active
+        # instance. This is a subdivision of the existing overlay budget.
+        return self.PAINT_CACHE_BYTES * (2 if self.keypoint_context is not None else 1)
+
     def _draw_cached_layer(self,painter,slot,content_key,draw):
         """Reuse a bounded viewport raster, never an authoritative image/mask.
 
@@ -1445,7 +1469,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
             retained=sum(getattr(self,name).sizeInBytes() for name in
                          ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
             required=4*w*h
-            if (required<=0 or required+used>self.PAINT_CACHE_BYTES or
+            if (required<=0 or required+used>self._paint_cache_budget() or
                     required+used+retained>self.OVERLAY_BYTE_LIMIT):
                 draw(painter)
                 return
@@ -1505,7 +1529,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         retained=sum(getattr(self,name).sizeInBytes() for name in
                      ("mask_preview","ai_preview","sara_new_area"))+self._derived_buffer_bytes()
         budget=max(0,min(PolygonRenderCache.MAX_BYTES,
-                         self.PAINT_CACHE_BYTES-raster,
+                         self._paint_cache_budget()-raster,
                          self.OVERLAY_BYTE_LIMIT-raster-retained))
         self._polygon_render_cache.trim(budget)
         return budget

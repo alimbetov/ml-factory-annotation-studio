@@ -176,6 +176,15 @@ def _bbox(value, width, height):
 
 def normalize_content(value, *, base_sha, definitions, bindings, width, height,
                       check_supervision=False):
+    """Validate and copy a complete scoped candidate."""
+    normalized, _ = normalize_content_with_size(
+        value, base_sha=base_sha, definitions=definitions, bindings=bindings,
+        width=width, height=height, check_supervision=check_supervision)
+    return normalized
+
+
+def normalize_content_with_size(value, *, base_sha, definitions, bindings, width, height,
+                                check_supervision=False):
     """Validate a complete scoped candidate against explicit revision context.
 
     definitions maps pinned SHA to exact canonical definition bytes. bindings
@@ -258,8 +267,10 @@ def normalize_content(value, *, base_sha, definitions, bindings, width, height,
         result.append(dict(row,points=normalized))
     result.sort(key=lambda row:row["instanceId"])
     normalized = dict(value,instances=result)
-    _canonical_bytes(normalized, MAX_POINT_BYTES, "KEYPOINT_CONTENT_SIZE")
-    return normalized
+    raw = _canonical_bytes(normalized, MAX_POINT_BYTES, "KEYPOINT_CONTENT_SIZE")
+    # Canonical and compact history encoders differ only by key order.
+    # Their exact UTF-8 lengths are identical for this validated value.
+    return normalized, len(raw)
 
 
 def read_content(raw, sha, **context):

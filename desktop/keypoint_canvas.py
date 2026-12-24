@@ -1,6 +1,6 @@
 """Schema-driven point interaction; the existing Canvas owns every draft commit."""
 from copy import deepcopy
-from PySide6.QtCore import QLineF, QPointF, Qt
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QTransform
 from backend.studio.cv2d_keypoints import UNLOCATED, normalize_content, read_definition
 from backend.studio.typed_attributes import observation_definitions, check_observation_transition
@@ -18,6 +18,7 @@ class KeypointCanvasMixin:
         self.keypoint_show_points, self.keypoint_show_edges, self.keypoint_show_labels = True, True, False
         self._keypoint_render_source = None
         self._keypoint_render_rows = {}
+        self._keypoint_render_tokens = {}
 
     def install_keypoints(self, content, context, *, attributes=None, observation_context=None):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
@@ -147,7 +148,8 @@ class KeypointCanvasMixin:
                 if not candidates:return
                 point=min(candidates,key=lambda entry:entry[:3])[3]
                 slot=point["id"]
-                self.select_keypoint(identifier,slot)
+                if self.keypoint_selection!=(identifier,slot):
+                    self.select_keypoint(identifier,slot)
                 state=point["state"]
             self._keypoint_preview=self._keypoint_coordinate(position)
             self._keypoint_gesture=(identifier,slot,state,QPointF(position),self.landmarks)
@@ -193,23 +195,66 @@ class KeypointCanvasMixin:
         return located,lines,points
 
     def _paint_keypoints(self,painter,map_point):
-        if self.landmarks is None or not self.overlays_visible or self.overlay_mode!="POLYGON":return
+        slots=("keypoints-before","keypoints-after")
+        if self.landmarks is None or not self.overlays_visible or self.overlay_mode!="POLYGON":
+            for slot in slots:self._paint_cache.pop(slot,None)
+            return
         if self._keypoint_render_source is not self.landmarks:
             previous={r["instanceId"]:r for r in self._keypoint_render_source["instances"]} if self._keypoint_render_source else {}
-            self._keypoint_render_rows={
-                r["instanceId"]:self._keypoint_render_rows[r["instanceId"]]
-                if r==previous.get(r["instanceId"]) else self._keypoint_render_row(r)
-                for r in self.keypoint_rows()}
+            rows,tokens={},{}
+            for row in self.keypoint_rows():
+                identifier=row["instanceId"]
+                if row==previous.get(identifier):
+                    rows[identifier]=self._keypoint_render_rows[identifier]
+                    tokens[identifier]=self._keypoint_render_tokens[identifier]
+                else:
+                    rows[identifier]=self._keypoint_render_row(row)
+                    tokens[identifier]=object()
+            self._keypoint_render_rows=rows
+            self._keypoint_render_tokens=tokens
             self._keypoint_render_source=self.landmarks
         rect=self.image_rect()
+        rows=[r for r in self.keypoint_rows() if r["instanceId"] not in self.hidden_objects]
+        active={self.selected_object_id}
+        if self.keypoint_selection:active.add(self.keypoint_selection[0])
+        if self._keypoint_gesture:active.add(self._keypoint_gesture[0])
+        # Keep the original ordering, opacity, clip and selected/preview row.
+        # Cache only dense static groups with at most one dynamic row.
+        dynamic=[i for i,r in enumerate(rows) if r["instanceId"] in active]
+        if (len(dynamic)!=1 or sum(len(r["points"]) for r in rows)<512
+                or self.keypoint_show_labels
+                or rect.width()>self.width() or rect.height()>self.height()):
+            for slot in slots:self._paint_cache.pop(slot,None)
+            self._paint_keypoint_rows(painter,rect,rows)
+            return
+        index=dynamic[0]
+        base=QRectF((self.width()-rect.width())/2,(self.height()-rect.height())/2,rect.width(),rect.height())
+        dx,dy=rect.x()-base.x(),rect.y()-base.y()
+        dpr=self.devicePixelRatioF()
+        if dx*dpr!=round(dx*dpr) or dy*dpr!=round(dy*dpr):
+            base,dx,dy=rect,0.,0.
+        for slot,group in ((slots[0],rows[:index]),(None,rows[index:index+1]),(slots[1],rows[index+1:])):
+            if slot is None:
+                self._paint_keypoint_rows(painter,rect,group)
+            elif not group:
+                self._paint_cache.pop(slot,None)
+            else:
+                key=(tuple(self._keypoint_render_tokens[r["instanceId"]] for r in group),
+                     base.x(),base.y(),base.width(),base.height(),self.keypoint_show_points,self.keypoint_show_edges)
+                painter.save()
+                try:
+                    painter.translate(dx,dy)
+                    self._draw_cached_layer(painter,slot,key,lambda target:self._paint_keypoint_rows(target,base,group))
+                finally:painter.restore()
+
+    def _paint_keypoint_rows(self,painter,rect,rows):
         sx,sy=rect.width()/self.image.width(),rect.height()/self.image.height()
         transform=QTransform(sx,0,0,sy,rect.left()+sx/2,rect.top()+sy/2)
         painter.save()
         try:
             painter.setClipRect(rect)
-            for row in self.keypoint_rows():
+            for row in rows:
                 identifier=row["instanceId"]
-                if identifier in self.hidden_objects:continue
                 painter.setOpacity(1.0 if identifier==self.selected_object_id else 0.42)
                 located,lines,points=self._keypoint_render_rows[identifier]
                 if self._keypoint_gesture is not None and self._keypoint_gesture[0]==identifier:

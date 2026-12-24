@@ -2004,6 +2004,14 @@
       "bytes": 15722,
       "reviewedRevision": "6cd6f9184428542044361462b5df95bbb9645414",
       "reason": "Explicit material-only active H9 binding; default requires assignable instance class as before. PR #6 consolidates transactional classification/rebind helpers and requires versioned writes for Geometry Intent assets; legacy public signatures retained. Runtime compatibility pending targeted CI."
+    },
+    {
+      "path": "backend/studio/typed_attributes.py",
+      "previousGitBlobSha": "5d79dd237bc36ef28b5b2f5b8737bb0a0937eae2",
+      "gitBlobSha": "c1e966c354e227c931e25d1b774fe53597cb7eb6",
+      "bytes": 11124,
+      "reviewedRevision": "4c76a65c54edf33ce248d33ec611ef8bcf49fa54",
+      "reason": "R9 adds scoped observation definitions and transition validation only; removing that exact additive block reproduces the prior pinned 9280-byte Git blob. Existing attribute payload, read/write, validation and consumer contracts remain byte-identical outside the block."
     }
   ]
 }
