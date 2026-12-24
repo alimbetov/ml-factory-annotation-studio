@@ -171,6 +171,53 @@ def iste_revision_schema_statements():
     }
 
 
+def _verify_keypoint_iste_successor(db,identifier,number):
+    """Structural R9-only exception, not operation replay or training approval.
+
+    A gap is legal only for the first immediate, terminal point-only
+    successor. Full typed and historical operation replay is still required
+    by the explicit snapshot consumer before publication/reopen.
+    """
+    from .training_class_mapping import canonical,json_object,require
+    from .cv2d_task_policy import MAX_BYTES,MAX_SET_BYTES
+    from .cv2d_keypoint_policy import MASK_EVIDENCE_VERSION
+    error="ISTE_REVISION_EVIDENCE_GAP"
+    require(db.execute("PRAGMA user_version").fetchone()[0]==15,error)
+    require(db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
+                       (identifier,)).fetchone()[0]==number,error)
+    chain=db.execute("SELECT payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
+                     (identifier,number-1)).fetchone()
+    require(chain is not None,error)
+    old,new=db.execute("""SELECT status,objects_json FROM annotation_revisions
+        WHERE asset_id=? AND revision IN (?,?) ORDER BY revision""",
+        (identifier,number-1,number)).fetchall()
+    require(old[0]==new[0]=="DRAFT" and old[1]==new[1],error)
+    def evidence(table,column,maximum,revision):
+        sha_column="evidence_sha" if column=="evidence" else "payload_sha"
+        descriptor=db.execute(f"""SELECT typeof({column}),length({column}) FROM {table}
+            WHERE asset_id=? AND revision=?""",(identifier,revision)).fetchone()
+        require(descriptor is not None and descriptor[0]=="blob"
+                and 0<descriptor[1]<=maximum,error)
+        raw,sha=db.execute(f"SELECT {column},{sha_column} FROM {table} WHERE asset_id=? AND revision=?",
+                           (identifier,revision)).fetchone()
+        require(digest(raw)==sha,error)
+        value=json_object(raw)
+        require(canonical(value)==raw,error)
+        return value,sha
+    _,old_task=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,number-1)
+    current,_=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,number)
+    old_intent,old_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,number-1)
+    new_intent,new_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,number)
+    expected={"revision":number-1,"isteEvidenceSha256":chain[0],
+              "taskEvidenceSha256":old_task,"geometryIntentSha256":old_sha}
+    require(current.get("schemaVersion")==MASK_EVIDENCE_VERSION
+            and canonical(current.get("isteAncestor"))==canonical(expected)
+            and current.get("geometryIntentSha256")==new_sha
+            and old_intent.get("annotationRevision")==number-1
+            and new_intent.get("annotationRevision")==number
+            and canonical(old_intent.get("objects"))==canonical(new_intent.get("objects")),error)
+
+
 def verify_iste_revision_schema(db):
     def normalized(sql):
         return " ".join(sql.replace(" IF NOT EXISTS "," ").strip().rstrip(";").split())
@@ -187,14 +234,16 @@ def verify_iste_revision_schema(db):
             raise ValueError("ISTE_REVISION_SCHEMA_MISMATCH: "+name)
     if not db.execute("SELECT 1 FROM iste_revision_evidence LIMIT 1").fetchone():
         raise ValueError("ISTE_REVISION_EVIDENCE_EMPTY")
-    # Once an asset enters the ordered chain writer, all subsequent revisions
-    # must have its evidence until a separately approved transition exists.
-    if db.execute("""SELECT 1 FROM annotation_revisions r
+    # Geometry-changing revisions must retain their actual operation rows.
+    # Only the explicitly typed R9 point-only successor can be a terminal gap.
+    for gap in db.execute("""SELECT r.asset_id,r.revision,r.status FROM annotation_revisions r
         JOIN (SELECT asset_id,MIN(revision) AS first_revision FROM iste_revision_evidence GROUP BY asset_id) f
         ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
         LEFT JOIN iste_revision_evidence e ON e.asset_id=r.asset_id AND e.revision=r.revision
-        WHERE e.asset_id IS NULL OR r.status!='DRAFT' LIMIT 1""").fetchone():
-        raise ValueError("ISTE_REVISION_EVIDENCE_GAP")
+        WHERE e.asset_id IS NULL OR r.status!='DRAFT'"""):
+        if gap[2]!="DRAFT" or db.execute("PRAGMA user_version").fetchone()[0]!=15:
+            raise ValueError("ISTE_REVISION_EVIDENCE_GAP")
+        _verify_keypoint_iste_successor(db,gap[0],gap[1])
 
 
 def verify_geometry_intent_lifecycle(db,identifier=None):

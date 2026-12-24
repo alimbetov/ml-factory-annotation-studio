@@ -834,19 +834,36 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                         final,facts,intent,iste_policy_sha=sha,iste_chain=(chain,chain_sha))["asset"]
                     assert read_runtime_iste_chain(studio,member,authority,legacy,saved["revision"])==(chain,chain_sha)
                 legacy_assets[member]=(legacy,saved["revision"])
-                if member==session and family==8:
+                if member==session and family>=8:
                     from backend.studio.cv2d_revision_draft import prepare_keypoint_task_draft
                     with preview_readonly_scope(),transaction(studio.db_path) as db:
                         _,legacy_revision,_=_context(studio,db,member,authority,legacy,saved["revision"],d,t)
                     legacy_content=revision_content(d,t,legacy_revision,policy)
+                    if family==9:
+                        for item in legacy_content["instances"]:
+                            item["regionRole"]="TRUE_SEGMENTATION"
+                            for point in item["points"]:
+                                point["xy"]=[4.,5.]
                     prepared=prepare_keypoint_task_draft(studio,member,authority,legacy,saved["revision"],
                                                          [claim(policy)],legacy_content)
                     assert set(prepared["results"])=={sha,digest(policy)}
-                    assert json_object(prepared["evidence"])["schemaVersion"]=="CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_2"
+                    prepared_value=json_object(prepared["evidence"])
+                    assert prepared_value["schemaVersion"]==(
+                        "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_3" if family==9 else
+                        "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_2")
+                    if family==9:
+                        assert prepared_value["isteAncestor"]["isteEvidenceSha256"]==chain_sha
+                        with transaction(studio.db_path,write=True) as db:
+                            with pytest.raises(ValueError,match="KEYPOINT_ISTE_POINT_ONLY_REQUIRED"):
+                                studio._insert_revision(db,legacy,saved["revision"]+1,"DRAFT",saved["objects"],
+                                    "local-annotator",intent_write=True,
+                                    keypoint_iste_ancestor=prepared_value["isteAncestor"])
                     legacy_policy_sha=sha
                     legacy_facts=facts[0][2]
-                    for replacement in ({"objectCoverage":"PARTIAL","negativeConfirmed":False},
-                                        {"objectCoverage":"COMPLETE","negativeConfirmed":0}):
+                    replacements=({"pixelCoverage":"UNKNOWN"},) if family==9 else (
+                        {"objectCoverage":"PARTIAL","negativeConfirmed":False},
+                        {"objectCoverage":"COMPLETE","negativeConfirmed":0})
+                    for replacement in replacements:
                         with pytest.raises(ValueError,match="KEYPOINT_LEGACY_CLAIM_REPLACEMENT"):
                             prepare_keypoint_task_draft(studio,member,authority,legacy,saved["revision"],
                                 [claim(policy),(raw,sha,replacement)],legacy_content)
@@ -874,14 +891,14 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
     if session in legacy_assets:
         legacy,number=legacy_assets[session]
         denied=tmp_path/"intent-denied"
-        reason="KEYPOINT_INSTANCE_COVERAGE" if target_family==8 else "KEYPOINT_INTENT_ASSET_CARRY_PENDING"
+        reason="KEYPOINT_INSTANCE_COVERAGE"
         with pytest.raises(ValueError,match=reason):
             persist_keypoint_snapshot(backup,denied,anchor,**{**kwargs,"identifier":legacy,"expected":number})
         assert not denied.exists()
 
-    if target_family==8:
-        # Carry the actual saved BOX intent and independently published
-        # detection policy, not a caller-supplied replacement or inference.
+    if target_family>=8:
+        # Carry actual explicitly verified BOX/contour intent and published
+        # legacy policy, not a caller-supplied replacement or inference.
         legacy,number=legacy_assets[session]
         carried_dest=tmp_path/"carried"
         carry_kwargs={**kwargs,"identifier":legacy,"expected":number,"content":legacy_content}
@@ -892,13 +909,18 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
             persist_keypoint_snapshot(backup,carried_dest,anchor,checkpoint=fail_carry,**carry_kwargs)
         assert not carried_dest.exists()
         carried=persist_keypoint_snapshot(backup,carried_dest,anchor,**carry_kwargs)
-        assert carried["workspaceVersion"]==14 and carried["revision"]==number+1
+        assert carried["workspaceVersion"]==target_family+6 and carried["revision"]==number+1
         assert set(carried["results"])=={legacy_policy_sha,digest(policy)}
         replay=read_keypoint_snapshot(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
         assert replay["geometryIntentSha256"]==carried["geometryIntentSha256"]
         value=json_object(replay["evidence"])
         assert value["geometryIntentSha256"]==carried["geometryIntentSha256"]
         assert value["entries"][legacy_policy_sha]["evidence"]["facts"]==legacy_facts
+        if target_family==9:
+            assert value["isteAncestor"]==carried["isteAncestor"]==replay["isteAncestor"]
+            assert value["isteAncestor"]["revision"]==number
+            assert all(r["status"]=="CANDIDATE_READY" for r in replay["results"].values())
+            assert not replay["trainingEligible"]
         carried_db=carried_dest/"scopes"/workspaces[session].name/"studio.sqlite3"
         with closing(sqlite3.connect(carried_db.absolute().as_uri()+"?mode=ro",uri=True)) as db:
             for table in tables:
@@ -909,10 +931,24 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                     assert not extras
                 else:
                     assert len(extras)==1 and next(iter(extras))[:2]==(legacy,number+1)
-            old,new=db.execute("SELECT payload FROM geometry_intent_evidence WHERE asset_id=? ORDER BY revision",
-                               (legacy,)).fetchall()
+            old,new=db.execute("SELECT payload FROM geometry_intent_evidence WHERE asset_id=? AND revision>=? ORDER BY revision",
+                               (legacy,number)).fetchall()
             assert json_object(old[0])["objects"]==json_object(new[0])["objects"]
             assert digest(new[0])==carried["geometryIntentSha256"]
+        if target_family==9:
+            # The R9 terminal gap cannot be authorized by a self-rehashed
+            # candidate with a different historical operation reference.
+            forged=deepcopy(value)
+            forged["isteAncestor"]["isteEvidenceSha256"]="0"*64
+            forged_raw=canonical(forged)
+            with closing(sqlite3.connect(carried_db)) as db:
+                trigger=db.execute("SELECT sql FROM sqlite_master WHERE name='cv2d_revision_drafts_no_update'").fetchone()[0]
+                db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+                db.execute("UPDATE cv2d_revision_drafts SET evidence=?,evidence_sha=? WHERE asset_id=? AND revision=?",
+                           (forged_raw,digest(forged_raw),legacy,number+1))
+                db.execute(trigger);db.commit()
+            with pytest.raises(ValueError,match="ISTE_REVISION_EVIDENCE_GAP"):
+                read_keypoint_snapshot(carried_dest,session,legacy,number+1,digest(forged_raw))
     destination=tmp_path/"published"
     if target_family==7:
         # Unlike exception injection, os._exit bypasses rollback/finalizers.
@@ -1027,7 +1063,8 @@ def test_keypoint_intent_proof_dispatch_is_strict_and_preserves_legacy_bytes():
         verify_evidence_set(raw,digest(raw),d,t,revision,pins)
 
 
-def test_actual_intent_contour_rectangle_cannot_be_reinterpreted_as_keypoint_bbox(tmp_path):
+@pytest.mark.parametrize("profile",["OBJECT_DETECTION","INSTANCE_SEGMENTATION"])
+def test_actual_intent_contour_rectangle_cannot_be_reinterpreted_as_keypoint_bbox(tmp_path,profile):
     from PIL import Image
     from backend.studio.db import transaction,preview_readonly_scope
     from backend.studio.mock_catalog import MockCatalog,workspace_for
@@ -1049,7 +1086,7 @@ def test_actual_intent_contour_rectangle_cannot_be_reinterpreted_as_keypoint_bbo
         register(studio,session,authority,identifier,confirmed=True)
         base=studio.save(identifier,0,[])
         objects=[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}]
-        detection=build_policy(d,t,"OBJECT_DETECTION",domain="rectangular-contour",
+        detection=build_policy(d,t,profile,domain="rectangular-contour",
             guideline_version="1",guideline_text="Review object bounds.")
         sha=publish(authority,"taxonomy-admin-plants",detection)
         saved=save_runtime_geometry_draft(studio,session,authority,identifier,base["revision"],
@@ -1062,6 +1099,79 @@ def test_actual_intent_contour_rectangle_cannot_be_reinterpreted_as_keypoint_bbo
             with transaction(studio.db_path) as local,transaction(authority.db) as remote:
                 return tuple(local.iterdump()),tuple(remote.iterdump())
         before=snapshot()
-        with pytest.raises(ValueError,match="KEYPOINT_INTENT_ASSET_CARRY_PENDING"):
+        reason=("KEYPOINT_INTENT_ASSET_CARRY_PENDING" if profile=="OBJECT_DETECTION" else
+                "KEYPOINT_REGION_PROOF_REQUIRED")
+        with pytest.raises(ValueError,match=reason):
             prepare_keypoint_task_draft(studio,session,authority,identifier,saved["revision"],[claim(policy)],content)
         assert snapshot()==before and studio.get_asset(identifier)==saved
+        if profile=="INSTANCE_SEGMENTATION":
+            content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+            candidate=prepare_keypoint_task_draft(studio,session,authority,identifier,saved["revision"],
+                                                   [claim(policy)],content)
+            assert candidate["results"][digest(policy)]["status"]=="CANDIDATE_READY"
+            assert snapshot()==before
+    if profile=="INSTANCE_SEGMENTATION":
+        from backend.studio.authority_recovery import backup_authority
+        from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot,read_keypoint_snapshot
+        backup=tmp_path/"backup"
+        anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
+        dest=tmp_path/"carried-mask"
+        result=persist_keypoint_snapshot(backup,dest,anchor,owner="qualification",session=session,
+            identifier=identifier,expected=saved["revision"],claims=[claim(policy)],content=content)
+        assert result["workspaceVersion"]==14 and "isteAncestor" not in result
+        replay=read_keypoint_snapshot(dest,session,identifier,result["revision"],result["evidenceSha256"])
+        assert replay["results"]==result["results"] and not replay["trainingEligible"]
+        assert json_object(replay["evidence"])["schemaVersion"]=="CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_3"
+
+
+
+@pytest.mark.parametrize("kind",["POLYGON","MASK"])
+def test_keypoint_true_segmentation_coco_support_and_boundary(kind,monkeypatch):
+    import numpy as np
+    from backend.studio.geometry import mask_from_array,coco_stats
+    from backend.studio.cv2d_task_policy import build_geometry_intent
+    from backend.studio.cv2d_keypoint_policy import _mask_bbox,MASK_EVIDENCE_VERSION
+    from backend.studio import geometry
+    d,t,revision=revision_fixture()
+    if kind=="MASK":
+        mask=np.zeros((3,7),np.uint8)
+        mask[:,1:6]=1;mask[1,3]=0
+        obj={"id":"object-1","categoryId":"PL-DAMAGE","geometryType":"MASK",
+             "maskRle":mask_from_array(mask,7,3)}
+    else:
+        obj={"id":"object-1","categoryId":"PL-DAMAGE",
+             "points":[[1.,0.],[6.,0.],[6.,3.],[1.,3.]]}
+    revision["objects"]=[obj]
+    assert coco_stats(obj,7,3)["area"]==(14 if kind=="MASK" else 15)
+    assert _mask_bbox(obj,7,3)==(1.,0.,5.,3.)
+    kp=kp_policy(d,t)
+    segmentation=build_policy(d,t,"INSTANCE_SEGMENTATION",domain="true-mask",
+        guideline_version="1",guideline_text="Review region.")
+    sha=digest(segmentation)
+    pins={sha:segmentation,digest(kp):kp}
+    claims=[claim(kp),claim(segmentation)]
+    intent=build_geometry_intent(d,t,revision,{sha:segmentation},
+        {"object-1":{"intent":"REGION_CONTOUR","sourceTool":"DRAW" if kind=="POLYGON" else "BRUSH"}})
+    proof=(intent,digest(intent))
+    content=revision_content(d,t,revision,kp)
+    content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+    # Occluded landmark may lie in a mask hole, but must stay inside bbox.
+    content["instances"][0]["points"][0].update(state="OCCLUDED_LABELED",xy=[3.,1.])
+    raw,results=build_keypoint_evidence_set(d,t,revision,claims,content,geometry_intent=proof)
+    assert json_object(raw)["schemaVersion"]==MASK_EVIDENCE_VERSION
+    assert results[digest(kp)]["status"]=="CANDIDATE_READY"
+    assert verify_keypoint_evidence_set(raw,digest(raw),d,t,revision,pins,geometry_intent=proof)==results
+    boundary=deepcopy(content);boundary["instances"][0]["points"][0]["xy"]=[6.,1.]
+    _,blocked=build_keypoint_evidence_set(d,t,revision,claims,boundary,geometry_intent=proof)
+    assert "KEYPOINT_OUTSIDE_SUPPORT" in blocked[digest(kp)]["reasons"]
+    bbox=deepcopy(content);bbox["instances"][0]["regionRole"]="BBOX_SUPPORT_ONLY"
+    with pytest.raises(ValueError,match="KEYPOINT_REGION_PROOF_REQUIRED"):
+        build_keypoint_evidence_set(d,t,revision,claims,bbox,geometry_intent=proof)
+    with pytest.raises(ValueError,match="KEYPOINT_LEGACY_PROFILE_BLOCKED"):
+        build_keypoint_evidence_set(d,t,revision,claims,content)
+    real=geometry.coco_stats
+    def bad_area(*args,**kwargs):
+        stats=real(*args,**kwargs);stats["area"]+=1;return stats
+    monkeypatch.setattr(geometry,"coco_stats",bad_area)
+    with pytest.raises(ValueError,match="KEYPOINT_MASK_AREA"):
+        build_keypoint_evidence_set(d,t,revision,claims,content,geometry_intent=proof)

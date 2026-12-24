@@ -4,8 +4,9 @@ The existing recovery bundle and independent manifest digest are the source.
 The staged pair is never published until both version fences and exact evidence
 have committed and been reopened. Normal Studio/MockCatalog paths still reject
 R9. Every restored scope receives its corresponding sticky fence. Explicit
-axis-aligned intent can be carried with exact legacy policy facts, while
-segmentation/ISTE asset mutations remain denied pending their own proof.
+axis-aligned or contour intent can be carried with exact legacy policy facts.
+An ISTE point-only successor references the prior verified operation; it never
+claims a new geometry operation.
 """
 from pathlib import Path
 import tempfile
@@ -22,7 +23,7 @@ from .db import (
 from .cv2d_revision_draft import (
     _context, _current_draft, _saved_fields, _scope, _policy_bundle,
     _insert_task_evidence, _task_evidence_row, _verify_iste_revision_rows,
-    _keypoint_intent_context, _intent_payload_row,
+    _keypoint_intent_context, _intent_payload_row, _keypoint_iste_ancestor,
 )
 from .cv2d_keypoint_policy import build_keypoint_evidence_set, verify_keypoint_evidence_set, PROFILE
 from .cv2d_task_policy import _revision, build_geometry_intent
@@ -110,19 +111,23 @@ def _read_selected(root,session,identifier,expected,expected_evidence_sha):
                 policies=json_object(row["policies"])
                 pins={sha:canonical(value) for sha,value in policies.items()}
                 intent=None
+                ancestor=None
                 if has_geometry_intent(db,identifier):
                     stored=_intent_payload_row(db,identifier,expected)
                     intent=(stored["payload"],stored["payload_sha"])
                     legacy={sha:value for sha,value in policies.items() if value.get("taskProfile")!=PROFILE}
                     with transaction(authority.db) as remote:
                         authority.check_member(session,remote)
-                        verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
+                        legacy_pins=verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
+                    ancestor=_keypoint_iste_ancestor(db,identifier,expected-1,descriptor,taxonomy,revision,
+                        provenance,legacy_pins,intent,successor_evidence=row["evidence"])
                 result=verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
-                    descriptor,taxonomy,revision,pins,geometry_intent=intent)
+                    descriptor,taxonomy,revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
                 return {"evidence":row["evidence"],"evidenceSha256":row["evidence_sha"],
                         "results":result,"policyAuthority":"UNAPPROVED_DRAFT",
                         "reviewVerified":False,"trainingEligible":False,
-                        **({"geometryIntentSha256":intent[1]} if intent is not None else {})}
+                        **({"geometryIntentSha256":intent[1]} if intent is not None else {}),
+                        **({"isteAncestor":ancestor} if ancestor is not None else {})}
 
 
 def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,session,
@@ -159,18 +164,23 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                 _,old=_current_draft(studio,db,session,identifier,expected)
                 with preview_readonly_scope():
                     _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-                    merged,old_intent,hints,legacy_pins=_keypoint_intent_context(db,session,authority,identifier,
+                    merged,old_intent,hints,legacy_pins,ancestor=_keypoint_intent_context(db,session,authority,identifier,
                         expected,descriptor,taxonomy,revision,provenance,frozen)
                     policy_bundle,merged=_policy_bundle(merged,keypoint_candidate=True)
                     current_raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,merged,content,
-                                                            geometry_intent=old_intent)
+                                                            geometry_intent=old_intent,iste_ancestor=ancestor)
                 # Reuse the existing immutable revision writer. No geometry
                 # remap, no additional store, no profile or approval mutation.
                 _,objects,_,attributes,disposition=_saved_fields(db,identifier,old)
                 number=expected+1
+                # An ISTE point-only successor is never a legacy v9 write.
+                # Set the sticky R9 fence inside this uncommitted local
+                # transaction before entering the guarded revision writer.
+                # Authority still commits before the workspace transaction.
+                workspace_version=_fence_workspace(db) if ancestor is not None else None
                 studio._insert_revision(db,identifier,number,"DRAFT",objects,
                     "local-annotator",disposition=disposition,attributes=attributes,
-                    intent_write=old_intent is not None)
+                    intent_write=old_intent is not None,keypoint_iste_ancestor=ancestor)
                 with preview_readonly_scope():
                     _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
                     points=json_object(current_raw)["landmarkContent"]
@@ -180,7 +190,7 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                         intent_raw=build_geometry_intent(descriptor,taxonomy,revision,legacy_pins,hints)
                         new_intent=(intent_raw,digest(intent_raw))
                     raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,merged,points,
-                                                           geometry_intent=new_intent)
+                                                           geometry_intent=new_intent,iste_ancestor=ancestor)
                 _insert_task_evidence(db,identifier,number,raw,policy_bundle,provenance)
                 if new_intent is not None:
                     db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
@@ -201,7 +211,10 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                 checkpoint("AFTER_AUTHORITY_FENCE")
                 # Existing legacy readers reject all future physical versions.
                 # The selected fence commits with the complete typed row.
-                workspace_version=_fence_workspace(db)
+                if workspace_version is None:
+                    workspace_version=_fence_workspace(db)
+                else:
+                    _integrity(db)
             checkpoint("AFTER_WORKSPACE_COMMIT")
         for key,path in sorted(paths.items()):
             if path==workspace/"studio.sqlite3":
@@ -222,4 +235,5 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                 "scopeVersions":versions,
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
                 "reviewVerified":False,"trainingEligible":False,
-                **({"geometryIntentSha256":new_intent[1]} if new_intent is not None else {})}
+                **({"geometryIntentSha256":new_intent[1]} if new_intent is not None else {}),
+                **({"isteAncestor":ancestor} if ancestor is not None else {})}

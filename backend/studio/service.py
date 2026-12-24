@@ -477,7 +477,7 @@ class Studio:
         return rev
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False,keypoint_iste_ancestor=None):
         # All existing revision writers share this boundary. An intent-bearing
         # asset cannot escape the versioned workflow by appending a legacy row.
         if workspace_schema_family(db) in (8,9) and not intent_write:
@@ -485,8 +485,24 @@ class Studio:
                 raise ValueError("GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
         if workspace_schema_family(db)==9 and db.execute(
                 "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(asset_id,)).fetchone():
-            if not (intent_write and iste_chain_write):
+            if keypoint_iste_ancestor is not None:
+                from .training_class_mapping import canonical
+                latest=db.execute("""SELECT revision,payload_sha FROM iste_revision_evidence
+                    WHERE asset_id=? ORDER BY revision DESC LIMIT 1""",(asset_id,)).fetchone()
+                previous=db.execute("SELECT status,objects_json FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                                    (asset_id,number-1)).fetchone()
+                if not (intent_write and not iste_chain_write and db.in_transaction and status=="DRAFT"
+                        and db.execute("PRAGMA user_version").fetchone()[0]==15
+                        and type(keypoint_iste_ancestor) is dict
+                        and keypoint_iste_ancestor.get("revision")==number-1
+                        and tuple(latest)==(number-1,keypoint_iste_ancestor.get("isteEvidenceSha256"))
+                        and previous is not None and previous[0]=="DRAFT"
+                        and canonical(json.loads(previous[1]))==canonical(objects)):
+                    raise ValueError("KEYPOINT_ISTE_POINT_ONLY_REQUIRED")
+            elif not (intent_write and iste_chain_write):
                 raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
+        elif keypoint_iste_ancestor is not None:
+            raise ValueError("KEYPOINT_ISTE_ANCESTOR_MISSING")
         db.execute("INSERT INTO annotation_revisions VALUES (?,?,?,?,?,?)",
                    (asset_id, number, status, json.dumps(objects, ensure_ascii=False, allow_nan=False), actor, utc_now()))
         db.execute("INSERT INTO revision_taxonomy VALUES (?,?,?)",(asset_id,number,version(db)))
@@ -1248,11 +1264,12 @@ class DesktopStudio(Studio):
         require_candidate(db,identifier,w,h,params,creation=True)
 
     @staticmethod
-    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False):
+    def _insert_revision(db, asset_id, number, status, objects, actor, disposition=None, attributes=None,*,intent_write=False,iste_chain_write=False,keypoint_iste_ancestor=None):
         from .standardization import require_prepared
         require_prepared(db,Studio._asset(db,asset_id))
         return Studio._insert_revision(db,asset_id,number,status,objects,actor,disposition=disposition,
-                                       attributes=attributes,intent_write=intent_write,iste_chain_write=iste_chain_write)
+                                       attributes=attributes,intent_write=intent_write,iste_chain_write=iste_chain_write,
+                                       keypoint_iste_ancestor=keypoint_iste_ancestor)
 
     def _require_prepared_export(self, db):
         from .standardization import require_prepared
