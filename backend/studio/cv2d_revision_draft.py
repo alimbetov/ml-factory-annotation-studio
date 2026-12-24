@@ -18,7 +18,7 @@ from .training_class_mapping import canonical, json_object, require
 from .cv2d_task_policy import (build_evidence_set, verify_evidence_set,
                                build_geometry_intent, verify_geometry_intent,
                                _intent_profile_checks,
-                               MAX_POLICIES, MAX_SET_BYTES, MAX_BYTES)
+                               MAX_POLICIES, MAX_SET_BYTES, MAX_BYTES, PROFILES, POLICY_VERSION)
 
 TABLE="cv2d_revision_drafts"
 
@@ -103,7 +103,7 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
     return asset,revision,provenance
 
 
-def _policy_bundle(claims):
+def _policy_bundle(claims,*,keypoint_candidate=False):
     require(isinstance(claims,list) and 1<=len(claims)<=MAX_POLICIES,"CV2D_POLICY_COUNT")
     policies={}
     frozen_claims=[]
@@ -117,6 +117,11 @@ def _policy_bundle(claims):
         require(size<=MAX_SET_BYTES,"CV2D_POLICY_BUNDLE_SIZE")
         policies[sha]=json_object(raw)
         require(canonical(policies[sha])==raw,"CV2D_POLICY_CANONICAL")
+        if not keypoint_candidate:
+            # Reject new profile/version before legacy context collection can
+            # register source grouping or other authority-side facts.
+            require(policies[sha].get("taskProfile") in PROFILES,"CV2D_UNKNOWN_PROFILE")
+            require(policies[sha].get("schemaVersion")==POLICY_VERSION,"CV2D_POLICY_SEMANTIC_MISMATCH")
         facts_raw=canonical(facts)
         size+=len(facts_raw)
         require(size<=MAX_SET_BYTES,"CV2D_DRAFT_CLAIMS_SIZE")
@@ -152,8 +157,8 @@ def save_task_draft(studio,session,authority,identifier,expected,claims,*,checkp
     Existing save/approval/outbox paths do not admit this as new wire format.
     """
     _scope(studio,session,authority)
-    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     bundle,frozen_claims=_policy_bundle(claims)
+    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     with transaction(studio.db_path,write=True) as db:
         require(workspace_schema_family(db)==7,"GEOMETRY_INTENT_VERSIONED_SAVE_REQUIRED")
         asset,old=_current_draft(studio,db,session,identifier,expected)
@@ -225,6 +230,40 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
     with transaction(studio.db_path) as db:
         _current_draft(studio,db,session,identifier,expected)
     return value
+
+def prepare_keypoint_task_draft(studio,session,authority,identifier,expected,claims,content):
+    """Read-only R9 draft candidate bound to the actual current Studio revision.
+
+    The new policy is not published, and the evidence is not stored until the
+    new workspace/authority version fence and relevant consumers are ready.
+    No caller-supplied role, taxonomy, revision content or region bbox is
+    considered an authority decision. Existing source and grouping readers
+    execute under the read-only scope, including nested DB connections.
+    """
+    from .db import preview_readonly_scope
+    from .cv2d_keypoint_policy import build_keypoint_evidence_set
+    bundle,frozen_claims=_policy_bundle(claims,keypoint_candidate=True)
+
+    def current():
+        with transaction(authority.db) as db:
+            authority.check_member(session,db)
+            active=TaxonomyAuthority.current_row(db,session.project_id)
+            return TaxonomyAuthority._verified(db,session.project_id,active["sha"])
+
+    with preview_readonly_scope():
+        _scope(studio,session,authority)
+        descriptor,taxonomy=current()
+        with transaction(studio.db_path) as db:
+            _,revision,_=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen_claims,content)
+        _scope(studio,session,authority)
+        require(current()==(descriptor,taxonomy),"CV2D_TAXONOMY_CHANGED_DURING_DRAFT")
+        with transaction(studio.db_path) as db:
+            _current_draft(studio,db,session,identifier,expected)
+    return {"evidence":raw,"evidenceSha256":digest(raw),"policies":bundle,
+            "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
+            "reviewVerified":False,"trainingEligible":False}
+
 
 # Revision-bound Geometry Intent storage. The same transaction kernel is
 # used by the explicit versioned runtime save and disposable-copy fixtures.
@@ -394,8 +433,8 @@ def _save_geometry_intent_candidate(studio,db,session,authority,identifier,expec
     """
     _intent_candidate_boundary(db,write=True)
     _scope(studio,session,authority)
-    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     bundle,frozen_claims=_policy_bundle(task_claims)
+    descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
     # Snapshot input before any publication. Canonicalization rejects NaN and
     # duplicate/unknown structure is checked by the existing intent builder.
     frozen_intent=json_object(canonical(intent_claims))

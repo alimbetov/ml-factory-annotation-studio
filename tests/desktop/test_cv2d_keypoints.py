@@ -8,7 +8,16 @@ from backend.studio.cv2d_keypoints import (
     CONTENT_VERSION, DEFINITION_VERSION, InstanceBinding, MAX_POINT_BYTES,
     normalize_content, normalize_definition, orthogonal_xy, read_content, read_definition,
 )
-from backend.studio.training_class_mapping import canonical, digest
+from backend.studio.training_class_mapping import canonical, digest, json_object
+from backend.studio.cv2d_keypoint_policy import (
+    build_keypoint_policy, verify_keypoint_policy, build_keypoint_evidence_set,
+    verify_keypoint_evidence_set,
+)
+from backend.studio.cv2d_task_policy import (
+    build_policy, verify_policy, verify_evidence_set, _revision,
+)
+from backend.studio.mock_catalog import MockSession
+from backend.studio.numeric_mock import numeric_fixture
 
 BASE = "a" * 64
 DEFINITION_GOLDEN = "c4ac60d6707a1ed4d61099b16644fe56aaebdf75e14136e15f3a1a5ed431ce81"
@@ -318,3 +327,307 @@ def test_coordinate_against_actual_retained_pixel_orientation():
                     (tx,ty),dims=orthogonal_xy([x,y],width,height,op)
                     assert dims==transformed.size
                     assert transformed.getpixel((int(tx),int(ty)))==image.getpixel((x,y))
+
+
+# G1 taxonomy/revision integration. Synthetic pure fixtures are separate from
+# the real SQLite/source/current-revision test below.
+
+
+DAMAGE_CODE="002002000"
+HEALTHY_CODE="002001000"
+
+
+def kp_policy(d,t,*,domain="point",code=DAMAGE_CODE,schema=None):
+    schema=deepcopy(schema if schema is not None else definition())
+    schema["categoryCode"]=code
+    return build_keypoint_policy(d,t,domain=domain,selection_mode="EXACT",category_code=code,
+        guideline_version="1",guideline_text="Manual points on explicit support.",
+        definitions={code:schema})
+
+
+def revision_fixture():
+    d,t=numeric_fixture(MockSession("annotator-a","plants"),mlh915=True)
+    revision={"projectId":d.project_id,"userId":"annotator-a","imageId":"asset-1",
+        "annotationRevision":1,"imageSha256":"a"*64,"taxonomySha256":d.sha256,
+        "width":7,"height":3,"materialCategoryIds":["PL-LEAF"],
+        "objects":[{"id":"object-1","categoryId":"PL-DAMAGE",
+                   "points":[[0.,0.],[7.,0.],[7.,3.],[0.,3.]]}],
+        "attributes":{"material":{},"instances":{}},"imageDisposition":"ANNOTATED",
+        "sourceSha256":"b"*64,"groupId":"group-1","provenanceSha256":"c"*64,
+        "saraProvenanceSha256":None}
+    return d,t,revision
+
+
+def revision_content(d,t,revision,policy):
+    p=json_object(policy)
+    definitions=p["landmarkDefinitions"]
+    categories=_revision(d,t,revision)[1]
+    rows=[]
+    for obj in revision["objects"]:
+        code=categories[obj["categoryId"]]["code"]
+        if code not in definitions:
+            continue
+        schema=definitions[code]
+        rows.append({"instanceId":obj["id"],"definitionSha256":digest(canonical(schema)),
+            "regionRole":ROLE,"points":[{"id":slot["id"],"state":"VISIBLE","xy":[1.,1.]}
+                                        for slot in schema["slots"]]})
+    return {"schemaVersion":CONTENT_VERSION,"baseRevisionContentSha256":_revision(d,t,revision)[3],
+            "instances":rows}
+
+
+def claim(raw,coverage="COMPLETE",negative=False):
+    return (raw,digest(raw),{"objectCoverage":coverage,"negativeConfirmed":negative})
+
+
+def test_keypoint_policy_exact_scope_and_strict_legacy_dispatch():
+    d,t,_=revision_fixture()
+    raw=kp_policy(d,t)
+    value=verify_keypoint_policy(raw,digest(raw),d,t)
+    assert value["taskProfile"]=="KEYPOINT_DETECTION"
+    with pytest.raises(ValueError,match="UNKNOWN_PROFILE"):
+        verify_policy(raw,digest(raw),d,t)
+    foreign,ft=numeric_fixture(MockSession("annotator-a","industrial"),mlh915=True)
+    with pytest.raises(ValueError,match="SEMANTIC_MISMATCH"):
+        verify_keypoint_policy(raw,digest(raw),foreign,ft)
+    value["landmarkDefinitions"][DAMAGE_CODE]["categoryCode"]=HEALTHY_CODE
+    bad=canonical(value)
+    with pytest.raises(ValueError,match="DEFINITION_CATEGORY"):
+        verify_keypoint_policy(bad,digest(bad),d,t)
+    with pytest.raises(ValueError,match="DEFINITION_SCOPE"):
+        build_keypoint_policy(d,t,domain="points",selection_mode="ALL",
+            guideline_version="1",guideline_text="Test",definitions={})
+    value=json_object(raw)
+    value["extra"]="not allowed"
+    bad=canonical(value)
+    with pytest.raises(ValueError,match="SEMANTIC_MISMATCH"):
+        verify_keypoint_policy(bad,digest(bad),d,t)
+
+
+def test_shared_payload_and_combined_digest_multiple_policies():
+    d,t,revision=revision_fixture()
+    first,second=kp_policy(d,t),kp_policy(d,t,domain="other")
+    content=revision_content(d,t,revision,first)
+    claims=[claim(first),claim(second)]
+    raw,results=build_keypoint_evidence_set(d,t,revision,claims,content)
+    envelope=json_object(raw)
+    # Frozen development golden, not independent human or wire qualification.
+    assert digest(first)=="eb5655a9031775ffee77a4dc9d1b5cc0224b9b290ae1ad1dfc29a9f3eed5188f"
+    assert digest(raw)=="28222a27adccdab487b21e89c10ccccedf9cc845ea7eae74ff72bfbf43d03d64"
+    assert envelope["revisionContentSha256"]=="66fc7ab60b4f0da6dbe9b69b218ca3fa07dfc2df7ae491caba408d3c65cf900d"
+    assert set(results)=={digest(first),digest(second)}
+    assert all(r["status"]=="CANDIDATE_READY" and not r["reviewVerified"]
+               and not r["trainingEligible"] for r in results.values())
+    assert envelope["landmarkContent"]==content
+    assert raw.count(b'"xy"')==3  # never duplicated per policy
+    assert all(x["evidence"]["landmarkContentSha256"]==envelope["landmarkContentSha256"]
+               for x in envelope["entries"].values())
+    pins={digest(r):r for r in (first,second)}
+    assert verify_keypoint_evidence_set(raw,digest(raw),d,t,revision,pins)==results
+    assert build_keypoint_evidence_set(d,t,revision,claims[::-1],content)[0]==raw
+    with pytest.raises(ValueError,match="MEMBERSHIP"):
+        verify_keypoint_evidence_set(raw,digest(raw),d,t,revision,{digest(first):first})
+    altered=json_object(raw)
+    altered["entries"][digest(first)]["evidence"]["facts"]["objectCoverage"]="UNKNOWN"
+    altered_raw=canonical(altered)
+    with pytest.raises(ValueError,match="EVIDENCE_SET_MISMATCH"):
+        verify_keypoint_evidence_set(altered_raw,digest(altered_raw),d,t,revision,pins)
+    with pytest.raises(ValueError,match="EVIDENCE_SET_FIELDS"):
+        verify_evidence_set(raw,digest(raw),d,t,revision,pins)
+    changed=deepcopy(content)
+    changed["instances"][0]["points"][0]["xy"]=[2.,1.]
+    changed_raw,_=build_keypoint_evidence_set(d,t,revision,claims,changed)
+    assert json_object(changed_raw)["revisionContentSha256"]!=envelope["revisionContentSha256"]
+    envelope["landmarkContent"]=changed
+    tampered=canonical(envelope)
+    with pytest.raises(ValueError,match="EVIDENCE_SET_MISMATCH"):
+        verify_keypoint_evidence_set(tampered,digest(tampered),d,t,revision,pins)
+
+
+def test_policy_conflict_and_in_scope_coverage():
+    d,t,revision=revision_fixture()
+    first=kp_policy(d,t)
+    altered=definition();altered["version"]=2
+    second=kp_policy(d,t,domain="other",schema=altered)
+    content=revision_content(d,t,revision,first)
+    with pytest.raises(ValueError,match="CONFLICTING_POLICY_DEFINITION"):
+        build_keypoint_evidence_set(d,t,revision,[claim(first),claim(second)],content)
+    revision["objects"].append(dict(revision["objects"][0],id="other-1"))
+    content["baseRevisionContentSha256"]=_revision(d,t,revision)[3]
+    with pytest.raises(ValueError,match="INSTANCE_COVERAGE"):
+        build_keypoint_evidence_set(d,t,revision,[claim(first)],content)
+    all_content=revision_content(d,t,revision,first)
+    all_content["instances"][1]["points"][0].update(state="UNKNOWN",xy=None)
+    _,results=build_keypoint_evidence_set(d,t,revision,[claim(first)],all_content)
+    assert results[digest(first)]["status"]=="BLOCKED"
+    assert "KEYPOINT_UNKNOWN_VISIBILITY" in results[digest(first)]["reasons"]
+
+
+def test_region_explicit_and_continuous_bbox_not_mask():
+    d,t,revision=revision_fixture()
+    first=kp_policy(d,t)
+    revision["objects"][0]["points"]=[[1.25,0.],[7.,0.],[7.,3.],[1.25,3.]]
+    content=revision_content(d,t,revision,first)
+    # A point at x=1 sits in image but outside exact continuous support.
+    _,result=build_keypoint_evidence_set(d,t,revision,[claim(first)],content)
+    assert result[digest(first)]["reasons"]==["KEYPOINT_OUTSIDE_SUPPORT"]
+    content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+    with pytest.raises(ValueError,match="REGION_PROOF_REQUIRED"):
+        build_keypoint_evidence_set(d,t,revision,[claim(first)],content)
+    revision["objects"][0]["points"]=[[0.,0.],[7.,0.],[3.,3.]]
+    content=revision_content(d,t,revision,first)
+    with pytest.raises(ValueError,match="SUPPORT_RECTANGLE"):
+        build_keypoint_evidence_set(d,t,revision,[claim(first)],content)
+
+
+def test_mixed_classification_only_and_legacy_segmentation_blocked():
+    d,t,revision=revision_fixture()
+    kp=kp_policy(d,t)
+    content=revision_content(d,t,revision,kp)
+    cls=build_policy(d,t,"CLASSIFICATION",domain="material",classification_mode="MULTI_LABEL",
+        guideline_version="1",guideline_text="Classify.")
+    cls_claim=(cls,digest(cls),{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})
+    _,results=build_keypoint_evidence_set(d,t,revision,[claim(kp),cls_claim],content)
+    assert results[digest(cls)]["status"]=="CANDIDATE_READY"
+    seg=build_policy(d,t,"INSTANCE_SEGMENTATION",domain="segment",guideline_version="1",guideline_text="Mask.")
+    with pytest.raises(ValueError,match="LEGACY_PROFILE_BLOCKED"):
+        build_keypoint_evidence_set(d,t,revision,[claim(kp),claim(seg)],content)
+
+
+def test_stale_revision_and_negative_not_inferred_from_outside_scope():
+    d,t,revision=revision_fixture()
+    kp=kp_policy(d,t)
+    content=revision_content(d,t,revision,kp)
+    revision["annotationRevision"]+=1
+    with pytest.raises(ValueError,match="BASE_REVISION_MISMATCH"):
+        build_keypoint_evidence_set(d,t,revision,[claim(kp)],content)
+    other=kp_policy(d,t,code=HEALTHY_CODE)
+    empty=revision_content(d,t,revision,other)
+    _,result=build_keypoint_evidence_set(d,t,revision,[claim(other,negative=True)],empty)
+    assert result[digest(other)]["status"]=="BLOCKED"
+    assert not result[digest(other)]["trainingEligible"]
+
+
+def test_actual_current_draft_candidate_never_persists_or_publishes(tmp_path):
+    from PIL import Image
+    from backend.studio.db import transaction,preview_readonly_scope
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache,TAXONOMY_ADMINS
+    from backend.studio.service import Studio,ConflictError
+    from backend.studio.source_local import register
+    from backend.studio.cv2d_revision_draft import (
+        _context,prepare_keypoint_task_draft,save_task_draft,save_runtime_geometry_draft,
+    )
+    from backend.studio.cv2d_policy_authority import publish
+
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    with Studio(workspace_for(authority.root,session)) as studio:
+        MockIntake(studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
+        path=tmp_path/"root.png";Image.new("RGB",(7,3),(10,20,30)).save(path)
+        root=studio.import_file(path);identifier=root["id"]
+        studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
+        register(studio,session,authority,identifier,confirmed=True)
+        draft=studio.save(identifier,0,[{"id":"obj","categoryId":"PL-DAMAGE",
+                                        "points":[[0,0],[7,0],[7,3],[0,3]]}])
+        expected=draft["revision"]
+        raw=kp_policy(d,t)
+        with preview_readonly_scope(),transaction(studio.db_path) as db:
+            _,revision,_=_context(studio,db,session,authority,identifier,expected,d,t)
+        content=revision_content(d,t,revision,raw)
+
+        def snapshot():
+            with transaction(studio.db_path) as local,transaction(authority.db) as remote:
+                sql=(tuple(local.iterdump()),tuple(remote.iterdump()),
+                     local.execute("PRAGMA user_version").fetchone()[0],
+                     remote.execute("PRAGMA user_version").fetchone()[0])
+            files=tuple(sorted((str(p.relative_to(authority.root)),digest(p.read_bytes()))
+                for p in authority.root.rglob("*") if p.is_file()
+                and p!=studio.workspace/".studio.lock"
+                and not p.name.endswith((".sqlite3","-wal","-shm","-journal"))))
+            return sql,files
+        before=snapshot()
+        candidate=prepare_keypoint_task_draft(studio,session,authority,identifier,expected,[claim(raw)],content)
+        assert candidate["policyAuthority"]=="UNAPPROVED_DRAFT"
+        assert candidate["results"][digest(raw)]["status"]=="CANDIDATE_READY"
+        assert not candidate["trainingEligible"] and not candidate["reviewVerified"]
+        assert snapshot()==before
+        assert verify_keypoint_evidence_set(candidate["evidence"],candidate["evidenceSha256"],
+            d,t,revision,{digest(raw):raw})==candidate["results"]
+        # The existing real publication/save entry points fail closed until
+        # the new storage capability is admitted, including rollback.
+        admin=next(k for k,v in TAXONOMY_ADMINS.items() if v==session.project_id)
+        with pytest.raises(ValueError,match="UNKNOWN_PROFILE"):
+            publish(authority,admin,raw)
+        assert snapshot()==before
+        with pytest.raises(ValueError,match="UNKNOWN_PROFILE"):
+            save_task_draft(studio,session,authority,identifier,expected,[claim(raw)])
+        assert snapshot()==before
+        with pytest.raises(ValueError,match="UNKNOWN_PROFILE"):
+            save_runtime_geometry_draft(studio,session,authority,identifier,expected,
+                draft["objects"],[claim(raw)],{"obj":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}},
+                migrate=True)
+        assert snapshot()==before
+        studio.save(identifier,expected,draft["objects"])
+        with pytest.raises(ConflictError):
+            prepare_keypoint_task_draft(studio,session,authority,identifier,expected,[claim(raw)],content)
+
+
+@pytest.mark.parametrize("profile,expected", [
+    ("CLASSIFICATION","64144da5ddfa55fd772141036200321cbd66c63d74130081b43544181b19144f"),
+    ("OBJECT_DETECTION","10cbc1f1e72b22cb3b1a9f02cfcaf7d5eb5d0d1f4fc1a7d38d557669f856ba93"),
+    ("INSTANCE_SEGMENTATION","bf11a9797fbcda5ab93049caca2772aec53c4b6a09a61f5b55e622cc9a19889e"),
+    ("SEMANTIC_SEGMENTATION","737d2fa9d8c0631cb3b86bf26d6d747d9706756cb0b2fbb307dfbb61af12d68b"),
+    ("ANOMALY_DETECTION","1f4ea561bb030c2b4d9ff30e2d0cc117fb77348aa7ad4554869bac89fb6324c1"),
+    ("ORIENTED_BOUNDING_BOX","fcd98f3936b9312d8671dbcc6e9eb7d3d35fa7a164a532b4ee5bf87343a82f97"),
+])
+def test_legacy_policy_refactor_preserves_exact_baseline(profile,expected):
+    # Exact SHA obtained by executing the unchanged compiler on main f338bfc.
+    d,t,_=revision_fixture()
+    raw=build_policy(d,t,profile,domain="golden",guideline_version="1",
+        guideline_text="Legacy golden policy",classification_mode="MULTI_LABEL" if profile=="CLASSIFICATION" else None)
+    assert digest(raw)==expected
+    assert verify_policy(raw,expected,d,t)["taskProfile"]==profile
+
+
+@pytest.mark.parametrize("filename,version", [
+    ("studio.sqlite3",13),("studio.sqlite3",14),("studio.sqlite3",15),
+    ("mock-authority.sqlite3",1),
+])
+@pytest.mark.parametrize("wal",[False,True])
+def test_reserved_keypoint_physical_versions_still_reject_before_mutable_open(tmp_path,monkeypatch,filename,version,wal):
+    import sqlite3
+    from contextlib import closing
+    from backend.studio import db
+    path=tmp_path/filename
+    with closing(sqlite3.connect(path)) as setup:
+        setup.execute("CREATE TABLE sentinel(id INTEGER)")
+        setup.commit()
+        if wal:
+            setup.execute("PRAGMA journal_mode=WAL")
+            setup.execute("PRAGMA wal_autocheckpoint=0")
+            setup.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        setup.execute(f"PRAGMA user_version={version}")
+        setup.commit()
+        walpath=path.with_name(filename+"-wal")
+        initial=path.read_bytes()
+        wal_initial=walpath.read_bytes() if wal else None
+        original=sqlite3.connect
+        calls=[]
+        def traced(*args,**kwargs):
+            calls.append((str(args[0]),kwargs.get("uri",False)))
+            return original(*args,**kwargs)
+        with monkeypatch.context() as m:
+            m.setattr(sqlite3,"connect",traced)
+            with pytest.raises(ValueError):
+                db.connect(path)
+            with pytest.raises(ValueError),db.transaction(path,write=True):
+                pytest.fail("unsupported schema allowed mutable transaction")
+            with db.preview_readonly_scope(),pytest.raises(ValueError):
+                db.connect(path)
+        assert calls==[(path.absolute().as_uri()+"?mode=ro",True)]*3
+        assert path.read_bytes()==initial
+        if wal:
+            assert walpath.read_bytes()==wal_initial

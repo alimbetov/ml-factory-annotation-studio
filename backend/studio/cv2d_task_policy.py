@@ -71,9 +71,19 @@ def _eligible(snapshot,scope,selection_mode,category_code):
 def build_policy(descriptor,taxonomy_raw,profile,*,domain,selection_mode="ALL",
                  category_code=None,classification_mode=None,
                  guideline_version, guideline_text, classification_projection="STRICT"):
-    """Compile one explicit task domain; NONE only for image-level anomaly."""
-    snapshot=_snapshot(descriptor,taxonomy_raw)
+    """Compile one explicit legacy task domain; NONE only for image-level anomaly."""
     require(isinstance(profile,str) and profile in PROFILES,"CV2D_UNKNOWN_PROFILE")
+    return canonical(_policy_document(descriptor,taxonomy_raw,profile,domain=domain,
+        selection_mode=selection_mode,category_code=category_code,
+        classification_mode=classification_mode,guideline_version=guideline_version,
+        guideline_text=guideline_text,classification_projection=classification_projection))
+
+
+def _policy_document(descriptor,taxonomy_raw,profile,*,domain,selection_mode,
+                     category_code,classification_mode,guideline_version,
+                     guideline_text,classification_projection):
+    """Shared taxonomy/domain value compiler; callers own version admission."""
+    snapshot=_snapshot(descriptor,taxonomy_raw)
     require(isinstance(domain,str) and ID.fullmatch(domain),"CV2D_DOMAIN_REQUIRED")
     require(isinstance(selection_mode,str) and selection_mode in
             ("ALL","EXACT","SUBTREE","NONE"),"CV2D_INVALID_SCOPE")
@@ -106,7 +116,7 @@ def build_policy(descriptor,taxonomy_raw,profile,*,domain,selection_mode="ALL",
             "negativeAllowed":snapshot["materialRules"].get("negativeAllowed",False),
             "semanticPolicy":"UNION_REJECT_IGNORE_V1" if profile=="SEMANTIC_SEGMENTATION" else None,
             "anomalyPolicy":"NORMAL_ONLY_FIT_V1" if profile=="ANOMALY_DETECTION" else None}
-    return canonical(result)
+    return result
 
 
 def verify_policy(raw,sha,descriptor,taxonomy_raw):
