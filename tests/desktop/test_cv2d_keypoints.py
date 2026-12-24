@@ -1507,14 +1507,29 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context():
 
 def _exercise_native_keypoint_editor(root,session,identifier,head):
     from PySide6.QtWidgets import QApplication
-    from desktop.keypoint_editor import KeypointEditor
+    from desktop.app import StudioWindow
     from backend.studio.cv2d_keypoint_storage import read_keypoint_snapshot
     app=QApplication.instance() or QApplication([])
-    editor=KeypointEditor(root,session,identifier,head["revision"],head["evidenceSha256"])
+    window=StudioWindow(keypoint=(root,session,identifier,head["revision"],head["evidenceSha256"]))
+    editor=window.keypoint_panel
+    assert window.canvas is editor.canvas
     try:
-        editor.show();app.processEvents()
+        window.show();app.processEvents()
         initial=deepcopy(editor.canvas.landmarks)
         objects=deepcopy(editor.canvas.objects)
+        editor.filter.setText("no matching slot")
+        assert editor.slot.currentData()==editor.canvas.keypoint_selection[1]
+        assert editor.slot.count()==1 and editor.canvas.landmarks==initial
+        editor.filter.clear()
+        editor.show_points.setChecked(False)
+        assert not editor.apply.isEnabled() and editor.show_edges.isChecked()
+        assert editor.canvas.landmarks==initial
+        editor.show_points.setChecked(True)
+        editor.validate.click()
+        assert editor.canvas.landmarks==initial and not editor.canvas._undo
+        window.theme_choice.setCurrentIndex(1)
+        assert not window.grab().isNull()
+        window.theme_choice.setCurrentIndex(0)
         editor.x.setText("3");editor.y.setText("1");editor.apply.click()
         after=deepcopy(editor.canvas.landmarks)
         assert after!=initial,editor.status.text()
@@ -1529,4 +1544,51 @@ def _exercise_native_keypoint_editor(root,session,identifier,head):
         assert not snapshot["trainingEligible"]
     finally:
         editor.canvas.saved_landmarks=deepcopy(editor.canvas.landmarks)
-        editor.close()
+        window.close()
+
+
+@pytest.mark.parametrize("k,instances",[(5,1),(17,1),(21,2),(68,1),(468,8),(478,8),(512,8)])
+def test_native_schema_driven_toolkit_cardinalities(k,instances):
+    """Actual Canvas; arbitrary fixture IDs, not admitted anatomical presets."""
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import Canvas
+    app=QApplication.instance() or QApplication([])
+    canvas=Canvas();canvas.resize(800,600)
+    image=QImage(100,100,QImage.Format.Format_RGB32);image.fill(0)
+    value,context=example(wide_schema(k,min(512,k*(k-1)//2)),instances,dims=(100,100))
+    for row in value["instances"]:
+        for i,p in enumerate(row["points"]):
+            p.update(state="VISIBLE" if i%2 else "OCCLUDED_LABELED",xy=[float(i%99),float((i*7)%99)])
+    objects=[{"id":row["instanceId"],"categoryId":"class-1",
+              "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
+    canvas._install_asset_image(image,objects);canvas.install_keypoints(value,context)
+    canvas.select_keypoint("object-1","p0")
+    canvas.show();app.processEvents()
+    try:
+        assert not canvas.grab().isNull()
+        assert len(canvas._keypoint_render_rows)==instances
+        cached=canvas._keypoint_render_rows
+        import json
+        assert canvas._history_size(canvas._history_payload())==len(json.dumps(canvas._history_payload(),ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+        canvas.zoom_by(1.2);assert not canvas.grab().isNull()
+        assert canvas._keypoint_render_rows is cached
+        canvas.keypoint_show_points=False
+        with pytest.raises(ValueError,match="KEYPOINT_EDIT_BLOCKED"):
+            canvas.edit_keypoint("object-1","p0","VISIBLE",[1.,1.])
+        assert canvas.landmarks==value and not canvas._undo
+        canvas.keypoint_show_points=True
+        coordinates=[1.,1.]
+        assert canvas.edit_keypoint("object-1","p0","VISIBLE",coordinates)
+        coordinates[0]=99.
+        assert canvas._keypoint_slot("object-1","p0")["xy"]==[1.,1.]
+        assert len(canvas._undo)==1
+        canvas.grab();assert canvas._keypoint_render_rows is not cached
+        assert canvas._keypoint_render_rows["object-1"][0]["p0"][1]=="VISIBLE"
+        canvas.undo();canvas.grab()
+        assert canvas.landmarks==value and canvas._keypoint_render_rows["object-1"][0]["p0"][1]=="OCCLUDED_LABELED"
+        canvas.redo();canvas.grab()
+        assert canvas._keypoint_render_rows["object-1"][0]["p0"][1]=="VISIBLE"
+        canvas._install_asset_image(image,objects)
+        assert not canvas._keypoint_render_rows and canvas._keypoint_render_source is None
+    finally:canvas.close()

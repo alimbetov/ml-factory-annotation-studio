@@ -1,52 +1,83 @@
-"""Explicit isolated R9 native shell; the existing Canvas owns editing/history."""
+"""Restricted Keypoints inspector/controller hosted by the existing StudioWindow."""
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox,QComboBox,QHBoxLayout,QLabel,QLineEdit,QMainWindow,
-                               QMessageBox,QPushButton,QVBoxLayout,QWidget)
-from backend.studio.cv2d_keypoints import LABELED, UNLOCATED
+from PySide6.QtWidgets import (QCheckBox,QComboBox,QHBoxLayout,QLabel,QLineEdit,
+                               QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget)
+from backend.studio.cv2d_keypoints import LABELED, UNLOCATED, normalize_content
 from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
 from backend.studio.mock_catalog import MockSession
+from desktop.studio_icons import icon_button
 
 
-class KeypointEditor(QMainWindow):
-    def __init__(self,root,session,identifier,revision,evidence_sha):
-        super().__init__()
+class KeypointPanel(QWidget):
+    def __init__(self,host,root,session,identifier,revision,evidence_sha):
+        super().__init__(host)
         from desktop.app import Canvas
+        self.host=host
         self.root,self.session,self.identifier=Path(root),session,identifier
         self.revision,self.evidence_sha=revision,evidence_sha
-        self.setWindowTitle("Universal2D — Keypoints (изолированный R9)")
-        self.resize(1100,760)
         self.canvas=Canvas()
-        self.instance,self.slot,self.tool,self.visibility=QComboBox(),QComboBox(),QComboBox(),QComboBox()
-        self.tool.addItem("Добавить точку","KP_ADD")
-        self.tool.addItem("Переместить точку","KP_MOVE")
+        self.instance,self.slot,self.visibility=QComboBox(),QComboBox(),QComboBox()
+        for combo in (self.instance,self.slot):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(12)
+        self.filter=QLineEdit();self.filter.setPlaceholderText("Имя или ID точки")
+        self.schema=QLabel();self.schema.setWordWrap(True)
+        self.progress=QLabel();self.progress.setWordWrap(True)
         for state in LABELED+UNLOCATED:self.visibility.addItem(state,state)
         self.x,self.y=QLineEdit(),QLineEdit()
         self.show_points,self.show_edges,self.show_labels=QCheckBox("Точки"),QCheckBox("Связи"),QCheckBox("Метки")
         self.show_points.setChecked(True);self.show_edges.setChecked(True)
-        self.apply,self.undo,self.redo,self.save=(QPushButton(text) for text in ("Применить","Отменить","Повторить","Сохранить"))
+        self.add,self.move,self.reset=(QPushButton(t) for t in ("Добавить точку","Переместить точку","Сброс точки"))
+        self.apply,self.undo,self.redo,self.save=(QPushButton(t) for t in ("Применить","Отменить","Повторить","Сохранить"))
+        self.previous_missing,self.next_missing=(QPushButton(t) for t in ("Предыдущая пропущенная","Следующая пропущенная"))
+        self.validate=QPushButton("Проверить точки")
+        self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.issues.setMinimumContentsLength(12)
         self.status=QLabel();self.status.setWordWrap(True)
-        body=QWidget();row=QHBoxLayout(body);row.addWidget(self.canvas,1)
-        panel=QWidget();panel.setMaximumWidth(310);side=QVBoxLayout(panel)
-        for label,widget in (("Экземпляр",self.instance),("Точка",self.slot),("Инструмент",self.tool),
+        self.add.setCheckable(True);self.move.setCheckable(True)
+        for button,code in ((self.add,"INSERT"),(self.move,"MOVE"),(self.reset,"reset"),
+                            (self.undo,"undo"),(self.redo,"redo"),(self.save,"save"),
+                            (self.apply,"finish"),(self.validate,"qc")):
+            icon_button(button,code)
+        body=QHBoxLayout(self);body.addWidget(self.canvas,1)
+        panel=QWidget();side=QVBoxLayout(panel)
+        tools=QHBoxLayout()
+        for widget in (self.add,self.move,self.reset,self.undo,self.redo,self.save):tools.addWidget(widget)
+        side.addLayout(tools)
+        for label,widget in (("Экземпляр",self.instance),("Поиск точки",self.filter),("Точка",self.slot),
                              ("Видимость",self.visibility),("Координата X",self.x),("Координата Y",self.y)):
-            side.addWidget(QLabel(label));side.addWidget(widget)
-        for widget in (self.apply,self.show_points,self.show_edges,self.show_labels,self.undo,self.redo,self.save,self.status):
-            side.addWidget(widget)
-        side.addStretch();row.addWidget(panel);self.setCentralWidget(body)
+            title=QLabel(label);title.setBuddy(widget);widget.setAccessibleName(label)
+            side.addWidget(title);side.addWidget(widget)
+            if widget is self.instance:
+                side.addWidget(self.schema);side.addWidget(self.progress)
+        for widget in (self.previous_missing,self.next_missing,self.apply,self.show_points,self.show_edges,
+                       self.show_labels,self.validate,self.issues,self.status):side.addWidget(widget)
+        side.addStretch()
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
+        scroll.setMinimumWidth(290);body.addWidget(scroll)
         self.instance.currentIndexChanged.connect(self._instance_changed)
         self.slot.currentIndexChanged.connect(self._slot_changed)
-        self.tool.currentIndexChanged.connect(self._tool_changed)
-        self.apply.clicked.connect(self._apply);self.undo.clicked.connect(self.canvas.undo)
-        self.redo.clicked.connect(self.canvas.redo);self.save.clicked.connect(self._save)
+        self.filter.textChanged.connect(self._filter_changed)
+        self.add.clicked.connect(lambda:self._tool_changed("KP_ADD"))
+        self.move.clicked.connect(lambda:self._tool_changed("KP_MOVE"))
+        self.reset.clicked.connect(self._reset_slot)
+        self.previous_missing.clicked.connect(lambda:self._navigate_missing(-1))
+        self.next_missing.clicked.connect(lambda:self._navigate_missing(1))
+        self.validate.clicked.connect(self._validate)
+        self.issues.activated.connect(self._jump_issue)
+        self.apply.clicked.connect(self._apply)
+        self.undo.clicked.connect(lambda:host.history_action(self.canvas.undo))
+        self.redo.clicked.connect(lambda:host.history_action(self.canvas.redo))
+        self.save.clicked.connect(self._save)
         for toggle in (self.show_points,self.show_edges,self.show_labels):toggle.toggled.connect(self._overlay_changed)
         self.canvas.keypointSelected.connect(self._selected)
-        self.canvas.changed.connect(self._refresh);self.canvas.pendingChanged.connect(self._sync)
+        self.canvas.changed.connect(self._changed);self.canvas.pendingChanged.connect(self._sync)
         self.canvas.editBlocked.connect(self.status.setText)
         self._shortcuts=[]
-        for key,handler in ((QKeySequence.StandardKey.Undo,self.canvas.undo),
-                            (QKeySequence.StandardKey.Redo,self.canvas.redo),
+        for key,handler in ((QKeySequence.StandardKey.Undo,lambda:host.history_action(self.canvas.undo)),
+                            (QKeySequence.StandardKey.Redo,lambda:host.history_action(self.canvas.redo)),
                             (QKeySequence.StandardKey.Save,self._save)):
             shortcut=QShortcut(QKeySequence(key),self.canvas)
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut);shortcut.activated.connect(handler)
@@ -61,22 +92,40 @@ class KeypointEditor(QMainWindow):
         self.canvas.edit_block_reason=""
         self.canvas.install_keypoints(view["landmarks"],view["editorContext"])
         self.instance.blockSignals(True);self.instance.clear()
+        objects={o["id"]:o for o in view["objects"]}
         for row in self.canvas.keypoint_rows():
             definition=self.canvas._keypoint_definitions[row["definitionSha256"]]
-            self.instance.addItem(f'{definition["definitionId"]} · {row["instanceId"]}',row["instanceId"])
+            identifier=row["instanceId"]
+            self.instance.addItem(f'{objects[identifier]["categoryId"]} · {definition["definitionId"]} · {identifier}',identifier)
         self.instance.blockSignals(False)
-        self.tool.blockSignals(True);self.tool.setCurrentIndex(1);self.tool.blockSignals(False)
-        self._instance_changed();self._overlay_changed();self._refresh()
+        self._instance_changed();self._overlay_changed();self._changed()
         self.status.setText(f"Ревизия {self.revision} · Черновик, не допущен к обучению")
 
+    def _definition(self,identifier):
+        return self.canvas._keypoint_definitions[self.canvas._keypoint_row(identifier)["definitionSha256"]]
+
     def _instance_changed(self,*_):
+        self.filter.blockSignals(True);self.filter.clear();self.filter.blockSignals(False)
+        self._populate_slots()
+        self._slot_changed()
+
+    def _populate_slots(self,selected=None):
         identifier=self.instance.currentData()
+        query=self.filter.text().strip().casefold()
         self.slot.blockSignals(True);self.slot.clear()
         if identifier:
-            row=self.canvas._keypoint_row(identifier)
-            for slot in self.canvas._keypoint_definitions[row["definitionSha256"]]["slots"]:
-                self.slot.addItem(slot["name"],slot["id"])
-        self.slot.blockSignals(False);self._slot_changed()
+            for slot in self._definition(identifier)["slots"]:
+                sid=slot["id"]
+                if sid==selected or not query or query in sid.casefold() or query in slot["name"].casefold():
+                    self.slot.addItem(f'{slot["name"]} · {sid}',sid)
+            if selected is not None:self.slot.setCurrentIndex(self.slot.findData(selected))
+        self.slot.blockSignals(False)
+
+    def _filter_changed(self,*_):
+        # Search is view-only: pin the current selection even when it does not match.
+        selection=self.canvas.keypoint_selection
+        self._populate_slots(selection[1] if selection and selection[0]==self.instance.currentData() else None)
+        self._sync()
 
     def _slot_changed(self,*_):
         if self.instance.currentData() is not None and self.slot.currentData() is not None:
@@ -84,49 +133,123 @@ class KeypointEditor(QMainWindow):
         self._sync()
 
     def _selected(self,identifier,slot):
-        if self.instance.currentData()==identifier:
-            self.slot.blockSignals(True);self.slot.setCurrentIndex(self.slot.findData(slot));self.slot.blockSignals(False)
+        if self.instance.currentData()!=identifier:
+            self.instance.blockSignals(True);self.instance.setCurrentIndex(self.instance.findData(identifier));self.instance.blockSignals(False)
+            self.filter.blockSignals(True);self.filter.clear();self.filter.blockSignals(False)
+            self._populate_slots(slot)
+        index=self.slot.findData(slot)
+        if index<0 or self.filter.text():self._populate_slots(slot)
+        else:
+            self.slot.blockSignals(True);self.slot.setCurrentIndex(index);self.slot.blockSignals(False)
         self._refresh()
 
     def _refresh(self):
         if self.canvas.keypoint_selection:
-            point=self.canvas._keypoint_slot(*self.canvas.keypoint_selection)
+            identifier,slot=self.canvas.keypoint_selection
+            row=self.canvas._keypoint_row(identifier);definition=self._definition(identifier)
+            point=self.canvas._keypoint_slot(identifier,slot)
+            labeled=sum(p["state"] in LABELED for p in row["points"])
+            required_missing=sum(s["required"] and p["state"] in ("NOT_LABELED","UNKNOWN")
+                                 for s,p in zip(definition["slots"],row["points"]))
+            unknown=sum(p["state"]=="UNKNOWN" for p in row["points"])
+            self.schema.setText(f'{definition["definitionId"]} · v{definition["version"]} · {len(row["points"])} точек')
+            self.schema.setToolTip(row["definitionSha256"])
+            self.progress.setText(f"Размечено {labeled}/{len(row['points'])} · обязательных пропущено {required_missing} · UNKNOWN {unknown}")
             self.visibility.setCurrentIndex(self.visibility.findData(point["state"]))
+            allow_na=next(s["allowNA"] for s in definition["slots"] if s["id"]==slot)
+            self.visibility.model().item(self.visibility.findData("NOT_APPLICABLE")).setEnabled(allow_na)
             for edit,coordinate in zip((self.x,self.y),point["xy"] or (None,None)):
                 edit.setText("" if coordinate is None else str(coordinate))
+        else:
+            self.schema.clear();self.progress.clear()
         self._sync()
+
+    def _changed(self):
+        self.issues.clear()
+        self._refresh()
 
     def _sync(self):
         active=self.canvas.has_unfinished_geometry()
-        editable=bool(self.canvas.keypoint_selection and not self.canvas.edit_block_reason and not active
-                      and self.canvas.overlays_visible)
-        for widget in (self.instance,self.slot,self.tool,self.visibility,self.x,self.y,self.apply):widget.setEnabled(editable)
+        selection=self.canvas.keypoint_selection
+        idle=not active and not self.canvas.edit_block_reason
+        editable=bool(selection and idle and self.canvas.overlays_visible and self.canvas.keypoint_show_points
+                      and selection[0] not in self.canvas.hidden_objects|self.canvas.locked_objects)
+        for widget in (self.instance,self.filter,self.slot,self.previous_missing,self.next_missing,self.validate):widget.setEnabled(bool(selection and idle))
+        for widget in (self.add,self.move,self.reset,self.visibility,self.x,self.y,self.apply):widget.setEnabled(editable)
+        self.add.setChecked(self.canvas.tool_mode=="KP_ADD");self.move.setChecked(self.canvas.tool_mode=="KP_MOVE")
+        self.issues.setEnabled(idle and self.issues.count()>0)
         self.undo.setEnabled(self.canvas.can_undo());self.redo.setEnabled(self.canvas.can_redo())
-        self.save.setEnabled(not active and not self.canvas.edit_block_reason
-                             and self.canvas.landmarks!=self.canvas.saved_landmarks)
+        self.save.setEnabled(idle and self.canvas.landmarks!=self.canvas.saved_landmarks)
 
-    def _tool_changed(self,*_):
-        try:self.canvas.set_tool(self.tool.currentData())
+    def _tool_changed(self,mode):
+        try:self.canvas.set_tool(mode);self.canvas.setFocus()
         except ValueError as exc:self.status.setText(str(exc))
+        self._sync()
 
     def _overlay_changed(self,*_):
         self.canvas.cancel_geometry_gesture()
-        self.canvas.overlays_visible=self.show_points.isChecked()
+        self.canvas.keypoint_show_points=self.show_points.isChecked()
         self.canvas.keypoint_show_edges=self.show_edges.isChecked()
         self.canvas.keypoint_show_labels=self.show_labels.isChecked()
         self.canvas.update();self._sync()
+
+    def _navigate_missing(self,direction):
+        selection=self.canvas.keypoint_selection
+        if selection is None:return
+        identifier,slot=selection
+        points=self.canvas._keypoint_row(identifier)["points"]
+        index=next(i for i,p in enumerate(points) if p["id"]==slot)
+        for offset in range(1,len(points)+1):
+            point=points[(index+direction*offset)%len(points)]
+            if point["state"] in ("UNKNOWN","NOT_LABELED"):
+                self.canvas.select_keypoint(identifier,point["id"]);return
+        self.status.setText("Нет пропущенных точек в выбранном экземпляре.")
+
+    def _validate(self):
+        self.issues.clear()
+        try:
+            normalize_content(self.canvas.landmarks,**self.canvas.keypoint_context,check_supervision=True)
+        except ValueError as exc:
+            # Ordered inspection hints, not a second admission validator.
+            for row in self.canvas.keypoint_rows():
+                identifier=row["instanceId"];definition=self._definition(identifier)
+                x,y,w,h=self.canvas.keypoint_context["bindings"][identifier].bbox
+                for point,slot in zip(row["points"],definition["slots"]):
+                    xy=point["xy"]
+                    if point["state"]=="UNKNOWN" or (point["state"]=="NOT_LABELED" and slot["required"]):
+                        reason="Не размечено"
+                    elif xy is not None and not (x<=xy[0]<x+w and y<=xy[1]<y+h):reason="Вне опорной области"
+                    else:continue
+                    self.issues.addItem(f'{identifier} / {slot["id"]}: {reason}',(identifier,slot["id"]))
+                if sum(p["state"] in LABELED for p in row["points"])<definition["minSupervised"]:
+                    self.issues.addItem(f"{identifier}: недостаточно размеченных точек",(identifier,row["points"][0]["id"]))
+            self.status.setText(str(exc));self._sync()
+            if self.issues.count():self._jump_issue(0)
+        else:self.status.setText("Техническая проверка точек пройдена. Независимое ревью требуется.")
+        self._sync()
+
+    def _jump_issue(self,index):
+        target=self.issues.itemData(index)
+        if target is not None:self.canvas.select_keypoint(*target)
+
+    def _reset_slot(self):
+        self.visibility.setCurrentIndex(self.visibility.findData("NOT_LABELED"))
+        self._apply()
 
     def _apply(self):
         try:
             selection=self.canvas.keypoint_selection
             if selection is None:raise ValueError("Выберите точку")
             state=self.visibility.currentData();old=self.canvas._keypoint_slot(*selection)
+            generation=self.canvas.landmarks
             if state in LABELED:xy=[float(self.x.text()),float(self.y.text())]
             else:
                 xy=None
                 if old["xy"] is not None and QMessageBox.question(self,"Сброс координат",
                         "Удалить координаты выбранной точки?")!=QMessageBox.StandardButton.Yes:
                     self._refresh();return
+            if generation is not self.canvas.landmarks or selection!=self.canvas.keypoint_selection:
+                raise ValueError("KEYPOINT_EDIT_CONTEXT")
             self.canvas.edit_keypoint(*selection,state,xy)
         except (ValueError,MemoryError) as exc:self.status.setText(str(exc))
 
@@ -142,14 +265,14 @@ class KeypointEditor(QMainWindow):
             self.canvas.edit_block_reason="Ревизия сохранена, повторное открытие не удалось"
             self.status.setText(f"{self.canvas.edit_block_reason}: {exc}");self._sync()
 
-    def closeEvent(self,event):
+    def confirm_close(self):
         if self.canvas.landmarks!=self.canvas.saved_landmarks and QMessageBox.question(self,"Несохранённые изменения",
                 "Закрыть без сохранения?")!=QMessageBox.StandardButton.Yes:
-            event.ignore();return
-        self.canvas.cancel_geometry_gesture();event.accept()
+            return False
+        self.canvas.cancel_geometry_gesture();return True
 
 
-def open_keypoint_editor(argv):
+def open_keypoint_editor(argv,window_factory):
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keypoint",required=True,metavar="R9_ROOT")
@@ -157,4 +280,4 @@ def open_keypoint_editor(argv):
     parser.add_argument("--asset",required=True);parser.add_argument("--revision",required=True,type=int)
     parser.add_argument("--evidence-sha256",required=True)
     args=parser.parse_args(argv)
-    return KeypointEditor(args.keypoint,MockSession(args.user,args.project),args.asset,args.revision,args.evidence_sha256)
+    return window_factory(keypoint=(args.keypoint,MockSession(args.user,args.project),args.asset,args.revision,args.evidence_sha256))

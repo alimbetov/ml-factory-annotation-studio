@@ -835,8 +835,12 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 add(len(encoder.encode(obj).encode("utf-8")))
             else:
                 stream(obj)
-        for item in state[1:]:
-            stream(item)
+        for index,item in enumerate(state[1:],1):
+            # Landmarks at index 5 are normalized, bounded to 1 MiB by
+            # the shared value contract; use the same exact compact encoder.
+            if index==5 and self.keypoint_context is not None:
+                add(len(encoder.encode(item).encode("utf-8")))
+            else:stream(item)
         return size
 
     def _history_state(self):
@@ -895,7 +899,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         """Same stack, including the pending AI record when present."""
         state=(*self._copy_geometry_state(self._history_state()),size)
         if self.landmarks is not None:
-            return (*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),copy.deepcopy(self.landmarks))
+            return (*state,copy.deepcopy(self.iste_pending_ai),copy.deepcopy(self._local_handles),json.loads(json.dumps(self.landmarks,ensure_ascii=False,allow_nan=False)))
         if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
@@ -1058,7 +1062,10 @@ class Canvas(KeypointCanvasMixin, QWidget):
         next_size=self._history_size(payload)
         retained=self._undo[-49:]
         self._history_preflight([entry[3] for entry in retained]+[before_size],next_size)
-        next_objects,next_mask,next_claims,next_pending,next_landmarks=self._copy_geometry_state((objects,mask,claims,iste_pending,landmarks))
+        next_objects,next_mask,next_claims,next_pending=self._copy_geometry_state((objects,mask,claims,iste_pending))
+        # Only _commit_draft passes landmarks, already freshly normalized.
+        # No caller/previous history references survive normalization.
+        next_landmarks=landmarks
         snapshot=self._history_snapshot(before_size)
         self._undo.append(snapshot)
         if len(self._undo)>50:
@@ -1530,7 +1537,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
             fill = QColor(color)
             fill.setAlpha(0 if self.overlay_mode == "COMBINED" and index == self.selected_index else round(70*self.overlay_strength/100))
             painter.setPen(QPen(color, 3.5 if index == self.selected_index and self.list_polygon_edit is not None else 2.5))
-            painter.setBrush(fill)
+            painter.setBrush(Qt.BrushStyle.NoBrush if self.landmarks is not None else fill)
             points = obj["points"]
             preview=False
             if index == self.selected_index and self._drag_preview is not None and 0 <= self.vertex_index < len(points):
@@ -2260,8 +2267,30 @@ class StatusLabel(QLabel):
 
 
 class StudioWindow(QMainWindow):
-    def __init__(self, studio: Studio):
+    def __init__(self, studio: Studio = None, *, keypoint=None):
         super().__init__()
+        self.keypoint_panel=None
+        if keypoint is not None:
+            if studio is not None:raise ValueError("KEYPOINT_STUDIO_CONTEXT")
+            # The normal mutable workspace is intentionally not opened in R9.
+            from desktop.keypoint_editor import KeypointPanel
+            self._job=None
+            self.setWindowTitle("Annotation Studio — Keypoints · R9")
+            self.resize(1280,800);self.setMinimumSize(980,640)
+            root=QWidget();layout=QVBoxLayout(root)
+            header=QHBoxLayout();header.addWidget(QLabel("Keypoints · R9"));header.addStretch()
+            self.theme_choice=QComboBox()
+            self.theme_choice.addItem("Тёмная","dark");self.theme_choice.addItem("Светлая","light")
+            self._ui_settings=QSettings("MLFactory","AnnotationStudio")
+            self.theme_choice.setCurrentIndex(0 if self._ui_settings.value("editor/theme","dark")=="dark" else 1)
+            self.theme_choice.currentIndexChanged.connect(self.apply_theme)
+            header.addWidget(self.theme_choice);layout.addLayout(header)
+            self.keypoint_panel=KeypointPanel(self,*keypoint)
+            self.canvas=self.keypoint_panel.canvas
+            layout.addWidget(self.keypoint_panel,1);self.setCentralWidget(root)
+            self.apply_theme(persist=False)
+            return
+        if studio is None:raise ValueError("STUDIO_CONTEXT")
         self.studio = studio
         self.asset = None
         self.dirty = False
@@ -5163,6 +5192,10 @@ class StudioWindow(QMainWindow):
             f"Проверено объектов SHA-256: {count}. Исходная БД сохранена."))
 
     def closeEvent(self, event):
+        if self.keypoint_panel is not None:
+            if self.keypoint_panel.confirm_close():event.accept()
+            else:event.ignore()
+            return
         self._ai_timer.stop()
         if self._job is not None:
             event.ignore()
@@ -5206,7 +5239,7 @@ def main():
     try:
         if "--keypoint" in sys.argv[1:]:
             from desktop.keypoint_editor import open_keypoint_editor
-            window=open_keypoint_editor(sys.argv[1:])
+            window=open_keypoint_editor(sys.argv[1:],StudioWindow)
         else:
             studio = DesktopStudio(workspace)
             window = StudioWindow(studio)

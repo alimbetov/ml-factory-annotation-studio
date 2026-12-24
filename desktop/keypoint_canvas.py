@@ -1,7 +1,7 @@
 """Schema-driven point interaction; the existing Canvas owns every draft commit."""
 from copy import deepcopy
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtCore import QLineF, QPointF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QTransform
 from backend.studio.cv2d_keypoints import UNLOCATED, normalize_content, read_definition
 
 KEYPOINT_TOOLS = frozenset(("KP_ADD", "KP_MOVE"))
@@ -13,7 +13,9 @@ class KeypointCanvasMixin:
         self.keypoint_context = self.landmarks = self.saved_landmarks = None
         self._keypoint_definitions = {}
         self.keypoint_selection = self._keypoint_gesture = self._keypoint_preview = None
-        self.keypoint_show_edges, self.keypoint_show_labels = True, False
+        self.keypoint_show_points, self.keypoint_show_edges, self.keypoint_show_labels = True, True, False
+        self._keypoint_render_source = None
+        self._keypoint_render_rows = {}
 
     def install_keypoints(self, content, context):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
@@ -54,7 +56,7 @@ class KeypointCanvasMixin:
         self.update()
 
     def _check_keypoint_edit(self,identifier):
-        if (self.keypoint_context is None or self.edit_block_reason or not self.overlays_visible
+        if (self.keypoint_context is None or self.edit_block_reason or not self.overlays_visible or not self.keypoint_show_points
                 or self.overlay_mode!="POLYGON" or identifier!=self.selected_object_id
                 or identifier in self.locked_objects|self.hidden_objects or self.tool_mode not in KEYPOINT_TOOLS):
             raise ValueError(self.edit_block_reason or "KEYPOINT_EDIT_BLOCKED")
@@ -63,10 +65,11 @@ class KeypointCanvasMixin:
         self._check_keypoint_edit(identifier)
         if self.has_unfinished_geometry() or (identifier,slot)!=self.keypoint_selection:
             raise ValueError("KEYPOINT_EDIT_CONTEXT")
-        value=deepcopy(self.landmarks)
-        row=next(r for r in value["instances"] if r["instanceId"]==identifier)
-        point=next(p for p in row["points"] if p["id"]==slot)
-        point.update(state=state,xy=xy)
+        # Copy only the candidate path. The shared normalizer reconstructs
+        # every row and point before publication; never mutate the live graph.
+        value=dict(self.landmarks,instances=[
+            dict(row,points=[dict(p,state=state,xy=xy) if p["id"]==slot else p for p in row["points"]])
+            if row["instanceId"]==identifier else row for row in self.keypoint_rows()])
         changed=self._commit_draft(self.objects,landmarks=value)
         if changed:
             self.changed.emit()
@@ -129,32 +132,72 @@ class KeypointCanvasMixin:
         finally:
             self.pendingChanged.emit();self.update()
 
+    def _keypoint_render_row(self,row,preview=None):
+        """Canonical vector cache; preview changes only the active row."""
+        located={}
+        for point in row["points"]:
+            xy=preview[1] if preview is not None and point["id"]==preview[0] else point["xy"]
+            state=preview[2] if preview is not None and point["id"]==preview[0] else point["state"]
+            if xy is not None:located[point["id"]]=(QPointF(*xy),state)
+        lines={False:[],True:[]}
+        definition=self._keypoint_definitions[row["definitionSha256"]]
+        for a,b in definition["edges"]:
+            if a in located and b in located:
+                p,sa=located[a];q,sb=located[b]
+                lines["OCCLUDED_LABELED" in (sa,sb)].append(QLineF(p,q))
+        points={state:QPolygonF([p for p,s in located.values() if s==state])
+                for state in ("VISIBLE","OCCLUDED_LABELED")}
+        return located,lines,points
+
     def _paint_keypoints(self,painter,map_point):
         if self.landmarks is None or not self.overlays_visible or self.overlay_mode!="POLYGON":return
+        if self._keypoint_render_source is not self.landmarks:
+            previous={r["instanceId"]:r for r in self._keypoint_render_source["instances"]} if self._keypoint_render_source else {}
+            self._keypoint_render_rows={
+                r["instanceId"]:self._keypoint_render_rows[r["instanceId"]]
+                if r==previous.get(r["instanceId"]) else self._keypoint_render_row(r)
+                for r in self.keypoint_rows()}
+            self._keypoint_render_source=self.landmarks
+        rect=self.image_rect()
+        sx,sy=rect.width()/self.image.width(),rect.height()/self.image.height()
+        transform=QTransform(sx,0,0,sy,rect.left()+sx/2,rect.top()+sy/2)
         painter.save()
         try:
-            painter.setClipRect(self.image_rect())
+            painter.setClipRect(rect)
             for row in self.keypoint_rows():
                 identifier=row["instanceId"]
                 if identifier in self.hidden_objects:continue
                 painter.setOpacity(1.0 if identifier==self.selected_object_id else 0.42)
-                located={}
-                for p in row["points"]:
-                    xy,state=p["xy"],p["state"]
-                    if self._keypoint_gesture is not None and self._keypoint_gesture[:2]==(identifier,p["id"]):
-                        xy,state=self._keypoint_preview,self._keypoint_gesture[2]
-                    if xy is not None:located[p["id"]]=(map_point([xy[0]+0.5,xy[1]+0.5]),state)
-                definition=self._keypoint_definitions[row["definitionSha256"]]
-                for a,b in definition["edges"] if self.keypoint_show_edges else ():
-                    if a in located and b in located:
-                        dashed="OCCLUDED_LABELED" in (located[a][1],located[b][1])
-                        painter.setPen(QPen(QColor("#65ddff"),1.5,Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine))
-                        painter.drawLine(located[a][0],located[b][0])
-                for slot,(position,state) in located.items():
-                    selected=(identifier,slot)==self.keypoint_selection
-                    color=QColor("#ffd355" if selected else "#65ddff")
-                    painter.setPen(QPen(color,2))
-                    painter.setBrush(color if state=="VISIBLE" else Qt.BrushStyle.NoBrush)
-                    painter.drawEllipse(position,5 if selected else 3,5 if selected else 3)
-                    if self.keypoint_show_labels:painter.drawText(position+QPointF(6,-6),slot)
+                located,lines,points=self._keypoint_render_rows[identifier]
+                if self._keypoint_gesture is not None and self._keypoint_gesture[0]==identifier:
+                    located,lines,points=self._keypoint_render_row(row,(self._keypoint_gesture[1],
+                        self._keypoint_preview,self._keypoint_gesture[2]))
+                painter.save()
+                try:
+                    painter.setWorldTransform(transform,True)
+                    # Dense vector strokes are cosmetic screen-pixel primitives.
+                    # Disable expensive antialiasing for this bounded overlay only.
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing,False)
+                    if self.keypoint_show_edges:
+                        for dashed,segments in lines.items():
+                            if not segments:continue
+                            pen=QPen(QColor("#65ddff"),1,Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
+                            pen.setCosmetic(True);painter.setPen(pen);painter.drawLines(segments)
+                    if self.keypoint_show_points:
+                        for state,positions in points.items():
+                            pen=QPen(QColor("#65ddff"),6)
+                            pen.setCosmetic(True)
+                            pen.setCapStyle(Qt.PenCapStyle.RoundCap if state=="VISIBLE" else Qt.PenCapStyle.SquareCap)
+                            painter.setPen(pen);painter.drawPoints(positions)
+                finally:painter.restore()
+                if self.keypoint_show_points and self.keypoint_selection and self.keypoint_selection[0]==identifier:
+                    selected=located.get(self.keypoint_selection[1])
+                    if selected:
+                        painter.setPen(QPen(QColor("#ffd355"),2))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawEllipse(transform.map(selected[0]),6,6)
+                if self.keypoint_show_labels:
+                    painter.setPen(QColor("#65ddff"))
+                    for slot,(position,state) in located.items():
+                        painter.drawText(transform.map(position)+QPointF(6,-6),slot)
         finally:painter.restore()
