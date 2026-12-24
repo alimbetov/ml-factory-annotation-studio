@@ -174,8 +174,8 @@ def iste_revision_schema_statements():
 def _verify_keypoint_iste_successor(db,identifier,number):
     """Structural R9-only exception, not operation replay or training approval.
 
-    A gap is legal only for the first immediate, terminal point-only
-    successor. Full typed and historical operation replay is still required
+    Gaps are legal only in a contiguous terminal point-only suffix.
+    Each successor pins the last actual operation. Full typed and historical operation replay is still required
     by the explicit snapshot consumer before publication/reopen.
     """
     from .training_class_mapping import canonical,json_object,require
@@ -183,14 +183,15 @@ def _verify_keypoint_iste_successor(db,identifier,number):
     from .cv2d_keypoint_policy import MASK_EVIDENCE_VERSION
     error="ISTE_REVISION_EVIDENCE_GAP"
     require(db.execute("PRAGMA user_version").fetchone()[0]==15,error)
-    require(db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
-                       (identifier,)).fetchone()[0]==number,error)
-    chain=db.execute("SELECT payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
-                     (identifier,number-1)).fetchone()
-    require(chain is not None,error)
-    old,new=db.execute("""SELECT status,objects_json FROM annotation_revisions
+    chain=db.execute("""SELECT revision,payload_sha FROM iste_revision_evidence
+        WHERE asset_id=? ORDER BY revision DESC LIMIT 1""",(identifier,)).fetchone()
+    require(chain is not None and chain[0]<number,error)
+    anchor=chain[0]
+    revisions=db.execute("""SELECT status,objects_json FROM annotation_revisions
         WHERE asset_id=? AND revision IN (?,?) ORDER BY revision""",
         (identifier,number-1,number)).fetchall()
+    require(len(revisions)==2,error)
+    old,new=revisions
     require(old[0]==new[0]=="DRAFT" and old[1]==new[1],error)
     def evidence(table,column,maximum,revision):
         sha_column="evidence_sha" if column=="evidence" else "payload_sha"
@@ -204,16 +205,16 @@ def _verify_keypoint_iste_successor(db,identifier,number):
         value=json_object(raw)
         require(canonical(value)==raw,error)
         return value,sha
-    _,old_task=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,number-1)
+    _,old_task=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,anchor)
     current,_=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,number)
-    old_intent,old_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,number-1)
+    old_intent,old_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,anchor)
     new_intent,new_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,number)
-    expected={"revision":number-1,"isteEvidenceSha256":chain[0],
+    expected={"revision":anchor,"isteEvidenceSha256":chain[1],
               "taskEvidenceSha256":old_task,"geometryIntentSha256":old_sha}
     require(current.get("schemaVersion")==MASK_EVIDENCE_VERSION
             and canonical(current.get("isteAncestor"))==canonical(expected)
             and current.get("geometryIntentSha256")==new_sha
-            and old_intent.get("annotationRevision")==number-1
+            and old_intent.get("annotationRevision")==anchor
             and new_intent.get("annotationRevision")==number
             and canonical(old_intent.get("objects"))==canonical(new_intent.get("objects")),error)
 
@@ -235,7 +236,7 @@ def verify_iste_revision_schema(db):
     if not db.execute("SELECT 1 FROM iste_revision_evidence LIMIT 1").fetchone():
         raise ValueError("ISTE_REVISION_EVIDENCE_EMPTY")
     # Geometry-changing revisions must retain their actual operation rows.
-    # Only the explicitly typed R9 point-only successor can be a terminal gap.
+    # Only explicitly typed R9 point-only successors can form a terminal suffix.
     for gap in db.execute("""SELECT r.asset_id,r.revision,r.status FROM annotation_revisions r
         JOIN (SELECT asset_id,MIN(revision) AS first_revision FROM iste_revision_evidence GROUP BY asset_id) f
         ON f.asset_id=r.asset_id AND r.revision>=f.first_revision
@@ -398,6 +399,40 @@ def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connecti
         yield db
         db.commit()
     except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@contextmanager
+def _keypoint_write_transaction(path: Path, *, lock):
+    """Private scoped R9 writer; ordinary connect/transaction remain fenced.
+
+    Caller holds the workspace FileLock and has verified the restored pair.
+    Only the already-existing selected workspace can be opened read-write.
+    """
+    path=Path(path)
+    if (path.name!="studio.sqlite3" or not keypoint_readonly_path(path)
+            or not lock.is_locked or Path(lock.lock_file)!=path.parent/".studio.lock"):
+        raise PermissionError("KEYPOINT_WRITE_SCOPE_REQUIRED")
+    with transaction(path):
+        pass
+    db=sqlite3.connect(path.absolute().as_uri()+"?mode=rw",uri=True,timeout=10,isolation_level=None)
+    try:
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("BEGIN IMMEDIATE")
+        _check_runtime_schema(db,path.name,keypoint_readonly=True)
+        physical=db.execute("PRAGMA user_version").fetchone()[0]
+        yield db
+        _check_runtime_schema(db,path.name,keypoint_readonly=True)
+        if db.execute("PRAGMA user_version").fetchone()[0]!=physical:
+            raise ValueError("KEYPOINT_SCHEMA_CHANGED")
+        db.commit()
+    except BaseException:
         db.rollback()
         raise
     finally:

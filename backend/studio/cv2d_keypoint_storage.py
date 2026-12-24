@@ -1,4 +1,4 @@
-"""Isolated, first R9 revision storage, not production or in-place migration.
+"""Isolated R9 revision storage and point-only history, not production migration.
 
 The existing recovery bundle and independent manifest digest are the source.
 The staged pair is never published until both version fences and exact evidence
@@ -10,6 +10,9 @@ claims a new geometry operation.
 """
 from pathlib import Path
 import tempfile
+from contextlib import contextmanager
+
+from filelock import FileLock
 
 from .authority_recovery import (
     AUTHORITY, _destination, _directory, _key, _sync_tree, restore_authority,
@@ -19,13 +22,15 @@ from .content_store import _publish_no_replace, ContentStore
 from .db import (
     keypoint_readonly_scope, migrate_mock_archive_digest, preview_readonly_scope, transaction,
     KEYPOINT_SCHEMA_FAMILIES, workspace_schema_family, verify_geometry_intent_lifecycle, has_geometry_intent,
+    _keypoint_write_transaction, preview_readonly_active,
 )
 from .cv2d_revision_draft import (
     _context, _current_draft, _saved_fields, _scope, _policy_bundle,
     _insert_task_evidence, _task_evidence_row, _verify_iste_revision_rows,
     _keypoint_intent_context, _intent_payload_row, _keypoint_iste_ancestor,
 )
-from .cv2d_keypoint_policy import build_keypoint_evidence_set, verify_keypoint_evidence_set, PROFILE
+from .cv2d_keypoint_policy import (build_keypoint_evidence_set, verify_keypoint_evidence_set, PROFILE,
+    EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION)
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .cv2d_policy_authority import verify_pins
 from .mock_catalog import MockCatalog, workspace_for
@@ -87,12 +92,13 @@ def _verify_fenced_scopes(root, *, expected_keys=None, checkpoint=lambda:None):
 
 def read_keypoint_snapshot(root,session,identifier,expected,expected_evidence_sha):
     """Reopen the fenced pair using exact expected evidence, not legacy UI."""
-    root=Path(root).expanduser().resolve()
+    root=_directory(root)
     _verify_fenced_scopes(root)
     return _read_selected(root,session,identifier,expected,expected_evidence_sha)
 
 
-def _read_selected(root,session,identifier,expected,expected_evidence_sha):
+@contextmanager
+def _selected_pair(root,session):
     workspace=root/"scopes"/_key(session.user_id,session.project_id)
     with keypoint_readonly_scope(workspace/"studio.sqlite3",root/AUTHORITY):
         authority=MockCatalog(root,keypoint_readonly=True)
@@ -103,31 +109,181 @@ def _read_selected(root,session,identifier,expected,expected_evidence_sha):
                 _integrity(remote)
                 active=TaxonomyAuthority.current_row(remote,session.project_id)
                 descriptor,taxonomy=TaxonomyAuthority._verified(remote,session.project_id,active["sha"])
-            with transaction(studio.db_path) as db:
-                _integrity(db)
+            yield studio,authority,descriptor,taxonomy
+
+
+def _read_selected(root,session,identifier,expected,expected_evidence_sha):
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            _integrity(db)
+            _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            result,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                          descriptor,taxonomy,expected_evidence_sha)
+            return result
+
+
+def _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,expected_sha):
+    number=revision["annotationRevision"]
+    row=_task_evidence_row(db,identifier,number,provenance)
+    require(row["evidence_sha"]==expected_sha,"KEYPOINT_EXPECTED_EVIDENCE")
+    policies=json_object(row["policies"])
+    require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
+    pins={sha:canonical(value) for sha,value in policies.items()}
+    intent=None
+    ancestor=None
+    if has_geometry_intent(db,identifier):
+        stored=_intent_payload_row(db,identifier,number)
+        intent=(stored["payload"],stored["payload_sha"])
+        legacy={sha:value for sha,value in policies.items() if value.get("taskProfile")!=PROFILE}
+        with transaction(authority.db) as remote:
+            authority.check_member(session,remote)
+            legacy_pins=verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
+        ancestor=_keypoint_iste_ancestor(db,identifier,number-1,descriptor,taxonomy,revision,
+            provenance,legacy_pins,intent,successor_evidence=row["evidence"])
+    result=verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
+        descriptor,taxonomy,revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
+    return ({"revision":number,"evidence":row["evidence"],"evidenceSha256":row["evidence_sha"],
+             "results":result,"policyAuthority":"UNAPPROVED_DRAFT",
+             "reviewVerified":False,"trainingEligible":False,
+             **({"geometryIntentSha256":intent[1]} if intent is not None else {}),
+             **({"isteAncestor":ancestor} if ancestor is not None else {})},pins,intent)
+
+
+def _historical_revision(db,identifier,revision,number):
+    require(type(number) is int and 0<number<=revision["annotationRevision"],"KEYPOINT_HISTORY_REVISION")
+    saved=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                     (identifier,number)).fetchone()
+    require(saved is not None and saved["status"]=="DRAFT","KEYPOINT_HISTORY_REVISION")
+    pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,saved)
+    require(pinned["sha"]==revision["taxonomySha256"] and
+            canonical([objects,labels,attributes,disposition])==
+            canonical([revision["objects"],revision["materialCategoryIds"],revision["attributes"],
+                       revision["imageDisposition"]]),"KEYPOINT_HISTORY_CONTEXT_CHANGED")
+    return dict(revision,annotationRevision=number)
+
+
+def read_keypoint_history_revision(root,session,identifier,expected,expected_evidence_sha,
+                                   *,target_revision,target_evidence_sha):
+    """Read a verified historical point revision against an exact current head."""
+    root=_directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
+                               expected_evidence_sha)
+            historical=_historical_revision(db,identifier,revision,target_revision)
+            result,_,_=_verified_revision(db,session,authority,identifier,historical,provenance,
+                                          descriptor,taxonomy,target_evidence_sha)
+            return result
+
+
+def read_keypoint_history(root,session,identifier,expected,expected_evidence_sha,*,before=None,limit=10):
+    """Bounded newest-first page of verified point revisions, excluding legacy history."""
+    require(type(expected) is int and expected>0 and type(limit) is int and 1<=limit<=50
+            and (before is None or type(before) is int and 1<before<=expected+1),
+            "KEYPOINT_HISTORY_PAGE")
+    root=_directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,
+                               expected_evidence_sha)
+            entries=[]
+            number=(before if before is not None else expected+1)-1
+            while number>0 and len(entries)<=limit:
+                stored=db.execute("SELECT evidence_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                  (identifier,number)).fetchone()
+                if stored is None:
+                    break
+                row=_task_evidence_row(db,identifier,number,provenance)
+                if json_object(row["evidence"]).get("schemaVersion") not in (
+                    EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION):
+                    break
+                historical=_historical_revision(db,identifier,revision,number)
+                proof,_,_=_verified_revision(db,session,authority,identifier,historical,provenance,
+                                              descriptor,taxonomy,stored[0])
+                entries.append({"revision":number,"evidenceSha256":proof["evidenceSha256"],
+                                "createdAt":row["created_at"]})
+                number-=1
+            return {"entries":entries[:limit],"nextBefore":entries[limit-1]["revision"] if len(entries)>limit else None}
+
+
+def save_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,content,
+                           *,checkpoint=lambda phase:None):
+    """Append a point-only DRAFT to the isolated fenced workspace atomically."""
+    return _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,
+                                     content=content,checkpoint=checkpoint)
+
+
+def restore_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
+                              target_revision,target_evidence_sha,checkpoint=lambda phase:None):
+    """Persistent undo/redo: append verified historical points, never rewrite history."""
+    return _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,
+        target=(target_revision,target_evidence_sha),checkpoint=checkpoint)
+
+
+def _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
+                              content=None,target=None,checkpoint):
+    if preview_readonly_active():
+        raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
+    root=_directory(root)
+    workspace=root/"scopes"/_key(session.user_id,session.project_id)
+    require(workspace.is_dir() and _directory(workspace)==workspace,"KEYPOINT_SCOPE_NOT_RESTORED")
+    lock_path=workspace/".studio.lock"
+    require(not lock_path.is_symlink() and not getattr(lock_path,"is_junction",lambda:False)(),
+            "KEYPOINT_UNSAFE_LOCK")
+    with FileLock(str(lock_path),thread_local=False,timeout=0) as held:
+        _verify_fenced_scopes(root)
+        with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+            with _keypoint_write_transaction(studio.db_path,lock=held) as db:
                 _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
-                row=_task_evidence_row(db,identifier,expected,provenance)
-                require(row["evidence_sha"]==expected_evidence_sha,"KEYPOINT_EXPECTED_EVIDENCE")
-                policies=json_object(row["policies"])
-                pins={sha:canonical(value) for sha,value in policies.items()}
-                intent=None
-                ancestor=None
-                if has_geometry_intent(db,identifier):
-                    stored=_intent_payload_row(db,identifier,expected)
-                    intent=(stored["payload"],stored["payload_sha"])
-                    legacy={sha:value for sha,value in policies.items() if value.get("taskProfile")!=PROFILE}
-                    with transaction(authority.db) as remote:
-                        authority.check_member(session,remote)
-                        legacy_pins=verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
-                    ancestor=_keypoint_iste_ancestor(db,identifier,expected-1,descriptor,taxonomy,revision,
-                        provenance,legacy_pins,intent,successor_evidence=row["evidence"])
-                result=verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
-                    descriptor,taxonomy,revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
-                return {"evidence":row["evidence"],"evidenceSha256":row["evidence_sha"],
-                        "results":result,"policyAuthority":"UNAPPROVED_DRAFT",
-                        "reviewVerified":False,"trainingEligible":False,
-                        **({"geometryIntentSha256":intent[1]} if intent is not None else {}),
-                        **({"isteAncestor":ancestor} if ancestor is not None else {})}
+                current,pins,intent=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                                      descriptor,taxonomy,expected_evidence_sha)
+                value=json_object(current["evidence"])
+                claims=[(raw,sha,value["entries"][sha]["evidence"]["facts"]) for sha,raw in pins.items()]
+                bundle,claims=_policy_bundle(claims,keypoint_candidate=True)
+                if target is not None:
+                    historical=_historical_revision(db,identifier,revision,target[0])
+                    past,past_pins,_=_verified_revision(db,session,authority,identifier,historical,provenance,
+                                                       descriptor,taxonomy,target[1])
+                    past_value=json_object(past["evidence"])
+                    require(past_pins==pins and canonical({k:v["evidence"]["facts"] for k,v in past_value["entries"].items()})==
+                            canonical({k:v["evidence"]["facts"] for k,v in value["entries"].items()}),
+                            "KEYPOINT_HISTORY_POLICY_CHANGED")
+                    content=past_value["landmarkContent"]
+                    content["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,revision)[3]
+                ancestor=current.get("isteAncestor")
+                raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,claims,content,
+                                                 geometry_intent=intent,iste_ancestor=ancestor)
+                points=json_object(raw)["landmarkContent"]
+                number=expected+1
+                studio._insert_revision(db,identifier,number,"DRAFT",revision["objects"],"local-annotator",
+                     disposition=revision["imageDisposition"],attributes=revision["attributes"],
+                     intent_write=intent is not None,keypoint_iste_ancestor=ancestor)
+                _,new_revision,new_provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
+                require(new_provenance==provenance,"KEYPOINT_HISTORY_CONTEXT_CHANGED")
+                points["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,new_revision)[3]
+                new_intent=None
+                if intent is not None:
+                    hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
+                           for k,v in json_object(intent[0])["objects"].items()}
+                    legacy_pins={k:v for k,v in pins.items() if json_object(v).get("taskProfile")!=PROFILE}
+                    intent_raw=build_geometry_intent(descriptor,taxonomy,new_revision,legacy_pins,hints)
+                    new_intent=(intent_raw,digest(intent_raw))
+                    db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
+                               (identifier,number,*new_intent))
+                raw,_=build_keypoint_evidence_set(descriptor,taxonomy,new_revision,claims,points,
+                                                  geometry_intent=new_intent,iste_ancestor=ancestor)
+                _insert_task_evidence(db,identifier,number,raw,bundle,provenance)
+                if new_intent is not None:
+                    verify_geometry_intent_lifecycle(db,identifier)
+                _integrity(db)
+                result,_,_=_verified_revision(db,session,authority,identifier,new_revision,provenance,
+                                               descriptor,taxonomy,digest(raw))
+                checkpoint("BEFORE_COMMIT")
+                return result
 
 
 def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,session,

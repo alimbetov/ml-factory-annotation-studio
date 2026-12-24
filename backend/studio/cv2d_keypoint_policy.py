@@ -254,7 +254,7 @@ def build_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,content,
         require(role=="TRUE_SEGMENTATION" and type(iste_ancestor) is dict
                 and set(iste_ancestor)=={"revision","isteEvidenceSha256","taskEvidenceSha256","geometryIntentSha256"}
                 and type(iste_ancestor["revision"]) is int and iste_ancestor["revision"]>1
-                and revision["annotationRevision"] in (iste_ancestor["revision"],iste_ancestor["revision"]+1)
+                and revision["annotationRevision"]>=iste_ancestor["revision"]
                 and all(isinstance(iste_ancestor[k],str) and SHA.fullmatch(iste_ancestor[k])
                         for k in ("isteEvidenceSha256","taskEvidenceSha256","geometryIntentSha256")),
                 "KEYPOINT_ISTE_ANCESTOR")

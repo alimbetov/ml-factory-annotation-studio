@@ -724,9 +724,106 @@ def test_isolated_keypoint_snapshot_first_atomic_revision_and_failure_boundaries
         with pytest.raises(ValueError):
             Studio(copied.parent)
         assert not sentinel.exists()
+    _exercise_persistent_history(destination,session,identifier,result)
     with Studio(workspace) as studio:
         assert studio.get_asset(identifier)["revision"]==expected
     assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
+
+
+def _exercise_persistent_history(root,session,identifier,first):
+    from backend.studio.cv2d_keypoint_storage import (
+        read_keypoint_snapshot,read_keypoint_history_revision,read_keypoint_history,
+        save_keypoint_revision,restore_keypoint_revision)
+    from backend.studio.authority_recovery import _key
+    from filelock import FileLock,Timeout
+    from contextlib import closing
+    import sqlite3
+    from backend.studio.db import preview_readonly_scope
+    n=first["revision"]; sha=first["evidenceSha256"]
+    workspace=root/"scopes"/_key(session.user_id,session.project_id)
+    db_path=workspace/"studio.sqlite3"
+    first=read_keypoint_snapshot(root,session,identifier,n,sha)
+    initial=json_object(first["evidence"])["landmarkContent"]
+    content=deepcopy(initial)
+    content["instances"][0]["points"][0]["xy"]=[2.,1.]
+    content["instances"][0]["points"][0]["state"]="OCCLUDED_LABELED"
+    authority_bytes=(root/"mock-authority.sqlite3").read_bytes()
+    def snapshot():
+        with closing(sqlite3.connect(db_path)) as db:
+            return list(db.iterdump())
+    before=snapshot()
+    def fail(phase):
+        assert phase=="BEFORE_COMMIT"
+        raise RuntimeError("history rollback")
+    with pytest.raises(RuntimeError,match="history rollback"):
+        save_keypoint_revision(root,session,identifier,n,sha,content,checkpoint=fail)
+    assert snapshot()==before
+    with preview_readonly_scope(),pytest.raises(PermissionError,match="COCO_PREVIEW_WRITE_FORBIDDEN"):
+        save_keypoint_revision(root,session,identifier,n,sha,content)
+    assert snapshot()==before
+    with closing(sqlite3.connect(db_path)) as db:
+        version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version==13:
+        import subprocess,sys
+        child="""import os,sys,json
+from backend.studio.mock_catalog import MockSession
+from backend.studio.cv2d_keypoint_storage import save_keypoint_revision
+root,user,project,identifier,n,sha,content=sys.argv[1:]
+save_keypoint_revision(root,MockSession(user,project),identifier,int(n),sha,json.loads(content),
+                       checkpoint=lambda phase:os._exit(73))
+"""
+        crashed=subprocess.run([sys.executable,"-c",child,str(root),session.user_id,session.project_id,
+                                identifier,str(n),sha,canonical(content).decode()],capture_output=True,timeout=60)
+        assert crashed.returncode==73,crashed.stderr.decode()
+        # Reopen through the real R9 reader before any raw writable observer
+        # can recover the transaction; no application history was committed.
+        assert read_keypoint_snapshot(root,session,identifier,n,sha)==first
+        assert snapshot()==before
+    with FileLock(str(workspace/".studio.lock"),timeout=0):
+        with pytest.raises(Timeout):
+            save_keypoint_revision(root,session,identifier,n,sha,content)
+    with pytest.raises(ValueError,match="KEYPOINT_EXPECTED_EVIDENCE"):
+        save_keypoint_revision(root,session,identifier,n,"0"*64,content)
+    assert snapshot()==before
+    invalid=deepcopy(content)
+    invalid["instances"][0]["points"][0]["xy"]=[-1.,1.]
+    with pytest.raises(ValueError):
+        save_keypoint_revision(root,session,identifier,n,sha,invalid)
+    assert snapshot()==before
+    second=save_keypoint_revision(root,session,identifier,n,sha,content)
+    assert second["revision"]==n+1
+    assert json_object(second["evidence"])["landmarkContent"]["instances"]==content["instances"]
+    with pytest.raises(Exception,match="Ревизия изменилась"):
+        save_keypoint_revision(root,session,identifier,n,sha,content)
+    historical=read_keypoint_history_revision(root,session,identifier,n+1,second["evidenceSha256"],
+                                             target_revision=n,target_evidence_sha=sha)
+    assert historical["evidence"]==first["evidence"]
+    with pytest.raises(ValueError,match="KEYPOINT_EXPECTED_EVIDENCE"):
+        restore_keypoint_revision(root,session,identifier,n+1,second["evidenceSha256"],
+                                  target_revision=n,target_evidence_sha="0"*64)
+    undo=restore_keypoint_revision(root,session,identifier,n+1,second["evidenceSha256"],
+                                   target_revision=n,target_evidence_sha=sha)
+    assert undo["revision"]==n+2
+    assert json_object(undo["evidence"])["landmarkContent"]["instances"]==initial["instances"]
+    redo=restore_keypoint_revision(root,session,identifier,n+2,undo["evidenceSha256"],
+                                   target_revision=n+1,target_evidence_sha=second["evidenceSha256"])
+    assert redo["revision"]==n+3
+    assert read_keypoint_snapshot(root,session,identifier,n+3,redo["evidenceSha256"])==redo
+    assert json_object(redo["evidence"])["landmarkContent"]["instances"]==content["instances"]
+    assert redo.get("isteAncestor")==first.get("isteAncestor")
+    page=read_keypoint_history(root,session,identifier,n+3,redo["evidenceSha256"],limit=2)
+    assert [e["revision"] for e in page["entries"]]==[n+3,n+2]
+    tail=read_keypoint_history(root,session,identifier,n+3,redo["evidenceSha256"],
+                               before=page["nextBefore"],limit=2)
+    assert [e["evidenceSha256"] for e in tail["entries"]]==[second["evidenceSha256"],sha]
+    assert tail["nextBefore"] is None
+    assert (root/"mock-authority.sqlite3").read_bytes()==authority_bytes
+    with closing(sqlite3.connect(db_path)) as db:
+        observed=list(db.iterdump())
+        assert set(before)<=set(observed)
+        assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=? AND revision>?",
+                          (identifier,n)).fetchone()[0]==3
+    return redo
 
 
 @pytest.mark.parametrize("physical,family",[(13,7),(14,8),(15,9)])
@@ -935,6 +1032,7 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                                (legacy,number)).fetchall()
             assert json_object(old[0])["objects"]==json_object(new[0])["objects"]
             assert digest(new[0])==carried["geometryIntentSha256"]
+        final=_exercise_persistent_history(carried_dest,session,legacy,carried)
         if target_family==9:
             # The R9 terminal gap cannot be authorized by a self-rehashed
             # candidate with a different historical operation reference.
@@ -948,7 +1046,7 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                            (forged_raw,digest(forged_raw),legacy,number+1))
                 db.execute(trigger);db.commit()
             with pytest.raises(ValueError,match="ISTE_REVISION_EVIDENCE_GAP"):
-                read_keypoint_snapshot(carried_dest,session,legacy,number+1,digest(forged_raw))
+                read_keypoint_snapshot(carried_dest,session,legacy,final["revision"],final["evidenceSha256"])
     destination=tmp_path/"published"
     if target_family==7:
         # Unlike exception injection, os._exit bypasses rollback/finalizers.

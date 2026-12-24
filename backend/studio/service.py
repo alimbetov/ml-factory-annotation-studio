@@ -494,8 +494,9 @@ class Studio:
                 if not (intent_write and not iste_chain_write and db.in_transaction and status=="DRAFT"
                         and db.execute("PRAGMA user_version").fetchone()[0]==15
                         and type(keypoint_iste_ancestor) is dict
-                        and keypoint_iste_ancestor.get("revision")==number-1
-                        and tuple(latest)==(number-1,keypoint_iste_ancestor.get("isteEvidenceSha256"))
+                        and type(keypoint_iste_ancestor.get("revision")) is int
+                        and keypoint_iste_ancestor["revision"]<number
+                        and tuple(latest)==(keypoint_iste_ancestor["revision"],keypoint_iste_ancestor.get("isteEvidenceSha256"))
                         and previous is not None and previous[0]=="DRAFT"
                         and canonical(json.loads(previous[1]))==canonical(objects)):
                     raise ValueError("KEYPOINT_ISTE_POINT_ONLY_REQUIRED")

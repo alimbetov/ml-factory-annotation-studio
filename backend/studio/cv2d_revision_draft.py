@@ -233,11 +233,11 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
 
 def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,provenance,
                             pins,intent,*,successor_evidence=None):
-    """Replay the actual latest operation before a first point-only successor.
+    """Replay the actual latest operation for a point-only successor.
 
     The operation row remains at its original revision. A reference to it
     cannot stand in for a changed object, policy, fact or intent. This is
-    intentionally restricted to the first immediate successor.
+    restricted to the verified terminal point-only suffix.
     """
     if workspace_schema_family(db)!=9:
         return None
@@ -245,7 +245,8 @@ def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,pr
         WHERE asset_id=? ORDER BY revision DESC LIMIT 1""",(identifier,)).fetchone()
     if latest is None:
         return None
-    require(latest["revision"]==number,"KEYPOINT_ISTE_ANCESTOR_CURRENT")
+    require(latest["revision"]<=number,"KEYPOINT_ISTE_ANCESTOR_CURRENT")
+    number=latest["revision"]
     _verify_iste_revision_rows(db,identifier=identifier)
     saved=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
                      (identifier,number)).fetchone()
