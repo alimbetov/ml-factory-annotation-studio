@@ -235,14 +235,10 @@ def has_geometry_intent(db,identifier):
 
 def _check_runtime_schema(db, name, *, keypoint_readonly=False):
     if name == "studio.sqlite3":
-        supported=WORKSPACE_SCHEMA_VERSIONS+(13,) if keypoint_readonly else WORKSPACE_SCHEMA_VERSIONS
+        supported=tuple(KEYPOINT_SCHEMA_FAMILIES) if keypoint_readonly else WORKSPACE_SCHEMA_VERSIONS
         physical=_require_schema_version(db,supported,"Версия workspace новее поддерживаемой")
-        if keypoint_readonly:
-            if physical!=13:
-                raise ValueError("KEYPOINT_WORKSPACE_FENCE")
-            physical=10  # family-7 archive contract; no mutable upgrade
         verify_mock_archive_schema(db,physical)
-        version=ARCHIVE_SCHEMA_FAMILIES.get(physical,physical)
+        version=KEYPOINT_SCHEMA_FAMILIES.get(physical,ARCHIVE_SCHEMA_FAMILIES.get(physical,physical))
         if version in (8,9):
             verify_geometry_intent_schema(db)
             require_geometry_intent_anchor(db)

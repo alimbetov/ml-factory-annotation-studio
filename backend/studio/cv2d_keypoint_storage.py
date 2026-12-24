@@ -3,23 +3,25 @@
 The existing recovery bundle and independent manifest digest are the source.
 The staged pair is never published until both version fences and exact evidence
 have committed and been reopened. Normal Studio/MockCatalog paths still reject
-R9. Current write admission is deliberately restricted to one family-7 scope:
-intent/ISTE and multi-scope preservation require their own consumer proof.
+R9. Every restored scope receives its corresponding sticky fence. New point
+revisions are restricted to assets without existing intent/ISTE ancestry;
+other assets retain their original immutable evidence.
 """
 from pathlib import Path
 import tempfile
 
 from .authority_recovery import (
     AUTHORITY, _destination, _directory, _key, _sync_tree, restore_authority,
+    _scope_paths, _scope_inventory, _check_cross_scope, _verify_authority_receipts,
 )
 from .content_store import _publish_no_replace, ContentStore
 from .db import (
     keypoint_readonly_scope, migrate_mock_archive_digest, preview_readonly_scope, transaction,
-    KEYPOINT_SCHEMA_FAMILIES,
+    KEYPOINT_SCHEMA_FAMILIES, workspace_schema_family, verify_geometry_intent_lifecycle, has_geometry_intent,
 )
 from .cv2d_revision_draft import (
     _context, _current_draft, _saved_fields, _scope, _policy_bundle,
-    _insert_task_evidence, _task_evidence_row,
+    _insert_task_evidence, _task_evidence_row, _verify_iste_revision_rows,
 )
 from .cv2d_keypoint_policy import build_keypoint_evidence_set, verify_keypoint_evidence_set
 from .cv2d_task_policy import _revision
@@ -42,9 +44,52 @@ def _integrity(db):
             "KEYPOINT_STORAGE_INTEGRITY")
 
 
+def _fence_workspace(db):
+    """Retain the existing family and archive attestation in the caller transaction."""
+    family=workspace_schema_family(db)
+    require(family in (7,8,9),"KEYPOINT_WORKSPACE_FAMILY")
+    migrate_mock_archive_digest(db)
+    physical=_version(db)
+    require(physical in WORKSPACE_FENCES and workspace_schema_family(db)==family,
+            "KEYPOINT_LEGACY_ARCHIVE_FENCE")
+    version=WORKSPACE_FENCES[physical]
+    db.execute(f"PRAGMA user_version={version}")
+    _integrity(db)
+    return version
+
+
+def _verify_fenced_scopes(root, *, expected_keys=None, checkpoint=lambda:None):
+    """Reject mixed pairs and replay retained geometry lifecycles in every scope."""
+    paths=_scope_paths(root)
+    require(bool(paths) and (expected_keys is None or set(paths)==set(expected_keys)),
+            "KEYPOINT_SCOPE_INVENTORY")
+    versions={}
+    for key,path in sorted(paths.items()):
+        checkpoint()
+        with keypoint_readonly_scope(path,root/AUTHORITY):
+            with transaction(root/AUTHORITY) as authority,transaction(path) as db:
+                _integrity(authority)
+                _integrity(db)
+                identity=_scope_inventory(db,key)
+                _check_cross_scope(authority,db,identity["userId"],identity["projectId"])
+                _verify_authority_receipts(authority,set(paths),checkpoint)
+                family=workspace_schema_family(db)
+                if family in (8,9):
+                    verify_geometry_intent_lifecycle(db)
+                if family==9:
+                    _verify_iste_revision_rows(db,checkpoint=checkpoint)
+                versions[key]=_version(db)
+    return versions
+
+
 def read_keypoint_snapshot(root,session,identifier,expected,expected_evidence_sha):
     """Reopen the fenced pair using exact expected evidence, not legacy UI."""
     root=Path(root).expanduser().resolve()
+    _verify_fenced_scopes(root)
+    return _read_selected(root,session,identifier,expected,expected_evidence_sha)
+
+
+def _read_selected(root,session,identifier,expected,expected_evidence_sha):
     workspace=root/"scopes"/_key(session.user_id,session.project_id)
     with keypoint_readonly_scope(workspace/"studio.sqlite3",root/AUTHORITY):
         authority=MockCatalog(root,keypoint_readonly=True)
@@ -86,7 +131,8 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
         root=Path(temporary)/"pair"
         restored=restore_authority(source,root,manifest_sha,owner=owner,
                                    checkpoint=lambda:checkpoint("RESTORE"))
-        require(len(restored["scopes"])==1,"KEYPOINT_MULTI_SCOPE_MIGRATION_PENDING")
+        paths=_scope_paths(root)
+        require(set(paths)==set(restored["scopes"]),"KEYPOINT_SCOPE_INVENTORY")
         checkpoint("RESTORED")
         # Restore already attested bytes, identities and referenced CAS.
         # No authority or scope is published outside this staging directory.
@@ -97,9 +143,10 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
             _scope(studio,session,authority)
             descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
             with transaction(studio.db_path,write=True) as db:
-                require(_version(db) in (7,10),"KEYPOINT_INTENT_ISTE_MIGRATION_PENDING")
+                require(workspace_schema_family(db) in (7,8,9),"KEYPOINT_WORKSPACE_FAMILY")
                 _integrity(db)
-                asset,old=_current_draft(studio,db,session,identifier,expected)
+                _,old=_current_draft(studio,db,session,identifier,expected)
+                require(not has_geometry_intent(db,identifier),"KEYPOINT_INTENT_ASSET_CARRY_PENDING")
                 with preview_readonly_scope():
                     _,revision,_=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
                     current_raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen,content)
@@ -115,13 +162,6 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                     points["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,revision)[3]
                     raw,results=build_keypoint_evidence_set(descriptor,taxonomy,revision,frozen,points)
                 _insert_task_evidence(db,identifier,number,raw,policy_bundle,provenance)
-                migrate_mock_archive_digest(db)
-                require(_version(db)==10,"KEYPOINT_LEGACY_ARCHIVE_FENCE")
-                workspace_version=WORKSPACE_FENCES[10]
-                # Existing legacy readers reject both future physical versions.
-                # The capability is written only after the complete typed row.
-                db.execute(f"PRAGMA user_version={workspace_version}")
-                _integrity(db)
                 checkpoint("BEFORE_AUTHORITY_FENCE")
                 with transaction(authority.db,write=True) as remote:
                     require(_version(remote)==0,"KEYPOINT_AUTHORITY_VERSION")
@@ -132,8 +172,18 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
                     _integrity(remote)
                     remote.execute(f"PRAGMA user_version={AUTHORITY_FENCE}")
                 checkpoint("AFTER_AUTHORITY_FENCE")
+                # Existing legacy readers reject all future physical versions.
+                # The selected fence commits with the complete typed row.
+                workspace_version=_fence_workspace(db)
             checkpoint("AFTER_WORKSPACE_COMMIT")
-        replay=read_keypoint_snapshot(root,session,identifier,number,digest(raw))
+        for key,path in sorted(paths.items()):
+            if path==workspace/"studio.sqlite3":
+                continue
+            with transaction(path,write=True) as db:
+                _fence_workspace(db)
+            checkpoint("AFTER_RETAINED_SCOPE_COMMIT")
+        versions=_verify_fenced_scopes(root,expected_keys=restored["scopes"])
+        replay=_read_selected(root,session,identifier,number,digest(raw))
         require(replay["evidence"]==raw and replay["results"]==results,"KEYPOINT_CONTEXT_REOPEN")
         checkpoint("REOPENED")
         _sync_tree(root)
@@ -142,5 +192,6 @@ def persist_keypoint_snapshot(bundle_path,destination,manifest_sha,*,owner,sessi
         ContentStore._sync_directory(dest.parent)
         return {"destination":str(dest),"revision":number,"evidenceSha256":digest(raw),
                 "workspaceVersion":workspace_version,"authorityVersion":AUTHORITY_FENCE,
+                "scopeVersions":versions,
                 "results":results,"policyAuthority":"UNAPPROVED_DRAFT",
                 "reviewVerified":False,"trainingEligible":False}

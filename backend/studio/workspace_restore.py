@@ -63,8 +63,13 @@ def _verify_source_family(db,tables,checkpoint):
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
     # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
     # qualification and admission to submission/training remain separate.
-    from .db import workspace_schema_family, verify_mock_archive_schema
-    verify_mock_archive_schema(db,db.execute("PRAGMA user_version").fetchone()[0])
+    from .db import workspace_schema_family, verify_mock_archive_schema, KEYPOINT_SCHEMA_FAMILIES
+    physical=db.execute("PRAGMA user_version").fetchone()[0]
+    # R9 recovery must verify the entire fenced authority/workspace pair.
+    # A retained legacy-only sibling is not an independently restorable v7/v8/v9.
+    if physical in KEYPOINT_SCHEMA_FAMILIES:
+        raise ValueError("KEYPOINT_RESTORE_NOT_ADMITTED")
+    verify_mock_archive_schema(db,physical)
     version=workspace_schema_family(db)
     if version!=7 and not (allow_candidate_v8 is True and version==8) and not (allow_candidate_v9 is True and version==9):
         raise ValueError("Restore requires schema v7")

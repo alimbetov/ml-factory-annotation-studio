@@ -743,3 +743,195 @@ def test_keypoint_physical_fence_is_sticky(physical,family):
             with pytest.raises(ValueError,match="KEYPOINT_SCHEMA_DOWNGRADE"):
                 set_workspace_schema_family(db,family-1)
             assert db.execute("PRAGMA user_version").fetchone()[0]==physical
+
+
+@pytest.mark.parametrize("target_family,retained_family",[(7,9),(8,7),(9,8)])
+def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path,target_family,retained_family):
+    import sqlite3
+    from contextlib import closing
+    import numpy as np
+    from PIL import Image
+    from backend.studio.db import connect,transaction,preview_readonly_scope,migrate_mock_archive_digest
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
+    from backend.studio.service import Studio
+    from backend.studio.source_local import register
+    from backend.studio.cv2d_revision_draft import (_context,save_runtime_geometry_draft,
+        build_iste_operation_chain,read_runtime_iste_chain)
+    from backend.studio.cv2d_policy_authority import publish
+    from backend.studio.segmentation import Proposal,Prompts
+    from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+    from backend.studio.cv2d_geometry import iste_region_candidate
+    from backend.studio.authority_recovery import backup_authority
+    from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot,read_keypoint_snapshot
+
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    other=MockSession("annotator-b","plants")
+    workspaces={member:workspace_for(authority.root,member) for member in (session,other)}
+    snapshots={}
+    legacy_assets={}
+    tables=("annotation_revisions","cv2d_revision_drafts","geometry_intent_evidence","iste_revision_evidence")
+
+    def rows(db,table):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+            return set()
+        return {tuple(r) for r in db.execute("SELECT * FROM "+table)}
+
+    def add_asset(studio,member,cache,d,filename,color):
+        path=tmp_path/filename
+        Image.new("RGB",(64,48),color).save(path)
+        aid=studio.import_file(path)["id"]
+        studio.bind_project_taxonomy(cache,d,aid,["PL-LEAF"])
+        register(studio,member,authority,aid,confirmed=True)
+        return aid
+
+    for i,(member,family) in enumerate(((session,target_family),(other,retained_family))):
+        with Studio(workspaces[member]) as studio:
+            MockIntake(studio,member,authority)
+            d,t=TaxonomyAuthority(authority).current(member)
+            cache=TaxonomyCache(studio,member,authority);cache.store(d,t)
+            aid=add_asset(studio,member,cache,d,f"point-{i}.png",(10+i,20,30))
+            draft=studio.save(aid,0,[{"id":"obj","categoryId":"PL-DAMAGE",
+                                     "points":[[0,0],[64,0],[64,48],[0,48]]}])
+            if member==session:
+                identifier,expected=aid,draft["revision"]
+                policy=kp_policy(d,t)
+                with preview_readonly_scope(),transaction(studio.db_path) as db:
+                    _,revision,_=_context(studio,db,member,authority,aid,expected,d,t)
+                content=revision_content(d,t,revision,policy)
+            if family>=8:
+                legacy=add_asset(studio,member,cache,d,f"legacy-{i}.png",(42+i,20,30))
+                base=studio.save(legacy,0,[])
+                if family==8:
+                    raw=build_policy(d,t,"OBJECT_DETECTION",domain="r9-retained-intent",
+                        guideline_version="1",guideline_text="Confirm bounding region.")
+                    sha=publish(authority,"taxonomy-admin-plants",raw)
+                    facts=[(raw,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})]
+                    obj={"id":"legacy","categoryId":"PL-DAMAGE","points":[[0,0],[20,0],[20,20],[0,20]]}
+                    hints={"legacy":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+                    saved=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                        [obj],facts,hints,migrate=True)["asset"]
+                else:
+                    raw=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="r9-retained-iste",
+                        guideline_version="1",guideline_text="Confirm territory.")
+                    sha=publish(authority,"taxonomy-admin-plants",raw)
+                    facts=[(raw,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+                    base=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                        [],facts,{},migrate=True)["asset"]
+                    identity,_=studio.segmentation_input(legacy)
+                    categories={"PL-DAMAGE":"A","PL-HEALTHY":"B"}
+                    mask=np.zeros((48,64),np.uint8);mask[3:10,3:10]=1
+                    proposal=Proposal.from_mask(identity,"PL-DAMAGE",mask,"grabcut","fixture",.8)
+                    prompts=Prompts(((4.,5.,1),))
+                    after=iste_region_candidate([],proposal.object(),64,48,categories,{},set(),"protect",
+                        proposal=proposal,prompts=prompts,expected_image=identity)["objects"]
+                    evidence=prepare_iste(proposal,prompts,"protect",set(),sha,[],after)
+                    chain,chain_sha,final,intent=build_iste_operation_chain(identity,d.sha256,sha,categories,
+                        [],{},set(),[{"kind":"AI","evidence":evidence}])
+                    saved=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                        final,facts,intent,iste_policy_sha=sha,iste_chain=(chain,chain_sha))["asset"]
+                    assert read_runtime_iste_chain(studio,member,authority,legacy,saved["revision"])==(chain,chain_sha)
+                legacy_assets[member]=(legacy,saved["revision"])
+            with transaction(studio.db_path,write=True) as db:
+                # Exercise both historical 7/8/9 and archive-extended 10/11/12.
+                if i:
+                    migrate_mock_archive_digest(db)
+                assert db.execute("PRAGMA user_version").fetchone()[0]==family+3*i
+                snapshots[member]={table:rows(db,table) for table in tables}
+
+    backup=tmp_path/"backup"
+    anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
+    frozen={p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}
+    kwargs=dict(owner="qualification",session=session,identifier=identifier,expected=expected,
+                claims=[claim(policy)],content=content)
+
+    def fail(phase):
+        if phase=="AFTER_RETAINED_SCOPE_COMMIT":
+            raise RuntimeError("retained scope commit injected failure")
+    destination=tmp_path/"failed"
+    with pytest.raises(RuntimeError,match="retained scope commit"):
+        persist_keypoint_snapshot(backup,destination,anchor,checkpoint=fail,**kwargs)
+    assert not destination.exists()
+    if session in legacy_assets:
+        legacy,number=legacy_assets[session]
+        denied=tmp_path/"intent-denied"
+        with pytest.raises(ValueError,match="KEYPOINT_INTENT_ASSET_CARRY_PENDING"):
+            persist_keypoint_snapshot(backup,denied,anchor,**{**kwargs,"identifier":legacy,"expected":number})
+        assert not denied.exists()
+
+    destination=tmp_path/"published"
+    if target_family==7:
+        # Unlike exception injection, os._exit bypasses rollback/finalizers.
+        # A retry from the same trusted bundle must not open or publish the
+        # abandoned private staging directory or overwrite another copy.
+        import subprocess
+        import sys
+        script="""
+import json,os,sys
+from backend.studio.mock_catalog import MockSession
+from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot
+p=json.load(sys.stdin)
+def checkpoint(phase):
+    if phase==p["phase"]:
+        os._exit(73)
+persist_keypoint_snapshot(p["backup"],p["destination"],p["anchor"],owner="qualification",
+    session=MockSession("annotator-a","plants"),identifier=p["identifier"],expected=p["expected"],
+    claims=[(bytes.fromhex(p["policy"]),p["policySha"],p["facts"])],
+    content=p["content"],checkpoint=checkpoint)
+"""
+        for phase in ("AFTER_AUTHORITY_FENCE","AFTER_RETAINED_SCOPE_COMMIT"):
+            payload={"backup":str(backup),"destination":str(destination),"anchor":anchor,
+                     "identifier":identifier,"expected":expected,"policy":policy.hex(),
+                     "policySha":digest(policy),"facts":claim(policy)[2],"content":content,"phase":phase}
+            child=subprocess.run([sys.executable,"-c",script],input=canonical(payload),
+                                 capture_output=True,timeout=90)
+            assert child.returncode==73,child.stderr.decode(errors="replace")
+            assert not destination.exists()
+        abandoned=set(tmp_path.glob(".keypoint-restore-*"))
+        assert len(abandoned)==2
+    result=persist_keypoint_snapshot(backup,destination,anchor,**kwargs)
+    if target_family==7:
+        assert set(tmp_path.glob(".keypoint-restore-*"))==abandoned
+    assert result["scopeVersions"]=={workspaces[session].name:target_family+6,
+                                     workspaces[other].name:retained_family+6}
+    for member in (session,other):
+        path=destination/"scopes"/workspaces[member].name/"studio.sqlite3"
+        with pytest.raises(ValueError):
+            connect(path)
+        with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+            for table in tables:
+                retained=rows(db,table)
+                assert snapshots[member][table]<=retained
+                extra=retained-snapshots[member][table]
+                if member==session and table in ("annotation_revisions","cv2d_revision_drafts"):
+                    assert len(extra)==1 and next(iter(extra))[:2]==(identifier,expected+1)
+                else:
+                    assert not extra
+    assert read_keypoint_snapshot(destination,session,identifier,expected+1,
+        result["evidenceSha256"])["results"]==result["results"]
+    # Legacy direct restore/submission consumers must not treat a fenced
+    # sibling with only old-format rows as a normal legacy workspace.
+    from backend.studio.workspace_restore import restore_workspace
+    from backend.studio.cv2d_submission import require_submission_schema
+    sibling=destination/"scopes"/workspaces[other].name/"studio.sqlite3"
+    standalone=tmp_path/"retained.sqlite3"
+    with closing(sqlite3.connect(sibling.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+        with closing(sqlite3.connect(standalone)) as copy:
+            db.backup(copy)
+            copy.execute("PRAGMA journal_mode=DELETE")
+        with pytest.raises(ValueError,match="KEYPOINT_SUBMISSION_NOT_ADMITTED"):
+            require_submission_schema(db)
+    legacy_dest=tmp_path/"legacy-restored"
+    standalone_sha=digest(standalone.read_bytes())
+    with pytest.raises(ValueError,match="KEYPOINT_RESTORE_NOT_ADMITTED"):
+        restore_workspace(standalone,legacy_dest,standalone_sha,
+                          allow_candidate_v8=True,allow_candidate_v9=True)
+    assert not legacy_dest.exists() and digest(standalone.read_bytes())==standalone_sha
+    # A downgraded sibling must block even the otherwise valid selected scope.
+    with closing(sqlite3.connect(sibling)) as db:
+        db.execute(f"PRAGMA user_version={retained_family+3}")
+    with pytest.raises(ValueError):
+        read_keypoint_snapshot(destination,session,identifier,expected+1,result["evidenceSha256"])
+    assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
