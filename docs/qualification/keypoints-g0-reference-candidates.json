@@ -1,0 +1,291 @@
+{
+  "admittedForTraining": false,
+  "annotationArchiveSha256": "113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268",
+  "annotationAttribution": "COCO Consortium, https://cocodataset.org/dataset/termsofuse.htm",
+  "annotationLicense": "CC BY 4.0 (COCO annotation terms)",
+  "annotationMember": "annotations/person_keypoints_val2017.json",
+  "annotationMemberSha256": "788e2dae83c86bd547be7fab269d6399df5671063d29a61360cdb2cc370d2b14",
+  "candidateSamplingNote": "Five supervised slots per instance for the two-person sample is a selection criterion only, not a runtime policy threshold.",
+  "candidates": [
+    {
+      "annotations": [
+        {
+          "id": 1710090,
+          "numKeypoints": 17,
+          "recordCanonicalSha256": "a71969356dde72cf1487ceba241d54b7974325d19cf5f41122c72d87106bf849",
+          "visibilityCounts": [
+            0,
+            0,
+            17
+          ]
+        }
+      ],
+      "candidatePoolSize": 13,
+      "canonicalImageSha256": "45d00c4543adb7e15af26135918adbe8d806dbeda62c7facbc121474173c85b6",
+      "cocoSource": "http://images.cocodataset.org/val2017/000000080671.jpg",
+      "dimensions": [
+        640,
+        427
+      ],
+      "exhaustiveCoverageReview": false,
+      "flickrSource": "http://farm8.staticflickr.com/7067/7040483871_bae1b789be_z.jpg",
+      "imageGroupCandidate": "coco-val2017-80671",
+      "imageId": 80671,
+      "imageRightsAndAttributionVerified": false,
+      "independentLandmarkReview": false,
+      "member": "val2017/000000080671.jpg",
+      "sourceLicenseMetadata": {
+        "id": 4,
+        "name": "Attribution License",
+        "url": "http://creativecommons.org/licenses/by/2.0/"
+      },
+      "sourceSha256": "4f8723a042a40503cf9dad690214f8b770eebfa16b474430baa592965d57d917",
+      "stratum": "single_visible",
+      "subjectGroupingVerified": false
+    },
+    {
+      "annotations": [
+        {
+          "id": 499548,
+          "numKeypoints": 17,
+          "recordCanonicalSha256": "69d246ef739484683bd6bbbba0e8287670d2046327cb7edc6a8bdbc2aead5ed8",
+          "visibilityCounts": [
+            0,
+            1,
+            16
+          ]
+        }
+      ],
+      "candidatePoolSize": 5,
+      "canonicalImageSha256": "01c3f6a6be799a19cd088ca6992b87eb565adc44da93bb4593b00d5d953b3065",
+      "cocoSource": "http://images.cocodataset.org/val2017/000000544444.jpg",
+      "dimensions": [
+        427,
+        640
+      ],
+      "exhaustiveCoverageReview": false,
+      "flickrSource": "http://farm4.staticflickr.com/3328/4631838153_4c3e8a0dbd_z.jpg",
+      "imageGroupCandidate": "coco-val2017-544444",
+      "imageId": 544444,
+      "imageRightsAndAttributionVerified": false,
+      "independentLandmarkReview": false,
+      "member": "val2017/000000544444.jpg",
+      "sourceLicenseMetadata": {
+        "id": 4,
+        "name": "Attribution License",
+        "url": "http://creativecommons.org/licenses/by/2.0/"
+      },
+      "sourceSha256": "e208eb88ca5bb9a93ee044f18e775949281ec207153e1acf5f9a5abba705eaf8",
+      "stratum": "single_occluded",
+      "subjectGroupingVerified": false
+    },
+    {
+      "annotations": [
+        {
+          "id": 188447,
+          "numKeypoints": 15,
+          "recordCanonicalSha256": "ceea886327fe2c45731fb8f551350893471d0c2e0ac8f22ec07f9d654fb71a18",
+          "visibilityCounts": [
+            2,
+            0,
+            15
+          ]
+        }
+      ],
+      "candidatePoolSize": 115,
+      "canonicalImageSha256": "aa667762cd611cb6030cd37b4e4e8a27552726834bc83b6e06fe05ddaa00031f",
+      "cocoSource": "http://images.cocodataset.org/val2017/000000471756.jpg",
+      "dimensions": [
+        640,
+        427
+      ],
+      "exhaustiveCoverageReview": false,
+      "flickrSource": "http://farm9.staticflickr.com/8314/7887157332_762a499b84_z.jpg",
+      "imageGroupCandidate": "coco-val2017-471756",
+      "imageId": 471756,
+      "imageRightsAndAttributionVerified": false,
+      "independentLandmarkReview": false,
+      "member": "val2017/000000471756.jpg",
+      "sourceLicenseMetadata": {
+        "id": 4,
+        "name": "Attribution License",
+        "url": "http://creativecommons.org/licenses/by/2.0/"
+      },
+      "sourceSha256": "78702571dc1cac8e21bd51b1403e5ab6fcfd779b9baa6a3a891bae8655a7e2e4",
+      "stratum": "single_unlocated",
+      "subjectGroupingVerified": false
+    },
+    {
+      "annotations": [
+        {
+          "id": 474975,
+          "numKeypoints": 7,
+          "recordCanonicalSha256": "0f59f5ceb85acf51fcb7a6f8cab398bf8314f7f8bb110dbda67452933d0196ba",
+          "visibilityCounts": [
+            10,
+            1,
+            6
+          ]
+        },
+        {
+          "id": 2166307,
+          "numKeypoints": 6,
+          "recordCanonicalSha256": "5b9ac9f177afb8552f4aadb546cf6f32a464ee6286da28d0c794ee6c85fd4009",
+          "visibilityCounts": [
+            11,
+            1,
+            5
+          ]
+        }
+      ],
+      "candidatePoolSize": 22,
+      "canonicalImageSha256": "48321aab03f0c46baabb4fc53496b6bd56bcb5ae31281b5ae90676c24560eaf8",
+      "cocoSource": "http://images.cocodataset.org/val2017/000000341973.jpg",
+      "dimensions": [
+        500,
+        375
+      ],
+      "exhaustiveCoverageReview": false,
+      "flickrSource": "http://farm1.staticflickr.com/155/447233381_16ca429fc7_z.jpg",
+      "imageGroupCandidate": "coco-val2017-341973",
+      "imageId": 341973,
+      "imageRightsAndAttributionVerified": false,
+      "independentLandmarkReview": false,
+      "member": "val2017/000000341973.jpg",
+      "sourceLicenseMetadata": {
+        "id": 4,
+        "name": "Attribution License",
+        "url": "http://creativecommons.org/licenses/by/2.0/"
+      },
+      "sourceSha256": "62b23c8d01827e3c4ac3e9b23a2b3fc27aa3dccecda1aadd8b8d260eb83565ca",
+      "stratum": "two_instances_occluded",
+      "subjectGroupingVerified": false
+    }
+  ],
+  "imageArchiveSha256": "4f7e2ccb2866ec5041993c9cf2a952bbed69647b115d0f74da7ce8f4bef82f05",
+  "mirrorRevision": "5200d2cffae8121713bec767b4693bdafc0eeb0b",
+  "purpose": "G0_REFERENCE_CANDIDATES_ONLY",
+  "selectionSeed": "MLF-AS-KEYPOINTS-G0-COCO17-v1",
+  "sourceAnnotationCount": 11004,
+  "sourceImageCount": 5000,
+  "sourceSchema": {
+    "hflipBasis": "explicit left/right source-name pairing; domain review pending",
+    "hflipZeroBased": [
+      0,
+      2,
+      1,
+      4,
+      3,
+      6,
+      5,
+      8,
+      7,
+      10,
+      9,
+      12,
+      11,
+      14,
+      13,
+      16,
+      15
+    ],
+    "orderedNames": [
+      "nose",
+      "left_eye",
+      "right_eye",
+      "left_ear",
+      "right_ear",
+      "left_shoulder",
+      "right_shoulder",
+      "left_elbow",
+      "right_elbow",
+      "left_wrist",
+      "right_wrist",
+      "left_hip",
+      "right_hip",
+      "left_knee",
+      "right_knee",
+      "left_ankle",
+      "right_ankle"
+    ],
+    "skeletonOneBased": [
+      [
+        16,
+        14
+      ],
+      [
+        14,
+        12
+      ],
+      [
+        17,
+        15
+      ],
+      [
+        15,
+        13
+      ],
+      [
+        12,
+        13
+      ],
+      [
+        6,
+        12
+      ],
+      [
+        7,
+        13
+      ],
+      [
+        6,
+        7
+      ],
+      [
+        6,
+        8
+      ],
+      [
+        7,
+        9
+      ],
+      [
+        8,
+        10
+      ],
+      [
+        9,
+        11
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        4
+      ],
+      [
+        3,
+        5
+      ],
+      [
+        4,
+        6
+      ],
+      [
+        5,
+        7
+      ]
+    ]
+  },
+  "sourceSchemaSha256": "7760052210ae2007c4db4e30bb731a3d49ca2dc7f9b1dddd82a3930fefa21c22"
+}

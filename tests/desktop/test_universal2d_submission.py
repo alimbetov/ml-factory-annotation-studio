@@ -310,3 +310,70 @@ def test_offline_shared_authority_and_cas_isolated_recovery(tmp_path):
         assert not (tmp_path/"incomplete").exists()
     finally:
         missing.rename(a_scope)
+
+
+@pytest.mark.parametrize("mutation", [
+    "unsupported_version", "point_field", "sara_lineage", "point_evidence", "training_flag",
+])
+def test_legacy_cv2d_rejects_rehashed_cross_contract_evidence_without_mutation(tmp_path, mutation):
+    """Retained v3 contract must never silently admit future fields or trainability.
+
+    Use an intentionally unsupported version, not a version reserved for R9.
+    All archive checksums/manifest file hashes are recomputed, so a rejection
+    cannot be attributed to a stale checksum. No new wire/runtime is implemented.
+    """
+    authority = MockCatalog(tmp_path / "authority", mlh915=True)
+    session = MockSession("annotator-a", "plants")
+    with Studio(workspace_for(authority.root, session)) as studio:
+        identifier, rev, policy, admin = make(tmp_path, studio, session, authority)
+        publish(authority, admin, policy)
+        raw = wire.build(studio, session, authority, identifier, rev)
+        baseline = wire.validate_any(raw, session, authority)
+        assert baseline["revision"] == rev and baseline["sara"] is None
+
+        def snapshot():
+            # Logical state, not transient SQLite WAL/SHM metadata.
+            with transaction(studio.db_path) as local, transaction(authority.db) as remote:
+                db_state = (tuple(local.iterdump()), tuple(remote.iterdump()))
+            file_state = tuple(sorted(
+                (str(p.relative_to(authority.root)), digest(p.read_bytes()))
+                for p in authority.root.rglob("*")
+                if p.is_file() and not p.name.endswith((".sqlite3", "-wal", "-shm", "-journal"))
+            ))
+            return db_state, file_state
+
+        payload = wire._read(raw)
+        manifest = json.loads(payload.pop("manifest.json"))
+        annotation = json.loads(payload["annotation.json"])
+        version = manifest["schemaVersion"]
+        assert version == "3.0.0"
+        if mutation == "unsupported_version":
+            version = "999.0.0"
+        elif mutation == "point_field":
+            annotation["keypoints"] = [{"id": "future-slot", "xy": [0.0, 0.0]}]
+            payload["annotation.json"] = canonical(annotation)
+        elif mutation == "sara_lineage":
+            annotation["saraProvenanceSha256"] = "a" * 64
+            payload["annotation.json"] = canonical(annotation)
+        elif mutation == "point_evidence":
+            evidence = json.loads(payload["task-evidence.json"])
+            evidence["landmarkEvidence"] = {"schemaVersion": "FUTURE"}
+            payload["task-evidence.json"] = canonical(evidence)
+        else:
+            metadata = json.loads(payload["metadata.json"])
+            metadata["trainingEligible"] = True
+            payload["metadata.json"] = canonical(metadata)
+        payload["manifest.json"] = canonical(wire._manifest(annotation, manifest["createdAt"], payload, version))
+        payload["checksums.sha256"] = wire.checksums(payload)
+        tampered = wire._pack(payload)
+        assert wire._read(tampered)["manifest.json"] == payload["manifest.json"]
+
+        before = snapshot()
+        with pytest.raises(ValueError):
+            wire.validate(tampered, session, authority)
+        assert snapshot() == before
+        with pytest.raises(ValueError):
+            wire.validate_any(tampered, session, authority)
+        assert snapshot() == before
+        assert wire.validate_any(raw, session, authority) == baseline
+        assert snapshot() == before

@@ -64,6 +64,8 @@ def trial(width, height, case):
             self.preview = None
             self.history = []
             self.paint_ms = []
+            self.base_ms = []
+            self.overlay_ms = []
             self.geometry_cache = None
             self.current_bytes = None
             self.incident = []
@@ -86,6 +88,7 @@ def trial(width, height, case):
         def paintEvent(self, event):
             t = time.perf_counter()
             super().paintEvent(event)
+            base_end = time.perf_counter()
             if self.payload is not None:
                 mapped, lines = self.geometry()
                 if self.preview is not None:
@@ -108,7 +111,10 @@ def trial(width, height, case):
                     painter.drawPoints(mapped)
                 finally:
                     painter.end()
-            self.paint_ms.append((time.perf_counter() - t) * 1000)
+            finish = time.perf_counter()
+            self.base_ms.append((base_end - t) * 1000)
+            self.overlay_ms.append((finish - base_end) * 1000)
+            self.paint_ms.append((finish - t) * 1000)
 
         def mousePressEvent(self, event):
             # Design-only candidate: select nearest slot through viewport mapping.
@@ -193,6 +199,8 @@ def trial(width, height, case):
             raise AssertionError("over-budget payload accepted")
     canvas.repaint()
     canvas.paint_ms.clear()
+    canvas.base_ms.clear()
+    canvas.overlay_ms.clear()
     origin = canvas.transform().map(QPointF(5000, 3000)).toPoint()
     targets = [origin, origin + QPoint(4, 0)]
     input_ms = []
@@ -207,6 +215,7 @@ def trial(width, height, case):
         assert canvas.start is None and len(canvas.history) == i + 1
         input_ms.append((time.perf_counter() - begin) * 1000)
     drag_paint = p95(canvas.paint_ms)
+    drag_base, drag_overlay = p95(canvas.base_ms), p95(canvas.overlay_ms)
     history_bytes = sum(map(len, canvas.history))
     final = canonical(canvas.payload)
     assert canvas.current_bytes == final
@@ -218,11 +227,15 @@ def trial(width, height, case):
     canvas.payload = json.loads(final)
     assert canonical(canvas.payload) == final
     canvas.paint_ms.clear()
-    for i in range(20):
+    canvas.base_ms.clear()
+    canvas.overlay_ms.clear()
+    for i in range(50):
         canvas.zoom = 1 + (i % 4) * .25
         canvas.pan = QPointF(i % 3 * 5, i % 5 * 3)
         canvas.repaint()
     pan_paint = p95(canvas.paint_ms)
+    pan_base, pan_overlay = p95(canvas.base_ms), p95(canvas.overlay_ms)
+    worst_pan = max(zip(canvas.paint_ms, canvas.base_ms, canvas.overlay_ms))
     high_after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     report = {
         "scope": "G0 design-only overlay on actual Canvas; synthetic; offscreen Linux",
@@ -237,6 +250,9 @@ def trial(width, height, case):
         "actualCanvasDisplayCacheBytes": canvas._display_cache_bytes(),
         "dragPaintP95Ms": drag_paint, "panPaintP95Ms": pan_paint,
         "fullGestureP95Ms": p95(input_ms), "gestureSamples": len(input_ms),
+        "dragBaseP95Ms": drag_base, "dragOverlayP95Ms": drag_overlay,
+        "panBaseP95Ms": pan_base, "panOverlayP95Ms": pan_overlay,
+        "worstPanPaintBaseOverlayMs": list(worst_pan), "panSamples": len(canvas.paint_ms),
         "baselineRssBytes": before, "peakProcessRssBytes": high_after,
         "peakMinusBaselineBytes": max(0, high_after - before),
         "priorProcessHighWaterBytes": high_before,
