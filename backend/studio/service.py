@@ -72,8 +72,17 @@ class Studio:
         if cls.project_scope(db) is not None:
             raise ValueError("PROJECT_WORKFLOW: legacy batch export is disabled; use project submission")
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, *, keypoint_readonly=False):
         self.workspace = Path(workspace).expanduser().resolve()
+        if keypoint_readonly:
+            from .db import keypoint_readonly_path
+            self.db_path=self.workspace/"studio.sqlite3"
+            if not keypoint_readonly_path(self.db_path):
+                raise PermissionError("KEYPOINT_READ_SCOPE_REQUIRED")
+            with transaction(self.db_path):
+                pass
+            self.lock=None
+            return
         self.workspace.mkdir(parents=True, exist_ok=True)
         # The UI owner acquires/releases the process-held lock; workers only inspect
         # its state. A thread-local FileLock context hides ownership from Qt workers.
@@ -97,7 +106,8 @@ class Studio:
             raise
 
     def close(self):
-        self.lock.release()
+        if self.lock is not None:
+            self.lock.release()
 
     def __enter__(self):
         return self

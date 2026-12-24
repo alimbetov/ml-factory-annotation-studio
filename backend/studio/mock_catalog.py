@@ -84,10 +84,19 @@ def _fixtures(project):
 
 class MockCatalog:
     """Shared durable lease authority, deterministic image fixtures, no networking."""
-    def __init__(self, root, *, clock=time.time, numeric_taxonomy=False, mlh915=False):
+    def __init__(self, root, *, clock=time.time, numeric_taxonomy=False, mlh915=False, keypoint_readonly=False):
         if numeric_taxonomy and mlh915:
             raise ValueError("Choose exactly one numeric MOCK profile")
         self.root = Path(root).expanduser().resolve()
+        if keypoint_readonly:
+            from .db import keypoint_readonly_path
+            self.db=self.root/"mock-authority.sqlite3"
+            self.clock=clock
+            if not keypoint_readonly_path(self.db) or numeric_taxonomy or mlh915:
+                raise PermissionError("KEYPOINT_READ_SCOPE_REQUIRED")
+            with transaction(self.db):
+                pass
+            return
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / "mock-authority.sqlite3"
         self.clock = clock

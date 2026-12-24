@@ -631,3 +631,115 @@ def test_reserved_keypoint_physical_versions_still_reject_before_mutable_open(tm
         assert path.read_bytes()==initial
         if wal:
             assert walpath.read_bytes()==wal_initial
+
+
+def test_isolated_keypoint_snapshot_first_atomic_revision_and_failure_boundaries(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from PIL import Image
+    from backend.studio.db import transaction,preview_readonly_scope,connect,keypoint_readonly_scope
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
+    from backend.studio.service import Studio
+    from backend.studio.source_local import register
+    from backend.studio.cv2d_revision_draft import _context
+    from backend.studio.authority_recovery import backup_authority
+    from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot,read_keypoint_snapshot
+
+    authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    session=MockSession("annotator-a","plants")
+    workspace=workspace_for(authority.root,session)
+    with Studio(workspace) as studio:
+        MockIntake(studio,session,authority)
+        d,t=TaxonomyAuthority(authority).current(session)
+        cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
+        path=tmp_path/"root.png";Image.new("RGB",(7,3),(10,20,30)).save(path)
+        root=studio.import_file(path);identifier=root["id"]
+        studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
+        register(studio,session,authority,identifier,confirmed=True)
+        draft=studio.save(identifier,0,[{"id":"obj","categoryId":"PL-DAMAGE",
+                                        "points":[[0,0],[7,0],[7,3],[0,3]]}])
+        expected=draft["revision"]
+        policy=kp_policy(d,t)
+        with preview_readonly_scope(),transaction(studio.db_path) as db:
+            _,revision,_=_context(studio,db,session,authority,identifier,expected,d,t)
+        content=revision_content(d,t,revision,policy)
+    backup=tmp_path/"backup"
+    anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
+    frozen={p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}
+    kwargs=dict(owner="qualification",session=session,identifier=identifier,expected=expected,
+                claims=[claim(policy)],content=content)
+
+    for phase in ("BEFORE_AUTHORITY_FENCE","AFTER_AUTHORITY_FENCE","AFTER_WORKSPACE_COMMIT",
+                  "REOPENED","BEFORE_PUBLISH"):
+        destination=tmp_path/("failure-"+phase)
+        def fail(current):
+            if current==phase:
+                raise RuntimeError("injected "+phase)
+        with pytest.raises(RuntimeError,match="injected"):
+            persist_keypoint_snapshot(backup,destination,anchor,checkpoint=fail,**kwargs)
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".keypoint-restore-*"))
+        assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
+
+    destination=tmp_path/"keypoints"
+    result=persist_keypoint_snapshot(backup,destination,anchor,**kwargs)
+    assert result["revision"]==expected+1 and result["workspaceVersion"]==13
+    assert result["authorityVersion"]==1 and not result["trainingEligible"]
+    copied=destination/"scopes"/workspace.name/"studio.sqlite3"
+    for filename,version in ((copied,13),(destination/"mock-authority.sqlite3",1)):
+        before=filename.read_bytes()
+        with pytest.raises(ValueError):
+            connect(filename)
+        assert filename.read_bytes()==before
+        with closing(sqlite3.connect(filename.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0]==version
+    with closing(sqlite3.connect(copied.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+        evidence,evidence_sha=db.execute("SELECT evidence,evidence_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                                       (identifier,expected+1)).fetchone()
+        assert digest(evidence)==evidence_sha==result["evidenceSha256"]
+        assert json_object(evidence)["landmarkContent"]["instances"]==content["instances"]
+        assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=?",(identifier,)).fetchone()[0]==2
+    replay=read_keypoint_snapshot(destination,session,identifier,expected+1,evidence_sha)
+    assert replay["evidence"]==evidence and replay["results"]==result["results"]
+    with pytest.raises(ValueError,match="KEYPOINT_EXPECTED_EVIDENCE"):
+        read_keypoint_snapshot(destination,session,identifier,expected+1,"0"*64)
+    with keypoint_readonly_scope(copied,destination/"mock-authority.sqlite3"):
+        with pytest.raises(PermissionError),transaction(copied,write=True):
+            pytest.fail("read capability allowed write transaction")
+        with closing(connect(copied)) as db:
+            with pytest.raises(sqlite3.OperationalError):
+                db.execute("PRAGMA user_version=7")
+    with pytest.raises(ValueError):
+        connect(copied)
+    sentinel=copied.parent/".studio.lock"
+    if sentinel.exists():
+        before=sentinel.stat()
+        with pytest.raises(ValueError):
+            Studio(copied.parent)
+        after=sentinel.stat()
+        assert (before.st_size,before.st_mtime_ns)==(after.st_size,after.st_mtime_ns)
+    else:
+        with pytest.raises(ValueError):
+            Studio(copied.parent)
+        assert not sentinel.exists()
+    with Studio(workspace) as studio:
+        assert studio.get_asset(identifier)["revision"]==expected
+    assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
+
+
+@pytest.mark.parametrize("physical,family",[(13,7),(14,8),(15,9)])
+def test_keypoint_physical_fence_is_sticky(physical,family):
+    import sqlite3
+    from contextlib import closing
+    from backend.studio.db import workspace_schema_family,set_workspace_schema_family
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute(f"PRAGMA user_version={physical}")
+        assert workspace_schema_family(db)==family
+        set_workspace_schema_family(db,family)
+        assert db.execute("PRAGMA user_version").fetchone()[0]==physical
+        if family>7:
+            with pytest.raises(ValueError,match="KEYPOINT_SCHEMA_DOWNGRADE"):
+                set_workspace_schema_family(db,family-1)
+            assert db.execute("PRAGMA user_version").fetchone()[0]==physical

@@ -24,6 +24,7 @@ WORKSPACE_SCHEMA_VERSIONS = tuple(range(13))
 # Physical versions 10/11/12 retain the geometry families 7/8/9
 # with independent legacy MOCK archive digests. Older binaries fence them.
 ARCHIVE_SCHEMA_FAMILIES = {10:7,11:8,12:9}
+KEYPOINT_SCHEMA_FAMILIES = {13:7,14:8,15:9}
 AUTHORITY_SCHEMA_VERSIONS = (0,)
 
 
@@ -36,14 +37,19 @@ def _require_schema_version(db, supported, message):
 
 def workspace_schema_family(db):
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    return ARCHIVE_SCHEMA_FAMILIES.get(version,version)
+    return KEYPOINT_SCHEMA_FAMILIES.get(version,ARCHIVE_SCHEMA_FAMILIES.get(version,version))
 
 
 def set_workspace_schema_family(db, family):
     if family not in (7,8,9):
         raise ValueError("Unsupported workspace schema family")
     current = db.execute("PRAGMA user_version").fetchone()[0]
-    db.execute(f"PRAGMA user_version={family+3 if current in ARCHIVE_SCHEMA_FAMILIES else family}")
+    if current in KEYPOINT_SCHEMA_FAMILIES:
+        if family<KEYPOINT_SCHEMA_FAMILIES[current]:
+            raise ValueError("KEYPOINT_SCHEMA_DOWNGRADE")
+        db.execute(f"PRAGMA user_version={family+6}")
+    else:
+        db.execute(f"PRAGMA user_version={family+3 if current in ARCHIVE_SCHEMA_FAMILIES else family}")
 
 
 def mock_archive_schema_statements():
@@ -67,7 +73,7 @@ def verify_mock_archive_schema(db, version):
     columns = {r[1]:tuple(r[2:]) for r in db.execute("PRAGMA table_info(mock_submissions)")}
     triggers = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='mock_submissions'"))
     expected = mock_archive_schema_statements()
-    extended = version in ARCHIVE_SCHEMA_FAMILIES
+    extended = version in ARCHIVE_SCHEMA_FAMILIES or version in KEYPOINT_SCHEMA_FAMILIES
     if not extended:
         if "archive_sha" in columns or set(expected)&set(triggers):
             raise ValueError("MOCK_ARCHIVE_SCHEMA_VERSION")
@@ -227,9 +233,14 @@ def has_geometry_intent(db,identifier):
                            (identifier,)).fetchone() is not None)
 
 
-def _check_runtime_schema(db, name):
+def _check_runtime_schema(db, name, *, keypoint_readonly=False):
     if name == "studio.sqlite3":
-        physical=_require_schema_version(db, WORKSPACE_SCHEMA_VERSIONS, "Версия workspace новее поддерживаемой")
+        supported=WORKSPACE_SCHEMA_VERSIONS+(13,) if keypoint_readonly else WORKSPACE_SCHEMA_VERSIONS
+        physical=_require_schema_version(db,supported,"Версия workspace новее поддерживаемой")
+        if keypoint_readonly:
+            if physical!=13:
+                raise ValueError("KEYPOINT_WORKSPACE_FENCE")
+            physical=10  # family-7 archive contract; no mutable upgrade
         verify_mock_archive_schema(db,physical)
         version=ARCHIVE_SCHEMA_FAMILIES.get(physical,physical)
         if version in (8,9):
@@ -244,7 +255,8 @@ def _check_runtime_schema(db, name):
         elif db.execute("SELECT 1 FROM sqlite_master WHERE name='iste_revision_evidence'").fetchone():
             raise ValueError("ISTE_REVISION_SCHEMA_VERSION")
     elif name == "mock-authority.sqlite3":
-        _require_schema_version(db, AUTHORITY_SCHEMA_VERSIONS, "Unsupported MOCK authority schema version")
+        _require_schema_version(db,(1,) if keypoint_readonly else AUTHORITY_SCHEMA_VERSIONS,
+                                "Unsupported MOCK authority schema version")
 
 
 _preview_readonly = ContextVar("preview_readonly", default=False)
@@ -264,6 +276,31 @@ def preview_readonly_scope():
         _preview_readonly.reset(token)
 
 
+_keypoint_read_paths = ContextVar("keypoint_read_paths", default=frozenset())
+
+
+def keypoint_readonly_path(path):
+    return preview_readonly_active() and Path(path).absolute() in _keypoint_read_paths.get()
+
+
+@contextmanager
+def keypoint_readonly_scope(workspace_db, authority_db):
+    """Permit only the exact isolated pair, only through read-only SQLite.
+
+    No legacy caller gains a writable capability or a wider schema allowlist.
+    """
+    paths=frozenset(Path(p).absolute() for p in (workspace_db,authority_db))
+    if (len(paths)!=2 or {p.name for p in paths}!={"studio.sqlite3","mock-authority.sqlite3"}
+            or any(not p.is_file() or p.is_symlink() or p.resolve()!=p for p in paths)):
+        raise ValueError("KEYPOINT_READ_PAIR")
+    token=_keypoint_read_paths.set(paths)
+    try:
+        with preview_readonly_scope():
+            yield
+    finally:
+        _keypoint_read_paths.reset(token)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path = Path(path)
     name = path.name
@@ -273,7 +310,7 @@ def connect(path: Path) -> sqlite3.Connection:
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
-            _check_runtime_schema(db, name)
+            _check_runtime_schema(db,name,keypoint_readonly=keypoint_readonly_path(path))
             return db
         except Exception:
             db.close()
@@ -312,7 +349,7 @@ def transaction(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connecti
     db = connect(path)
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-        _check_runtime_schema(db,Path(path).name)
+        _check_runtime_schema(db,Path(path).name,keypoint_readonly=keypoint_readonly_path(path))
         yield db
         db.commit()
     except Exception:
