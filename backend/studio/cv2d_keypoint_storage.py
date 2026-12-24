@@ -11,12 +11,14 @@ claims a new geometry operation.
 from pathlib import Path
 import tempfile
 from contextlib import contextmanager
+from itertools import groupby
 
 from filelock import FileLock
 
 from .authority_recovery import (
     AUTHORITY, _destination, _directory, _key, _sync_tree, restore_authority,
     _scope_paths, _scope_inventory, _check_cross_scope, _verify_authority_receipts,
+    _backup_authority, _load_bundle, _copy_verified_database, _verify_authority, _owner, _file_hash,
 )
 from .content_store import _publish_no_replace, ContentStore
 from .db import (
@@ -33,7 +35,7 @@ from .cv2d_keypoint_policy import (build_keypoint_evidence_set, verify_keypoint_
     EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION)
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .cv2d_policy_authority import verify_pins
-from .mock_catalog import MockCatalog, workspace_for
+from .mock_catalog import MockCatalog, MockSession, workspace_for
 from .project_taxonomy import TaxonomyAuthority
 from .service import Studio
 from .training_class_mapping import canonical, digest, json_object, require
@@ -88,6 +90,137 @@ def _verify_fenced_scopes(root, *, expected_keys=None, checkpoint=lambda:None):
                     _verify_iste_revision_rows(db,checkpoint=checkpoint)
                 versions[key]=_version(db)
     return versions
+
+
+def _verify_recovery_pair(root,*,checkpoint):
+    """Verify all frozen local evidence and actual R9 source/authority bindings."""
+    from .workspace_restore import _verify_database
+    versions=_verify_fenced_scopes(root,checkpoint=checkpoint)
+    count=0
+    for key,path in sorted(_scope_paths(root).items()):
+        checkpoint()
+        with keypoint_readonly_scope(path,root/AUTHORITY):
+            with transaction(root/AUTHORITY) as remote,transaction(path) as db:
+                _verify_authority(remote,checkpoint,keypoint=True)
+                tables,_,_=_verify_database(db,checkpoint=checkpoint,allow_candidate_v8=True,
+                                             allow_candidate_v9=True,keypoint=True)
+                identity=_scope_inventory(db,key)
+                # R9 only originates from an isolated, sanitized legacy restore.
+                # Never preserve an active retention action or an incomplete CAS
+                # journal as if it had been safely recovered.
+                require({tuple(row) for row in db.execute("SELECT sha,state FROM content_publications")}==
+                        {(sha,"COMMITTED") for sha in identity["cas"]},"KEYPOINT_RECOVERY_CAS_JOURNAL")
+                require(not db.execute("SELECT 1 FROM desktop_jobs WHERE state='RUNNING' LIMIT 1").fetchone(),
+                        "KEYPOINT_RECOVERY_ACTIVE_JOB")
+                if "retention_schedule" in tables:
+                    require(not db.execute("SELECT 1 FROM retention_schedule WHERE enabled!=0 OR purge_enabled!=0").fetchone(),
+                            "KEYPOINT_RECOVERY_ACTIVE_RETENTION")
+                if "retention_scratch" in tables:
+                    require(not db.execute("""SELECT 1 FROM retention_scratch
+                        WHERE state NOT IN ('PURGED','RESTORED','RESTORED_MISSING_UNVERIFIED') LIMIT 1""").fetchone(),
+                            "KEYPOINT_RECOVERY_ACTIVE_RETENTION")
+                if "cv2d_revision_drafts" not in tables:
+                    continue
+                session=MockSession(identity["userId"],identity["projectId"])
+                rows=db.execute("""SELECT asset_id,revision,evidence_sha FROM cv2d_revision_drafts
+                    WHERE json_extract(CAST(evidence AS TEXT),'$.schemaVersion') IN (?,?,?)
+                    ORDER BY asset_id,revision""",(EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION))
+                for identifier,history in groupby(rows,key=lambda row:row[0]):
+                    checkpoint()
+                    head=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
+                                    (identifier,)).fetchone()[0]
+                    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+                        _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy)
+                        previous=None
+                        for _,number,sha in history:
+                            checkpoint()
+                            require(previous is None or number==previous+1,"KEYPOINT_RECOVERY_HISTORY_GAP")
+                            historical=_historical_revision(db,identifier,revision,number)
+                            _verified_revision(db,session,authority,identifier,historical,provenance,
+                                               descriptor,taxonomy,sha)
+                            previous=number
+                            count+=1
+                        require(previous==head,"KEYPOINT_RECOVERY_HISTORY_GAP")
+    require(count>0,"KEYPOINT_RECOVERY_NO_EVIDENCE")
+    return versions,count
+
+
+def backup_keypoint_authority(source,destination,*,owner,offline,checkpoint=lambda:None):
+    """Reuse the offline authority recovery format without admitting legacy consumers."""
+    if preview_readonly_active():
+        raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
+    return _backup_authority(source,destination,owner=owner,offline=offline,checkpoint=checkpoint,keypoint=True)
+
+
+def _rebuild_recovery_cas(workspace,db,refs,checkpoint):
+    """Reconstruct only referenced CAS bytes; staging publication is atomic."""
+    store=ContentStore(workspace/"objects")
+    seen=set()
+    for column,hash_column in (("source_blob","source_sha"),("canonical_blob","canonical_sha")):
+        for rowid,sha,size in db.execute(f"SELECT rowid,{hash_column},length({column}) FROM assets WHERE {column} IS NOT NULL"):
+            checkpoint()
+            require(refs.get(sha)==size,"KEYPOINT_RECOVERY_CAS_INVENTORY")
+            if sha in seen:
+                continue
+            with db.blobopen("assets",column,rowid,readonly=True) as blob:
+                require(store.put_stream(blob,expected_sha=sha,expected_size=size,checkpoint=checkpoint)==(sha,size),
+                        "KEYPOINT_RECOVERY_CAS_DIGEST")
+            store.verify(sha,expected_size=size,checkpoint=checkpoint)
+            seen.add(sha)
+    require(seen==set(refs),"KEYPOINT_RECOVERY_CAS_INVENTORY")
+    return len(seen)
+
+
+def restore_keypoint_authority(bundle,destination,expected_sha,*,owner,checkpoint=lambda:None):
+    """Restore the complete fenced pair and referenced CAS into a new directory.
+
+    The existing manifest SHA is independently retained by the operator.
+    Database bytes remain exact; only disposable referenced CAS is rebuilt.
+    No authority or workspace is opened through legacy mutable entry points.
+    """
+    from .storage_inventory import require_ingest_capacity
+    from .retention import ordinary
+    if preview_readonly_active():
+        raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
+    _owner(owner)
+    bundle=ordinary(_directory(bundle))
+    dest=_destination(destination,bundle)
+    manifest=_load_bundle(bundle,expected_sha,owner,checkpoint)
+    entries=manifest["scopes"]
+    estimate=manifest["authority"]["sizeBytes"]+sum(v["sizeBytes"]+sum(v["cas"].values()) for v in entries.values())
+    require_ingest_capacity(dest.parent,estimated_bytes=2*estimate)
+    with tempfile.TemporaryDirectory(prefix=".keypoint-recovery-",dir=dest.parent) as temporary:
+        root=Path(temporary)/"pair"
+        (root/"scopes").mkdir(parents=True)
+        _copy_verified_database(bundle/AUTHORITY,root/AUTHORITY,manifest["authority"],checkpoint)
+        for key,entry in sorted(entries.items()):
+            workspace=root/"scopes"/key
+            workspace.mkdir()
+            _copy_verified_database(bundle/"scopes"/(key+".sqlite3"),workspace/"studio.sqlite3",entry,checkpoint)
+        versions,count=_verify_recovery_pair(root,checkpoint=checkpoint)
+        reports={}
+        for key,path in sorted(_scope_paths(root).items()):
+            entry=entries[key]
+            with keypoint_readonly_scope(path,root/AUTHORITY),transaction(path) as db:
+                require(_scope_inventory(db,key)=={k:entry[k] for k in ("userId","projectId","cas")},
+                        "KEYPOINT_RECOVERY_SCOPE_INVENTORY")
+                reports[key]={"verifiedCASObjects":_rebuild_recovery_cas(path.parent,db,entry["cas"],checkpoint),
+                              "workspaceVersion":versions[key]}
+        # All database bytes including history and prior receipt/journal facts
+        # must remain identical to the independently anchored bundle.
+        for path,entry in [(root/AUTHORITY,manifest["authority"]),
+                           *((root/"scopes"/k/"studio.sqlite3",v) for k,v in entries.items())]:
+            require(_file_hash(path,checkpoint)=={k:entry[k] for k in ("sha256","sizeBytes")},
+                    "KEYPOINT_RECOVERY_DATABASE_CHANGED")
+        _load_bundle(bundle,expected_sha,owner,checkpoint)
+        _sync_tree(root)
+        checkpoint()
+        _publish_no_replace(root,dest)
+        ContentStore._sync_directory(dest.parent)
+        return {"status":"KEYPOINT_AUTHORITY_AND_REFERENCED_CAS_RESTORED_ISOLATED",
+                "destination":str(dest),"manifestSha256":expected_sha,"owner":owner,
+                "scopes":reports,"verifiedKeypointRevisions":count,"liveAuthorityOverwritten":False,
+                "unreferencedAndExternalFilesRestored":False,"trainingEligible":False}
 
 
 def read_keypoint_snapshot(root,session,identifier,expected,expected_evidence_sha):

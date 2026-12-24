@@ -11,7 +11,7 @@ def object_digest(obj):
     return sha(json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8"))
 
 
-def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
+def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False,keypoint=False):
     """Verify historical local revision/evidence semantics, not remote approval.
 
     The backup BLOB streaming pass has already checked the stored digests.
@@ -68,8 +68,25 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
             policies=json_object(row["policies"])
             require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
             pins={key:canonical(value) for key,value in policies.items()}
-            verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,snapshot["payload"],revision,pins)
-            if has_intent:
+            from .cv2d_keypoint_policy import (PROFILE,verify_keypoint_evidence_set)
+            from .cv2d_revision_draft import _keypoint_iste_ancestor
+            is_point=any(value.get("taskProfile")==PROFILE for value in policies.values())
+            if is_point:
+                require(keypoint,"KEYPOINT_RESTORE_NOT_ADMITTED")
+                intent=None
+                if has_intent:
+                    stored=db.execute("SELECT payload,payload_sha FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                                      (identifier,number)).fetchone()
+                    if stored is not None:
+                        intent=tuple(stored)
+                legacy={k:v for k,v in pins.items() if policies[k].get("taskProfile")!=PROFILE}
+                ancestor=_keypoint_iste_ancestor(db,identifier,number-1,descriptor,snapshot["payload"],
+                    revision,row["provenance"],legacy,intent,successor_evidence=row["evidence"])
+                verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],descriptor,
+                    snapshot["payload"],revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
+            else:
+                verify_evidence_set(row["evidence"],row["evidence_sha"],descriptor,snapshot["payload"],revision,pins)
+            if has_intent and not is_point:
                 # Restore is historical integrity, never current authority or
                 # training admission. The streaming pass bounded every payload.
                 intent=db.execute("""SELECT payload,payload_sha FROM geometry_intent_evidence
@@ -82,7 +99,7 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False):
         checkpoint()
 
 
-def verify(db,tables,checkpoint):
+def verify(db,tables,checkpoint,*,keypoint=False):
     from .ai_provenance import ISTE_AI_MAX_BYTES,_verify_iste_record
     import sqlite3
     for table in ("ai_acceptance_events","mask_operation_events"):
@@ -150,7 +167,7 @@ def verify(db,tables,checkpoint):
     try:
         from .sara_review import local_report,validate_evidence,read
         if "cv2d_revision_drafts" in tables:
-            _verify_cv2d_drafts(db,checkpoint,has_intent="geometry_intent_evidence" in tables)
+            _verify_cv2d_drafts(db,checkpoint,has_intent="geometry_intent_evidence" in tables,keypoint=keypoint)
         seen=set()
         if "augmentation_recipes" in tables:
             for row in db.execute("""SELECT r.asset_id,r.revision,r.actor,r.objects_json,a.operation,

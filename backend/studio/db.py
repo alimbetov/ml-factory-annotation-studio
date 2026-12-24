@@ -424,9 +424,18 @@ def _keypoint_write_transaction(path: Path, *, lock):
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA synchronous=FULL")
-        db.execute("BEGIN IMMEDIATE")
         _check_runtime_schema(db,path.name,keypoint_readonly=True)
         physical=db.execute("PRAGMA user_version").fetchone()[0]
+        # Offline snapshots are closed DELETE-mode SQLite files. Restore keeps
+        # those bytes exact; before the first subsequent edit restore the
+        # ordinary WAL runtime configuration so an interrupted writer can be
+        # reopened through the existing read-only fence without a hot journal.
+        if db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower()!="wal":
+            raise ValueError("KEYPOINT_WAL_REQUIRED")
+        db.execute("BEGIN IMMEDIATE")
+        _check_runtime_schema(db,path.name,keypoint_readonly=True)
+        if db.execute("PRAGMA user_version").fetchone()[0]!=physical:
+            raise ValueError("KEYPOINT_SCHEMA_CHANGED")
         yield db
         _check_runtime_schema(db,path.name,keypoint_readonly=True)
         if db.execute("PRAGMA user_version").fetchone()[0]!=physical:

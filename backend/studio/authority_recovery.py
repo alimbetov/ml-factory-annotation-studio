@@ -98,8 +98,8 @@ def _read_db(path):
     return sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True,timeout=0)
 
 
-def _verify_authority(db,checkpoint):
-    _check_runtime_schema(db,AUTHORITY)
+def _verify_authority(db,checkpoint,*,keypoint=False):
+    _check_runtime_schema(db,AUTHORITY,keypoint_readonly=keypoint)
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ValueError("Authority database integrity failure")
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -223,6 +223,10 @@ def _sync_tree(root):
 
 def backup_authority(source,destination,*,owner,offline,checkpoint=lambda:None):
     """All known scopes, authority writer reservation, per-scope exclusive locks."""
+    return _backup_authority(source,destination,owner=owner,offline=offline,checkpoint=checkpoint,keypoint=False)
+
+
+def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint):
     _owner(owner)
     if offline is not True:raise ValueError("Owner must stop all MOCK clients")
     root=ordinary(_directory(source)); dest=_destination(destination,root)
@@ -240,14 +244,19 @@ def backup_authority(source,destination,*,owner,offline,checkpoint=lambda:None):
                 lockpath=path.parent/".studio.lock"
                 if os.path.lexists(lockpath):file_stat(lockpath)
                 stack.enter_context(FileLock(str(lockpath),timeout=0))
+            if keypoint:
+                # All supported R9 workspace writers share these FileLocks;
+                # the fenced authority has no admitted mutable caller.
+                from .cv2d_keypoint_storage import _verify_recovery_pair
+                _verify_recovery_pair(root,checkpoint=checkpoint)
             estimate=0
             # Hold writer reservations on ALL databases before the first
             # snapshot. A separate read connection performs SQLite backup.
             for path in [auth,*scope_paths.values()]:
-                db=stack.enter_context(closing(connect(path)))
+                db=stack.enter_context(closing(_read_db(path) if keypoint else connect(path)))
                 db.execute("PRAGMA busy_timeout=0")
-                db.execute("BEGIN IMMEDIATE")
-                _check_runtime_schema(db,path.name)
+                db.execute("BEGIN" if keypoint else "BEGIN IMMEDIATE")
+                _check_runtime_schema(db,path.name,keypoint_readonly=keypoint)
                 estimate+=db.execute("PRAGMA page_count").fetchone()[0]*db.execute("PRAGMA page_size").fetchone()[0]
             require_ingest_capacity(dest.parent,estimated_bytes=2*estimate)
             if _scope_paths(root)!=scope_paths:raise ValueError("Authority scope set changed")
@@ -255,14 +264,20 @@ def backup_authority(source,destination,*,owner,offline,checkpoint=lambda:None):
             (stage/"scopes").mkdir()
             entries={}
             with closing(_read_db(stage/AUTHORITY)) as authority:
-                _verify_authority(authority,checkpoint)
+                _verify_authority(authority,checkpoint,keypoint=keypoint)
                 _verify_authority_receipts(authority,set(scope_paths),checkpoint)
                 for key,path in sorted(scope_paths.items()):
                     checkpoint()
                     target=stage/"scopes"/(key+".sqlite3")
                     _snapshot(path,target,checkpoint)
                     with closing(_read_db(target)) as db:
-                        verify_database(db,checkpoint=checkpoint,allow_candidate_v8=True,allow_candidate_v9=True)
+                        if keypoint:
+                            from .workspace_restore import _verify_database
+                            db.execute("BEGIN")
+                            _verify_database(db,checkpoint=checkpoint,allow_candidate_v8=True,
+                                             allow_candidate_v9=True,keypoint=True)
+                        else:
+                            verify_database(db,checkpoint=checkpoint,allow_candidate_v8=True,allow_candidate_v9=True)
                         identity=_scope_inventory(db,key)
                         _check_cross_scope(authority,db,identity["userId"],identity["projectId"])
                     entries[key]={**identity,**_file_hash(target,checkpoint)}
@@ -319,6 +334,16 @@ def _load_bundle(bundle,expected_sha,owner,checkpoint):
     return manifest
 
 
+def _copy_verified_database(source,target,entry,checkpoint):
+    with source.open("rb") as inp,target.open("xb") as out:
+        while chunk:=inp.read(CHUNK):
+            checkpoint()
+            if out.write(chunk)!=len(chunk):raise OSError("Short recovery write")
+        out.flush();os.fsync(out.fileno())
+    if _file_hash(target,checkpoint)!={k:entry[k] for k in ("sha256","sizeBytes")}:
+        raise ValueError("Restored database SHA-256 mismatch")
+
+
 def restore_authority(bundle,destination,expected_sha,*,owner,checkpoint=lambda:None):
     """All-or-nothing isolated directory publication; never replace live authority."""
     _owner(owner)
@@ -357,10 +382,7 @@ def restore_authority(bundle,destination,expected_sha,*,owner,checkpoint=lambda:
                           "legacyArchiveCountWithoutIndependentStoredDigest":report["legacyArchiveCountWithoutIndependentStoredDigest"]}
         source=bundle/AUTHORITY
         target=stage/AUTHORITY
-        with source.open("rb") as inp,target.open("xb") as out:
-            while chunk:=inp.read(CHUNK):checkpoint();out.write(chunk)
-            out.flush();os.fsync(out.fileno())
-        if _file_hash(target,checkpoint)!=manifest["authority"]:raise ValueError("Restored authority SHA-256 mismatch")
+        _copy_verified_database(source,target,manifest["authority"],checkpoint)
         with closing(_read_db(target)) as authority:
             _verify_authority(authority,checkpoint)
             _verify_authority_receipts(authority,set(entries),checkpoint)
@@ -388,12 +410,18 @@ def main():
     backup=commands.add_parser("backup")
     backup.add_argument("source");backup.add_argument("destination");backup.add_argument("--owner",required=True)
     backup.add_argument("--offline",action="store_true",help="Confirm all MOCK clients stopped")
+    backup.add_argument("--keypoint",action="store_true",help="Explicit isolated R9 pair recovery")
     restore=commands.add_parser("restore")
     restore.add_argument("bundle");restore.add_argument("destination");restore.add_argument("--owner",required=True)
     restore.add_argument("--manifest-sha256",required=True)
+    restore.add_argument("--keypoint",action="store_true",help="Explicit isolated R9 pair recovery")
     args=parser.parse_args()
-    result=(backup_authority(args.source,args.destination,owner=args.owner,offline=args.offline)
-            if args.action=="backup" else restore_authority(args.bundle,args.destination,args.manifest_sha256,owner=args.owner))
+    backup_handler,restore_handler=backup_authority,restore_authority
+    if args.keypoint:
+        from .cv2d_keypoint_storage import backup_keypoint_authority,restore_keypoint_authority
+        backup_handler,restore_handler=backup_keypoint_authority,restore_keypoint_authority
+    result=(backup_handler(args.source,args.destination,owner=args.owner,offline=args.offline)
+            if args.action=="backup" else restore_handler(args.bundle,args.destination,args.manifest_sha256,owner=args.owner))
     print(json.dumps(result,indent=2,ensure_ascii=False))
 
 

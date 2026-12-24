@@ -823,7 +823,155 @@ save_keypoint_revision(root,MockSession(user,project),identifier,int(n),sha,json
         assert set(before)<=set(observed)
         assert db.execute("SELECT COUNT(*) FROM annotation_revisions WHERE asset_id=? AND revision>?",
                           (identifier,n)).fetchone()[0]==3
+    _exercise_fenced_recovery(root,session,identifier,first,redo)
     return redo
+
+
+def _exercise_fenced_recovery(root,session,identifier,first,head):
+    from backend.studio.cv2d_keypoint_storage import (backup_keypoint_authority,restore_keypoint_authority,
+        read_keypoint_snapshot,read_keypoint_history_revision,restore_keypoint_revision)
+    from backend.studio.authority_recovery import backup_authority,restore_authority,_key
+    from backend.studio.content_store import ContentStore
+    from backend.studio import cv2d_keypoint_storage as storage
+    from filelock import FileLock,Timeout
+    from contextlib import closing
+    import sqlite3
+    import shutil
+    parent=root.parent
+    bundle=parent/(root.name+"-r9-bundle")
+    restored=parent/(root.name+"-r9-reopened")
+    db=root/"scopes"/_key(session.user_id,session.project_id)/"studio.sqlite3"
+    def dump(path):
+        with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as conn:
+            return list(conn.iterdump()),conn.execute("PRAGMA user_version").fetchone()[0]
+    snapshots={p.relative_to(root):dump(p) for p in root.rglob("*.sqlite3")}
+    with pytest.raises(ValueError):
+        backup_authority(root,bundle,owner="qualification",offline=True)
+    assert not bundle.exists()
+    with FileLock(str(db.parent/".studio.lock"),timeout=0):
+        with pytest.raises(Timeout):
+            backup_keypoint_authority(root,bundle,owner="qualification",offline=True)
+    assert not bundle.exists()
+    if snapshots[db.relative_to(root)][1]==13:
+        import subprocess,sys
+        run=subprocess.run([sys.executable,"-m","backend.studio.authority_recovery","backup",str(root),str(bundle),
+                            "--owner","qualification","--offline","--keypoint"],capture_output=True,timeout=60)
+        assert run.returncode==0,run.stderr.decode(errors="replace")
+        report=json_object(run.stdout)
+    else:
+        report=backup_keypoint_authority(root,bundle,owner="qualification",offline=True)
+    anchor=report["manifestSha256"]
+    frozen={p.relative_to(bundle):digest(p.read_bytes()) for p in bundle.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError):
+        restore_authority(bundle,restored,anchor,owner="qualification")
+    assert not restored.exists()
+    with pytest.raises(ValueError,match="manifest SHA-256"):
+        restore_keypoint_authority(bundle,restored,"0"*64,owner="qualification")
+    assert not restored.exists()
+    old_rebuild=storage._rebuild_recovery_cas
+    def fail(*args):
+        old_rebuild(*args)
+        raise RuntimeError("R9 CAS recovery interruption")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(storage,"_rebuild_recovery_cas",fail)
+        with pytest.raises(RuntimeError,match="CAS recovery interruption"):
+            restore_keypoint_authority(bundle,restored,anchor,owner="qualification")
+    assert not restored.exists()
+    assert not list(parent.glob(".keypoint-recovery-*"))
+    if snapshots[db.relative_to(root)][1]==13:
+        crash_restore="""import os,sys
+from backend.studio import cv2d_keypoint_storage as storage
+storage._publish_no_replace=lambda *a:os._exit(73)
+storage.restore_keypoint_authority(sys.argv[1],sys.argv[2],sys.argv[3],owner="qualification")
+"""
+        crashed=subprocess.run([sys.executable,"-c",crash_restore,str(bundle),str(restored),anchor],
+                               capture_output=True,timeout=60)
+        assert crashed.returncode==73,crashed.stderr.decode(errors="replace")
+        assert not restored.exists()
+        abandoned=set(parent.glob(".keypoint-recovery-*"))
+        assert len(abandoned)==1
+        run=subprocess.run([sys.executable,"-m","backend.studio.authority_recovery","restore",str(bundle),str(restored),
+                            "--owner","qualification","--manifest-sha256",anchor,"--keypoint"],capture_output=True,timeout=60)
+        assert run.returncode==0,run.stderr.decode(errors="replace")
+        result=json_object(run.stdout)
+        assert set(parent.glob(".keypoint-recovery-*"))==abandoned
+    else:
+        result=restore_keypoint_authority(bundle,restored,anchor,owner="qualification")
+    assert result["verifiedKeypointRevisions"]==4
+    assert result["trainingEligible"] is False and result["liveAuthorityOverwritten"] is False
+    assert {p.relative_to(restored):dump(p) for p in restored.rglob("*.sqlite3")}==snapshots
+    manifest=json_object((bundle/"manifest.json").read_bytes())
+    for key,entry in manifest["scopes"].items():
+        ws=restored/"scopes"/key
+        assert digest((ws/"studio.sqlite3").read_bytes())==entry["sha256"]
+        store=ContentStore(ws/"objects")
+        for sha,size in entry["cas"].items():
+            assert store.verify(sha,expected_size=size)==size
+    assert digest((restored/"mock-authority.sqlite3").read_bytes())==manifest["authority"]["sha256"]
+    assert read_keypoint_snapshot(restored,session,identifier,head["revision"],head["evidenceSha256"])==head
+    assert read_keypoint_history_revision(restored,session,identifier,head["revision"],head["evidenceSha256"],
+        target_revision=first["revision"],target_evidence_sha=first["evidenceSha256"])==first
+    if snapshots[db.relative_to(root)][1]==13:
+        # The first write after a closed DELETE-mode snapshot must establish
+        # WAL before the transaction. Kill the real writer before commit and
+        # reopen by the fenced reader, not a raw writable recovery observer.
+        import subprocess,sys
+        script="""import os,sys
+from backend.studio.mock_catalog import MockSession
+from backend.studio.cv2d_keypoint_storage import restore_keypoint_revision
+root,u,p,aid,n,sha,t,target_sha=sys.argv[1:]
+restore_keypoint_revision(root,MockSession(u,p),aid,int(n),sha,target_revision=int(t),
+                          target_evidence_sha=target_sha,checkpoint=lambda phase:os._exit(73))
+"""
+        crashed=subprocess.run([sys.executable,"-c",script,str(restored),session.user_id,session.project_id,
+            identifier,str(head["revision"]),head["evidenceSha256"],str(first["revision"]),first["evidenceSha256"]],
+            capture_output=True,timeout=60)
+        assert crashed.returncode==73,crashed.stderr.decode(errors="replace")
+        assert read_keypoint_snapshot(restored,session,identifier,head["revision"],head["evidenceSha256"])==head
+    appended=restore_keypoint_revision(restored,session,identifier,head["revision"],head["evidenceSha256"],
+                                     target_revision=first["revision"],target_evidence_sha=first["evidenceSha256"])
+    assert appended["revision"]==head["revision"]+1
+    assert read_keypoint_snapshot(restored,session,identifier,appended["revision"],appended["evidenceSha256"])==appended
+    assert {p.relative_to(root):dump(p) for p in root.rglob("*.sqlite3")}==snapshots
+    assert {p.relative_to(bundle):digest(p.read_bytes()) for p in bundle.rglob("*") if p.is_file()}==frozen
+    # Independent manifest is mandatory, but even a newly rehashed manifest
+    # cannot turn invalid typed historical point evidence into valid history.
+    forged=parent/(root.name+"-r9-forged")
+    shutil.copytree(bundle,forged)
+    key=_key(session.user_id,session.project_id)
+    path=forged/"scopes"/(key+".sqlite3")
+    with closing(sqlite3.connect(path)) as conn:
+        trigger=conn.execute("SELECT sql FROM sqlite_master WHERE name='cv2d_revision_drafts_no_update'").fetchone()[0]
+        conn.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+        bad=json_object(first["evidence"])
+        bad["landmarkContent"]["instances"][0]["points"][0]["xy"]=[-5,1]
+        raw=canonical(bad)
+        conn.execute("UPDATE cv2d_revision_drafts SET evidence=?,evidence_sha=? WHERE asset_id=? AND revision=?",
+                     (raw,digest(raw),identifier,first["revision"]))
+        conn.execute(trigger);conn.commit()
+    manifest["scopes"][key].update(sha256=digest(path.read_bytes()),sizeBytes=path.stat().st_size)
+    raw=canonical(manifest)
+    (forged/"manifest.json").write_bytes(raw)
+    refused=parent/(root.name+"-r9-refused")
+    with pytest.raises(ValueError,match="Restore CV2D revision evidence mismatch"):
+        restore_keypoint_authority(forged,refused,digest(raw),owner="qualification")
+    assert not refused.exists()
+    if snapshots[db.relative_to(root)][1]==13:
+        # A self-rehashed closed bundle must not hide an interior point
+        # history gap, even if all surviving candidate rows verify.
+        shutil.copyfile(bundle/"scopes"/(key+".sqlite3"),path)
+        with closing(sqlite3.connect(path)) as conn:
+            trigger=conn.execute("SELECT sql FROM sqlite_master WHERE name='cv2d_revision_drafts_no_delete'").fetchone()[0]
+            conn.execute("DROP TRIGGER cv2d_revision_drafts_no_delete")
+            conn.execute("DELETE FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                         (identifier,first["revision"]+1))
+            conn.execute(trigger);conn.commit()
+        manifest["scopes"][key].update(sha256=digest(path.read_bytes()),sizeBytes=path.stat().st_size)
+        raw=canonical(manifest)
+        (forged/"manifest.json").write_bytes(raw)
+        with pytest.raises(ValueError,match="KEYPOINT_RECOVERY_HISTORY_GAP"):
+            restore_keypoint_authority(forged,refused,digest(raw),owner="qualification")
+        assert not refused.exists()
 
 
 @pytest.mark.parametrize("physical,family",[(13,7),(14,8),(15,9)])
@@ -1115,11 +1263,18 @@ persist_keypoint_snapshot(p["backup"],p["destination"],p["anchor"],owner="qualif
         restore_workspace(standalone,legacy_dest,standalone_sha,
                           allow_candidate_v8=True,allow_candidate_v9=True)
     assert not legacy_dest.exists() and digest(standalone.read_bytes())==standalone_sha
+    if target_family==7:
+        _exercise_persistent_history(destination,session,identifier,result)
     # A downgraded sibling must block even the otherwise valid selected scope.
     with closing(sqlite3.connect(sibling)) as db:
         db.execute(f"PRAGMA user_version={retained_family+3}")
     with pytest.raises(ValueError):
         read_keypoint_snapshot(destination,session,identifier,expected+1,result["evidenceSha256"])
+    from backend.studio.cv2d_keypoint_storage import backup_keypoint_authority
+    mixed=tmp_path/"mixed-fence-backup"
+    with pytest.raises(ValueError):
+        backup_keypoint_authority(destination,mixed,owner="qualification",offline=True)
+    assert not mixed.exists()
     assert {p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}==frozen
 
 

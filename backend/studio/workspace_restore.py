@@ -61,14 +61,21 @@ def _verify_source_family(db,tables,checkpoint):
 
 
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
+    return _verify_database(db,checkpoint=checkpoint,allow_candidate_v8=allow_candidate_v8,
+                            allow_candidate_v9=allow_candidate_v9,keypoint=False)
+
+
+def _verify_database(db,*,checkpoint,allow_candidate_v8,allow_candidate_v9,keypoint):
     # Explicit v8 restore opt-in. The runtime can reopen verified v8 data;
     # qualification and admission to submission/training remain separate.
     from .db import workspace_schema_family, verify_mock_archive_schema, KEYPOINT_SCHEMA_FAMILIES
     physical=db.execute("PRAGMA user_version").fetchone()[0]
     # R9 recovery must verify the entire fenced authority/workspace pair.
     # A retained legacy-only sibling is not an independently restorable v7/v8/v9.
-    if physical in KEYPOINT_SCHEMA_FAMILIES:
+    if (physical in KEYPOINT_SCHEMA_FAMILIES)!=keypoint:
         raise ValueError("KEYPOINT_RESTORE_NOT_ADMITTED")
+    if keypoint and not db.in_transaction:
+        raise ValueError("KEYPOINT_RECOVERY_SNAPSHOT_REQUIRED")
     verify_mock_archive_schema(db,physical)
     version=workspace_schema_family(db)
     if version!=7 and not (allow_candidate_v8 is True and version==8) and not (allow_candidate_v9 is True and version==9):
@@ -171,7 +178,7 @@ def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_c
     for rowid, in db.execute("SELECT rowid FROM mock_submissions"):
         verify_legacy_mock_archive(db,rowid,checkpoint=checkpoint)
     from .restore_provenance import verify
-    verify(db,tables,checkpoint)
+    verify(db,tables,checkpoint,keypoint=keypoint)
     if has_iste:
         from .cv2d_revision_draft import _verify_iste_revision_rows
         _verify_iste_revision_rows(db,checkpoint=checkpoint)
