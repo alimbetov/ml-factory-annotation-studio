@@ -24,6 +24,7 @@ def test_studio_keypoint_switch_keeps_geometry_and_legacy_database(tmp_path, mon
     window.resize(1280,800)
     window.show()
     app.processEvents()
+    window.load_asset(asset["id"])
     assert window.asset["id"]==asset["id"]
     original=copy.deepcopy(window.asset)
     normal_canvas=window.canvas

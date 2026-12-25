@@ -2956,7 +2956,7 @@ class StudioWindow(QMainWindow):
             concept_ui.install(self,inspector_page("Concept"))
         right_l = inspector_page("AUG")
         right_l.addWidget(self._heading("Source-Aware ROI Augmentation"))
-        self.augment_btn = QPushButton("Аугментация · MOCK…")
+        self.augment_btn = QPushButton("Source-Aware ROI Augmentation")
         self.augment_btn.setObjectName("augment_button")
         self.augment_btn.clicked.connect(self.open_augmentation)
         right_l.addWidget(self.augment_btn)
@@ -5116,7 +5116,7 @@ class StudioWindow(QMainWindow):
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
         augmentation_enabled=self._job is None and self.keypoint_panel is None
-        self.augment_btn.setEnabled(augmentation_enabled)
+        self.augment_btn.setEnabled(augmentation_enabled and self.augmentation_entry()[0]=="READY")
         self.mock_augmentation_btn.setEnabled(augmentation_enabled)
         augmentation_hint=self.augmentation_entry()[1]
         self.augment_btn.setToolTip(augmentation_hint)
