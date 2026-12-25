@@ -1460,7 +1460,7 @@ def test_keypoint_true_segmentation_coco_support_and_boundary(kind,monkeypatch):
     with pytest.raises(ValueError,match="KEYPOINT_MASK_AREA"):
         build_keypoint_evidence_set(d,t,revision,claims,content,geometry_intent=proof)
 
-def test_native_canvas_keypoint_gestures_share_history_and_guard_context():
+def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
@@ -1490,6 +1490,21 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context():
         QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
         QTest.mouseMove(canvas,end,20)
         assert canvas._keypoint_gesture is not None and not canvas._undo
+        # Repeated pointer positions must not schedule redundant paint work.
+        from PySide6.QtCore import QPointF
+        with monkeypatch.context() as patch:
+            updates=[]
+            patch.setattr(canvas,"update",lambda:updates.append(True))
+            canvas._move_keypoint_preview(QPointF(end))
+            updates.clear()
+            canvas._move_keypoint_preview(QPointF(end))
+            assert not updates
+            canvas._move_keypoint_preview(QPointF(-100,-100))
+            assert updates==[True] and canvas._keypoint_preview is None
+            canvas._move_keypoint_preview(QPointF(-100,-100))
+            assert updates==[True]
+            canvas._move_keypoint_preview(QPointF(end))
+            assert updates==[True,True]
         QTest.keyClick(canvas,Qt.Key.Key_Escape)
         QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
         assert canvas.landmarks==value and not canvas._undo

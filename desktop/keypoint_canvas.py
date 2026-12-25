@@ -133,7 +133,8 @@ class KeypointCanvasMixin:
                 if point["state"] not in UNLOCATED:raise ValueError("Точка уже размечена; используйте перемещение")
                 state="VISIBLE"
             else:
-                candidates=[]
+                best=None
+                best_key=None
                 rect=self.image_rect()
                 left,top,width,height=rect.left(),rect.top(),rect.width(),rect.height()
                 iw,ih=self.image.width(),self.image.height()
@@ -144,9 +145,12 @@ class KeypointCanvasMixin:
                         dx=left+(x+0.5)*width/iw-px
                         dy=top+(y+0.5)*height/ih-py
                         distance=dx**2+dy**2
-                        if distance<=12**2:candidates.append((distance,p["id"]!=slot,i,p))
-                if not candidates:return
-                point=min(candidates,key=lambda entry:entry[:3])[3]
+                        if distance<=12**2:
+                            key=(distance,p["id"]!=slot,i)
+                            if best_key is None or key<best_key:
+                                best_key,best=key,p
+                if best is None:return
+                point=best
                 slot=point["id"]
                 if self.keypoint_selection!=(identifier,slot):
                     self.select_keypoint(identifier,slot)
@@ -157,9 +161,11 @@ class KeypointCanvasMixin:
         except (ValueError,MemoryError) as exc:self.editBlocked.emit(str(exc))
 
     def _move_keypoint_preview(self,position):
-        try:self._keypoint_preview=self._keypoint_coordinate(position)
-        except ValueError:self._keypoint_preview=None
-        self.update()
+        try:preview=self._keypoint_coordinate(position)
+        except ValueError:preview=None
+        if preview!=self._keypoint_preview:
+            self._keypoint_preview=preview
+            self.update()
 
     def _finish_keypoint(self,position):
         identifier,slot,state,start,original=self._keypoint_gesture
