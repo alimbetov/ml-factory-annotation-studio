@@ -202,3 +202,23 @@ def test_qt_sara_four_origins(tmp_path,monkeypatch,origin):
         assert MockOutbox(studio,session,authority).send(job["id"])==receipt
     with transaction(authority.db) as db:
         assert db.execute("SELECT count(*) FROM semantic_mock_receipts").fetchone()[0]==2
+
+
+def test_disabled_feedback_ignores_non_mouse_events_before_widget_access(monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QWidget, QLabel
+    from desktop import studio_icons
+    app=QApplication.instance() or QApplication([])
+    root=QWidget()
+    status=QLabel(root)
+    feedback=studio_icons.DisabledActionFeedback(root,lambda button:"disabled",status)
+    try:
+        with monkeypatch.context() as patch:
+            def unexpected_validation(obj):
+                pytest.fail("Unrelated event must not inspect widget validity")
+            patch.setattr(studio_icons,"isValid",unexpected_validation)
+            for kind in (QEvent.Type.DeferredDelete,QEvent.Type.ChildRemoved,QEvent.Type.Timer):
+                assert feedback.eventFilter(root,QEvent(kind)) is False
+    finally:
+        app.removeEventFilter(feedback)
+        root.close()

@@ -137,12 +137,15 @@ class DisabledActionFeedback(QObject):
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if self._handling or not isValid(self.root):
+        # Application-wide filters receive teardown and worker-related events too.
+        # Do not inspect widget wrappers for unrelated events.
+        if self._handling or event.type() != QEvent.Type.MouseButtonPress:
             return False
-        if (event.type() != QEvent.Type.MouseButtonPress
-                or event.button() != Qt.MouseButton.LeftButton
-                or not isinstance(watched, QWidget)
+        if (not isinstance(watched, QWidget)
                 or not isValid(watched)
+                or not isValid(self)
+                or not isValid(self.root)
+                or event.button() != Qt.MouseButton.LeftButton
                 or not self.root.isVisible()):
             return False
         self._handling = True
