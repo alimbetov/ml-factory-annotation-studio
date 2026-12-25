@@ -2345,6 +2345,7 @@ class StudioWindow(QMainWindow):
     def __init__(self, studio: Studio = None, *, keypoint=None):
         super().__init__()
         self.keypoint_panel=None
+        self._keypoint_disabled=[]
         if keypoint is not None:
             if studio is not None:raise ValueError("KEYPOINT_STUDIO_CONTEXT")
             # The normal mutable workspace is intentionally not opened in R9.
@@ -3777,13 +3778,38 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs.tabBar().setEnabled(False)
         self.keypoint_panel=panel
         self.keypoints_toggle.setText("Вернуться к Geometry")
-        self.left_panel.setEnabled(False)
-        self.tool_rail.setEnabled(False)
-        self.save_btn.setEnabled(False)
-        self.undo_btn.setEnabled(False)
-        self.redo_btn.setEnabled(False)
+        self._set_keypoint_geometry_controls_enabled(False)
         panel.canvas.setFocus()
         self.status.setText("Keypoints · проверенная изолированная R9-ревизия; сохранение только через версионный R9-контракт.")
+
+    def _set_keypoint_geometry_controls_enabled(self, enabled):
+        """Prevent hidden Geometry actions from mutating legacy state in R9 mode."""
+        if not enabled:
+            visited=set()
+            self._keypoint_disabled=[]
+            def lock_layout(layout):
+                for index in range(layout.count()):
+                    item=layout.itemAt(index)
+                    widget=item.widget()
+                    if widget is not None and id(widget) not in visited:
+                        visited.add(id(widget))
+                        self._keypoint_disabled.append((widget,widget.isEnabled()))
+                        widget.setEnabled(False)
+                    elif item.layout() is not None:
+                        lock_layout(item.layout())
+            for layout in (self.editor_common_layout,self.editor_view_layout,
+                           self.editor_actions_layout):
+                lock_layout(layout)
+            for widget in (self.left_panel,self.tool_rail,self.materials_btn,
+                           self.inspector_btn,self.focus_btn):
+                if id(widget) not in visited:
+                    visited.add(id(widget))
+                    self._keypoint_disabled.append((widget,widget.isEnabled()))
+                    widget.setEnabled(False)
+        else:
+            for widget,was_enabled in self._keypoint_disabled:
+                widget.setEnabled(was_enabled)
+            self._keypoint_disabled.clear()
 
     def leave_keypoints(self):
         """Return to the intact Geometry canvas, with an explicit dirty guard."""
@@ -3800,9 +3826,11 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs.setCurrentIndex(0)
         self.keypoint_panel=None
         self.keypoints_toggle.setText("Keypoints · R9…")
-        self.left_panel.setEnabled(True)
-        self.tool_rail.setEnabled(True)
+        self._set_keypoint_geometry_controls_enabled(True)
         self.canvas.show()
+        # Both widgets were reparented out of KeypointPanel by Qt layouts.
+        panel.canvas.deleteLater()
+        panel.inspector.deleteLater()
         panel.deleteLater()
         self.update_state()
         self.canvas.setFocus()
@@ -5072,6 +5100,9 @@ class StudioWindow(QMainWindow):
                 state += " · есть несохранённые изменения"
             mask_note = "  ·  точная маска COCO RLE" if any("maskRle" in obj for obj in self.canvas.objects) else ""
             self.image_meta.setText(f"{self.asset['width']} × {self.asset['height']} px  ·  {state}  ·  {self.asset.get('imageDisposition', 'UNLABELED')}  ·  ревизия {self.asset['revision']}{mask_note}")
+        if self.keypoint_panel is not None:
+            for widget,_ in self._keypoint_disabled:
+                widget.setEnabled(False)
             self.image_meta.setToolTip(self.image_meta.text())
 
     def reset_material_context(self, reason):
