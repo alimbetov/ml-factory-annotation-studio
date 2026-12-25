@@ -226,7 +226,7 @@ def backup_authority(source,destination,*,owner,offline,checkpoint=lambda:None):
     return _backup_authority(source,destination,owner=owner,offline=offline,checkpoint=checkpoint,keypoint=False)
 
 
-def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint):
+def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint,active_studio=None):
     _owner(owner)
     if offline is not True:raise ValueError("Owner must stop all MOCK clients")
     root=ordinary(_directory(source)); dest=_destination(destination,root)
@@ -236,6 +236,16 @@ def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint):
     if any(p.name not in allowed for p in root.iterdir()):
         raise ValueError("Unknown authority root entries; manual reconciliation required")
     scope_paths=_scope_paths(root)
+    active_path=None
+    if active_studio is not None:
+        # Only the live, process-held Studio lock may be borrowed by the
+        # modal MOCK bootstrap. Other scopes still require exclusive locks.
+        from .service import Studio
+        if (keypoint or not isinstance(active_studio,Studio) or active_studio.lock is None
+                or not active_studio.lock.is_locked or active_studio.db_path not in scope_paths.values()
+                or Path(active_studio.lock.lock_file)!=active_studio.workspace/".studio.lock"):
+            raise ValueError("KEYPOINT_BOOTSTRAP_ACTIVE_STUDIO_LOCK")
+        active_path=active_studio.db_path
     stage=Path(tempfile.mkdtemp(prefix=".mock-backup-",dir=dest.parent))
     try:
         with ExitStack() as stack:
@@ -243,7 +253,8 @@ def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint):
             for key,path in sorted(scope_paths.items()):
                 lockpath=path.parent/".studio.lock"
                 if os.path.lexists(lockpath):file_stat(lockpath)
-                stack.enter_context(FileLock(str(lockpath),timeout=0))
+                lock=active_studio.lock if path==active_path else FileLock(str(lockpath),timeout=0)
+                stack.enter_context(lock.acquire(timeout=0))
             if keypoint:
                 # All supported R9 workspace writers share these FileLocks;
                 # the fenced authority has no admitted mutable caller.
@@ -257,6 +268,9 @@ def _backup_authority(source,destination,*,owner,offline,checkpoint,keypoint):
                 db.execute("PRAGMA busy_timeout=0")
                 db.execute("BEGIN" if keypoint else "BEGIN IMMEDIATE")
                 _check_runtime_schema(db,path.name,keypoint_readonly=keypoint)
+                if path==active_path and db.execute(
+                    "SELECT 1 FROM desktop_jobs WHERE state='RUNNING' LIMIT 1").fetchone():
+                    raise ValueError("KEYPOINT_BOOTSTRAP_ACTIVE_JOB")
                 estimate+=db.execute("PRAGMA page_count").fetchone()[0]*db.execute("PRAGMA page_size").fetchone()[0]
             require_ingest_capacity(dest.parent,estimated_bytes=2*estimate)
             if _scope_paths(root)!=scope_paths:raise ValueError("Authority scope set changed")

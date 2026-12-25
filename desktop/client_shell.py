@@ -167,6 +167,7 @@ class ClientWindow(StudioWindow):
         self.logout_requested = False
         self.authority = authority
         studio.protected_roots.add(authority.root)
+        studio.protected_roots.add(authority.root.parent/(authority.root.name+"-keypoints"))
         self.task_repository = MockTaskRepository(authority,session)
         self.taxonomy_repository = MockTaxonomyRepository(authority,session)
         self.intake = MockIntake(studio, session, authority)
@@ -1181,7 +1182,7 @@ class ClientWindow(StudioWindow):
         return items
 
     def open_page(self, page):
-        if self._job is not None:
+        if self._job is not None or getattr(self,"_keypoint_bootstrap_active",False):
             return
         if self.keypoint_panel is not None and page is not self.editor_page:
             if not self.leave_keypoints():return

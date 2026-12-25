@@ -2441,9 +2441,9 @@ class StudioWindow(QMainWindow):
         self.theme_choice.setCurrentIndex(0 if self._ui_settings.value("editor/theme","dark")=="dark" else 1)
         self.theme_choice.currentIndexChanged.connect(self.apply_theme)
         header.addWidget(self.theme_choice)
-        self.keypoints_toggle=QPushButton("Keypoints · R9…")
+        self.keypoints_toggle=QPushButton("Keypoints…")
         self.keypoints_toggle.setObjectName("keypoints_studio_toggle")
-        self.keypoints_toggle.setToolTip("Открыть проверенную R9-ревизию в этом StudioWindow")
+        self.keypoints_toggle.setToolTip("Выбрать схему Keypoints или открыть сохранённую разметку")
         self.keypoints_toggle.clicked.connect(self.toggle_keypoints)
         header.addWidget(self.keypoints_toggle)
         self.mock_augmentation_btn=QPushButton("Аугментация · MOCK")
@@ -3178,6 +3178,7 @@ class StudioWindow(QMainWindow):
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
             return
+        if getattr(self,"_keypoint_bootstrap_active",False):return
         if self.keypoint_panel is not None:
             self.status.setText("Сначала закройте Keypoints R9.")
             return
@@ -3351,6 +3352,8 @@ class StudioWindow(QMainWindow):
         return False,{},False,False,version,"Для Geometry Intent откройте проектный редактор."
 
     def load_asset(self, identifier):
+        if getattr(self,"_keypoint_bootstrap_active",False):
+            raise ValueError("KEYPOINT_BOOTSTRAP_ACTIVE: дождитесь окончания подготовки.")
         if self.keypoint_panel is not None:
             raise ValueError("KEYPOINT_STUDIO_CONTEXT_ACTIVE: сначала закройте Keypoints R9.")
         # Read and validate the new material before changing any editor authority.
@@ -3758,7 +3761,7 @@ class StudioWindow(QMainWindow):
         if self.keypoint_panel is not None:
             self.leave_keypoints()
             return
-        if self._job is not None:
+        if self._job is not None or getattr(self,"_keypoint_bootstrap_active",False):
             self.status.setText("Keypoints: завершите текущую фоновую операцию.")
             return
         if self.asset is None:
@@ -3773,14 +3776,21 @@ class StudioWindow(QMainWindow):
         if self._asset_selection_timer.isActive():
             self._asset_selection_timer.stop()
             self._restore_asset_selection()
-        from desktop.keypoint_studio import KeypointContextDialog
+        from desktop.keypoint_studio import KeypointContextDialog,studio_session,managed_context
         from desktop.keypoint_editor import KeypointPanel
-        panel=None
+        panel=context=None
         try:
-            context=KeypointContextDialog(self,self.asset["id"])
-            if context.exec()!=QDialog.DialogCode.Accepted:
-                return
-            panel=KeypointPanel(self,*context.context())
+            session=studio_session(self)
+            key=(session.user_id,session.project_id) if session else None
+            configured=bool(os.environ.get("MLF_KEYPOINT_ROOT") or getattr(self,"_keypoint_roots",{}).get(key))
+            if session is not None and getattr(self,"authority",None) is not None and not configured:
+                pin=managed_context(self,session,self.asset["id"])
+                if pin is None:return
+            else:
+                context=KeypointContextDialog(self,self.asset["id"])
+                if context.exec()!=QDialog.DialogCode.Accepted:return
+                pin=context.context()
+            panel=KeypointPanel(self,*pin)
             # Never silently co-edit a different legacy geometry/image authority.
             if panel.canvas.objects!=self.canvas.objects or panel.canvas.image!=self.canvas.image:
                 raise ValueError("KEYPOINT_STUDIO_ASSET_MISMATCH: R9 image/geometry differs from current material")
@@ -3874,7 +3884,7 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs.setCurrentIndex(0)
         self.keypoint_panel=None
         self.setAcceptDrops(self._keypoint_accept_drops)
-        self.keypoints_toggle.setText("Keypoints · R9…")
+        self.keypoints_toggle.setText("Keypoints…")
         self._set_keypoint_geometry_controls_enabled(True)
         self.canvas.show()
         # Both widgets were reparented out of KeypointPanel by Qt layouts.
@@ -5520,6 +5530,8 @@ class StudioWindow(QMainWindow):
             f"Проверено объектов SHA-256: {count}. Исходная БД сохранена."))
 
     def closeEvent(self, event):
+        if getattr(self,"_keypoint_bootstrap_active",False):
+            event.ignore();return
         if self.keypoint_panel is not None and not hasattr(self,"studio"):
             if self.keypoint_panel.confirm_close():event.accept()
             else:event.ignore()

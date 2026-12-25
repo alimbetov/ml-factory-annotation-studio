@@ -8,8 +8,8 @@ import re
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from backend.studio.mock_catalog import MockSession
@@ -124,3 +124,95 @@ class KeypointContextDialog(QDialog):
             QMessageBox.warning(self,"Keypoints: некорректный контекст",str(exc))
             return
         super().accept()
+
+
+class KeypointPresetDialog(QDialog):
+    """Choose exact candidate definitions for existing material categories."""
+    def __init__(self,parent,*,registration_required=False):
+        super().__init__(parent)
+        from backend.studio.cv2d_keypoint_bootstrap import PRESETS
+        self.setWindowTitle("Keypoints · схема разметки")
+        self.resize(570,420)
+        layout=QVBoxLayout(self)
+        note=QLabel("Выберите схему для каждого нужного класса сохранённых объектов. "
+                    "Готовые исходные схемы предназначены для ручного MOCK-черновика, "
+                    "не являются квалифицированным анатомическим стандартом. "
+                    "Для Face 468/478 доступны контурные связи, не полная триангуляция.")
+        note.setWordWrap(True);layout.addWidget(note)
+        form=QFormLayout();body=QWidget();body.setLayout(form)
+        self.choices={}
+        for cid in sorted({obj["categoryId"] for obj in parent.asset["objects"]}):
+            combo=QComboBox();combo.addItem("Без Keypoints",None)
+            for key,label in PRESETS.items():combo.addItem(label,key)
+            form.addRow(parent.canvas.categories.get(cid,cid),combo)
+            self.choices[cid]=combo
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(body);layout.addWidget(scroll,1)
+        self.coverage=QCheckBox("Подтверждаю полноту объектов выбранных классов (иначе UNKNOWN)")
+        self.coverage.setToolTip("Это факт покрытия объектов, не подтверждение точек, анатомии или допуска к обучению. "
+                                 "Выбранное значение фиксируется в этой цепочке черновика.")
+        layout.addWidget(self.coverage)
+        self.registration=QCheckBox("Зарегистрировать фото локально в MOCK (сохраняется при отмене)")
+        self.registration.setToolTip("Не сетевой upload. Не используйте конфиденциальные материалы. "
+                                     "Регистрация и взятие задания сохранятся даже при отмене подготовки Keypoints.")
+        self.registration.setVisible(registration_required)
+        self.registration_required=registration_required
+        layout.addWidget(self.registration)
+        self.offline=QCheckBox("Другие MOCK-клиенты остановлены; создать изолированную копию")
+        layout.addWidget(self.offline)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        self.ok=buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok.setText("Создать черновик")
+        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        for combo in self.choices.values():combo.currentIndexChanged.connect(self._sync)
+        self.offline.toggled.connect(self._sync);self.registration.toggled.connect(self._sync);self._sync()
+
+    def selection(self):
+        return {cid:combo.currentData() for cid,combo in self.choices.items() if combo.currentData() is not None}
+
+    def _sync(self,*_):
+        self.ok.setEnabled(bool(self.selection()) and self.offline.isChecked()
+                           and (not self.registration_required or self.registration.isChecked()))
+
+    def accept(self):
+        if self.ok.isEnabled():super().accept()
+
+
+def managed_context(parent,session,identifier):
+    """Normal scoped MOCK route, no external directory/identity/SHA input."""
+    from backend.studio.cv2d_keypoint_bootstrap import (managed_root,initialize_mock_keypoints,
+                                                       reopen_mock_keypoints,local_registration_required)
+    from desktop.keypoint_augmentation import KeypointAugmentationDialog
+    root=managed_root(parent.authority,session,identifier)
+    expected=parent.asset["revision"]
+    if root.exists():
+        try:return reopen_mock_keypoints(parent.authority,session,identifier,expected)
+        except ValueError as exc:
+            if str(exc) in ("KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED","KEYPOINT_BOOTSTRAP_TAXONOMY_CHANGED"):
+                raise ValueError("Keypoints: текущая ревизия Geometry или классификатора изменена. "
+                                 "Существующая копия сохранена; автоматическая замена запрещена. "
+                                 + str(exc)) from exc
+            raise
+    if expected<1 or not parent.asset["objects"]:
+        raise ValueError("Keypoints: сначала сохраните объекты с опорным прямоугольником или допущенным Geometry Intent.")
+    registration=local_registration_required(parent.studio,session,parent.authority,identifier,expected)
+    dialog=KeypointPresetDialog(parent,registration_required=registration)
+    if dialog.exec()!=QDialog.DialogCode.Accepted:return None
+    selected,coverage=dialog.selection(),dialog.coverage.isChecked()
+    confirmed=dialog.offline.isChecked()
+    register_local=dialog.registration.isChecked()
+    studio,authority=parent.studio,parent.authority
+    def operation(control):
+        control.progress("Проверка схем и создание изолированного черновика…")
+        return initialize_mock_keypoints(studio,session,authority,identifier,expected,selected,coverage,
+            confirmed=confirmed,register_local=register_local,
+            checkpoint=control.checkpoint,before_publish=control.publish)
+    progress=KeypointAugmentationDialog(parent,operation,title="Keypoints · подготовка",label="Keypoints bootstrap")
+    parent._keypoint_bootstrap_active=True
+    try:progress.exec()
+    finally:parent._keypoint_bootstrap_active=False
+    if progress.job.cancelled:
+        parent.status.setText(progress.job.error);return None
+    if progress.job.error:raise ValueError(progress.job.error)
+    if progress.job.result is None:return None
+    root,number,sha=progress.job.result
+    return root,session,identifier,number,sha

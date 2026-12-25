@@ -27,6 +27,8 @@ def main():
     from backend.studio.service import DesktopStudio
     from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
     from desktop.client_shell import ClientWindow
+    from backend.studio.cv2d_keypoint_bootstrap import preset_definitions
+    assert {len(d["slots"]) for d in preset_definitions("002002000").values()}=={5,17,21,68,468,478}
     app=QApplication([])
     with tempfile.TemporaryDirectory(prefix="mlf-frozen-") as d:
         root=Path(d)

@@ -5,15 +5,15 @@ from desktop.jobs import StudioJob
 
 
 class KeypointAugmentationDialog(QDialog):
-    def __init__(self,parent,operation):
+    def __init__(self,parent,operation,*,title="Keypoints · аугментация",label="Keypoints HFLIP"):
         super().__init__(parent)
-        self.setWindowTitle("Keypoints · аугментация")
+        self.setWindowTitle(title)
         layout=QVBoxLayout(self)
         self.message=QLabel("Подготовка…");self.message.setWordWrap(True)
         layout.addWidget(self.message)
         bar=QProgressBar();bar.setRange(0,0);layout.addWidget(bar)
         self.cancel=QPushButton("Отменить");layout.addWidget(self.cancel)
-        self.job=StudioJob(operation,self,label="Keypoints HFLIP")
+        self.job=StudioJob(operation,self,label=label)
         self.job.progress.connect(self.message.setText)
         self.job.finished.connect(self.accept)
         self.cancel.clicked.connect(self.reject)

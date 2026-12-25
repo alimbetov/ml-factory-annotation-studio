@@ -32,7 +32,9 @@ def main():
         args=[sys.executable,"-m","PyInstaller","--noconfirm","--clean","--onedir","--windowed",
               "--name",name,"--paths",str(ROOT),"--distpath",str(out/"dist"),
               "--workpath",str(out/"work"),"--specpath",str(out),
-              "--collect-submodules","backend.studio",str(ROOT/"scripts"/"frozen_desktop_entry.py")]
+              "--collect-submodules","backend.studio",
+              "--add-data",str(ROOT/"docs"/"qualification"/"keypoints-g0-face-hand-sources.json")+":docs/qualification",
+              str(ROOT/"scripts"/"frozen_desktop_entry.py")]
         if a.onnx:
             import importlib.util
             if any(importlib.util.find_spec(n) is not None for n in ("torch","torchvision")):

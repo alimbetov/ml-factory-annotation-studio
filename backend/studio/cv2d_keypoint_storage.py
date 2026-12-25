@@ -309,7 +309,7 @@ def _check_observations(context,before,after):
     return after
 
 
-def resolve_keypoint_head(root,session,identifier):
+def resolve_keypoint_head(root,session,identifier,*,legacy_revision=None,expected_taxonomy_sha=None):
     """Resolve the current verified DRAFT pin for the selected R9 material.
 
     Discovery and evidence verification share one read transaction. Subsequent
@@ -318,11 +318,19 @@ def resolve_keypoint_head(root,session,identifier):
     root=_directory(root)
     _verify_fenced_scopes(root)
     with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        if expected_taxonomy_sha is not None:
+            require(descriptor.sha256==expected_taxonomy_sha,"KEYPOINT_BOOTSTRAP_TAXONOMY_CHANGED")
         with transaction(studio.db_path) as db:
             _integrity(db)
             number=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
                               (identifier,)).fetchone()[0]
             require(type(number) is int and number>0,"KEYPOINT_R9_HEAD_MISSING")
+            if legacy_revision is not None:
+                first=db.execute("""SELECT MIN(revision) FROM cv2d_revision_drafts WHERE asset_id=?
+                    AND json_extract(CAST(evidence AS TEXT),'$.schemaVersion') IN (?,?,?)""",
+                    (identifier,EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION)).fetchone()[0]
+                require(type(legacy_revision) is int and first==legacy_revision+1,
+                        "KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED")
             _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
             row=_task_evidence_row(db,identifier,number,provenance)
             result,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,

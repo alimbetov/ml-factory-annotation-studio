@@ -18,7 +18,7 @@ def prepared(tmp_path,request):
     from backend.studio.mock_review import MockReview
     from backend.studio.cv2d_policy_authority import _ensure
     from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
-    from backend.studio.service import Studio
+    from backend.studio.service import Studio,DesktopStudio
     from backend.studio.source_local import register
     from backend.studio.cv2d_revision_draft import _context
     from backend.studio.authority_recovery import backup_authority
@@ -26,36 +26,53 @@ def prepared(tmp_path,request):
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
     session=MockSession("annotator-a","plants")
     workspace=workspace_for(authority.root,session)
-    with Studio(workspace) as studio:
+    factory=DesktopStudio if request.param=="bootstrap-prepared" else Studio
+    with factory(workspace) as studio:
         MockIntake(studio,session,authority)
         d,t=TaxonomyAuthority(authority).current(session)
         cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
-        path=tmp_path/"root.png";image=Image.new("RGB",(7,3),(10,20,30))
+        path=tmp_path/"root.png";image=Image.new("RGB",(64,48) if request.param=="bootstrap-prepared" else (7,3),(10,20,30))
         image.putpixel((0,1),(250,0,0));image.save(path)
         asset=studio.import_file(path);identifier=asset["id"]
         studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
-        source=register(studio,session,authority,identifier,confirmed=True)
-        authority.change_lease(session,source.task_id,0,"claim")
+        if request.param=="bootstrap-prepared":
+            from backend.studio.preparation import Recipe
+            asset=studio.prepare_image(identifier,0,Recipe(crop=(8,8,32,24)))
+            identifier=asset["id"]
+        if request.param not in ("bootstrap-local","bootstrap-prepared"):
+            source=register(studio,session,authority,identifier,confirmed=True)
+            authority.change_lease(session,source.task_id,0,"claim")
         MockOutbox(studio,session,authority);MockReview(authority)
         with transaction(authority.db,write=True) as db:_ensure(db)
         objects=[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}]
-        if request.param=="multi":
+        if request.param in ("multi","bootstrap-multi"):
             objects.append(dict(objects[0],id="obj-2",categoryId="PL-HEALTHY"))
-        if request.param in ("intent","segmentation"):
+        if request.param in ("intent","segmentation","bootstrap-intent","bootstrap-segmentation"):
             from backend.studio.cv2d_task_policy import build_policy
             from backend.studio.cv2d_policy_authority import publish
             from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
             base=studio.save(identifier,0,[])
-            profile="INSTANCE_SEGMENTATION" if request.param=="segmentation" else "OBJECT_DETECTION"
+            profile="INSTANCE_SEGMENTATION" if request.param.endswith("segmentation") else "OBJECT_DETECTION"
             detection=build_policy(d,t,profile,domain="wire-intent",
                 guideline_version="1",guideline_text="Review bounds.")
             publish(authority,"taxonomy-admin-plants",detection)
             draft=save_runtime_geometry_draft(studio,session,authority,identifier,base["revision"],
                 objects,[claim(detection)],{"obj":({"intent":"REGION_CONTOUR","sourceTool":"DRAW"}
-                    if request.param=="segmentation" else {"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"})},
+                    if request.param.endswith("segmentation") else {"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"})},
                 migrate=True)["asset"]
         else:
             draft=studio.save(identifier,0,objects)
+        if request.param=="bootstrap-classification":
+            from backend.studio.cv2d_task_policy import build_policy
+            from backend.studio.cv2d_policy_authority import publish
+            from backend.studio.cv2d_revision_draft import save_task_draft
+            classifier=build_policy(d,t,"CLASSIFICATION",domain="material",
+                classification_mode="MULTI_LABEL",guideline_version="1",guideline_text="Review material.")
+            publish(authority,"taxonomy-admin-plants",classifier)
+            draft=save_task_draft(studio,session,authority,identifier,draft["revision"],
+                [(classifier,digest(classifier),{"classStates":{"001001000":"POSITIVE"},"domainComplete":True})])["asset"]
+        if request.param.startswith("bootstrap"):
+            return tmp_path,authority.root,session,identifier,draft,(classifier if request.param=="bootstrap-classification" else None)
         p=kp_policy(d,t,schema=dict(wide_schema(17),definitionId="demo-17")) if request.param=="multi" else kp_policy(d,t)
         claims=[claim(p)]
         with preview_readonly_scope(),transaction(studio.db_path) as db:
@@ -473,3 +490,126 @@ def test_schema_selector_switches_exact_pinned_definitions(prepared):
         assert panel.canvas.landmarks==original and not panel.canvas.keypoint_dirty()
     finally:
         window.close();window.deleteLater();app.processEvents()
+
+@pytest.mark.parametrize("prepared",["bootstrap-multi","bootstrap-intent","bootstrap-segmentation","bootstrap-local","bootstrap-prepared","bootstrap-classification"],indirect=True)
+def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
+    """First-use native MOCK route with exact source-defined candidate slots."""
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from PySide6.QtCore import QTimer
+    from desktop.client_shell import ClientWindow
+    from desktop.keypoint_studio import KeypointPresetDialog
+    from backend.studio.service import DesktopStudio
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.cv2d_keypoint_bootstrap import managed_root,preset_definitions,reopen_mock_keypoints
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor
+    from backend.studio.authority_recovery import backup_authority
+    from filelock import Timeout
+    tmp,root,session,identifier,draft,classifier=prepared
+    authority=MockCatalog(root,mlh915=True)
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.delenv("MLF_KEYPOINT_ROOT",raising=False)
+    destination=managed_root(authority,session,identifier)
+    assert not destination.exists()
+    definitions=preset_definitions("002002000")
+    assert {len(d["slots"]) for d in definitions.values()}=={5,17,21,68,468,478}
+    assert len(definitions["face478"]["edges"])==132
+    assert definitions["face468"]["hflip"] is None
+    seen=[];warnings=[]
+    original_exec=KeypointPresetDialog.exec
+    def select(dialog):
+        seen.append(dialog)
+        assert not dialog.ok.isEnabled()
+        for cid,combo in dialog.choices.items():
+            assert combo.count()==8
+            key="body17" if cid=="PL-DAMAGE" else "face478"
+            combo.setCurrentIndex(combo.findData(key))
+        assert not dialog.ok.isEnabled()
+        dialog.offline.setChecked(True);dialog.coverage.setChecked(True)
+        if dialog.registration_required:
+            assert not dialog.ok.isEnabled()
+            dialog.registration.setChecked(True)
+        assert dialog.ok.isEnabled()
+        QTimer.singleShot(0,dialog.accept)
+        return original_exec(dialog)
+    monkeypatch.setattr(KeypointPresetDialog,"exec",select)
+    monkeypatch.setattr(QMessageBox,"warning",lambda *args:warnings.append(str(args[-1])) or QMessageBox.StandardButton.Ok)
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        # General offline backup still rejects an occupied workspace.
+        with pytest.raises(Timeout):
+            backup_authority(root,tmp/"forbidden",owner="qualification",offline=True)
+        legacy=studio.get_asset(identifier)
+        window=ClientWindow(studio,session,authority)
+        try:
+            window.show();window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None,warnings
+            assert panel.root==destination and destination.exists() and len(seen)==1
+            assert studio.lock.is_locked
+            assert panel.revision==draft["revision"]+1
+            assert panel.schema_choice.count()==len(seen[0].choices)
+            view=read_keypoint_editor(destination,session,identifier,panel.revision,panel.evidence_sha)
+            assert not view["trainingEligible"] and not view["reviewVerified"]
+            if classifier is not None:
+                entry=json_object(view["evidence"])["entries"][digest(classifier)]
+                assert entry["evidence"]["facts"]=={"classStates":{"001001000":"POSITIVE"},"domainComplete":True}
+            assert all(p["state"]=="UNKNOWN" and p["xy"] is None
+                       for row in view["landmarks"]["instances"] for p in row["points"])
+            instance,slot=panel.canvas.keypoint_selection
+            panel.canvas.edit_keypoint(instance,slot,"VISIBLE",[2,1])
+            assert window.save_btn.isEnabled()
+            window.save_btn.click()
+            latest=(panel.revision,panel.evidence_sha)
+            assert latest[0]==draft["revision"]+2,panel.status.text()
+            assert studio.get_asset(identifier)==legacy
+            assert window.leave_keypoints()
+            window.keypoints_toggle.click()
+            assert window.keypoint_panel is not None,warnings
+            assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==latest
+            assert len(seen)==1
+            assert window.leave_keypoints()
+            with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
+                reopen_mock_keypoints(authority,session,identifier,draft["revision"]+1)
+            assert studio.get_asset(identifier)==legacy and studio.lock.is_locked
+        finally:
+            window.close();window.deleteLater();app.processEvents()
+    # The isolated draft is durable across new sessions; no environment setup.
+    assert reopen_mock_keypoints(authority,session,identifier,draft["revision"])[-2:]==latest
+    assert not list(destination.parent.glob(".bootstrap-*"))
+
+
+@pytest.mark.parametrize("prepared",["bootstrap-multi"],indirect=True)
+def test_mock_bootstrap_rejects_and_rolls_back(prepared):
+    from filelock import Timeout,FileLock
+    from backend.studio.service import Studio
+    from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
+    from backend.studio.mock_intake import MockIntake
+    from backend.studio.cv2d_keypoint_bootstrap import initialize_mock_keypoints,managed_root,preset_definitions,SOURCE
+    tmp,root,session,identifier,draft,_=prepared
+    authority=MockCatalog(root,mlh915=True)
+    target=managed_root(authority,session,identifier)
+    reference=json_object(SOURCE.read_bytes())["runtimeQualification"]["definitions"]
+    for key,value in preset_definitions("001001001").items():
+        if key in reference:assert digest(canonical(value))==reference[key]["sha256"]
+    with Studio(workspace_for(root,session)) as studio:
+        original=studio.get_asset(identifier)
+        args=(studio,session,authority,identifier,draft["revision"])
+        with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_CONFIRMATION_REQUIRED"):
+            initialize_mock_keypoints(*args,{"PL-DAMAGE":"body17"},True,confirmed=False)
+        with pytest.raises(ValueError,match="KEYPOINT_PRESET_CATEGORY_NOT_PRESENT"):
+            initialize_mock_keypoints(*args,{"not-present":"face68"},True,confirmed=True)
+        assert not target.exists()
+        # All other scope locks still apply, not a blanket online backup mode.
+        other=MockSession("annotator-b","plants")
+        with Studio(workspace_for(root,other)) as occupied:
+            MockIntake(occupied,other,authority)
+            with pytest.raises(Timeout):
+                initialize_mock_keypoints(*args,{"PL-DAMAGE":"body17"},True,confirmed=True)
+            assert occupied.lock.is_locked and studio.lock.is_locked
+        def refuse_publication():raise RuntimeError("cancel before publication")
+        with pytest.raises(RuntimeError,match="cancel before publication"):
+            initialize_mock_keypoints(*args,{"PL-DAMAGE":"body17"},True,
+                                      confirmed=True,before_publish=refuse_publication)
+        assert not target.exists() and not list(target.parent.glob(".bootstrap-*"))
+        assert studio.get_asset(identifier)==original and studio.lock.is_locked
+        assert studio.lock.lock_counter==1
