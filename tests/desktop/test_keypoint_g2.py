@@ -138,6 +138,31 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
         read_keypoint_hflip_preview(root,session,identifier,n,"0"*64)
     preview=read_keypoint_coco_preview(*args,digest(p))
     app=QApplication.instance() or QApplication([])
+    from desktop.app import StudioWindow
+    from desktop.keypoint_flip_preview import KeypointFlipPreviewDialog
+    seen=[]
+    def observe_flip(dialog):
+        seen.append((dialog.windowTitle(),len(dialog.point_items),dialog.scene.sceneRect().width()))
+        return 0
+    monkeypatch.setattr(KeypointFlipPreviewDialog,"exec",observe_flip)
+    window=StudioWindow(keypoint=args)
+    panel=window.keypoint_panel
+    assert panel.hflip_preview.isEnabled()
+    panel.hflip_preview.click()
+    assert seen==[("Keypoints · предварительный просмотр отражения",3,7.0)]
+    assert read_keypoint_editor(*args)["evidence"]==before["evidence"]
+    panel.canvas.edit_keypoint("obj","left","VISIBLE",[2.,1.])
+    assert panel.canvas.keypoint_dirty() and not panel.hflip_preview.isEnabled()
+    panel.canvas.undo()
+    assert panel.hflip_preview.isEnabled()
+    import backend.studio.cv2d_keypoint_transform_preview as flip_backend
+    with monkeypatch.context() as patch:
+        def reject(*args):
+            raise ValueError("KEYPOINT_HFLIP_MAPPING_REQUIRED")
+        patch.setattr(flip_backend,"read_keypoint_hflip_preview",reject)
+        panel.hflip_preview.click()
+    assert "KEYPOINT_HFLIP_MAPPING_REQUIRED" in panel.status.text() and len(seen)==1
+    assert window.close()
     dialog=KeypointsCocoPreviewDialog(None,preview)
     assert len(dialog.label_items)==3
     dialog.labels.setChecked(True)

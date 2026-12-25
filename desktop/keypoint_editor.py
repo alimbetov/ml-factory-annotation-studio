@@ -127,6 +127,8 @@ class KeypointPanel(QWidget):
         self.validate=QPushButton("Проверить точки")
         self.coco_preview=QPushButton("Просмотр COCO…")
         self.coco_import=QPushButton("Импорт COCO…")
+        self.hflip_preview=QPushButton("Предпросмотр отражения…")
+        self.hflip_preview.setToolTip("Показать отражение сохранённой ревизии без создания файла")
         self.coco_preview.setToolTip("Просмотр сохранённой ревизии без публикации")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
@@ -158,7 +160,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.coco_preview,self.coco_import,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.coco_preview,self.coco_import,self.hflip_preview,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -175,6 +177,7 @@ class KeypointPanel(QWidget):
         self.validate.clicked.connect(self._validate)
         self.coco_preview.clicked.connect(self._open_coco_preview)
         self.coco_import.clicked.connect(self._open_coco_import)
+        self.hflip_preview.clicked.connect(self._open_hflip_preview)
         self.issues.activated.connect(self._jump_issue)
         self.apply.clicked.connect(self._apply)
         self.observation_field.currentIndexChanged.connect(self._observation_selected)
@@ -344,6 +347,7 @@ class KeypointPanel(QWidget):
         self.history.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.coco_import.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.hflip_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
 
     def _tool_changed(self,mode):
         try:self.canvas.set_tool(mode);self.canvas.setFocus()
@@ -372,6 +376,18 @@ class KeypointPanel(QWidget):
             if point["state"] in ("UNKNOWN","NOT_LABELED"):
                 self.canvas.select_keypoint(instance,point["id"]);return
         self.status.setText("Нет пропущенных точек в текущей разметке.")
+
+    def _open_hflip_preview(self):
+        from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
+        from desktop.keypoint_flip_preview import KeypointFlipPreviewDialog
+        try:
+            if self.canvas.has_unfinished_geometry() or self.canvas.keypoint_dirty():
+                raise ValueError("Сначала сохраните черновик")
+            args=(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
+            candidate=read_keypoint_hflip_preview(*args)
+            KeypointFlipPreviewDialog(self,candidate,self.canvas._keypoint_definitions).exec()
+        except (ValueError,PermissionError,OSError,KeyError) as exc:
+            self.status.setText(f"Предпросмотр отражения недоступен: {exc}")
 
     def _open_coco_import(self):
         from desktop.keypoint_coco_import import KeypointsImportDialog

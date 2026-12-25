@@ -725,3 +725,8 @@ Consolidated local package sweep (Keypoints, existing task/mapping contracts, le
 
 - Parent `a158b08696fffafaa6962755b32362424de97dc8`. Read-only HFLIP preparation now verifies each labeled transformed point lies inside the transformed explicit support rectangle. This fails closed for unsupported geometry or boundary-convention mismatch; it does not clamp or silently discard points. Existing unlocated states remain unchanged.
 - Local Linux offscreen Keypoints and G2 suites: 138 passed, including an injected displaced-support rejection and source immutability check. Child save, transaction-bound validation, recovery/replay, SARA authority and GUI remain unimplemented. AS-DEF-071 OPEN; G1/G2 IN DEVELOPMENT.
+
+### StudioWindow HFLIP preview
+
+- Parent `fc06a857c262d76e0f7d275ffd33b12e7e3d3a6d`. The existing Keypoints panel offers a read-only preview of the verified reflected image, points and skeleton for the saved R9 revision. Unsaved points or a pending gesture disable the action. A failed backend admission shows its reason. The dialog explicitly states that no child is saved.
+- Native Qt test uses the actual isolated R9 data and StudioWindow, checks the rendered points, unchanged evidence, dirty-draft gating and failure messaging. Local Linux offscreen G2, StudioWindow switch and context suites: 16 passed. The preview is not child persistence, SARA lineage, training approval, or full augmentation. AS-DEF-071 remains OPEN, G1/G2 IN DEVELOPMENT. Exact-SHA CI remains pending.
