@@ -62,6 +62,12 @@ jobs:
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
       - run: python -m pip check
       - run: python -c "import cv2; print(cv2.__version__)"
+      - name: KP.INT regular StudioWindow and isolated R9 context (Qt actual)
+        timeout-minutes: 5
+        run: >-
+          python -m pytest -vv -s -rs --junitxml=kp-int-junit.xml
+          tests/desktop/test_keypoint_studio_context.py
+          tests/desktop/test_keypoint_studio_switch.py
       - name: ENG.R2 versioned lifecycle and independent fidelity exact-SHA
         timeout-minutes: 30
         run: >-
