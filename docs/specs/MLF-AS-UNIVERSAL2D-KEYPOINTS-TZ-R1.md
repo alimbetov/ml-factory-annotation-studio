@@ -720,3 +720,8 @@ Consolidated local package sweep (Keypoints, existing task/mapping contracts, le
 
 - Parent `db97a7789bb938fe4bc9394c12c167f013b905b9`. The read-only HFLIP candidate can be independently rebuilt from the current verified R9 head. The verifier rejects altered image, points, geometry, provenance and digests, changed eligibility, extra fields and stale parent revisions. Local Linux offscreen G2 suite: 14 passed.
 - The verifier does not write or approve a derivative and is not a transaction-bound admission check. A future writer must rerun the verification under the existing lock and transaction while saving the child, then replay source and point evidence on reopen. Current `_current_draft` still rejects augmented children and SARA approval and review do not carry Keypoints. AS-DEF-071 remains OPEN; GUI augmentation is not enabled. G1/G2 IN DEVELOPMENT.
+
+### HFLIP candidate support check
+
+- Parent `a158b08696fffafaa6962755b32362424de97dc8`. Read-only HFLIP preparation now verifies each labeled transformed point lies inside the transformed explicit support rectangle. This fails closed for unsupported geometry or boundary-convention mismatch; it does not clamp or silently discard points. Existing unlocated states remain unchanged.
+- Local Linux offscreen Keypoints and G2 suites: 138 passed, including an injected displaced-support rejection and source immutability check. Child save, transaction-bound validation, recovery/replay, SARA authority and GUI remain unimplemented. AS-DEF-071 OPEN; G1/G2 IN DEVELOPMENT.

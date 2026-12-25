@@ -107,6 +107,15 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     assert Image.open(BytesIO(mirrored["image"])).convert("RGB").getpixel((6,1))==(250,0,0)
     assert mirrored["objects"]==transform_objects(before["objects"],7,3,"HFLIP",{"PL-DAMAGE":"damage"})[0]
     assert mirrored["sourceEvidenceSha256"]==sha and not mirrored["trainingEligible"]
+    # A damaged transformed support must never produce a usable preview.
+    import backend.studio.cv2d_keypoint_transform_preview as transform_preview
+    with monkeypatch.context() as patch:
+        displaced=[{"id":"obj","categoryId":"PL-DAMAGE",
+                    "points":[[0,0],[1,0],[1,3],[0,3]]}]
+        patch.setattr(transform_preview,"transform_objects",lambda *a,**k:(displaced,7,3))
+        with pytest.raises(ValueError,match="HFLIP_OUTSIDE_SUPPORT"):
+            read_keypoint_hflip_preview(*args)
+    assert read_keypoint_editor(*args)["evidence"]==before["evidence"]
     assert verify_keypoint_hflip_preview(*args,mirrored) is True
     for field,change in (
         ("image",lambda v:b"wrong"),

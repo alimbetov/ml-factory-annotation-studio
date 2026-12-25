@@ -6,7 +6,8 @@ publish, approve, or make a derivative eligible for training.
 from .authority_recovery import _directory
 from .cv2d_keypoint_storage import _verify_fenced_scopes, _selected_pair, _verified_revision
 from .cv2d_revision_draft import _context
-from .cv2d_keypoints import hflip_points_candidate, read_definition
+from .cv2d_keypoints import LABELED, hflip_points_candidate, read_definition
+from .cv2d_keypoint_policy import _rectangle
 from .db import transaction
 from .geometry import OPERATIONS, transform_objects
 from .images import transpose_png
@@ -37,11 +38,20 @@ def read_keypoint_hflip_preview(root, session, identifier, expected, expected_ev
             source = json_object(verified["evidence"])["landmarkContent"]
             context = verified["editorContext"]
             rows = []
+            regions = {obj["id"]: obj for obj in geometry}
             for row in source["instances"]:
                 definition = read_definition(context["definitions"][row["definitionSha256"]],
                                              row["definitionSha256"])
-                rows.append(dict(row, points=hflip_points_candidate(row["points"], definition,
-                                                                    width, height)))
+                points = hflip_points_candidate(row["points"], definition, width, height)
+                require(row["instanceId"] in regions and row["regionRole"] == "BBOX_SUPPORT_ONLY",
+                        "KEYPOINT_HFLIP_REGION_UNSUPPORTED")
+                x, y, w, h = _rectangle(regions[row["instanceId"]])
+                for point in points:
+                    if point["state"] in LABELED:
+                        px, py = point["xy"]
+                        require(x <= px < x+w and y <= py < y+h,
+                                "KEYPOINT_HFLIP_OUTSIDE_SUPPORT")
+                rows.append(dict(row, points=points))
             # baseRevisionContentSha256 deliberately remains the source value.
             return {"image": image, "objects": geometry,
                     "landmarks": dict(source, instances=rows),
