@@ -55,21 +55,23 @@ def _tables(db,names):
     require(set(names)<=present,"KEYPOINT_AUTHORITY_SCHEMA_NOT_INITIALIZED")
 
 
-def _fork(source,destination,*,owner,offline,operation):
+def _fork(source,destination,*,owner,offline,operation,checkpoint=lambda:None,before_publish=lambda:None):
     require(offline is True,"KEYPOINT_OFFLINE_REQUIRED")
     _owner(owner)
     source=_directory(source)
     dest=_destination(destination,source)
     with tempfile.TemporaryDirectory(prefix=".keypoints-publication-",dir=dest.parent) as tmp:
         tmp=Path(tmp);bundle=tmp/"bundle";root=tmp/"pair"
-        anchor=backup_keypoint_authority(source,bundle,owner=owner,offline=True)["manifestSha256"]
-        restore_keypoint_authority(bundle,root,anchor,owner=owner)
+        anchor=backup_keypoint_authority(source,bundle,owner=owner,offline=True,checkpoint=checkpoint)["manifestSha256"]
+        restore_keypoint_authority(bundle,root,anchor,owner=owner,checkpoint=checkpoint)
         token=_private_root.set(root)
         try:result=operation(root)
         finally:_private_root.reset(token)
-        _verify_recovery_pair(root,checkpoint=lambda:None)
+        _verify_recovery_pair(root,checkpoint=checkpoint)
         _verify_publications(root)
         _sync_tree(root)
+        checkpoint()
+        before_publish()
         _publish_no_replace(root,dest)
         ContentStore._sync_directory(dest.parent)
     return dict(result,destination=str(dest),trainingEligible=False,mode="MOCK")

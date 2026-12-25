@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox,QComboBox,QDialog,QHBoxLayout,QLabel,QLineEdit,
-                               QListWidget,QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget)
+                               QListWidget,QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget,QFileDialog,QInputDialog)
 from backend.studio.cv2d_keypoints import LABELED, UNLOCATED, normalize_content
 from backend.studio.typed_attributes import OBSERVATION_STATES, observation_definitions
 from backend.studio.cv2d_keypoint_storage import (
@@ -129,6 +129,9 @@ class KeypointPanel(QWidget):
         self.coco_import=QPushButton("Импорт COCO…")
         self.hflip_preview=QPushButton("Предпросмотр отражения…")
         self.hflip_preview.setToolTip("Показать отражение сохранённой ревизии без создания файла")
+        self.augment=QPushButton("Аугментация · Отражение…")
+        self.augment.setToolTip("Создать производное изображение и черновик Keypoints в новой проверенной R9-копии")
+        self.family=QPushButton("Исходное / производные…")
         self.coco_preview.setToolTip("Просмотр сохранённой ревизии без публикации")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
@@ -160,7 +163,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.coco_preview,self.coco_import,self.hflip_preview,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.coco_preview,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -178,6 +181,8 @@ class KeypointPanel(QWidget):
         self.coco_preview.clicked.connect(self._open_coco_preview)
         self.coco_import.clicked.connect(self._open_coco_import)
         self.hflip_preview.clicked.connect(self._open_hflip_preview)
+        self.augment.clicked.connect(self._augment)
+        self.family.clicked.connect(self._open_family)
         self.issues.activated.connect(self._jump_issue)
         self.apply.clicked.connect(self._apply)
         self.observation_field.currentIndexChanged.connect(self._observation_selected)
@@ -348,6 +353,11 @@ class KeypointPanel(QWidget):
         self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.coco_import.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.hflip_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.augment.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.family.setEnabled(idle and not self.canvas.keypoint_dirty())
+        if getattr(self.host,"keypoint_panel",None) is self and hasattr(self.host,"mock_augmentation_btn"):
+            self.host.mock_augmentation_btn.setEnabled(self.augment.isEnabled())
+            self.host.mock_augmentation_btn.setToolTip(self.augment.toolTip())
 
     def _tool_changed(self,mode):
         try:self.canvas.set_tool(mode);self.canvas.setFocus()
@@ -388,6 +398,63 @@ class KeypointPanel(QWidget):
             KeypointFlipPreviewDialog(self,candidate,self.canvas._keypoint_definitions).exec()
         except (ValueError,PermissionError,OSError,KeyError) as exc:
             self.status.setText(f"Предпросмотр отражения недоступен: {exc}")
+
+    def _switch_material(self, root, identifier, revision, evidence_sha):
+        # Verify before replacing the active context or visible canvas.
+        read_keypoint_editor(root,self.session,identifier,revision,evidence_sha)
+        old=(self.root,self.identifier,self.revision,self.evidence_sha)
+        self.root,self.identifier,self.revision,self.evidence_sha=Path(root),identifier,revision,evidence_sha
+        try:self._load()
+        except Exception:
+            self.root,self.identifier,self.revision,self.evidence_sha=old
+            self._load()
+            raise
+
+    def _open_family(self):
+        from backend.studio.cv2d_keypoint_augmentation import family_members
+        if not self.family.isEnabled():return
+        try:
+            members=family_members(self.root,self.session,self.identifier)
+            if not members:
+                self.status.setText("В этой R9-копии нет других материалов семейства.");return
+            choices=[f'{m["name"]} · r{m["revision"]} · {m["id"]}' for m in members]
+            label,ok=QInputDialog.getItem(self.host,"Keypoints · семейство","Материал",choices,0,False)
+            if not ok or not self.family.isEnabled():return
+            chosen=members[choices.index(label)]
+            self._switch_material(self.root,chosen["id"],chosen["revision"],chosen["evidence_sha"])
+        except Exception as exc:self.status.setText(f"Не удалось открыть материал: {exc}")
+
+    def _augment(self):
+        from backend.studio.cv2d_keypoint_augmentation import augment_keypoint_snapshot
+        from desktop.keypoint_augmentation import KeypointAugmentationDialog
+        if not self.augment.isEnabled():return
+        head=(self.root,self.identifier,self.revision,self.evidence_sha)
+        if QMessageBox.question(self.host,"Keypoints · отражение",
+                "Создать новый черновик с отражёнными пикселями, контурами и точками? "
+                "Подтвердите сохранение категорий материала и завершение других MOCK-сессий. "
+                "Исходная R9 authority останется неизменной; результат сохранится в новой папке.")!=QMessageBox.StandardButton.Yes:
+            return
+        dest,_=QFileDialog.getSaveFileName(self.host,"Имя новой папки R9",
+                                          str(self.root.parent/(self.root.name+"-hflip")))
+        if not dest or not self.augment.isEnabled() or head!=(self.root,self.identifier,self.revision,self.evidence_sha):return
+        root,identifier,number,sha=head
+        session=self.session
+        def operation(control):
+            control.progress("Проверка родительской ревизии и создание R9-копии…")
+            return augment_keypoint_snapshot(root,dest,owner=session.user_id,offline=True,
+                session=session,identifier=identifier,number=number,evidence_sha=sha,confirmed=True,
+                checkpoint=lambda phase:control.checkpoint(),before_publish=control.publish)
+        dialog=KeypointAugmentationDialog(self.host,operation)
+        dialog.exec()
+        if dialog.job.error:
+            self.status.setText(f"Аугментация не выполнена: {dialog.job.error}");return
+        result=dialog.job.result
+        if result is None:return
+        try:
+            self._switch_material(result["destination"],result["assetId"],result["revision"],result["evidenceSha256"])
+            self.status.setText(f'Создан производный черновик · {result["destination"]}')
+        except Exception as exc:
+            self.status.setText(f'Результат сохранён в {result["destination"]}, но открыть его не удалось: {exc}')
 
     def _open_coco_import(self):
         from desktop.keypoint_coco_import import KeypointsImportDialog

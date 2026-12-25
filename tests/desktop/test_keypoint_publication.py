@@ -30,7 +30,8 @@ def prepared(tmp_path,request):
         MockIntake(studio,session,authority)
         d,t=TaxonomyAuthority(authority).current(session)
         cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
-        path=tmp_path/"root.png";Image.new("RGB",(7,3),(10,20,30)).save(path)
+        path=tmp_path/"root.png";image=Image.new("RGB",(7,3),(10,20,30))
+        image.putpixel((0,1),(250,0,0));image.save(path)
         asset=studio.import_file(path);identifier=asset["id"]
         studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
         source=register(studio,session,authority,identifier,confirmed=True)
@@ -219,3 +220,143 @@ def test_publication_verifier_handles_empty_scope_inventory(tmp_path):
     with sqlite3.connect(tmp_path / AUTHORITY) as db:
         db.execute("CREATE TABLE team_events(id INTEGER PRIMARY KEY, project TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT, created_at TEXT)")
     _verify_publications(tmp_path)
+
+
+def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
+    from backend.studio.cv2d_keypoint_publication import (publish_policy_snapshot,submit_snapshot,
+        review_snapshot,_build,validate_snapshot,revoke_approval_snapshot,publish_approved_revision)
+    from backend.studio.cv2d_keypoint_augmentation import augment_keypoint_snapshot
+    from backend.studio.cv2d_keypoint_storage import (read_keypoint_editor,backup_keypoint_authority,
+        restore_keypoint_authority,save_keypoint_revision)
+    from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
+    from backend.studio.cv2d_submission import _read
+    tmp,root,session,identifier,head,p=prepared
+    common={"owner":"qualification","offline":True}
+    args=dict(session=session,identifier=identifier,number=head["revision"],evidence_sha=head["evidenceSha256"])
+    def augment(source, dest, **extra):
+        return augment_keypoint_snapshot(source,dest,**common,**args,confirmed=True,**extra)
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REQUIRED"):
+        augment(root,tmp/"unapproved")
+    pub=tmp/"policy"
+    publish_policy_snapshot(root,pub,**common,administrator="taxonomy-admin-plants",raw=p)
+    operation=str(uuid.uuid4())
+    submitted=tmp/"submitted"
+    receipt=submit_snapshot(pub,submitted,**common,**args,policy_sha=digest(p),operation_id=operation)["receipt"]
+    claimed=tmp/"claimed";approved=tmp/"approved"
+    review=dict(session=session,operation_id=operation,receipt_id=receipt["receiptId"],reviewer="reviewer-plants")
+    review_snapshot(submitted,claimed,**common,**review)
+    review_snapshot(claimed,approved,**common,**review,decision="APPROVED")
+    if "geometryIntentSha256" in head:
+        with pytest.raises(ValueError,match="KEYPOINT_HFLIP_PARENT_UNSUPPORTED"):
+            augment(approved,tmp/"unsupported-intent")
+        assert not (tmp/"unsupported-intent").exists()
+        return
+    expected=read_keypoint_hflip_preview(approved,session,identifier,args["number"],args["evidence_sha"])
+    def fail(phase):
+        if phase=="BEFORE_COMMIT":raise RuntimeError("injected rollback")
+    with pytest.raises(RuntimeError,match="injected rollback"):
+        augment(approved,tmp/"failed",checkpoint=fail)
+    assert not (tmp/"failed").exists()
+    dest=tmp/"augmented"
+    # Actual regular StudioWindow, same Canvas and inspector with no mocked
+    # worker or persistence; only consent and file chooser are supplied.
+    from PySide6.QtWidgets import QApplication,QDialog,QFileDialog,QMessageBox,QInputDialog
+    from desktop.app import StudioWindow
+    from desktop.keypoint_studio import KeypointContextDialog
+    from backend.studio.service import Studio
+    from backend.studio.mock_catalog import workspace_for
+    from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
+    app=QApplication.instance() or QApplication([])
+    studio=Studio(workspace_for(tmp/"authority",session))
+    window=StudioWindow(studio)
+    window.resize(1280,800);window.show();app.processEvents()
+    try:
+        window.load_asset(identifier)
+        monkeypatch.setattr(KeypointContextDialog,"exec",lambda self:QDialog.DialogCode.Accepted)
+        monkeypatch.setattr(KeypointContextDialog,"context",
+            lambda self:(approved,session,identifier,args["number"],args["evidence_sha"]))
+        window.toggle_keypoints()
+        panel=window.keypoint_panel
+        assert panel is not None and panel.augment.isEnabled()
+        assert window.mock_augmentation_btn.isEnabled() and window.augmentation_entry()[0]=="KEYPOINTS"
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(dest),""))
+        window.mock_augmentation_btn.click()
+        child,sha=panel.identifier,panel.evidence_sha
+        assert child!=identifier and panel.revision==1 and panel.root==dest
+        assert panel.canvas.image.width()==7 and panel.canvas.image.height()==3
+        assert panel.canvas.landmarks["instances"]==expected["landmarks"]["instances"]
+        assert panel.coco_preview.isEnabled()
+        # A saved derivative can be reopened again using the family control.
+        monkeypatch.setattr(QInputDialog,"getItem",lambda *a,**k:(a[3][0],True))
+        panel.family.click()
+        assert panel.identifier==identifier
+        panel.family.click()
+        assert panel.identifier==child and panel.evidence_sha==sha
+        assert window.leave_keypoints()
+        assert window.asset["id"]==identifier
+    finally:
+        window.close();window.deleteLater();app.processEvents()
+    preview=read_keypoint_coco_preview(dest,session,child,1,sha,digest(p))
+    assert preview["image"]==expected["image"]
+    view=read_keypoint_editor(dest,session,child,1,sha)
+    assert view["image"]==expected["image"] and view["objects"]==expected["objects"]
+    from PIL import Image
+    from io import BytesIO
+    assert Image.open(BytesIO(view["image"])).convert("RGB").getpixel((6,1))==(250,0,0)
+    assert view["landmarks"]["instances"]==expected["landmarks"]["instances"]
+    assert read_keypoint_editor(approved,session,identifier,args["number"],args["evidence_sha"])["evidenceSha256"]==args["evidence_sha"]
+    with pytest.raises(ValueError,match="KEYPOINT_HFLIP_DUPLICATE"):
+        augment(dest,tmp/"duplicate")
+    raw=_build(dest,session,child,1,sha,digest(p))
+    assert validate_snapshot(dest,session,raw)["assetId"]==child
+    from backend.studio.cv2d_keypoint_augmentation import replay
+    from backend.studio.cv2d_keypoint_storage import _selected_pair
+    payload=_read(raw);source=json_object(payload["metadata.json"])["source"]
+    revision=json_object(payload["annotation.json"])
+    with _selected_pair(dest,session) as (_,authority,_,_):
+        for key in ("parentReceiptId","parentArchiveSha256","parentDecisionSha256","parentEvidenceSha256"):
+            with pytest.raises(ValueError,match="KEYPOINT_HFLIP_REPLAY"):
+                replay(authority,session,dict(source,**{key:"0"*64}),revision,view["image"])
+        with pytest.raises(ValueError,match="KEYPOINT_HFLIP_REPLAY"):
+            replay(authority,session,source,revision,b"tampered")
+    assert _read(raw)["images/canonical.png"]==expected["image"]
+    # Independent child review is mandatory. The parent's receipt cannot be
+    # used to publish the child. Verify real approved COCO bytes afterwards.
+    child_op=str(uuid.uuid4());child_sub=tmp/"child-submitted"
+    child_receipt=submit_snapshot(dest,child_sub,**common,session=session,identifier=child,number=1,
+        evidence_sha=sha,policy_sha=digest(p),operation_id=child_op)["receipt"]
+    child_review=dict(session=session,operation_id=child_op,receipt_id=child_receipt["receiptId"],
+                      reviewer="reviewer-plants")
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REQUIRED"):
+        publish_approved_revision(child_sub,tmp/"child-unapproved",**common,session=session,
+            operation_id=child_op,receipt_id=child_receipt["receiptId"])
+    child_claim=tmp/"child-claimed";child_approved=tmp/"child-approved"
+    review_snapshot(child_sub,child_claim,**common,**child_review)
+    review_snapshot(child_claim,child_approved,**common,**child_review,decision="APPROVED")
+    artifact=tmp/"child-artifact"
+    publish_approved_revision(child_approved,artifact,**common,session=session,operation_id=child_op,
+                              receipt_id=child_receipt["receiptId"])
+    from pycocotools.coco import COCO
+    coco=COCO(str(artifact/"instances.coco.json"))
+    assert coco.loadAnns(coco.getAnnIds())[0]["keypoints"]==[5.0,1.0,2]*3
+    assert (artifact/"images/canonical.png").read_bytes()==expected["image"]
+    bundle=tmp/"child-backup"
+    anchor=backup_keypoint_authority(dest,bundle,**common)["manifestSha256"]
+    restored=tmp/"child-restored"
+    restore_keypoint_authority(bundle,restored,anchor,owner="qualification")
+    assert read_keypoint_editor(restored,session,child,1,sha)==view
+    revised=save_keypoint_revision(restored,session,child,1,sha,view["landmarks"])
+    assert revised["revision"]==2
+    parent=read_keypoint_editor(restored,session,identifier,args["number"],args["evidence_sha"])
+    save_keypoint_revision(restored,session,identifier,args["number"],args["evidence_sha"],parent["landmarks"])
+    with pytest.raises(ValueError,match="KEYPOINT_HFLIP_STALE_PARENT"):
+        read_keypoint_editor(restored,session,child,2,revised["evidenceSha256"])
+    revoked=tmp/"revoked"
+    revoke_approval_snapshot(child_approved,revoked,**common,**review,reason="Parent mistake")
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        read_keypoint_editor(revoked,session,child,1,sha)
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        publish_approved_revision(revoked,tmp/"revoked-child-artifact",**common,session=session,
+            operation_id=child_op,receipt_id=child_receipt["receiptId"])
+    assert not (tmp/"unapproved").exists()

@@ -3807,6 +3807,7 @@ class StudioWindow(QMainWindow):
         self.setAcceptDrops(False)
         self.keypoints_toggle.setText("Вернуться к Geometry")
         self._set_keypoint_geometry_controls_enabled(False)
+        if hasattr(panel,"augment"):panel._sync()
         panel.canvas.setFocus()
         self.status.setText("Keypoints · проверенная изолированная R9-ревизия; сохранение только через версионный R9-контракт.")
 
@@ -3830,6 +3831,8 @@ class StudioWindow(QMainWindow):
                 lock_layout(layout)
             for widget in (self.left_panel,self.tool_rail,self.materials_btn,
                            self.inspector_btn,self.focus_btn,self.mock_augmentation_btn):
+                if widget is self.mock_augmentation_btn and hasattr(self.keypoint_panel,"augment"):
+                    continue  # routed to the fenced R9 panel, never to legacy SARA
                 if id(widget) not in visited:
                     visited.add(id(widget))
                     self._keypoint_disabled.append((widget,widget.isEnabled()))
@@ -5121,6 +5124,8 @@ class StudioWindow(QMainWindow):
         augmentation_hint=self.augmentation_entry()[1]
         self.augment_btn.setToolTip(augmentation_hint)
         self.mock_augmentation_btn.setToolTip(augmentation_hint)
+        if self.keypoint_panel is not None and hasattr(self.keypoint_panel,"augment"):
+            self.keypoint_panel._sync()
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -5310,8 +5315,13 @@ class StudioWindow(QMainWindow):
 
     def augmentation_entry(self):
         """Describe the next safe step into the existing MOCK/SARA workflow."""
-        if self._job is not None or self.keypoint_panel is not None:
-            return "BUSY", "Завершите текущую операцию или закройте Keypoints."
+        if self._job is not None:
+            return "BUSY", "Завершите текущую операцию."
+        if self.keypoint_panel is not None:
+            panel=self.keypoint_panel
+            if hasattr(panel,"augment") and panel.augment.isEnabled():
+                return "KEYPOINTS", "Создать отражение с точками по проверенной R9-ревизии."
+            return "SAVE", "Сохраните изменения Keypoints перед аугментацией."
         if self.dirty or self.canvas.has_unfinished_geometry():
             return "SAVE", "Сначала завершите разметку и сохраните черновик."
         if self.asset is None:
@@ -5336,6 +5346,12 @@ class StudioWindow(QMainWindow):
 
     def open_augmentation(self):
         state, message=self.augmentation_entry()
+        if state=="KEYPOINTS":
+            self.keypoint_panel.augment.click()
+            return
+        if self.keypoint_panel is not None:
+            self.status.setText(message)
+            return
         if state=="READY":
             self.rotation_profile_dialog()
             return

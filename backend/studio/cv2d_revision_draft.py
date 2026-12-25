@@ -36,9 +36,12 @@ def _current_draft(studio,db,session,identifier,expected):
     asset=studio._asset(db,identifier)
     rev=studio._expect(db,asset,expected)
     require(rev is not None and rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
-    require(asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and
+    from .db import KEYPOINT_SCHEMA_FAMILIES
+    fenced_child=(db.execute("PRAGMA user_version").fetchone()[0] in KEYPOINT_SCHEMA_FAMILIES
+                  and asset["kind"]=="AUGMENTED_IMAGE" and asset["operation"]=="HFLIP")
+    require(fenced_child or (asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and
             asset["operation"] in (None,"PREPARE") and
-            asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME"),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
+            asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME")),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
     return asset,rev
 
 
@@ -59,10 +62,12 @@ def _saved_fields(db,identifier,rev):
     return pinned,objects,labels,attributes,image_disposition(db,identifier,rev["revision"],objects)
 
 
-def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy):
+def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy,*,historical_parent=False):
     asset,rev=_current_draft(studio,db,session,identifier,expected)
     source=resolve(db,asset,session) if asset["parent_id"] is None and asset["source_format"]!="VIDEO_FRAME" else None
-    if source is not None:
+    if asset["kind"]=="AUGMENTED_IMAGE":
+        remote=None;group=None;provenance=None
+    elif source is not None:
         require(source is not None,"CV2D_REGISTERED_LOCAL_SOURCE_REQUIRED")
         remote=authority._source(session,source["source_id"],source["version"])
         original=raw_bytes(authority,session,remote)
@@ -98,8 +103,12 @@ def _context(studio,db,session,authority,identifier,expected,descriptor,taxonomy
         "taxonomySha256":descriptor.sha256,"width":asset["width"],"height":asset["height"],
         "materialCategoryIds":labels,"objects":objects,"attributes":attributes,
         "imageDisposition":disposition,
-        "sourceSha256":remote.sha256,"groupId":group,"provenanceSha256":digest(provenance),
+        "sourceSha256":None if remote is None else remote.sha256,"groupId":group,
+        "provenanceSha256":None if provenance is None else digest(provenance),
         "saraProvenanceSha256":None}
+    if asset["kind"]=="AUGMENTED_IMAGE":
+        from .cv2d_keypoint_augmentation import local_context
+        _,provenance=local_context(db,asset,session,authority,revision,current=not historical_parent)
     return asset,revision,provenance
 
 

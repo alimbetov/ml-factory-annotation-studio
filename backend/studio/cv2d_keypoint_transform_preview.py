@@ -25,40 +25,44 @@ def read_keypoint_hflip_preview(root, session, identifier, expected, expected_ev
                                                     expected, descriptor, taxonomy)
             verified, _, intent = _verified_revision(db, session, authority, identifier, revision,
                 provenance, descriptor, taxonomy, expected_evidence_sha, for_editor=True)
-            # Neither attribute mirror semantics nor intent/ISTE lineage are yet admitted.
-            require(intent is None and verified.get("isteAncestor") is None,
-                    "KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
-            require(not revision["attributes"]["material"] and not revision["attributes"]["instances"],
-                    "KEYPOINT_HFLIP_ATTRIBUTES_UNSUPPORTED")
-            width, height = revision["width"], revision["height"]
-            geometry, new_width, new_height = transform_objects(revision["objects"], width, height,
-                                                                    "HFLIP", labels_for(db, identifier))
-            require((new_width, new_height) == (width, height), "KEYPOINT_HFLIP_DIMENSIONS")
-            image = transpose_png(asset["canonical_blob"], OPERATIONS["HFLIP"][1])
-            source = json_object(verified["evidence"])["landmarkContent"]
-            context = verified["editorContext"]
-            rows = []
-            regions = {obj["id"]: obj for obj in geometry}
-            for row in source["instances"]:
-                definition = read_definition(context["definitions"][row["definitionSha256"]],
-                                             row["definitionSha256"])
-                points = hflip_points_candidate(row["points"], definition, width, height)
-                require(row["instanceId"] in regions and row["regionRole"] == "BBOX_SUPPORT_ONLY",
-                        "KEYPOINT_HFLIP_REGION_UNSUPPORTED")
-                x, y, w, h = _rectangle(regions[row["instanceId"]])
-                for point in points:
-                    if point["state"] in LABELED:
-                        px, py = point["xy"]
-                        require(x <= px < x+w and y <= py < y+h,
-                                "KEYPOINT_HFLIP_OUTSIDE_SUPPORT")
-                rows.append(dict(row, points=points))
-            # baseRevisionContentSha256 deliberately remains the source value.
-            return {"image": image, "objects": geometry,
-                    "landmarks": dict(source, instances=rows),
-                    "sourceRevision": expected, "sourceEvidenceSha256": expected_evidence_sha,
-                    "sourceImageSha256": revision["imageSha256"], "imageSha256": digest(image),
-                    "sourceProvenanceSha256": digest(provenance),
-                    "operation": "HFLIP", "trainingEligible": False}
+            return hflip_candidate(asset["canonical_blob"], revision, provenance,
+                                   verified, expected_evidence_sha, labels_for(db, identifier))
+
+
+def hflip_candidate(png, revision, provenance, verified, evidence_sha, labels):
+    """Shared pure transform used by preview, persistence and independent replay."""
+    require("geometryIntentSha256" not in verified and verified.get("isteAncestor") is None,
+            "KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
+    require(not revision["attributes"]["material"] and not revision["attributes"]["instances"],
+            "KEYPOINT_HFLIP_ATTRIBUTES_UNSUPPORTED")
+    width, height = revision["width"], revision["height"]
+    geometry, new_width, new_height = transform_objects(revision["objects"], width, height,
+                                                        "HFLIP", labels)
+    require((new_width, new_height) == (width, height), "KEYPOINT_HFLIP_DIMENSIONS")
+    image = transpose_png(png, OPERATIONS["HFLIP"][1])
+    source = json_object(verified["evidence"])["landmarkContent"]
+    context = verified["editorContext"]
+    rows = []
+    regions = {obj["id"]: obj for obj in geometry}
+    for row in source["instances"]:
+        definition = read_definition(context["definitions"][row["definitionSha256"]],
+                                     row["definitionSha256"])
+        points = hflip_points_candidate(row["points"], definition, width, height)
+        require(row["instanceId"] in regions and row["regionRole"] == "BBOX_SUPPORT_ONLY",
+                "KEYPOINT_HFLIP_REGION_UNSUPPORTED")
+        x, y, w, h = _rectangle(regions[row["instanceId"]])
+        for point in points:
+            if point["state"] in LABELED:
+                px, py = point["xy"]
+                require(x <= px < x+w and y <= py < y+h, "KEYPOINT_HFLIP_OUTSIDE_SUPPORT")
+        rows.append(dict(row, points=points))
+    return {"image": image, "objects": geometry,
+            "landmarks": dict(source, instances=rows),
+            "sourceRevision": revision["annotationRevision"], "sourceEvidenceSha256": evidence_sha,
+            "sourceImageSha256": revision["imageSha256"], "imageSha256": digest(image),
+            "sourceProvenanceSha256": digest(provenance),
+            "operation": "HFLIP", "trainingEligible": False}
+
 
 
 def verify_keypoint_hflip_preview(root, session, identifier, expected, expected_evidence_sha, candidate):

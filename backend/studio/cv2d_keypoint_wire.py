@@ -1,7 +1,8 @@
 """Isolated MOCK Keypoints 3.2 wire. Legacy dispatch and public APIs stay unchanged.
 
-Only non-SARA sources and verified geometry intent without an ISTE ancestor
-are supported. Unknown lineage is rejected until separately qualified.
+Non-SARA sources, first-generation receipt-backed HFLIP derivatives and
+verified geometry intent without an ISTE ancestor are supported. Unknown
+lineage is rejected until separately qualified.
 """
 from datetime import datetime
 from . import cv2d_submission as legacy
@@ -133,6 +134,14 @@ def _validate(raw,session,authority):
         require(canonical(source)==canonical(expected) and png==decoded["canonical"]
                 and (revision["width"],revision["height"])==(decoded["width"],decoded["height"]),
                 "KEYPOINT_WIRE_SOURCE")
+    elif source.get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
+        from .cv2d_keypoint_augmentation import replay, require_same_policy_facts
+        require(intent is None,"KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
+        remote, initial, _=replay(authority,session,source,revision,png)
+        require_same_policy_facts(initial,evidence)
+        if revision["annotationRevision"]==1:
+            require(evidence==initial,"KEYPOINT_HFLIP_INITIAL_EVIDENCE")
+        expected=source
     else:
         from .cv2d_source_provenance import replay_extended
         remote,expected=replay_extended(authority,session,source,{"imageId":revision["imageId"],

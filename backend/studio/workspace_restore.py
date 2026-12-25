@@ -13,7 +13,7 @@ SHA=re.compile(r"[0-9a-f]{64}")
 BLOBS=(("assets","canonical_blob","canonical_sha"),("assets","source_blob","source_sha"),
        ("video_sources","source_blob","source_sha"),("video_frames","frame_blob","frame_sha"))
 
-def _verify_source_family(db,tables,checkpoint):
+def _verify_source_family(db,tables,checkpoint,*,keypoint=False):
     """Historical reference integrity, not current export or replay admission."""
     checkpoint()
     if db.execute("""SELECT 1 FROM assets
@@ -52,12 +52,28 @@ def _verify_source_family(db,tables,checkpoint):
     checkpoint()
     # Check the exact pinned approval, not the latest revision. A valid
     # historical derivative may be stale and ineligible for current export.
-    if db.execute("""SELECT 1 FROM assets a WHERE a.kind='AUGMENTED_IMAGE'
+    for child in db.execute("""SELECT a.id FROM assets a WHERE a.kind='AUGMENTED_IMAGE'
         AND (a.parent_revision IS NULL OR typeof(a.parent_revision)!='integer'
         OR a.parent_revision<1 OR NOT EXISTS (SELECT 1 FROM annotation_revisions r
             WHERE r.asset_id=a.parent_id AND r.revision=a.parent_revision
-            AND r.status='APPROVED')) LIMIT 1""").fetchone():
-        raise ValueError("Invalid historical augmentation parent")
+            AND r.status='APPROVED'))"""):
+        if not keypoint or "cv2d_revision_drafts" not in tables:
+            raise ValueError("Invalid historical augmentation parent")
+        # Only the R9 paired recovery path may accept a remote-reviewed DRAFT
+        # parent. Check local bytes here; the paired verifier replays authority.
+        from .cv2d_keypoint_augmentation import VERSION, verify_local_edge
+        from .cv2d_keypoint_policy import EVIDENCE_SET_VERSION
+        from .cv2d_task_policy import MAX_SET_BYTES
+        from .training_class_mapping import json_object, require
+        asset=db.execute("SELECT * FROM assets WHERE id=?", (child[0],)).fetchone()
+        row=db.execute("SELECT provenance,evidence FROM cv2d_revision_drafts WHERE asset_id=? AND revision=1 AND length(provenance)<=16384 AND length(evidence)<=?",
+                       (child[0],MAX_SET_BYTES)).fetchone()
+        require(row is not None and 0<len(row[0])<=16384 and
+                json_object(row[1]).get("schemaVersion")==EVIDENCE_SET_VERSION,
+                "KEYPOINT_HFLIP_RECOVERY_EVIDENCE")
+        source=json_object(row[0])
+        require(source.get("schemaVersion")==VERSION,"KEYPOINT_HFLIP_SOURCE_VERSION")
+        verify_local_edge(db,asset,source)
 
 
 def verify_database(db,*,checkpoint=lambda:None,allow_candidate_v8=False,allow_candidate_v9=False):
@@ -103,7 +119,11 @@ def _verify_database(db,*,checkpoint,allow_candidate_v8,allow_candidate_v9,keypo
             WHERE f.asset_id=a.id AND v.id=a.source_id AND v.project_id=a.project_id
             AND v.source_sha=a.source_sha AND v.group_id=a.group_id) LIMIT 1""").fetchone():
         raise ValueError("Missing or inconsistent authoritative video source")
-    _verify_source_family(db,tables,checkpoint)
+    old_factory=db.row_factory
+    try:
+        if keypoint:db.row_factory=sqlite3.Row
+        _verify_source_family(db,tables,checkpoint,keypoint=keypoint)
+    finally:db.row_factory=old_factory
     has_intent="geometry_intent_evidence" in tables
     if has_intent!=(version in (8,9)):
         raise ValueError("Geometry Intent schema/version mismatch")

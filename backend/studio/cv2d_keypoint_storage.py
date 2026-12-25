@@ -131,7 +131,7 @@ def _verify_recovery_pair(root,*,checkpoint):
                         head=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
                                         (identifier,)).fetchone()[0]
                         with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
-                            _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy)
+                            _,revision,provenance=_context(studio,db,session,authority,identifier,head,descriptor,taxonomy,historical_parent=True)
                             head_row=_task_evidence_row(db,identifier,head,provenance)
                             verified,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
                                                            descriptor,taxonomy,head_row["evidence_sha"])
@@ -265,6 +265,11 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
     number=revision["annotationRevision"]
     row=_task_evidence_row(db,identifier,number,provenance)
     require(row["evidence_sha"]==expected_sha,"KEYPOINT_EXPECTED_EVIDENCE")
+    if json_object(provenance).get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
+        from .cv2d_keypoint_augmentation import require_same_policy_facts
+        initial=_task_evidence_row(db,identifier,1,provenance)
+        require(row["policies"]==initial["policies"],"KEYPOINT_HFLIP_POLICY_CHANGED")
+        require_same_policy_facts(initial["evidence"],row["evidence"])
     policies=json_object(row["policies"])
     require(canonical(policies)==row["policies"],"CV2D_POLICY_CANONICAL")
     pins={sha:canonical(value) for sha,value in policies.items()}
