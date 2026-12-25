@@ -2221,3 +2221,31 @@ def test_keypoint_coco_preview_rebuilds_exact_bytes_and_rejects_stale():
     assert verify_keypoints_coco_preview(preview["previewSha256"],*args,**kwargs)==preview["cocoBytes"]
     with pytest.raises(ValueError,match="KEYPOINT_COCO_PREVIEW_STALE"):
         verify_keypoints_coco_preview(preview["previewSha256"],*args,**dict(kwargs,file_name="other.png"))
+
+
+def test_hflip_candidate_permutation_roundtrip_and_refusals():
+    from backend.studio.cv2d_keypoints import hflip_points_candidate
+    schema=definition()
+    points=[{"id":"left","state":"VISIBLE","xy":[1.,0.]},
+            {"id":"right","state":"OCCLUDED_LABELED","xy":[5.,2.]},
+            {"id":"center","state":"NOT_APPLICABLE","xy":None}]
+    before=deepcopy(points)
+    mirrored=hflip_points_candidate(points,schema,7,3)
+    assert mirrored==[{"id":"left","state":"OCCLUDED_LABELED","xy":[1.,2.]},
+                      {"id":"right","state":"VISIBLE","xy":[5.,0.]},
+                      {"id":"center","state":"NOT_APPLICABLE","xy":None}]
+    assert hflip_points_candidate(mirrored,schema,7,3)==points==before
+    without_mapping=deepcopy(schema);without_mapping["hflip"]=None
+    with pytest.raises(ValueError,match="HFLIP_MAPPING_REQUIRED"):
+        hflip_points_candidate(points,without_mapping,7,3)
+    wrong=deepcopy(points);wrong[0]["xy"]=[7,0]
+    with pytest.raises(ValueError,match="COORDINATE_DOMAIN"):
+        hflip_points_candidate(wrong,schema,7,3)
+    wrong=deepcopy(points);wrong[0]["id"]="right"
+    with pytest.raises(ValueError,match="HFLIP_POINTS"):
+        hflip_points_candidate(wrong,schema,7,3)
+    asymmetric=deepcopy(schema);asymmetric["slots"][0]["allowNA"]=True
+    na=deepcopy(points);na[0].update(state="NOT_APPLICABLE",xy=None)
+    with pytest.raises(ValueError,match="HFLIP_NA_POLICY"):
+        hflip_points_candidate(na,asymmetric,7,3)
+    assert points==before

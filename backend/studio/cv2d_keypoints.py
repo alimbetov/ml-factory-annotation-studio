@@ -300,3 +300,37 @@ def orthogonal_xy(xy, width, height, operation):
     else:
         raise ValueError("KEYPOINT_UNSUPPORTED_TRANSFORM")
     return _xy(result,*target), target
+
+
+def hflip_points_candidate(points, definition, width, height):
+    """Build a point-only mirror candidate; the caller must admit the transform.
+
+    Geometry, image, lineage and handedness are not modified by this helper.
+    The existing authority must verify the schema and atomically bind all of
+    those components before a candidate can be used as an augmentation.
+    """
+    _dimensions(width, height)
+    schema = normalize_definition(definition)
+    require(schema["hflip"] is not None, "KEYPOINT_HFLIP_MAPPING_REQUIRED")
+    slots = schema["slots"]
+    require(type(points) is list and len(points) == len(slots), "KEYPOINT_HFLIP_POINTS")
+    source = {}
+    for point, slot in zip(points, slots):
+        require(type(point) is dict and point.keys() == _POINT_FIELDS and
+                point["id"] == slot["id"] and point["state"] in LABELED + UNLOCATED,
+                "KEYPOINT_HFLIP_POINTS")
+        state = point["state"]
+        if state in LABELED:
+            xy = _xy(point["xy"], width, height)
+        else:
+            require(point["xy"] is None, "KEYPOINT_HFLIP_POINTS")
+            require(state != "NOT_APPLICABLE" or slot["allowNA"], "KEYPOINT_HFLIP_POINTS")
+            xy = None
+        source[slot["id"]] = (state, xy)
+    result = []
+    for slot, source_id in zip(slots, schema["hflip"]):
+        state, xy = source[source_id]
+        require(state != "NOT_APPLICABLE" or slot["allowNA"], "KEYPOINT_HFLIP_NA_POLICY")
+        transformed = None if xy is None else orthogonal_xy(xy, width, height, "HFLIP")[0]
+        result.append({"id": slot["id"], "state": state, "xy": transformed})
+    return result

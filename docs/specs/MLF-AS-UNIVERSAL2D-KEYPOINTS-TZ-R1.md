@@ -704,3 +704,9 @@ Consolidated local package sweep (Keypoints, existing task/mapping contracts, le
 
 - Parent `5a7fa70d4e3e7f68c97460779f093c49cb6f9d3d`. The existing native preview can save a new ZIP containing its exact `instances.json` bytes and the matching `image.png`. Existing destination files are protected from overwrite. This is a single-revision candidate export, not an approved dataset or training admission.
 - Linux offscreen G2 regression: 14 passed, including the actual preview dialog, byte equality and existing-file refusal. Exact-SHA CI, normal StudioWindow activation, schema selection and Keypoints-aware augmentation remain open. G1 and G2 remain IN DEVELOPMENT.
+
+### Keypoints augmentation technical review and HFLIP candidate
+
+- Parent `14c90b381361c9c23bbe0a6affee34633e7a2145`. Normal StudioWindow explicitly disables augmentation while the R9 panel is active. SARA does not yet preserve Keypoints lineage; matching image geometry, provenance, independent review and approved anatomical HFLIP semantics remain open. Keypoints schema selection also remains tied to already prepared R9 policies; the COCO preview ZIP exports one candidate revision rather than a complete approved dataset.
+- Added a pure, structurally validated HFLIP point candidate. It applies the schema permutation and pixel-center mirror to labeled coordinates, carries unlocated states, rejects an absent permutation and incompatible NA policy, and does not mutate the source. It is not connected to a UI or revision/augmentation writer, and does not assert the supplied schema is anatomically reviewed.
+- Local Linux offscreen Keypoints plus G2 suites: 138 passed; the additional NA-policy rejection passed separately. AS-DEF-071 remains OPEN. Atomic image/geometry/point/provenance persistence, SARA review/replay, crop/rotation, Qt workflow, independent domain review and exact-SHA CI remain required. G1/G2 remain IN DEVELOPMENT.
