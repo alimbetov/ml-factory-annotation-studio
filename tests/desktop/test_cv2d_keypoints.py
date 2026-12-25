@@ -1841,13 +1841,63 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         window.close()
     assert saved["evidenceSha256"]!=sha
     assert set(before)<=set(dump())
+    if family==7:
+        # The regular Geometry editor must use the isolated R9 path rather
+        # than reinterpret an R9 point revision as a legacy Studio.save().
+        from PySide6.QtWidgets import QDialog
+        from desktop.keypoint_studio import KeypointContextDialog
+        with Studio(workspace) as legacy:
+            legacy_before=legacy.get_asset(identifier)
+            regular=StudioWindow(legacy)
+            try:
+                regular.resize(1280,800);regular.show();app.processEvents()
+                assert regular.asset["id"]==identifier
+                normal_canvas=regular.canvas
+                normal_geometry=deepcopy(normal_canvas.objects)
+                monkeypatch.setattr(KeypointContextDialog,"exec",
+                    lambda self:QDialog.DialogCode.Accepted)
+                monkeypatch.setattr(KeypointContextDialog,"context",
+                    lambda self:(root,session,identifier,saved["revision"],saved["evidenceSha256"]))
+                regular.toggle_keypoints()
+                embedded=regular.keypoint_panel
+                assert embedded is not None,regular.status.text()
+                assert embedded.inspector is regular.inspector_tabs.currentWidget()
+                assert embedded.canvas.isVisible() and not normal_canvas.isVisible()
+                assert not regular.save_btn.isEnabled() and not regular.left_panel.isEnabled()
+                initial_points=deepcopy(embedded.canvas.landmarks)
+                embedded.x.setText("3");embedded.y.setText("2");embedded.apply.click()
+                changed_points=deepcopy(embedded.canvas.landmarks)
+                assert changed_points!=initial_points,embedded.status.text()
+                embedded.undo.click()
+                assert embedded.canvas.landmarks==initial_points
+                embedded.redo.click()
+                assert embedded.canvas.landmarks==changed_points
+                embedded.save.click()
+                assert embedded.revision==saved["revision"]+1,embedded.status.text()
+                saved={"revision":embedded.revision,"evidenceSha256":embedded.evidence_sha}
+                verified=read_keypoint_editor(root,session,identifier,
+                                              saved["revision"],saved["evidenceSha256"])
+                assert verified["landmarks"]==changed_points
+                assert verified["attributes"]==candidate
+                assert legacy.get_asset(identifier)==legacy_before
+                assert regular.leave_keypoints()
+                assert regular.canvas is normal_canvas
+                assert regular.canvas.objects==normal_geometry
+                assert regular.canvas.isVisible()
+            finally:
+                if regular.keypoint_panel is not None:
+                    regular.keypoint_panel.canvas.saved_landmarks=deepcopy(
+                        regular.keypoint_panel.canvas.landmarks)
+                    regular.keypoint_panel.canvas.saved_observations=deepcopy(
+                        regular.keypoint_panel.canvas.observations)
+                regular.close()
     undo=restore_keypoint_revision(root,session,identifier,saved["revision"],saved["evidenceSha256"],
                                   target_revision=n,target_evidence_sha=sha)
     assert read_keypoint_editor(root,session,identifier,undo["revision"],undo["evidenceSha256"])["attributes"]==initial_attrs
     redo=restore_keypoint_revision(root,session,identifier,undo["revision"],undo["evidenceSha256"],
                                   target_revision=saved["revision"],target_evidence_sha=saved["evidenceSha256"])
     assert read_keypoint_editor(root,session,identifier,redo["revision"],redo["evidenceSha256"])["attributes"]==candidate
-    assert len(read_keypoint_history(root,session,identifier,redo["revision"],redo["evidenceSha256"])["entries"])==4
+    assert len(read_keypoint_history(root,session,identifier,redo["revision"],redo["evidenceSha256"])["entries"])==(5 if family==7 else 4)
     latest=read_keypoint_editor(root,session,identifier,redo["revision"],redo["evidenceSha256"])
     unset=deepcopy(candidate);unset["instances"]["face-a"].pop("AU-demo")
     updated=save_keypoint_revision(root,session,identifier,redo["revision"],redo["evidenceSha256"],
