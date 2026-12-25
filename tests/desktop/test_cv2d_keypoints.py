@@ -1207,10 +1207,20 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
             point_id=view["landmarks"]["instances"][0]["instanceId"]
             attrs["instances"][point_id]={"AU-demo":"PRESENT"}
             with closing(sqlite3.connect(carried_db)) as db:before_observations=list(db.iterdump())
-            with pytest.raises(ValueError,match="Foreign or inapplicable attribute"):
-                save_keypoint_revision(carried_dest,session,legacy,number+1,carried["evidenceSha256"],
-                                       view["landmarks"],attributes=attrs)
-            with closing(sqlite3.connect(carried_db)) as db:assert list(db.iterdump())==before_observations
+            authority_path=carried_dest/"mock-authority.sqlite3"
+            with closing(sqlite3.connect(authority_path)) as db:before_authority=list(db.iterdump())
+            changed_points=deepcopy(view["landmarks"])
+            changed_points["instances"][0]["points"][0].update(xy=[2.,1.],state="OCCLUDED_LABELED")
+            for candidate in (view["landmarks"],changed_points):
+                with pytest.raises(ValueError,match="Foreign or inapplicable attribute"):
+                    save_keypoint_revision(carried_dest,session,legacy,number+1,carried["evidenceSha256"],
+                                           candidate,attributes=attrs)
+                with closing(sqlite3.connect(carried_db)) as db:assert list(db.iterdump())==before_observations
+                with closing(sqlite3.connect(authority_path)) as db:assert list(db.iterdump())==before_authority
+                reopened=read_keypoint_editor(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
+                assert reopened["landmarks"]==view["landmarks"]
+                assert reopened["attributes"]==view["attributes"]
+                assert reopened["isteAncestor"]==view["isteAncestor"]
         final=_exercise_persistent_history(carried_dest,session,legacy,carried)
         if target_family==9:
             # The R9 terminal gap cannot be authorized by a self-rehashed
