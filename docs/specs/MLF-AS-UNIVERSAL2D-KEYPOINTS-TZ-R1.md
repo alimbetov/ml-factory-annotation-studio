@@ -693,3 +693,9 @@ Consolidated local package sweep (Keypoints, existing task/mapping contracts, le
 - Explicit revocation records an independent MOCK reviewer, reason and exact receipt, archive, manifest and original decision digests in the existing team event ledger of a new offline isolated pair. Repeated identical revocation is idempotent and conflicting requests fail closed.
 - Publication and submission retries reject revoked approvals. Recovery validates the event against the original approval and accepted local outbox, rejecting orphaned or altered records. Published historical bytes and the original decision remain unchanged.
 - No new table, LIVE endpoint or training admission is introduced. SARA/ISTE lineage, independently reviewed real-data qualification and exact-SHA cross-platform CI remain open. G2 stays IN DEVELOPMENT.
+
+### G2 independent Keypoint R-CNN smoke increment
+
+- Parent `6b6ababe84ca888fb643bcf4a55d4bd02a62097b`. Added an explicitly invoked CPU qualification consumer using pinned torch 2.6.0 and torchvision 0.21.0. It independently reads supplied COCO, checks its SHA and schema, maps categories to positive labels, runs finite losses, backward and a keypoint-head optimizer update, and checks prediction shape. The report includes the selected image digest.
+- Local Linux CPU qualification: `tests/external_training/test_keypoints_rcnn.py` 1 passed, using a synthetic projection built by the product candidate exporter, 3 landmarks and one image. This fixture does not prove the image matches the revision's source digest. This is a one-image technical smoke, not a frozen approved dataset, anatomical assessment, generalization result or training admission. Only the selected image's annotations are consumed; the COCO digest and schema are checked for the whole input.
+- Actual published archive, licensed independently reviewed images, independent reviewer, and exact-SHA CI remain open. G1 and G2 remain IN DEVELOPMENT and G3 remains OPEN.
