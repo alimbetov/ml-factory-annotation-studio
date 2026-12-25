@@ -1837,6 +1837,21 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
         assert saved["attributes"]==candidate and saved["objects"]==view["objects"]
         assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]
+        # Navigation crosses instance boundaries and wraps without editing.
+        first=editor.canvas._keypoint_row("face-a")["points"][0]["id"]
+        second=editor.canvas._keypoint_row("face-b")["points"][0]["id"]
+        for instance,slot in (("face-a",first),("face-b",second)):
+            editor.canvas.select_keypoint(instance,slot)
+            editor.canvas.edit_keypoint(instance,slot,"NOT_LABELED",None)
+        editor.canvas.select_keypoint("face-a",first)
+        before_navigation=deepcopy(editor.canvas.landmarks)
+        editor.next_missing.click()
+        assert editor.canvas.keypoint_selection==("face-b",second)
+        editor.next_missing.click()
+        assert editor.canvas.keypoint_selection==("face-a",first)
+        editor.previous_missing.click()
+        assert editor.canvas.keypoint_selection==("face-b",second)
+        assert editor.canvas.landmarks==before_navigation
     finally:
         editor.canvas.saved_landmarks=deepcopy(editor.canvas.landmarks)
         editor.canvas.saved_observations=deepcopy(editor.canvas.observations)

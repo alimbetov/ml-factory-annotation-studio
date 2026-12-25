@@ -354,13 +354,17 @@ class KeypointPanel(QWidget):
         selection=self.canvas.keypoint_selection
         if selection is None:return
         identifier,slot=selection
-        points=self.canvas._keypoint_row(identifier)["points"]
-        index=next(i for i,p in enumerate(points) if p["id"]==slot)
-        for offset in range(1,len(points)+1):
-            point=points[(index+direction*offset)%len(points)]
+        # Traverse the pinned instance/slot order, wrapping across instances.
+        slots=[(row["instanceId"],point) for row in self.canvas.keypoint_rows()
+               for point in row["points"]]
+        index=next((i for i,(instance,point) in enumerate(slots)
+                    if (instance,point["id"])==selection),None)
+        if index is None or not slots:return
+        for offset in range(1,len(slots)+1):
+            instance,point=slots[(index+direction*offset)%len(slots)]
             if point["state"] in ("UNKNOWN","NOT_LABELED"):
-                self.canvas.select_keypoint(identifier,point["id"]);return
-        self.status.setText("Нет пропущенных точек в выбранном экземпляре.")
+                self.canvas.select_keypoint(instance,point["id"]);return
+        self.status.setText("Нет пропущенных точек в текущей разметке.")
 
     def _validate(self):
         self.issues.clear()
