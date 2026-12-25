@@ -160,6 +160,8 @@ jobs:
         run: python -m pytest -q -rs tests/desktop/test_source_family_submission.py
       - name: Mandatory SARA manual fixture qualification
         run: python -m pytest -q -rs tests/desktop/test_sara_manual_fixture.py
+      - name: Mandatory Keypoints MOCK 3.2 authority and publication
+        run: python -m pytest -q -rs tests/desktop/test_keypoint_publication.py
       - name: Mandatory Keypoints G2 candidate exchange and recipe
         run: python -m pytest -q -rs tests/desktop/test_keypoint_g2.py
       - name: Mandatory CV2D native submission and independent reviewer
