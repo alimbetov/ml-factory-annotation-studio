@@ -2,13 +2,86 @@
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox,QComboBox,QHBoxLayout,QLabel,QLineEdit,
-                               QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget)
+from PySide6.QtWidgets import (QCheckBox,QComboBox,QDialog,QHBoxLayout,QLabel,QLineEdit,
+                               QListWidget,QMessageBox,QPushButton,QScrollArea,QVBoxLayout,QWidget)
 from backend.studio.cv2d_keypoints import LABELED, UNLOCATED, normalize_content
 from backend.studio.typed_attributes import OBSERVATION_STATES, observation_definitions
-from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+from backend.studio.cv2d_keypoint_storage import (
+    read_keypoint_editor,read_keypoint_history,save_keypoint_revision,restore_keypoint_revision,
+)
 from backend.studio.mock_catalog import MockSession
 from desktop.studio_icons import icon_button
+
+
+class KeypointHistoryDialog(QDialog):
+    """Browse verified R9 history. Selection alone never writes a revision."""
+    def __init__(self,parent,root,session,identifier,revision,evidence_sha,*,page_size=10):
+        super().__init__(parent)
+        self.setWindowTitle("История Keypoints · R9")
+        self.resize(520,380)
+        self.context=(root,session,identifier,revision,evidence_sha)
+        self.page_size=page_size
+        self.cursors=[None]
+        self.next_cursor=None
+        self.target=None
+        layout=QVBoxLayout(self)
+        self.note=QLabel("Восстановление создаёт новый черновик. Старые ревизии сохраняются.")
+        self.note.setWordWrap(True);layout.addWidget(self.note)
+        self.rows=QListWidget();layout.addWidget(self.rows,1)
+        nav=QHBoxLayout()
+        self.previous=QPushButton("Назад");self.next=QPushButton("Далее")
+        nav.addWidget(self.previous);nav.addWidget(self.next);layout.addLayout(nav)
+        actions=QHBoxLayout()
+        self.restore=QPushButton("Восстановить выбранную…")
+        self.close_button=QPushButton("Закрыть")
+        actions.addWidget(self.restore);actions.addWidget(self.close_button);layout.addLayout(actions)
+        self.previous.clicked.connect(self._previous)
+        self.next.clicked.connect(self._next)
+        self.rows.currentItemChanged.connect(self._selection_changed)
+        self.restore.clicked.connect(self._accept_target)
+        self.close_button.clicked.connect(self.reject)
+        self._page()
+
+    def _page(self):
+        self.rows.clear()
+        self.target=None;self.next_cursor=None
+        self.restore.setEnabled(False);self.previous.setEnabled(False);self.next.setEnabled(False)
+        try:
+            page=read_keypoint_history(*self.context,before=self.cursors[-1],limit=self.page_size)
+        except Exception as exc:
+            self.note.setText(f"Не удалось проверить историю: {exc}")
+            self.previous.setEnabled(len(self.cursors)>1)
+            return
+        self.note.setText("Восстановление создаёт новый черновик. Старые ревизии сохраняются."
+                          if page["entries"] else "Сохранённых ревизий Keypoints нет.")
+        for entry in page["entries"]:
+            number=entry["revision"]
+            label=f"Ревизия {number} · {entry['createdAt']}"
+            if number==self.context[3]:label+=" · текущая"
+            self.rows.addItem(label)
+            item=self.rows.item(self.rows.count()-1)
+            item.setData(Qt.ItemDataRole.UserRole,(number,entry["evidenceSha256"]))
+            item.setToolTip(entry["evidenceSha256"])
+        self.next_cursor=page["nextBefore"]
+        self.previous.setEnabled(len(self.cursors)>1)
+        self.next.setEnabled(self.next_cursor is not None)
+        if self.rows.count():self.rows.setCurrentRow(0)
+
+    def _selection_changed(self,current,previous):
+        target=current.data(Qt.ItemDataRole.UserRole) if current else None
+        self.target=target if target and target[0]!=self.context[3] else None
+        self.restore.setEnabled(self.target is not None)
+
+    def _previous(self):
+        if len(self.cursors)>1:
+            self.cursors.pop();self._page()
+
+    def _next(self):
+        if self.next_cursor is not None:
+            self.cursors.append(self.next_cursor);self._page()
+
+    def _accept_target(self):
+        if self.target is not None:self.accept()
 
 
 class KeypointPanel(QWidget):
@@ -33,6 +106,8 @@ class KeypointPanel(QWidget):
         self.add,self.move,self.reset=(QPushButton(t) for t in ("Добавить точку","Переместить точку","Сброс точки"))
         self.apply,self.undo,self.redo,self.save=(QPushButton(t) for t in ("Применить","Отменить","Повторить","Сохранить"))
         self.previous_missing,self.next_missing=(QPushButton(t) for t in ("Предыдущая пропущенная","Следующая пропущенная"))
+        self.history=QPushButton("История ревизий…")
+        self.history.setToolTip("Просмотреть проверенную историю и восстановить черновик")
         self.validate=QPushButton("Проверить точки")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
@@ -63,7 +138,7 @@ class KeypointPanel(QWidget):
             side.addWidget(title);side.addWidget(widget)
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
-        for widget in (self.previous_missing,self.next_missing,self.apply,self.show_points,self.show_edges,
+        for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
                        self.show_labels,self.validate,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.status):side.addWidget(widget)
         side.addStretch()
@@ -86,6 +161,7 @@ class KeypointPanel(QWidget):
         self.undo.clicked.connect(lambda:host.history_action(self.canvas.undo))
         self.redo.clicked.connect(lambda:host.history_action(self.canvas.redo))
         self.save.clicked.connect(self._save)
+        self.history.clicked.connect(self._open_history)
         for toggle in (self.show_points,self.show_edges,self.show_labels):toggle.toggled.connect(self._overlay_changed)
         self.canvas.keypointSelected.connect(self._selected)
         self.canvas.keypointResetRequested.connect(self._reset_slot)
@@ -244,6 +320,7 @@ class KeypointPanel(QWidget):
         for widget in (self.observation_field,self.observation_state,self.observation_apply):
             widget.setEnabled(editable and self.observation_field.count()>0)
         self.save.setEnabled(idle and self.canvas.keypoint_dirty())
+        self.history.setEnabled(idle and not self.canvas.keypoint_dirty())
 
     def _tool_changed(self,mode):
         try:self.canvas.set_tool(mode);self.canvas.setFocus()
@@ -325,6 +402,30 @@ class KeypointPanel(QWidget):
                                           self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations)
         except Exception as exc:
             self.status.setText(str(exc));return
+        self._reload_saved(result,selection,query)
+
+    def _open_history(self):
+        if not self.history.isEnabled() or self.canvas.keypoint_dirty() or self.canvas.has_unfinished_geometry():
+            return
+        head=(self.revision,self.evidence_sha)
+        dialog=KeypointHistoryDialog(self.host,self.root,self.session,self.identifier,*head)
+        if dialog.exec()!=QDialog.DialogCode.Accepted or dialog.target is None:return
+        target=dialog.target
+        if QMessageBox.question(self.host,"Восстановить ревизию",
+                f"Создать новый черновик из ревизии {target[0]}?")!=QMessageBox.StandardButton.Yes:
+            return
+        if (head!=(self.revision,self.evidence_sha) or self.canvas.keypoint_dirty()
+                or self.canvas.has_unfinished_geometry() or self.canvas.edit_block_reason):
+            self.status.setText("Контекст изменился. Откройте историю повторно.");return
+        selection,query=self.canvas.keypoint_selection,self.filter.text()
+        try:
+            result=restore_keypoint_revision(self.root,self.session,self.identifier,*head,
+                target_revision=target[0],target_evidence_sha=target[1])
+        except Exception as exc:
+            self.status.setText(str(exc));return
+        self._reload_saved(result,selection,query)
+
+    def _reload_saved(self,result,selection,query):
         self.revision,self.evidence_sha=result["revision"],result["evidenceSha256"]
         try:self._load(selection,query)
         except Exception as exc:

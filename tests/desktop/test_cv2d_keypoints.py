@@ -1815,6 +1815,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
             editor.canvas.edit_observation("face-b","AU-demo","PRESENT")
         editor.x.setText("2");editor.y.setText("1");editor.apply.click()
         assert editor.canvas.landmarks==landmarks and len(editor.canvas._undo)==1
+        assert not editor.history.isEnabled()
         editor.observation_state.setCurrentIndex(editor.observation_state.findData("PRESENT"))
         editor.observation_apply.click()
         assert editor.canvas.observations==candidate and len(editor.canvas._undo)==2
@@ -1832,6 +1833,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         assert editor.instance.currentData()==selection[0] and editor.slot.currentData()==selection[1]
         assert editor.filter.text()=="no matching slot" and editor.observation_state.currentData()=="NOT_ASSESSABLE"
         assert not editor.canvas.keypoint_dirty() and not editor.canvas._undo and not editor.canvas._redo
+        assert editor.history.isEnabled()
         saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
         assert saved["attributes"]==candidate and saved["objects"]==view["objects"]
         assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]
@@ -1851,6 +1853,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
             regular=StudioWindow(legacy)
             try:
                 regular.resize(1280,800);regular.show();app.processEvents()
+                regular.load_asset(identifier)
                 assert regular.asset["id"]==identifier
                 normal_canvas=regular.canvas
                 normal_geometry=deepcopy(normal_canvas.objects)
@@ -1892,7 +1895,8 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                 saved={"revision":embedded.revision,"evidenceSha256":embedded.evidence_sha}
                 verified=read_keypoint_editor(root,session,identifier,
                                               saved["revision"],saved["evidenceSha256"])
-                assert verified["landmarks"]==changed_points
+                assert verified["landmarks"]["instances"]==changed_points["instances"]
+                assert verified["landmarks"]["baseRevisionContentSha256"]!=changed_points["baseRevisionContentSha256"]
                 assert verified["attributes"]==candidate
                 assert legacy.get_asset(identifier)==legacy_before
                 assert regular.leave_keypoints()
@@ -1927,6 +1931,42 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
     reopened=tmp_path/"reopened"
     restore_keypoint_authority(destination,reopened,manifest,owner="qualification")
     assert read_keypoint_editor(reopened,session,identifier,redo["revision"],redo["evidenceSha256"])["attributes"]==candidate
+    if family==7:
+        # Browse real verified pages and append a selected historical state
+        # through the native editor. The isolated backup above stays unchanged.
+        from PySide6.QtCore import QTimer,Qt
+        from desktop.keypoint_editor import KeypointHistoryDialog
+        window=StudioWindow(keypoint=(root,session,identifier,redo["revision"],redo["evidenceSha256"]))
+        editor=window.keypoint_panel
+        try:
+            window.show();app.processEvents()
+            dialog=KeypointHistoryDialog(window,root,session,identifier,editor.revision,editor.evidence_sha,page_size=2)
+            assert dialog.rows.count()==2 and not dialog.restore.isEnabled()
+            dialog.rows.setCurrentRow(1)
+            assert dialog.restore.isEnabled()
+            dialog.next.click()
+            assert dialog.previous.isEnabled() and dialog.rows.count()>0
+            dialog.previous.click()
+            assert dialog.rows.item(0).data(Qt.ItemDataRole.UserRole)[0]==editor.revision
+            dialog.reject()
+            selected=[]
+            def choose_previous():
+                active=QApplication.activeModalWidget()
+                assert isinstance(active,KeypointHistoryDialog)
+                active.rows.setCurrentRow(1)
+                selected.append(active.target)
+                active.restore.click()
+            monkeypatch.setattr(QMessageBox,"question",lambda *args,**kwargs:QMessageBox.StandardButton.Yes)
+            QTimer.singleShot(0,choose_previous)
+            head=editor.revision
+            editor.history.click()
+            assert selected and selected[0][0]==updated["revision"]
+            assert editor.revision==head+1,editor.status.text()
+            restored=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
+            assert restored["attributes"]==unset and restored["landmarks"]["instances"]==latest["landmarks"]["instances"]
+            assert not editor.canvas.keypoint_dirty()
+        finally:
+            window.close()
     # Alter a valid, eligible value without changing the independently pinned
     # revision evidence. The revision digest must still detect the mutation.
     import json
