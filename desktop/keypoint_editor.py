@@ -69,6 +69,7 @@ class KeypointPanel(QWidget):
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
         scroll.setMinimumWidth(290);body.addWidget(scroll)
+        self.inspector=scroll  # Reusable in the regular StudioWindow inspector.
         self.instance.currentIndexChanged.connect(self._instance_changed)
         self.slot.currentIndexChanged.connect(self._slot_changed)
         self.filter.textChanged.connect(self._filter_changed)

@@ -2440,6 +2440,11 @@ class StudioWindow(QMainWindow):
         self.theme_choice.setCurrentIndex(0 if self._ui_settings.value("editor/theme","dark")=="dark" else 1)
         self.theme_choice.currentIndexChanged.connect(self.apply_theme)
         header.addWidget(self.theme_choice)
+        self.keypoints_toggle=QPushButton("Keypoints · R9…")
+        self.keypoints_toggle.setObjectName("keypoints_studio_toggle")
+        self.keypoints_toggle.setToolTip("Открыть проверенную R9-ревизию в этом StudioWindow")
+        self.keypoints_toggle.clicked.connect(self.toggle_keypoints)
+        header.addWidget(self.keypoints_toggle)
         self.materials_btn=QPushButton("Материалы")
         self.materials_btn.setCheckable(True)
         self.materials_btn.setChecked(True)
@@ -3723,6 +3728,86 @@ class StudioWindow(QMainWindow):
         # contour explicitly via Polygon/P; preserve existing selected object.
         self.select_tool("MOVE")
         self.status.setText("Полигон завершён. ЛКМ/ПКМ: перетащить вершину. P: новый полигон.")
+
+
+    def toggle_keypoints(self):
+        """Switch the regular StudioWindow to a verified, isolated R9 editor."""
+        if self.keypoint_panel is not None:
+            self.leave_keypoints()
+            return
+        if self._job is not None:
+            self.status.setText("Keypoints: завершите текущую фоновую операцию.")
+            return
+        if self.asset is None:
+            self.status.setText("Keypoints: выберите изображение.")
+            return
+        if (self.dirty or self.draft_changed() or self.canvas.has_unfinished_geometry()
+                or self.canvas.pointer_capture_active()):
+            self.status.setText("Keypoints: сначала сохраните или отмените изменения Geometry.")
+            return
+
+        from desktop.keypoint_studio import KeypointContextDialog
+        from desktop.keypoint_editor import KeypointPanel
+        context=KeypointContextDialog(self,self.asset["id"])
+        if context.exec()!=QDialog.DialogCode.Accepted:
+            return
+        panel=None
+        try:
+            panel=KeypointPanel(self,*context.context())
+            # Never silently co-edit a different legacy geometry/image authority.
+            if panel.canvas.objects!=self.canvas.objects or panel.canvas.image!=self.canvas.image:
+                raise ValueError("KEYPOINT_STUDIO_ASSET_MISMATCH: R9 image/geometry differs from current material")
+        except Exception as exc:
+            if panel is not None:
+                panel.deleteLater()
+            self.show_error(exc)
+            return
+
+        if self.focus_btn.isChecked():
+            self.focus_btn.setChecked(False)
+        if not self.inspector_btn.isChecked():
+            self.inspector_btn.setChecked(True)
+        panel.layout().removeWidget(panel.canvas)
+        panel.layout().removeWidget(panel.inspector)
+        self.editor_canvas_row.replaceWidget(self.canvas,panel.canvas)
+        self.canvas.hide()
+        panel.canvas.show()
+        self.keypoint_tab=self.inspector_tabs.addTab(panel.inspector,"Keypoints · R9")
+        self.inspector_tabs.setCurrentIndex(self.keypoint_tab)
+        self.inspector_tabs.tabBar().setEnabled(False)
+        self.keypoint_panel=panel
+        self.keypoints_toggle.setText("Вернуться к Geometry")
+        self.left_panel.setEnabled(False)
+        self.tool_rail.setEnabled(False)
+        self.save_btn.setEnabled(False)
+        self.undo_btn.setEnabled(False)
+        self.redo_btn.setEnabled(False)
+        panel.canvas.setFocus()
+        self.status.setText("Keypoints · проверенная изолированная R9-ревизия; сохранение только через версионный R9-контракт.")
+
+    def leave_keypoints(self):
+        """Return to the intact Geometry canvas, with an explicit dirty guard."""
+        panel=self.keypoint_panel
+        if panel is None:
+            return True
+        if not panel.confirm_close():
+            return False
+        panel.canvas.cancel_geometry_gesture()
+        self.editor_canvas_row.replaceWidget(panel.canvas,self.canvas)
+        panel.canvas.hide()
+        self.inspector_tabs.removeTab(self.keypoint_tab)
+        self.inspector_tabs.tabBar().setEnabled(True)
+        self.inspector_tabs.setCurrentIndex(0)
+        self.keypoint_panel=None
+        self.keypoints_toggle.setText("Keypoints · R9…")
+        self.left_panel.setEnabled(True)
+        self.tool_rail.setEnabled(True)
+        self.canvas.show()
+        panel.deleteLater()
+        self.update_state()
+        self.canvas.setFocus()
+        self.status.setText("Geometry · контекст неизменён; Keypoints R9 закрыт.")
+        return True
 
     def history_action(self, action):
         if self._job is None:
@@ -5267,9 +5352,12 @@ class StudioWindow(QMainWindow):
             f"Проверено объектов SHA-256: {count}. Исходная БД сохранена."))
 
     def closeEvent(self, event):
-        if self.keypoint_panel is not None:
+        if self.keypoint_panel is not None and not hasattr(self,"studio"):
             if self.keypoint_panel.confirm_close():event.accept()
             else:event.ignore()
+            return
+        if self.keypoint_panel is not None and not self.leave_keypoints():
+            event.ignore()
             return
         self._ai_timer.stop()
         if self._job is not None:
