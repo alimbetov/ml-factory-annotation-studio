@@ -1,0 +1,51 @@
+"""Read-only HFLIP candidate built from one verified R9 source revision.
+
+This is not an augmentation writer or a SARA lineage verifier. It cannot
+publish, approve, or make a derivative eligible for training.
+"""
+from .authority_recovery import _directory
+from .cv2d_keypoint_storage import _verify_fenced_scopes, _selected_pair, _verified_revision
+from .cv2d_revision_draft import _context
+from .cv2d_keypoints import hflip_points_candidate, read_definition
+from .db import transaction
+from .geometry import OPERATIONS, transform_objects
+from .images import transpose_png
+from .semantic_binding import labels_for
+from .training_class_mapping import digest, json_object, require
+
+
+def read_keypoint_hflip_preview(root, session, identifier, expected, expected_evidence_sha):
+    """Return a non-persistent candidate; source revision and pins are reverified."""
+    root = _directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root, session) as (studio, authority, descriptor, taxonomy):
+        with transaction(studio.db_path) as db:
+            asset, revision, provenance = _context(studio, db, session, authority, identifier,
+                                                    expected, descriptor, taxonomy)
+            verified, _, intent = _verified_revision(db, session, authority, identifier, revision,
+                provenance, descriptor, taxonomy, expected_evidence_sha, for_editor=True)
+            # Neither attribute mirror semantics nor intent/ISTE lineage are yet admitted.
+            require(intent is None and verified.get("isteAncestor") is None,
+                    "KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
+            require(not revision["attributes"]["material"] and not revision["attributes"]["instances"],
+                    "KEYPOINT_HFLIP_ATTRIBUTES_UNSUPPORTED")
+            width, height = revision["width"], revision["height"]
+            geometry, new_width, new_height = transform_objects(revision["objects"], width, height,
+                                                                    "HFLIP", labels_for(db, identifier))
+            require((new_width, new_height) == (width, height), "KEYPOINT_HFLIP_DIMENSIONS")
+            image = transpose_png(asset["canonical_blob"], OPERATIONS["HFLIP"][1])
+            source = json_object(verified["evidence"])["landmarkContent"]
+            context = verified["editorContext"]
+            rows = []
+            for row in source["instances"]:
+                definition = read_definition(context["definitions"][row["definitionSha256"]],
+                                             row["definitionSha256"])
+                rows.append(dict(row, points=hflip_points_candidate(row["points"], definition,
+                                                                    width, height)))
+            # baseRevisionContentSha256 deliberately remains the source value.
+            return {"image": image, "objects": geometry,
+                    "landmarks": dict(source, instances=rows),
+                    "sourceRevision": expected, "sourceEvidenceSha256": expected_evidence_sha,
+                    "sourceImageSha256": revision["imageSha256"], "imageSha256": digest(image),
+                    "sourceProvenanceSha256": digest(provenance),
+                    "operation": "HFLIP", "trainingEligible": False}

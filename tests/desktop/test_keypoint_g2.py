@@ -78,7 +78,7 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
         MockIntake(studio,session,authority)
         d,t=TaxonomyAuthority(authority).current(session)
         cache=TaxonomyCache(studio,session,authority);cache.store(d,t)
-        path=tmp_path/"root.png";Image.new("RGB",(7,3),(10,20,30)).save(path)
+        path=tmp_path/"root.png";image=Image.new("RGB",(7,3),(10,20,30));image.putpixel((0,1),(250,0,0));image.save(path)
         asset=studio.import_file(path);identifier=asset["id"]
         studio.bind_project_taxonomy(cache,d,identifier,["PL-LEAF"])
         register(studio,session,authority,identifier,confirmed=True)
@@ -95,6 +95,21 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
         identifier=identifier,expected=draft["revision"],claims=[claim(p)],content=content)
     n,sha=head["revision"],head["evidenceSha256"]
     args=(root,session,identifier,n,sha)
+    from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
+    from backend.studio.geometry import OPERATIONS, transform_objects
+    from backend.studio.images import transpose_png
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor
+    before=read_keypoint_editor(*args)
+    mirrored=read_keypoint_hflip_preview(*args)
+    assert mirrored["image"]==transpose_png(before["image"],OPERATIONS["HFLIP"][1])
+    from io import BytesIO
+    assert Image.open(BytesIO(mirrored["image"])).convert("RGB").getpixel((6,1))==(250,0,0)
+    assert mirrored["objects"]==transform_objects(before["objects"],7,3,"HFLIP",{"PL-DAMAGE":"damage"})[0]
+    assert mirrored["sourceEvidenceSha256"]==sha and not mirrored["trainingEligible"]
+    assert mirrored["landmarks"]["instances"][0]["points"][0]["xy"]==[5.0,1.0]
+    assert read_keypoint_editor(*args)["evidence"]==before["evidence"]
+    with pytest.raises(ValueError):
+        read_keypoint_hflip_preview(root,session,identifier,n,"0"*64)
     preview=read_keypoint_coco_preview(*args,digest(p))
     app=QApplication.instance() or QApplication([])
     dialog=KeypointsCocoPreviewDialog(None,preview)
