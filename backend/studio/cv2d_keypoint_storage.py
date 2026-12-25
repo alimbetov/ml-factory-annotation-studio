@@ -309,6 +309,27 @@ def _check_observations(context,before,after):
     return after
 
 
+def resolve_keypoint_head(root,session,identifier):
+    """Resolve the current verified DRAFT pin for the selected R9 material.
+
+    Discovery and evidence verification share one read transaction. Subsequent
+    editor admission must still recheck the exact returned revision and digest.
+    """
+    root=_directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            _integrity(db)
+            number=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",
+                              (identifier,)).fetchone()[0]
+            require(type(number) is int and number>0,"KEYPOINT_R9_HEAD_MISSING")
+            _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
+            row=_task_evidence_row(db,identifier,number,provenance)
+            result,_,_=_verified_revision(db,session,authority,identifier,revision,provenance,
+                                          descriptor,taxonomy,row["evidence_sha"])
+            return result["revision"],result["evidenceSha256"]
+
+
 def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha):
     """Exact isolated editor input; derive schema and geometry from verified evidence."""
     root=_directory(root)

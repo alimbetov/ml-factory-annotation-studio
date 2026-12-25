@@ -508,6 +508,8 @@ class ClientWindow(StudioWindow):
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
         super().update_state()
+        if self.keypoint_panel is not None:
+            return  # R9 mode must not re-enable subclass Geometry actions
         if hasattr(self,"editor_task_btn"):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
                 and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
@@ -1181,6 +1183,8 @@ class ClientWindow(StudioWindow):
     def open_page(self, page):
         if self._job is not None:
             return
+        if self.keypoint_panel is not None and page is not self.editor_page:
+            if not self.leave_keypoints():return
         try:
             if page is self.incoming:
                 self.refresh_catalog()
@@ -1873,7 +1877,7 @@ class ClientWindow(StudioWindow):
         except Exception as exc:self.show_error(exc)
 
     def save(self):
-        if not self.canvas.intent_enabled:
+        if self.keypoint_panel is not None or not self.canvas.intent_enabled:
             return super().save()
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
@@ -1940,6 +1944,10 @@ class ClientWindow(StudioWindow):
             self.show_error(exc)
 
     def open_coco_preview(self):
+        if self.keypoint_panel is not None:
+            button=self.keypoint_panel.coco_preview
+            if self._job is None and button.isEnabled():button.click()
+            return
         from backend.studio.db import preview_readonly_scope
         with preview_readonly_scope():
             self._open_coco_preview_readonly()

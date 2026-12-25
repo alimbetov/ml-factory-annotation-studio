@@ -1880,10 +1880,11 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                 assert regular.asset["id"]==identifier
                 normal_canvas=regular.canvas
                 normal_geometry=deepcopy(normal_canvas.objects)
-                monkeypatch.setattr(KeypointContextDialog,"exec",
-                    lambda self:QDialog.DialogCode.Accepted)
-                monkeypatch.setattr(KeypointContextDialog,"context",
-                    lambda self:(root,session,identifier,saved["revision"],saved["evidenceSha256"]))
+                monkeypatch.setenv("MLF_KEYPOINT_ROOT",str(root))
+                def confirm_context(dialog):
+                    dialog.accept()
+                    return dialog.result()
+                monkeypatch.setattr(KeypointContextDialog,"exec",confirm_context)
                 accepts_drops=regular.acceptDrops()
                 regular.toggle_keypoints()
                 embedded=regular.keypoint_panel
@@ -1913,7 +1914,8 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                 assert embedded.canvas.landmarks==initial_points
                 embedded.redo.click()
                 assert embedded.canvas.landmarks==changed_points
-                embedded.save.click()
+                assert regular.save_btn.isEnabled()
+                regular.save_btn.click()
                 assert embedded.revision==saved["revision"]+1,embedded.status.text()
                 saved={"revision":embedded.revision,"evidenceSha256":embedded.evidence_sha}
                 verified=read_keypoint_editor(root,session,identifier,

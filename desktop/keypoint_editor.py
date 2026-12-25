@@ -109,7 +109,8 @@ class KeypointPanel(QWidget):
         self.revision,self.evidence_sha=revision,evidence_sha
         self.canvas=Canvas()
         self.instance,self.slot,self.visibility=QComboBox(),QComboBox(),QComboBox()
-        for combo in (self.instance,self.slot):
+        self.schema_choice=QComboBox()
+        for combo in (self.schema_choice,self.instance,self.slot):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
         self.filter=QLineEdit();self.filter.setPlaceholderText("Имя или ID точки")
@@ -135,7 +136,7 @@ class KeypointPanel(QWidget):
         self.coco_preview.setToolTip("Просмотр сохранённой ревизии без публикации")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
-        self.observation_title=QLabel("Наблюдаемые атрибуты / AU")
+        self.observation_title=QLabel("Facial Expression · наблюдаемые атрибуты / AU")
         self.observation_hint=QLabel();self.observation_hint.setWordWrap(True)
         self.observation_field,self.observation_state=QComboBox(),QComboBox()
         self.observation_field.setAccessibleName("Наблюдаемый атрибут экземпляра")
@@ -156,7 +157,7 @@ class KeypointPanel(QWidget):
             tools=QHBoxLayout()
             for widget in widgets:tools.addWidget(widget)
             side.addLayout(tools)
-        for label,widget in (("Экземпляр",self.instance),("Поиск точки",self.filter),("Точка",self.slot),
+        for label,widget in (("Схема Keypoints",self.schema_choice),("Экземпляр",self.instance),("Поиск точки",self.filter),("Точка",self.slot),
                              ("Видимость",self.visibility),("Координата X",self.x),("Координата Y",self.y)):
             title=QLabel(label);title.setBuddy(widget);widget.setAccessibleName(label)
             side.addWidget(title);side.addWidget(widget)
@@ -169,6 +170,7 @@ class KeypointPanel(QWidget):
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
         scroll.setMinimumWidth(290);body.addWidget(scroll)
         self.inspector=scroll  # Reusable in the regular StudioWindow inspector.
+        self.schema_choice.currentIndexChanged.connect(self._schema_changed)
         self.instance.currentIndexChanged.connect(self._instance_changed)
         self.slot.currentIndexChanged.connect(self._slot_changed)
         self.filter.textChanged.connect(self._filter_changed)
@@ -217,13 +219,17 @@ class KeypointPanel(QWidget):
         self.canvas.install_keypoints(view["landmarks"],view["editorContext"],
             attributes=view["attributes"] if enabled else None,observation_context=context if enabled else None)
         self.instance.blockSignals(True);self.instance.clear()
+        self.schema_choice.blockSignals(True);self.schema_choice.clear()
         objects={o["id"]:o for o in view["objects"]}
         for row in self.canvas.keypoint_rows():
             definition=self.canvas._keypoint_definitions[row["definitionSha256"]]
             identifier=row["instanceId"]
+            sha=row["definitionSha256"]
+            if self.schema_choice.findData(sha)<0:
+                self.schema_choice.addItem(f'{definition["definitionId"]} · v{definition["version"]} · {len(definition["slots"])}',sha)
             self.instance.addItem(f'{objects[identifier]["categoryId"]} · {definition["definitionId"]} · {identifier}',identifier)
         if selection is not None:self.instance.setCurrentIndex(self.instance.findData(selection[0]))
-        self.instance.blockSignals(False)
+        self.instance.blockSignals(False);self.schema_choice.blockSignals(False)
         if selection is None:self._instance_changed()
         else:
             if self.instance.currentData()!=selection[0]:raise ValueError("KEYPOINT_REOPEN_SELECTION")
@@ -236,6 +242,15 @@ class KeypointPanel(QWidget):
 
     def _definition(self,identifier):
         return self.canvas._keypoint_definitions[self.canvas._keypoint_row(identifier)["definitionSha256"]]
+
+    def _schema_changed(self,*_):
+        sha=self.schema_choice.currentData()
+        current=self.instance.currentData()
+        if current and self.canvas._keypoint_row(current)["definitionSha256"]==sha:return
+        for row in self.canvas.keypoint_rows():
+            if row["definitionSha256"]==sha:
+                self.instance.setCurrentIndex(self.instance.findData(row["instanceId"]))
+                return
 
     def _instance_changed(self,*_):
         self.filter.blockSignals(True);self.filter.clear();self.filter.blockSignals(False)
@@ -287,6 +302,9 @@ class KeypointPanel(QWidget):
             unknown=sum(p["state"]=="UNKNOWN" for p in row["points"])
             self.schema.setText(f'{definition["definitionId"]} · v{definition["version"]} · {len(row["points"])} точек')
             self.schema.setToolTip(row["definitionSha256"])
+            self.schema_choice.blockSignals(True)
+            self.schema_choice.setCurrentIndex(self.schema_choice.findData(row["definitionSha256"]))
+            self.schema_choice.blockSignals(False)
             self.progress.setText(f"Размечено {labeled}/{len(row['points'])} · обязательных пропущено {required_missing} · UNKNOWN {unknown}")
             self.visibility.setCurrentIndex(self.visibility.findData(point["state"]))
             allow_na=next(s["allowNA"] for s in definition["slots"] if s["id"]==slot)
@@ -341,7 +359,7 @@ class KeypointPanel(QWidget):
         idle=not active and not self.canvas.edit_block_reason
         editable=bool(selection and idle and self.canvas.overlays_visible and self.canvas.keypoint_show_points
                       and selection[0] not in self.canvas.hidden_objects|self.canvas.locked_objects)
-        for widget in (self.instance,self.filter,self.slot,self.previous_missing,self.next_missing,self.validate):widget.setEnabled(bool(selection and idle))
+        for widget in (self.schema_choice,self.instance,self.filter,self.slot,self.previous_missing,self.next_missing,self.validate):widget.setEnabled(bool(selection and idle))
         for widget in (self.add,self.move,self.reset,self.visibility,self.x,self.y,self.apply):widget.setEnabled(editable)
         self.add.setChecked(self.canvas.tool_mode=="KP_ADD");self.move.setChecked(self.canvas.tool_mode=="KP_MOVE")
         self.issues.setEnabled(idle and self.issues.count()>0)
@@ -355,6 +373,17 @@ class KeypointPanel(QWidget):
         self.hflip_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.augment.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.family.setEnabled(idle and not self.canvas.keypoint_dirty())
+        if getattr(self.host,"keypoint_panel",None) is self and hasattr(self.host,"save_btn"):
+            self.host.save_btn.setEnabled(self.save.isEnabled() and self.host._job is None)
+            asset=self.host.asset
+            title=asset["name"] if asset is not None and asset["id"]==self.identifier else self.identifier
+            self.host.image_title.setText(title)
+            self.host.image_title.setToolTip(self.identifier)
+            dirty=" · несохранённые изменения" if self.canvas.keypoint_dirty() else ""
+            meta=f"{self.canvas.image.width()} × {self.canvas.image.height()} px · Keypoints R9 · ревизия {self.revision}{dirty}"
+            self.host.image_meta.setText(meta);self.host.image_meta.setToolTip(f"{meta} · {self.evidence_sha}")
+        if getattr(self.host,"keypoint_panel",None) is self and hasattr(self.host,"coco_preview_btn"):
+            self.host.coco_preview_btn.setEnabled(self.coco_preview.isEnabled() and self.host._job is None)
         if getattr(self.host,"keypoint_panel",None) is self and hasattr(self.host,"mock_augmentation_btn"):
             self.host.mock_augmentation_btn.setEnabled(self.augment.isEnabled())
             self.host.mock_augmentation_btn.setToolTip(self.augment.toolTip())

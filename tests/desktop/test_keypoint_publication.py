@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from backend.studio.training_class_mapping import canonical,digest,json_object
-from test_cv2d_keypoints import kp_policy,claim,revision_content
+from test_cv2d_keypoints import kp_policy,claim,revision_content,wide_schema,HEALTHY_CODE
 
 
 @pytest.fixture(params=["bbox","intent","segmentation"])
@@ -39,7 +39,9 @@ def prepared(tmp_path,request):
         MockOutbox(studio,session,authority);MockReview(authority)
         with transaction(authority.db,write=True) as db:_ensure(db)
         objects=[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}]
-        if request.param!="bbox":
+        if request.param=="multi":
+            objects.append(dict(objects[0],id="obj-2",categoryId="PL-HEALTHY"))
+        if request.param in ("intent","segmentation"):
             from backend.studio.cv2d_task_policy import build_policy
             from backend.studio.cv2d_policy_authority import publish
             from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
@@ -54,16 +56,22 @@ def prepared(tmp_path,request):
                 migrate=True)["asset"]
         else:
             draft=studio.save(identifier,0,objects)
-        p=kp_policy(d,t)
+        p=kp_policy(d,t,schema=dict(wide_schema(17),definitionId="demo-17")) if request.param=="multi" else kp_policy(d,t)
+        claims=[claim(p)]
         with preview_readonly_scope(),transaction(studio.db_path) as db:
             _,rev,_=_context(studio,db,session,authority,identifier,draft["revision"],d,t)
         content=revision_content(d,t,rev,p)
         if request.param=="segmentation":content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+        if request.param=="multi":
+            other=kp_policy(d,t,domain="other",code=HEALTHY_CODE,
+                            schema=dict(wide_schema(21),definitionId="demo-21"))
+            claims.append(claim(other))
+            content["instances"]+=revision_content(d,t,rev,other)["instances"]
     backup=tmp_path/"backup"
     anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
     root=tmp_path/"keypoints"
     head=persist_keypoint_snapshot(backup,root,anchor,owner="qualification",session=session,
-        identifier=identifier,expected=draft["revision"],claims=[claim(p)],content=content)
+        identifier=identifier,expected=draft["revision"],claims=claims,content=content)
     return tmp_path,root,session,identifier,head,p
 
 
@@ -360,3 +368,108 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
         publish_approved_revision(revoked,tmp/"revoked-child-artifact",**common,session=session,
             operation_id=child_op,receipt_id=child_receipt["receiptId"])
     assert not (tmp/"unapproved").exists()
+
+
+def test_scoped_studio_auto_head_common_save(prepared,monkeypatch):
+    """Normal toolbar, actual context discovery and versioned common save."""
+    from PySide6.QtWidgets import QApplication,QMessageBox
+    from PySide6.QtCore import QTimer
+    from desktop.client_shell import ClientWindow
+    from desktop.keypoint_studio import KeypointContextDialog
+    from backend.studio.service import Studio
+    from backend.studio.mock_catalog import workspace_for,MockSession,MockCatalog
+    from backend.studio.cv2d_keypoint_storage import resolve_keypoint_head,read_keypoint_editor
+    tmp,root,session,identifier,head,_=prepared
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setenv("MLF_KEYPOINT_ROOT",str(root))
+    # No manual identity, revision or digest input and no stubbed context.
+    original_exec=KeypointContextDialog.exec
+    seen=[]
+    warnings=[]
+    def confirm(dialog):
+        assert dialog.user.isReadOnly() and dialog.project.isReadOnly()
+        assert dialog.revision.isHidden() and dialog.evidence.isHidden()
+        assert dialog.session==session and dialog.root.text()==str(root)
+        seen.append(dialog.session)
+        def accept_or_close():
+            dialog.accept()
+            if warnings:dialog.reject()
+        QTimer.singleShot(0,accept_or_close)
+        result=original_exec(dialog)
+        assert not warnings,warnings
+        return result
+    monkeypatch.setattr(KeypointContextDialog,"exec",confirm)
+    def unexpected_warning(*args):
+        warnings.append(str(args[-1]))
+        return QMessageBox.StandardButton.Ok
+    monkeypatch.setattr(QMessageBox,"warning",unexpected_warning)
+    with Studio(workspace_for(tmp/"authority",session)) as studio:
+        window=ClientWindow(studio,session,MockCatalog(tmp/"authority",mlh915=True))
+        window.resize(1280,800);window.show()
+        try:
+            window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+            legacy_revision=window.asset["revision"]
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None and panel.canvas.isVisible()
+            assert (panel.revision,panel.evidence_sha)==(head["revision"],head["evidenceSha256"])
+            assert panel.schema_choice.count()==1
+            assert panel.schema_choice.currentData()==panel.canvas.keypoint_rows()[0]["definitionSha256"]
+            assert not window.save_btn.isEnabled() and window.coco_preview_btn.isEnabled()
+            instance,slot=panel.canvas.keypoint_selection
+            panel.canvas.edit_keypoint(instance,slot,"VISIBLE",[2,1])
+            assert window.save_btn.isEnabled() and not window.coco_preview_btn.isEnabled()
+            window.save_btn.click()
+            assert panel.revision==head["revision"]+1, panel.status.text()
+            assert resolve_keypoint_head(root,session,identifier)==(panel.revision,panel.evidence_sha)
+            assert f"ревизия {panel.revision}" in window.image_meta.text()
+            assert panel.evidence_sha in window.image_meta.toolTip()
+            assert not window.save_btn.isEnabled()
+            assert panel.coco_preview.isEnabled() and window.coco_preview_btn.isEnabled()
+            from desktop.keypoint_coco_preview import KeypointsCocoPreviewDialog
+            previews=[]
+            def close_preview(dialog):
+                previews.append(dialog)
+                return 0
+            monkeypatch.setattr(KeypointsCocoPreviewDialog,"exec",close_preview)
+            window.coco_preview_btn.click()
+            assert len(previews)==1
+            with pytest.raises(ValueError):
+                read_keypoint_editor(root,session,identifier,head["revision"],head["evidenceSha256"])
+            new_head=(panel.revision,panel.evidence_sha)
+            assert window.leave_keypoints()
+            monkeypatch.delenv("MLF_KEYPOINT_ROOT")
+            window.keypoints_toggle.click()
+            assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==new_head
+            assert len(seen)==2
+            assert window.leave_keypoints()
+            assert window.asset["revision"]==legacy_revision
+            with pytest.raises((ValueError,PermissionError,FileNotFoundError)):
+                resolve_keypoint_head(root,MockSession("other","plants"),identifier)
+        finally:
+            window.close();window.deleteLater();app.processEvents()
+
+
+@pytest.mark.parametrize("prepared",["multi"],indirect=True)
+def test_schema_selector_switches_exact_pinned_definitions(prepared):
+    from PySide6.QtWidgets import QApplication
+    from desktop.app import StudioWindow
+    _,root,session,identifier,head,_=prepared
+    app=QApplication.instance() or QApplication([])
+    window=StudioWindow(keypoint=(root,session,identifier,head["revision"],head["evidenceSha256"]))
+    panel=window.keypoint_panel
+    try:
+        window.show();app.processEvents()
+        original=deepcopy(panel.canvas.landmarks)
+        assert panel.schema_choice.count()==2
+        assert panel.slot.count()==17
+        panel.schema_choice.setCurrentIndex(1)
+        assert panel.instance.currentData()=="obj-2" and panel.slot.count()==21
+        assert panel.canvas.keypoint_selection[0]=="obj-2"
+        panel.instance.setCurrentIndex(0)
+        assert panel.schema_choice.currentIndex()==0 and panel.slot.count()==17
+        panel.canvas.select_keypoint("obj-2","p20")
+        assert panel.schema_choice.currentIndex()==1 and panel.slot.currentData()=="p20"
+        assert panel.canvas.landmarks==original and not panel.canvas.keypoint_dirty()
+    finally:
+        window.close();window.deleteLater();app.processEvents()

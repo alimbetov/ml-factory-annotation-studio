@@ -3775,11 +3775,11 @@ class StudioWindow(QMainWindow):
             self._restore_asset_selection()
         from desktop.keypoint_studio import KeypointContextDialog
         from desktop.keypoint_editor import KeypointPanel
-        context=KeypointContextDialog(self,self.asset["id"])
-        if context.exec()!=QDialog.DialogCode.Accepted:
-            return
         panel=None
         try:
+            context=KeypointContextDialog(self,self.asset["id"])
+            if context.exec()!=QDialog.DialogCode.Accepted:
+                return
             panel=KeypointPanel(self,*context.context())
             # Never silently co-edit a different legacy geometry/image authority.
             if panel.canvas.objects!=self.canvas.objects or panel.canvas.image!=self.canvas.image:
@@ -3790,6 +3790,9 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
             return
 
+        if getattr(context,"session",None) is not None:
+            if not hasattr(self,"_keypoint_roots"):self._keypoint_roots={}
+            self._keypoint_roots[(context.session.user_id,context.session.project_id)]=panel.root
         if self.focus_btn.isChecked():
             self.focus_btn.setChecked(False)
         if not self.inspector_btn.isChecked():
@@ -3816,10 +3819,18 @@ class StudioWindow(QMainWindow):
         if not enabled:
             visited=set()
             self._keypoint_disabled=[]
+            self._keypoint_routed=[]
             def lock_layout(layout):
                 for index in range(layout.count()):
                     item=layout.itemAt(index)
                     widget=item.widget()
+                    if ((widget is self.save_btn and hasattr(self.keypoint_panel,"save"))
+                            or (widget is not None and widget is getattr(self,"coco_preview_btn",None)
+                                and hasattr(self.keypoint_panel,"coco_preview"))):
+                        if id(widget) not in visited:
+                            visited.add(id(widget))
+                            self._keypoint_routed.append((widget,widget.isEnabled()))
+                        continue  # common actions dispatch exclusively to active R9 editor
                     if widget is not None and id(widget) not in visited:
                         visited.add(id(widget))
                         self._keypoint_disabled.append((widget,widget.isEnabled()))
@@ -3841,6 +3852,9 @@ class StudioWindow(QMainWindow):
             for widget,was_enabled in self._keypoint_disabled:
                 widget.setEnabled(was_enabled)
             self._keypoint_disabled.clear()
+            for widget,was_enabled in self._keypoint_routed:
+                widget.setEnabled(was_enabled)
+            self._keypoint_routed.clear()
 
     def leave_keypoints(self):
         """Return to the intact Geometry canvas, with an explicit dirty guard."""
@@ -3849,6 +3863,9 @@ class StudioWindow(QMainWindow):
             return True
         if not panel.confirm_close():
             return False
+        if hasattr(panel,"session") and hasattr(self,"_keypoint_roots"):
+            key=(panel.session.user_id,panel.session.project_id)
+            if key in self._keypoint_roots:self._keypoint_roots[key]=panel.root
         panel.canvas.cancel_geometry_gesture()
         self.editor_canvas_row.replaceWidget(panel.canvas,self.canvas)
         panel.canvas.hide()
@@ -5124,8 +5141,6 @@ class StudioWindow(QMainWindow):
         augmentation_hint=self.augmentation_entry()[1]
         self.augment_btn.setToolTip(augmentation_hint)
         self.mock_augmentation_btn.setToolTip(augmentation_hint)
-        if self.keypoint_panel is not None and hasattr(self.keypoint_panel,"augment"):
-            self.keypoint_panel._sync()
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -5141,6 +5156,7 @@ class StudioWindow(QMainWindow):
         if self.keypoint_panel is not None:
             for widget,_ in self._keypoint_disabled:
                 widget.setEnabled(False)
+            if hasattr(self.keypoint_panel,"augment"):self.keypoint_panel._sync()
             self.image_meta.setToolTip(self.image_meta.text())
 
     def reset_material_context(self, reason):
@@ -5211,7 +5227,10 @@ class StudioWindow(QMainWindow):
         return True
 
     def save(self):
-        if self.keypoint_panel is not None: return
+        if self.keypoint_panel is not None:
+            button=getattr(self.keypoint_panel,"save",None)
+            if button is not None and self._job is None and button.isEnabled():button.click()
+            return
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
