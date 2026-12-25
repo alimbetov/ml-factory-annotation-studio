@@ -3166,13 +3166,16 @@ class StudioWindow(QMainWindow):
         elif self.ai_accept.isEnabled(): self.ai_accept.click()
 
     def step_asset(self,delta):
-        if self._job is not None: return
+        if self._job is not None or self.keypoint_panel is not None: return
         row=self.asset_list.currentRow()+delta
         if 0<=row<self.asset_list.count(): self.asset_list.setCurrentRow(row)
 
 
     def start_job(self, label, operation, on_success, *, cancellable=True):
         if self._job is not None:
+            return
+        if self.keypoint_panel is not None:
+            self.status.setText("Сначала закройте Keypoints R9.")
             return
         self.canvas.iste_seed_request=None
         self._ai_timer.stop()
@@ -3313,6 +3316,9 @@ class StudioWindow(QMainWindow):
     def _apply_asset_selection(self):
         if self._switching:
             return
+        if self.keypoint_panel is not None:
+            self._restore_asset_selection()
+            return
         current = self.asset_list.currentItem()
         if current is None:
             return
@@ -3341,6 +3347,8 @@ class StudioWindow(QMainWindow):
         return False,{},False,False,version,"Для Geometry Intent откройте проектный редактор."
 
     def load_asset(self, identifier):
+        if self.keypoint_panel is not None:
+            raise ValueError("KEYPOINT_STUDIO_CONTEXT_ACTIVE: сначала закройте Keypoints R9.")
         # Read and validate the new material before changing any editor authority.
         asset=self.studio.get_asset(identifier)
         image=QImage.fromData(self.studio.get_image(identifier),"PNG")
@@ -3572,19 +3580,21 @@ class StudioWindow(QMainWindow):
             self.show_error(exc)
 
     def import_dialog(self):
+        if self.keypoint_panel is not None: return
         context=smart_contour_ui.editor_context(self)
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт изображения", "", "Изображения (*.png *.jpg *.jpeg)")
         if filename and self.import_context_current(context):
             self.import_path(Path(filename))
 
     def import_context_current(self,context):
-        if (self._job is not None or self.canvas.pointer_capture_active()
+        if (self.keypoint_panel is not None or self._job is not None or self.canvas.pointer_capture_active()
                 or smart_contour_ui.editor_context(self)!=context):
             self.status.setText("Контекст импорта изменился. Операция отменена.")
             return False
         return True
 
     def import_path(self, path):
+        if self.keypoint_panel is not None: return
         context=smart_contour_ui.editor_context(self)
         if self._job is not None or not self.confirm_discard() or not self.import_context_current(context):
             return
@@ -3598,13 +3608,14 @@ class StudioWindow(QMainWindow):
         self.start_job("Импорт…", operation, success)
 
     def video_dialog(self):
+        if self.keypoint_panel is not None: return
         context=smart_contour_ui.editor_context(self)
         filename, _ = QFileDialog.getOpenFileName(self, "Импорт видео", "", "Видео (*.mp4 *.mov *.avi)")
         if filename and self.import_context_current(context):
             self.video_options(Path(filename))
 
     def video_options(self, path):
-        if self._job is not None:
+        if self.keypoint_panel is not None or self._job is not None:
             return
         context=smart_contour_ui.editor_context(self)
         interval, accepted = QInputDialog.getInt(
@@ -3614,6 +3625,7 @@ class StudioWindow(QMainWindow):
             self.import_video_path(path, interval)
 
     def import_video_path(self, path, interval):
+        if self.keypoint_panel is not None: return
         context=smart_contour_ui.editor_context(self)
         if self._job is not None or not self.confirm_discard() or not self.import_context_current(context):
             return
@@ -3627,10 +3639,16 @@ class StudioWindow(QMainWindow):
         self.start_job("Импорт видео…", operation, success)
 
     def dragEnterEvent(self, event):
+        if self.keypoint_panel is not None:
+            event.ignore()
+            return
         if event.mimeData().hasUrls() and len(event.mimeData().urls()) == 1 and event.mimeData().urls()[0].isLocalFile():
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        if self.keypoint_panel is not None:
+            event.ignore()
+            return
         urls = event.mimeData().urls()
         if len(urls) == 1 and urls[0].isLocalFile():
             path = Path(urls[0].toLocalFile())
@@ -3747,6 +3765,10 @@ class StudioWindow(QMainWindow):
             self.status.setText("Keypoints: сначала сохраните или отмените изменения Geometry.")
             return
 
+        # A queued material selection must not cross the modal R9 admission.
+        if self._asset_selection_timer.isActive():
+            self._asset_selection_timer.stop()
+            self._restore_asset_selection()
         from desktop.keypoint_studio import KeypointContextDialog
         from desktop.keypoint_editor import KeypointPanel
         context=KeypointContextDialog(self,self.asset["id"])
@@ -3777,6 +3799,8 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs.setCurrentIndex(self.keypoint_tab)
         self.inspector_tabs.tabBar().setEnabled(False)
         self.keypoint_panel=panel
+        self._keypoint_accept_drops=self.acceptDrops()
+        self.setAcceptDrops(False)
         self.keypoints_toggle.setText("Вернуться к Geometry")
         self._set_keypoint_geometry_controls_enabled(False)
         panel.canvas.setFocus()
@@ -3825,6 +3849,7 @@ class StudioWindow(QMainWindow):
         self.inspector_tabs.tabBar().setEnabled(True)
         self.inspector_tabs.setCurrentIndex(0)
         self.keypoint_panel=None
+        self.setAcceptDrops(self._keypoint_accept_drops)
         self.keypoints_toggle.setText("Keypoints · R9…")
         self._set_keypoint_geometry_controls_enabled(True)
         self.canvas.show()
@@ -3840,8 +3865,9 @@ class StudioWindow(QMainWindow):
     def history_action(self, action):
         if self._job is None:
             action()
-            if self.canvas.isVisible():
-                self.canvas.setFocus()
+            canvas=self.keypoint_panel.canvas if self.keypoint_panel is not None else self.canvas
+            if canvas.isVisible():
+                canvas.setFocus()
 
     def draft_changed(self):
         """Compare the current editor state with its durable revision."""
@@ -4842,7 +4868,7 @@ class StudioWindow(QMainWindow):
         return smart_contour_ui.editor_context(self),copy.deepcopy(self.asset)
 
     def saved_modal_current(self,context,index=None,source=None):
-        if (self.asset is None or self._job is not None or self.dirty
+        if (self.keypoint_panel is not None or self.asset is None or self._job is not None or self.dirty
                 or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry()
                 or context[0]!=smart_contour_ui.editor_context(self)
                 or context[1]!=self.asset or self.draft_changed()):
@@ -5173,6 +5199,7 @@ class StudioWindow(QMainWindow):
         return True
 
     def save(self):
+        if self.keypoint_panel is not None: return
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
             return
         try:
@@ -5188,6 +5215,7 @@ class StudioWindow(QMainWindow):
             self.status.setText("Черновик сохранён в рабочей папке.")
 
     def mark_negative(self):
+        if self.keypoint_panel is not None: return
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.dirty or self.canvas.objects or self.canvas.has_unfinished_geometry():
             return
         if self.canvas.saved_intent_present:
@@ -5229,7 +5257,7 @@ class StudioWindow(QMainWindow):
 
     def can_approve_current(self):
         """Local confirmation is only valid for a completed, saved draft."""
-        return bool(self.asset is not None and self._job is None
+        return bool(self.keypoint_panel is None and self.asset is not None and self._job is None
                     and not self.canvas.saved_intent_present
                     and not self.canvas.edit_block_reason and not self.dirty
                     and not self.draft_changed()

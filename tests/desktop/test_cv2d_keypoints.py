@@ -1858,12 +1858,27 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                     lambda self:QDialog.DialogCode.Accepted)
                 monkeypatch.setattr(KeypointContextDialog,"context",
                     lambda self:(root,session,identifier,saved["revision"],saved["evidenceSha256"]))
+                accepts_drops=regular.acceptDrops()
                 regular.toggle_keypoints()
                 embedded=regular.keypoint_panel
                 assert embedded is not None,regular.status.text()
                 assert embedded.inspector is regular.inspector_tabs.currentWidget()
                 assert embedded.canvas.isVisible() and not normal_canvas.isVisible()
                 assert not regular.save_btn.isEnabled() and not regular.left_panel.isEnabled()
+                # R9 must not switch or import through the legacy workspace.
+                assert not regular.acceptDrops()
+                assert not regular.import_context_current(None)
+                with pytest.raises(ValueError,match="KEYPOINT_STUDIO_CONTEXT_ACTIVE"):
+                    regular.load_asset(identifier)
+                regular.start_job("blocked",lambda _:pytest.fail("legacy job started"),lambda _:None)
+                assert regular._job is None
+                regular.import_path(None)
+                regular.import_video_path(None,1)
+                assert not regular.can_approve_current()
+                regular.save()
+                regular.mark_negative()
+                assert regular._job is None and regular.asset["id"]==identifier
+                assert legacy.get_asset(identifier)==legacy_before
                 initial_points=deepcopy(embedded.canvas.landmarks)
                 embedded.x.setText("3");embedded.y.setText("2");embedded.apply.click()
                 changed_points=deepcopy(embedded.canvas.landmarks)
@@ -1884,6 +1899,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                 assert regular.canvas is normal_canvas
                 assert regular.canvas.objects==normal_geometry
                 assert regular.canvas.isVisible()
+                assert regular.acceptDrops()==accepts_drops
             finally:
                 if regular.keypoint_panel is not None:
                     regular.keypoint_panel.canvas.saved_landmarks=deepcopy(
