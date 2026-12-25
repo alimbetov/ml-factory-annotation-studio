@@ -1589,7 +1589,10 @@ def _exercise_native_keypoint_editor(root,session,identifier,head):
     editor=window.keypoint_panel
     assert window.canvas is editor.canvas
     try:
-        window.show();app.processEvents()
+        window.resize(1280,800);window.show();app.processEvents()
+        for button in (editor.add,editor.move,editor.reset,editor.save,editor.undo,editor.redo):
+            assert button.isVisible()
+            assert button.width()>=button.minimumSizeHint().width()
         initial=deepcopy(editor.canvas.landmarks)
         objects=deepcopy(editor.canvas.objects)
         editor.filter.setText("no matching slot")

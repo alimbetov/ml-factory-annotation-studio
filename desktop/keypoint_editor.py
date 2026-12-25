@@ -52,9 +52,11 @@ class KeypointPanel(QWidget):
             icon_button(button,code)
         body=QHBoxLayout(self);body.addWidget(self.canvas,1)
         panel=QWidget();side=QVBoxLayout(panel)
-        tools=QHBoxLayout()
-        for widget in (self.add,self.move,self.reset,self.undo,self.redo,self.save):tools.addWidget(widget)
-        side.addLayout(tools)
+        # Keep every action visible within the bounded inspector width.
+        for widgets in ((self.add,self.move),(self.reset,self.save),(self.undo,self.redo)):
+            tools=QHBoxLayout()
+            for widget in widgets:tools.addWidget(widget)
+            side.addLayout(tools)
         for label,widget in (("Экземпляр",self.instance),("Поиск точки",self.filter),("Точка",self.slot),
                              ("Видимость",self.visibility),("Координата X",self.x),("Координата Y",self.y)):
             title=QLabel(label);title.setBuddy(widget);widget.setAccessibleName(label)
