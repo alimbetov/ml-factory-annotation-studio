@@ -266,7 +266,8 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
     number=revision["annotationRevision"]
     row=_task_evidence_row(db,identifier,number,provenance)
     require(row["evidence_sha"]==expected_sha,"KEYPOINT_EXPECTED_EVIDENCE")
-    if json_object(provenance).get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
+    hflip=json_object(provenance).get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1"
+    if hflip:
         from .cv2d_keypoint_augmentation import require_same_policy_facts
         initial=_task_evidence_row(db,identifier,1,provenance)
         require(row["policies"]==initial["policies"],"KEYPOINT_HFLIP_POLICY_CHANGED")
@@ -279,6 +280,10 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
     if has_geometry_intent(db,identifier):
         stored=_intent_payload_row(db,identifier,number)
         intent=(stored["payload"],stored["payload_sha"])
+        if hflip:
+            initial_intent=_intent_payload_row(db,identifier,1)
+            require(json_object(initial_intent["payload"])["objects"]==json_object(intent[0])["objects"],
+                    "KEYPOINT_HFLIP_INTENT_REPLAY")
         legacy={sha:value for sha,value in policies.items() if value.get("taskProfile")!=PROFILE}
         with transaction(authority.db) as remote:
             authority.check_member(session,remote)

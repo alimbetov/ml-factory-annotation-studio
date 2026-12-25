@@ -1842,6 +1842,16 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         editor.undo.click();assert editor.canvas.observations==initial_attrs and editor.canvas.landmarks==landmarks
         editor.undo.click();assert editor.canvas.landmarks==view["landmarks"]
         editor.redo.click();editor.redo.click();assert editor.canvas.observations==candidate
+        expected_objects=deepcopy(view["objects"])
+        if family==7:
+            editor.canvas.edit_keypoint_support("face-a",[0,0,6,3])
+            expected_objects[0]["points"]=[[0,0],[6,0],[6,3],[0,3]]
+            assert editor.canvas.objects==expected_objects
+            editor.undo.click()
+            assert editor.canvas.objects==view["objects"] and editor.canvas.observations==candidate
+            editor.redo.click()
+            assert editor.canvas.objects==expected_objects and editor.canvas.observations==candidate
+        else:assert not editor.support_edit.isEnabled()
         selection=("face-b",editor.canvas._keypoint_row("face-b")["points"][-1]["id"])
         editor.canvas.select_keypoint(*selection)
         editor.filter.setText("no matching slot")
@@ -1853,7 +1863,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         assert not editor.canvas.keypoint_dirty() and not editor.canvas._undo and not editor.canvas._redo
         assert editor.history.isEnabled()
         saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
-        assert saved["attributes"]==candidate and saved["objects"]==view["objects"]
+        assert saved["attributes"]==candidate and saved["objects"]==expected_objects
         assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]
         # Navigation crosses instance boundaries and wraps without editing.
         first=editor.canvas._keypoint_row("face-a")["points"][0]["id"]
@@ -1932,7 +1942,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                                               saved["revision"],saved["evidenceSha256"])
                 assert verified["landmarks"]["instances"]==changed_points["instances"]
                 assert verified["landmarks"]["baseRevisionContentSha256"]!=changed_points["baseRevisionContentSha256"]
-                assert verified["attributes"]==candidate
+                assert verified["attributes"]==candidate and verified["objects"]==expected_objects
                 assert legacy.get_asset(identifier)==legacy_before
                 assert regular.leave_keypoints()
                 assert regular.canvas is normal_canvas

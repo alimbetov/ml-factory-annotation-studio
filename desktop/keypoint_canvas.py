@@ -14,6 +14,7 @@ class KeypointCanvasMixin:
         self.keypoint_context = self.landmarks = self.saved_landmarks = None
         self.observation_context=self.observations=self.saved_observations=None
         self._keypoint_definitions = {}
+        self.saved_support_objects = None
         self.keypoint_selection = self._keypoint_gesture = self._keypoint_preview = None
         self.keypoint_show_points, self.keypoint_show_edges, self.keypoint_show_labels = True, True, False
         self._keypoint_render_source = None
@@ -21,7 +22,7 @@ class KeypointCanvasMixin:
         self._keypoint_render_tokens = {}
         self._keypoint_preview_render = None
 
-    def install_keypoints(self, content, context, *, attributes=None, observation_context=None):
+    def install_keypoints(self, content, context, *, attributes=None, observation_context=None, support_correction=False):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
                 or self.mask_operation is not None or self.iste_pending_ai is not None
                 or self.keypoint_context is not None):
@@ -43,6 +44,10 @@ class KeypointCanvasMixin:
             self.observation_context=observation_context
             self.observations=deepcopy(attributes);self.saved_observations=deepcopy(attributes)
         self.keypoint_context=context
+        if support_correction:
+            if any(b.region_role!="BBOX_SUPPORT_ONLY" for b in context["bindings"].values()):
+                raise ValueError("KEYPOINT_SUPPORT_ROLE")
+            self.saved_support_objects=deepcopy(self.objects)
         self.landmarks=normalized
         self.saved_landmarks=deepcopy(normalized)
         self.set_tool("KP_MOVE")
@@ -115,8 +120,45 @@ class KeypointCanvasMixin:
         if changed:self.changed.emit();self.update()
         return changed
 
+    def keypoint_support_boxes(self):
+        if self.saved_support_objects is None:return None
+        from backend.studio.cv2d_keypoint_storage import _support_delta
+        from backend.studio.cv2d_keypoint_policy import _rectangle
+        ids=_support_delta(self.saved_support_objects,self.objects,set(self.keypoint_context["bindings"]))
+        boxes={}
+        for obj in self.objects:
+            if obj["id"] in ids:
+                x,y,w,h=_rectangle(obj);boxes[obj["id"]]=[x,y,x+w,y+h]
+        return boxes or None
+
+    def keypoint_context_for(self,objects):
+        if self.saved_support_objects is None:
+            if objects!=self.objects:raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+            return self.keypoint_context
+        from dataclasses import replace
+        from backend.studio.cv2d_keypoint_storage import _support_delta
+        from backend.studio.cv2d_keypoint_policy import _rectangle
+        base=self.keypoint_context
+        ids=_support_delta(self.saved_support_objects,objects,set(base["bindings"]))
+        bindings=dict(base["bindings"])
+        for obj in objects:
+            if obj["id"] in ids:bindings[obj["id"]]=replace(bindings[obj["id"]],bbox=_rectangle(obj))
+        return dict(base,bindings=bindings)
+
+    def edit_keypoint_support(self,identifier,box):
+        self._check_keypoint_edit(identifier)
+        if self.saved_support_objects is None or self.has_unfinished_geometry():
+            raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+        from backend.studio.cv2d_keypoint_storage import _correct_support_boxes
+        objects=_correct_support_boxes(dict(objects=self.objects,width=self.image.width(),
+            height=self.image.height()),self.landmarks,{identifier:box})
+        changed=self._commit_draft(objects,landmarks=self.landmarks,keypoint_support=True)
+        if changed:self.changed.emit();self.update()
+        return changed
+
     def keypoint_dirty(self):
-        return self.landmarks!=self.saved_landmarks or self.observations!=self.saved_observations
+        return (self.landmarks!=self.saved_landmarks or self.observations!=self.saved_observations
+                or (self.saved_support_objects is not None and self.objects!=self.saved_support_objects))
 
     def _keypoint_coordinate(self, position):
         xy=[v-0.5 for v in self.raw_image_point(position)]

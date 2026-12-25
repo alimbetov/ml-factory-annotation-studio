@@ -1,16 +1,16 @@
 """Receipt-backed orthogonal Keypoints derivative in the fenced MOCK pair.
 
-Only a first-generation HFLIP with bbox support and no observed attributes
-is admitted. SARA affine, intent and ISTE contracts are not replaced.
+Only a first-generation HFLIP with verified bbox or contour support and no
+observed attributes is admitted. SARA affine and ISTE contracts are not replaced.
 """
 import json
 import uuid
 
 from filelock import FileLock
 
-from .cv2d_keypoint_policy import _verify_keypoint_evidence_set, build_keypoint_evidence_set
+from .cv2d_keypoint_policy import _verify_keypoint_evidence_set, build_keypoint_evidence_set, PROFILE
 from .cv2d_keypoint_transform_preview import hflip_candidate
-from .cv2d_task_policy import _revision
+from .cv2d_task_policy import _revision, build_geometry_intent
 from .training_class_mapping import canonical, digest, json_object, require
 
 VERSION = "CV2D_KEYPOINT_HFLIP_PROVENANCE_1"
@@ -22,7 +22,7 @@ def _parent_payload(raw):
     meta = json_object(payload["metadata.json"])
     require(meta["source"]["schemaVersion"] in
             ("CV2D_LOCAL_ROOT_PROVENANCE_1", "CV2D_SOURCE_PROVENANCE_2")
-            and meta["keypoints"]["geometryIntent"] is None,
+            and json_object(payload["task-evidence.json"]).get("isteAncestor") is None,
             "KEYPOINT_HFLIP_PARENT_UNSUPPORTED")
     return payload
 
@@ -41,17 +41,34 @@ def _source(payload, receipt, decision, child, image_sha):
             "parentDecisionSha256": digest(canonical(decision))}
 
 
+def _parent_intent(payload):
+    item=json_object(payload["metadata.json"])["keypoints"]["geometryIntent"]
+    return None if item is None else (canonical(item["value"]),item["sha256"])
+
+
+def _child_intent(payload,descriptor,taxonomy,revision,claims):
+    parent=_parent_intent(payload)
+    if parent is None:return None
+    hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
+           for k,v in json_object(parent[0])["objects"].items()}
+    pins={sha:raw for raw,sha,_ in claims if json_object(raw)["taskProfile"]!=PROFILE}
+    raw=build_geometry_intent(descriptor,taxonomy,revision,pins,hints)
+    return raw,digest(raw)
+
+
 def _transform(payload, descriptor, taxonomy):
     parent = json_object(payload["annotation.json"])
     evidence = payload["task-evidence.json"]
     policies = json_object(payload["task-policies.json"])
     pins = {k: canonical(v) for k, v in policies.items()}
+    intent=_parent_intent(payload)
     _, context = _verify_keypoint_evidence_set(evidence, digest(evidence),
-                                               descriptor, taxonomy, parent, pins)
+                                               descriptor, taxonomy, parent, pins,geometry_intent=intent)
     _, categories, _, _, _ = _revision(descriptor, taxonomy, parent)
     candidate = hflip_candidate(payload["images/canonical.png"], parent,
         canonical(json_object(payload["metadata.json"])["source"]),
-        {"evidence": evidence, "editorContext": context}, digest(evidence), categories)
+        {"evidence": evidence, "editorContext": context,
+         **({"geometryIntentSha256":intent[1]} if intent is not None else {})}, digest(evidence), categories)
     claims = [(value, sha, json_object(evidence)["entries"][sha]["evidence"]["facts"])
               for sha, value in pins.items()]
     return parent, candidate, claims
@@ -138,7 +155,7 @@ def verify_local_edge(db, asset, source):
     _local_parent(db, source)
 
 
-def replay(authority, session, source, revision, png, *, current=False):
+def replay(authority, session, source, revision, png, *, current=False, intent=None):
     """Independent reconstruction from approved authority archive, never sender DB."""
     require(source.get("schemaVersion") == VERSION, "KEYPOINT_HFLIP_SOURCE_VERSION")
     payload, receipt, decision, descriptor, taxonomy = _approved(
@@ -152,7 +169,9 @@ def replay(authority, session, source, revision, png, *, current=False):
             and revision["imageId"] != parent["imageId"], "KEYPOINT_HFLIP_REPLAY")
     points = candidate["landmarks"]
     points["baseRevisionContentSha256"] = _revision(descriptor, taxonomy, revision)[3]
-    expected, _ = build_keypoint_evidence_set(descriptor, taxonomy, revision, claims, points)
+    expected_intent=_child_intent(payload,descriptor,taxonomy,revision,claims)
+    require(intent==expected_intent,"KEYPOINT_HFLIP_INTENT_REPLAY")
+    expected, _ = build_keypoint_evidence_set(descriptor, taxonomy, revision, claims, points,geometry_intent=expected_intent)
     return authority._source(session, source["sourceId"], source["sourceVersion"]), expected, receipt
 
 
@@ -175,7 +194,14 @@ def local_context(db, asset, session, authority, revision, *, current):
                  attributes=attrs, imageDisposition=disposition)
     require(all(first[k] == revision[k] for k in ("objects", "materialCategoryIds", "attributes", "imageDisposition")),
             "KEYPOINT_HFLIP_GEOMETRY_CHANGED")
-    remote, expected, receipt = replay(authority, session, source, first, asset["canonical_blob"], current=current)
+    from .db import has_geometry_intent
+    from .cv2d_revision_draft import _intent_payload_row
+    first_intent=None
+    if has_geometry_intent(db,asset["id"]):
+        initial_intent=_intent_payload_row(db,asset["id"],1)
+        first_intent=(initial_intent["payload"],initial_intent["payload_sha"])
+    remote, expected, receipt = replay(authority, session, source, first, asset["canonical_blob"], current=current,
+                                      intent=first_intent)
     _local_parent(db, source, receipt, current=current)
     stored = _task_evidence_row(db, asset["id"], 1, raw)
     require(stored["evidence"] == expected, "KEYPOINT_HFLIP_INITIAL_EVIDENCE")
@@ -243,13 +269,18 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
                     # The explicit confirmation applies only to this lossless mirror.
                     db.execute("UPDATE material_taxonomy_bindings SET material_json=? WHERE asset_id=?",
                                (json.dumps(rev["materialCategoryIds"], ensure_ascii=False), child))
-                    studio._insert_revision(db, child, 1, "DRAFT", candidate["objects"], "augmentation")
                     successor = dict(rev, imageId=child, annotationRevision=1, imageSha256=sha,
                                      objects=candidate["objects"], provenanceSha256=digest(raw))
+                    child_intent=_child_intent(payload,descriptor,taxonomy,successor,claims)
+                    studio._insert_revision(db, child, 1, "DRAFT", candidate["objects"], "augmentation",
+                                            intent_write=child_intent is not None)
+                    if child_intent is not None:
+                        db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",(child,1,*child_intent))
                     points = candidate["landmarks"]
                     points["baseRevisionContentSha256"] = _revision(descriptor, taxonomy, successor)[3]
                     bundle, claims = _policy_bundle(claims, keypoint_candidate=True)
-                    evidence, _ = build_keypoint_evidence_set(descriptor, taxonomy, successor, claims, points)
+                    evidence, _ = build_keypoint_evidence_set(descriptor, taxonomy, successor, claims, points,
+                                                               geometry_intent=child_intent)
                     _insert_task_evidence(db, child, 1, evidence, bundle, raw)
                     store = ContentStore(studio.workspace/"objects")
                     require(store.put(png) == sha, "KEYPOINT_HFLIP_CAS")

@@ -26,6 +26,8 @@ def build_keypoint_recipe_candidate(snapshot_raw,snapshot_sha,descriptor,taxonom
     category_id=None
     seen_policies=set()
     receipts=[]
+    category_table=None
+    qc={s:{"VISIBLE":0,"OCCLUDED_LABELED":0,"NOT_LABELED":0,"NOT_APPLICABLE":0} for s in SPLITS}
     next_annotation=1
     for image_num,item in enumerate(sorted(snapshot["items"],key=lambda i:i["imageId"]),1):
         rec=records[item["imageId"]]
@@ -59,24 +61,32 @@ def build_keypoint_recipe_candidate(snapshot_raw,snapshot_sha,descriptor,taxonom
         ids=sorted(o["id"] for o in objects if o["categoryId"] in selected)
         annotation_ids={key:next_annotation+i for i,key in enumerate(ids)}
         next_annotation+=len(ids)
-        projected=project_keypoints_candidate(rec["evidence"],rec["evidence_sha"],descriptor,taxonomy,
+        projection=project_keypoints_candidate(rec["evidence"],rec["evidence_sha"],descriptor,taxonomy,
             revision,rec["pins"],policy_sha,image_id=image_num,
             file_name=safe_name("images/"+item["imageId"]+".png"),
             category_ids={k:category_id for k in selected},annotation_ids=annotation_ids,
-            geometry_intent=rec["geometry_intent"],iste_ancestor=rec["iste_ancestor"])["coco"]
+            geometry_intent=rec["geometry_intent"],iste_ancestor=rec["iste_ancestor"])
+        projected=projection["coco"]
+        counts=qc[item["split"]]
+        for ann in projected["annotations"]:
+            visibility=ann["keypoints"][2::3]
+            counts["VISIBLE"]+=visibility.count(2);counts["OCCLUDED_LABELED"]+=visibility.count(1)
+        for loss in projection["source"]["instances"].values():
+            for state in loss["unlocatedStates"].values():counts[state]+=1
         split=splits[item["split"]]
-        if split["categories"]:
-            require(split["categories"]==projected["categories"],"KEYPOINT_RECIPE_SCHEMA_MISMATCH")
-        else:
-            split["categories"]=projected["categories"]
+        if category_table is None: category_table=projected["categories"]
+        require(category_table==projected["categories"],"KEYPOINT_RECIPE_SCHEMA_MISMATCH")
         split["images"].extend(projected["images"])
         split["annotations"].extend(projected["annotations"])
         receipts.append({"imageId":item["imageId"],"imageSha256":item["imageSha256"],
             "receiptId":item["receiptId"],"evidenceSha256":rec["evidence_sha"],
             "policySha256":policy_sha,"split":item["split"]})
     require(seen_policies==policy_shas,"KEYPOINT_RECIPE_POLICIES")
+    # Empty splits still use the frozen category vocabulary.
+    for split in splits.values():split["categories"]=category_table
     artifacts={s:canonical(splits[s]) for s in SPLITS}
     manifest={"scope":"CANDIDATE_ONLY","trainingEligible":False,"snapshotSha256":snapshot_sha,
               "definitionSha256":schema_sha,"policySha256":sorted(seen_policies),
-              "items":receipts,"cocoSha256":{s:digest(b) for s,b in artifacts.items()}}
+              "items":receipts,"cocoSha256":{s:digest(b) for s,b in artifacts.items()},
+              "qcBySplit":{s:{str(category_id):qc[s]} for s in SPLITS},"facialAttributesExported":False}
     return {"cocoBytes":artifacts,"manifest":manifest,"candidateSha256":digest(canonical(manifest))}

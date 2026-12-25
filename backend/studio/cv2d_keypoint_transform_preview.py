@@ -7,7 +7,7 @@ from .authority_recovery import _directory
 from .cv2d_keypoint_storage import _verify_fenced_scopes, _selected_pair, _verified_revision
 from .cv2d_revision_draft import _context
 from .cv2d_keypoints import LABELED, hflip_points_candidate, read_definition
-from .cv2d_keypoint_policy import _rectangle
+from .cv2d_keypoint_policy import _rectangle, _mask_bbox
 from .db import transaction
 from .geometry import OPERATIONS, transform_objects
 from .images import transpose_png
@@ -15,7 +15,7 @@ from .semantic_binding import labels_for
 from .training_class_mapping import digest, json_object, require
 
 
-def read_keypoint_hflip_preview(root, session, identifier, expected, expected_evidence_sha):
+def read_keypoint_hflip_preview(root, session, identifier, expected, expected_evidence_sha, *, for_augmentation=False):
     """Return a non-persistent candidate; source revision and pins are reverified."""
     root = _directory(root)
     _verify_fenced_scopes(root)
@@ -23,6 +23,11 @@ def read_keypoint_hflip_preview(root, session, identifier, expected, expected_ev
         with transaction(studio.db_path) as db:
             asset, revision, provenance = _context(studio, db, session, authority, identifier,
                                                     expected, descriptor, taxonomy)
+            require(type(for_augmentation) is bool,"KEYPOINT_HFLIP_PREVIEW_MODE")
+            if for_augmentation:
+                require(asset["kind"]=="CANONICAL_IMAGE","KEYPOINT_HFLIP_PARENT_UNSUPPORTED")
+                require(not db.execute("SELECT 1 FROM assets WHERE parent_id=? AND parent_revision=? AND operation='HFLIP'",
+                                       (identifier,expected)).fetchone(),"KEYPOINT_HFLIP_DUPLICATE")
             verified, _, intent = _verified_revision(db, session, authority, identifier, revision,
                 provenance, descriptor, taxonomy, expected_evidence_sha, for_editor=True)
             return hflip_candidate(asset["canonical_blob"], revision, provenance,
@@ -31,7 +36,7 @@ def read_keypoint_hflip_preview(root, session, identifier, expected, expected_ev
 
 def hflip_candidate(png, revision, provenance, verified, evidence_sha, labels):
     """Shared pure transform used by preview, persistence and independent replay."""
-    require("geometryIntentSha256" not in verified and verified.get("isteAncestor") is None,
+    require(verified.get("isteAncestor") is None,
             "KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
     require(not revision["attributes"]["material"] and not revision["attributes"]["instances"],
             "KEYPOINT_HFLIP_ATTRIBUTES_UNSUPPORTED")
@@ -48,9 +53,14 @@ def hflip_candidate(png, revision, provenance, verified, evidence_sha, labels):
         definition = read_definition(context["definitions"][row["definitionSha256"]],
                                      row["definitionSha256"])
         points = hflip_points_candidate(row["points"], definition, width, height)
-        require(row["instanceId"] in regions and row["regionRole"] == "BBOX_SUPPORT_ONLY",
-                "KEYPOINT_HFLIP_REGION_UNSUPPORTED")
-        x, y, w, h = _rectangle(regions[row["instanceId"]])
+        require(row["instanceId"] in regions,"KEYPOINT_HFLIP_REGION_UNSUPPORTED")
+        region=regions[row["instanceId"]]
+        if row["regionRole"]=="TRUE_SEGMENTATION":
+            require("geometryIntentSha256" in verified,"KEYPOINT_HFLIP_REGION_UNSUPPORTED")
+            x,y,w,h=_mask_bbox(region,width,height)
+        else:
+            require(row["regionRole"]=="BBOX_SUPPORT_ONLY","KEYPOINT_HFLIP_REGION_UNSUPPORTED")
+            x,y,w,h=_rectangle(region)
         for point in points:
             if point["state"] in LABELED:
                 px, py = point["xy"]

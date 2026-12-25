@@ -910,11 +910,11 @@ class Canvas(KeypointCanvasMixin, QWidget):
         if self._local_handles:return (*state,None,copy.deepcopy(self._local_handles))
         return state if self.iste_pending_ai is None else (*state,copy.deepcopy(self.iste_pending_ai))
 
-    def _decode_history_landmarks(self,raw):
+    def _decode_history_landmarks(self,raw,objects=None):
         from backend.studio.cv2d_keypoints import read_content
         from backend.studio.training_class_mapping import digest
         if type(raw) is not bytes:raise ValueError("KEYPOINT_HISTORY_CONTEXT")
-        return read_content(raw,digest(raw),**self.keypoint_context)
+        return read_content(raw,digest(raw),**self.keypoint_context_for(self.objects if objects is None else objects))
 
     def _history_preflight(self,sizes,live_size):
         # Any reachable Undo/Redo position excludes exactly one live state.
@@ -932,8 +932,8 @@ class Canvas(KeypointCanvasMixin, QWidget):
             target_landmarks=source[-1][6] if len(source[-1])>6 else None
             target_observations=source[-1][7] if len(source[-1])>7 else None
             if self.landmarks is not None:
-                target_landmarks=self._decode_history_landmarks(target_landmarks)
-                if (source[-1][0]!=self.objects or source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
+                target_landmarks=self._decode_history_landmarks(target_landmarks,source[-1][0])
+                if (source[-1][1:3]!=(self.mask_operation,self.geometry_intent)
                         or not self.history_preserves_locks(source,decoded_landmarks=target_landmarks)):
                     raise ValueError("KEYPOINT_HISTORY_CONTEXT")
                 if (self.observations is None)!=(target_observations is None):
@@ -987,7 +987,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         return self._commit_draft(objects,intent_updates=intent_updates,iste_tool=iste_tool)
 
     def _commit_draft(self,objects,*,mask_operation=None,replace_mask=False,intent_updates=None,
-                      iste_tool=None,iste_pending=None,local_grips=None,landmarks=None,observations=None):
+                      iste_tool=None,iste_pending=None,local_grips=None,landmarks=None,observations=None,keypoint_support=False):
         """One draft mutation; keep intent only for byte-equivalent objects.
 
         Legacy v7 has no persisted intent route: do not fabricate origin or
@@ -996,13 +996,29 @@ class Canvas(KeypointCanvasMixin, QWidget):
         """
         if self.keypoint_context is not None:
             from backend.studio.cv2d_keypoints import normalize_content_with_size
-            if (landmarks is None or objects!=self.objects or replace_mask or mask_operation is not None
+            if (landmarks is None or (objects!=self.objects and not keypoint_support) or replace_mask or mask_operation is not None
                     or intent_updates is not None or iste_tool is not None or iste_pending is not None
                     or local_grips is not None or self.edit_block_reason or self.has_unfinished_geometry()
                     or not self.overlays_visible or self.overlay_mode!="POLYGON"
                     or self.tool_mode not in KEYPOINT_TOOLS):
                 raise ValueError("KEYPOINT_GEOMETRY_FENCED")
-            normalized,normalized_size=normalize_content_with_size(landmarks,**self.keypoint_context)
+            if keypoint_support:
+                from backend.studio.cv2d_keypoint_storage import _support_delta
+                if self.saved_support_objects is None or landmarks!=self.landmarks or observations is not None:
+                    raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+                changed=_support_delta(self.objects,objects,set(self.keypoint_context["bindings"]))
+                for identifier in changed:self._check_keypoint_edit(identifier)
+                # Reuse the authoritative support rectangle/located-point check.
+                from backend.studio.cv2d_keypoint_policy import _rectangle
+                from backend.studio.cv2d_keypoint_storage import _correct_support_boxes
+                boxes={}
+                for obj in objects:
+                    if obj["id"] in changed:
+                        x,y,w,h=_rectangle(obj);boxes[obj["id"]]=[x,y,x+w,y+h]
+                if boxes and _correct_support_boxes(dict(objects=self.objects,width=self.image.width(),
+                        height=self.image.height()),landmarks,boxes)!=objects:
+                    raise ValueError("KEYPOINT_SUPPORT_IDENTITY")
+            normalized,normalized_size=normalize_content_with_size(landmarks,**self.keypoint_context_for(objects))
             before={r["instanceId"]:r for r in self.keypoint_rows()}
             for row in normalized["instances"]:
                 identifier=row["instanceId"]
@@ -1024,11 +1040,11 @@ class Canvas(KeypointCanvasMixin, QWidget):
                         if not self.keypoint_selection or self.keypoint_selection[0]!=identifier:
                             raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
                 next_observations=copy.deepcopy(observations)
-            if normalized==self.landmarks and next_observations==self.observations:return False
+            if objects==self.objects and normalized==self.landmarks and next_observations==self.observations:return False
             return self._commit_history(objects,self.mask_operation,self.geometry_intent,
                                         self.iste_pending_ai,self._local_handles,normalized,next_observations,
                                         normalized_landmark_size=normalized_size)
-        if landmarks is not None or observations is not None:
+        if landmarks is not None or observations is not None or keypoint_support:
             raise ValueError("KEYPOINT_CANVAS_CONTEXT")
         if self.iste_chain_required and self.iste_guard is None:
             raise ValueError("ISTE_CHAIN_VERSIONED_SAVE_REQUIRED")
@@ -1132,7 +1148,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
             if type(target) is not bytes:return False
             if protected:
                 try:
-                    decoded=self._decode_history_landmarks(target) if decoded_landmarks is None else decoded_landmarks
+                    decoded=self._decode_history_landmarks(target,history[-1][0]) if decoded_landmarks is None else decoded_landmarks
                 except (ValueError,MemoryError):return False
                 if ({r["instanceId"]:r for r in self.keypoint_rows() if r["instanceId"] in protected}
                     != {r["instanceId"]:r for r in decoded["instances"] if r["instanceId"] in protected}):return False

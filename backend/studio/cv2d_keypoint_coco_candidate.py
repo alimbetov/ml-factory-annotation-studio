@@ -130,7 +130,7 @@ def preview_keypoints_coco_union(raw, sha, descriptor, taxonomy_raw, revision, p
         require(policy["taskProfile"]==PROFILE,"KEYPOINT_COCO_POLICY")
         scopes[pin]={key for key,cat in cats.items() if cat["code"] in policy["landmarkDefinitions"]}
     selected=set().union(*scopes.values())
-    category_ids={key:i+1 for i,key in enumerate(sorted(selected))}
+    category_ids={key:cats[key]["cocoId"] for key in selected}
     annotation_ids={key:i+1 for i,key in enumerate(sorted(
         o["id"] for o in objects if o["categoryId"] in selected))}
     categories={};annotations={};instances={};sources={};images=None

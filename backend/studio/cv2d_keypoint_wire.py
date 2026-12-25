@@ -136,8 +136,7 @@ def _validate(raw,session,authority):
                 "KEYPOINT_WIRE_SOURCE")
     elif source.get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
         from .cv2d_keypoint_augmentation import replay, require_same_policy_facts
-        require(intent is None,"KEYPOINT_HFLIP_INTENT_UNSUPPORTED")
-        remote, initial, _=replay(authority,session,source,revision,png)
+        remote, initial, _=replay(authority,session,source,revision,png,intent=intent)
         require_same_policy_facts(initial,evidence)
         if revision["annotationRevision"]==1:
             require(evidence==initial,"KEYPOINT_HFLIP_INITIAL_EVIDENCE")

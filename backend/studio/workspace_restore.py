@@ -62,14 +62,14 @@ def _verify_source_family(db,tables,checkpoint,*,keypoint=False):
         # Only the R9 paired recovery path may accept a remote-reviewed DRAFT
         # parent. Check local bytes here; the paired verifier replays authority.
         from .cv2d_keypoint_augmentation import VERSION, verify_local_edge
-        from .cv2d_keypoint_policy import EVIDENCE_SET_VERSION
+        from .cv2d_keypoint_policy import EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION
         from .cv2d_task_policy import MAX_SET_BYTES
         from .training_class_mapping import json_object, require
         asset=db.execute("SELECT * FROM assets WHERE id=?", (child[0],)).fetchone()
         row=db.execute("SELECT provenance,evidence FROM cv2d_revision_drafts WHERE asset_id=? AND revision=1 AND length(provenance)<=16384 AND length(evidence)<=?",
                        (child[0],MAX_SET_BYTES)).fetchone()
         require(row is not None and 0<len(row[0])<=16384 and
-                json_object(row[1]).get("schemaVersion")==EVIDENCE_SET_VERSION,
+                json_object(row[1]).get("schemaVersion") in (EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION),
                 "KEYPOINT_HFLIP_RECOVERY_EVIDENCE")
         source=json_object(row[0])
         require(source.get("schemaVersion")==VERSION,"KEYPOINT_HFLIP_SOURCE_VERSION")

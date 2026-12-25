@@ -37,8 +37,24 @@ def test_recipe_schema_and_split_guards():
     records={r["imageId"]:record(r,p,raw)}
     result=build_keypoint_recipe_candidate(snap,digest(snap),d,t,records,{digest(p)})
     assert result["manifest"]["trainingEligible"] is False
-    assert len(json_object(result["cocoBytes"]["TRAIN"])["annotations"])==1
+    train=json_object(result["cocoBytes"]["TRAIN"])
+    assert len(train["annotations"])==1
+    cat=str(train["categories"][0]["id"])
+    assert result["manifest"]["qcBySplit"]["TRAIN"][cat]=={"VISIBLE":3,"OCCLUDED_LABELED":0,"NOT_LABELED":0,"NOT_APPLICABLE":0}
+    assert not any(result["manifest"]["qcBySplit"]["VAL"][cat].values())
+    for split in ("VAL","TEST"):
+        empty=json_object(result["cocoBytes"][split])
+        assert empty=={"images":[],"annotations":[],"categories":train["categories"]}
     assert build_keypoint_recipe_candidate(snap,digest(snap),d,t,records,{digest(p)})==result
+    for state in ("NOT_LABELED","NOT_APPLICABLE"):
+        points=revision_content(d,t,r,p)
+        points["instances"][0]["points"][1]["state"]="OCCLUDED_LABELED"
+        points["instances"][0]["points"][2].update(state=state,xy=None)
+        revised,_=build_keypoint_evidence_set(d,t,r,[claim(p)],points)
+        report=build_keypoint_recipe_candidate(snap,digest(snap),d,t,{r["imageId"]:record(r,p,revised)},{digest(p)})
+        expected={"VISIBLE":1,"OCCLUDED_LABELED":1,"NOT_LABELED":0,"NOT_APPLICABLE":0}
+        expected[state]=1
+        assert report["manifest"]["qcBySplit"]["TRAIN"][cat]==expected
     with pytest.raises(ValueError,match="KEYPOINT_RECIPE_COVERAGE"):
         build_keypoint_recipe_candidate(snap,digest(snap),d,t,{}, {digest(p)})
     r2=deepcopy(r);r2["imageId"]="asset-2"
@@ -188,9 +204,12 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     dialog.close()
     coco=json_object(preview["cocoBytes"])
     coco["annotations"][0]["keypoints"][:3]=[0,0,2]
+    from backend.studio.cv2d_task_policy import _revision
+    category_id=_revision(d,t,rev)[1]["PL-DAMAGE"]["cocoId"]
+    assert coco["categories"][0]["id"]==coco["annotations"][0]["category_id"]==category_id
     req={"raw":canonical(coco),"reference_png":preview["image"],"image_id":1,
-         "category_map":{1:"PL-DAMAGE"},"instance_map":{1:"obj"},
-         "source_definitions":{1:json_object(p)["landmarkDefinitions"][next(iter(json_object(p)["landmarkDefinitions"]))]},
+         "category_map":{category_id:"PL-DAMAGE"},"instance_map":{1:"obj"},
+         "source_definitions":{category_id:json_object(p)["landmarkDefinitions"][next(iter(json_object(p)["landmarkDefinitions"]))]},
          "policy_sha":digest(p)}
     result=read_keypoint_import_preview(*args,req)
     assert result["content"]["instances"][0]["points"][0]["xy"]==[0,0]
@@ -216,8 +235,8 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     paths=[tmp_path/"coco.json",tmp_path/"reference.png",tmp_path/"mapping.json"]
     paths[0].write_bytes(req["raw"]);paths[1].write_bytes(req["reference_png"])
-    config={"imageId":1,"policySha256":digest(p),"categoryMap":{"1":"PL-DAMAGE"},
-        "instanceMap":{"1":"obj"},"sourceDefinitions":{"1":req["source_definitions"][1]}}
+    config={"imageId":1,"policySha256":digest(p),"categoryMap":{str(category_id):"PL-DAMAGE"},
+        "instanceMap":{"1":"obj"},"sourceDefinitions":{str(category_id):req["source_definitions"][category_id]}}
     paths[2].write_bytes(canonical(config))
     dialog=KeypointsImportDialog(None,args)
     for field,path in zip(dialog.paths,paths):field.setText(str(path))

@@ -335,8 +335,9 @@ def revoke_approval_snapshot(source,destination,*,owner,offline,session,operatio
 
 
 @contextmanager
-def _current_approved_artifact(root,session,operation_id,receipt_id):
+def _current_approved_artifact(root,session,operation_id,receipt_id,*,all_policies=False):
     """One exact approved artifact, rechecked against the live fenced pair."""
+    require(type(all_policies) is bool,"KEYPOINT_COCO_POLICY")
     _verify_fenced_scopes(root)
     _verify_publications(root)
     with _selected_pair(root,session) as (_,authority,_,_):
@@ -367,6 +368,21 @@ def _current_approved_artifact(root,session,operation_id,receipt_id):
                 "imageFile":"images/canonical.png","imageSha256":digest(image),
                 "evidenceSha256":info["evidenceSha256"],"policySha256":_wire_policy(raw),
                 "facialAttributesExported":False}
+            if all_policies:
+                from .cv2d_keypoint_coco_candidate import preview_keypoints_coco_union
+                from .cv2d_keypoint_augmentation import _parent_intent
+                pins={sha:canonical(value) for sha,value in json_object(payload["task-policies.json"]).items()}
+                policies=sorted(sha for sha,value in pins.items() if json_object(value)["taskProfile"]==PROFILE)
+                preview=preview_keypoints_coco_union(payload["task-evidence.json"],info["evidenceSha256"],
+                    descriptor,taxonomy,json_object(payload["annotation.json"]),pins,policy_shas=policies,
+                    image_id=1,file_name="images/canonical.png",geometry_intent=_parent_intent(payload))
+                # The original wire archive retains exactly the reviewed COCO.
+                # The additional view is a deterministic projection of the
+                # same reviewed evidence, not a new approval or a wire rewrite.
+                manifest.update(scope="MOCK_APPROVED_REVISION_DERIVED_COCO",
+                    wireCocoSha256=digest(coco),projection=preview["evidence"],
+                    previewSha256=preview["previewSha256"],cocoSha256=digest(preview["cocoBytes"]))
+                coco=preview["cocoBytes"]
             yield raw,coco,image,manifest
 
 
@@ -377,7 +393,7 @@ def resolve_approved_keypoint_receipt(root,session,identifier,number,evidence_sh
     with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
         with transaction(studio.db_path) as db:
             _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
-            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,evidence_sha)
+            _,pins,_=_verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,evidence_sha)
             require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_outbox'").fetchone()
                     is not None,"KEYPOINT_APPROVAL_REQUIRED")
             operations=db.execute("""SELECT id,receipt FROM semantic_outbox
@@ -387,14 +403,15 @@ def resolve_approved_keypoint_receipt(root,session,identifier,number,evidence_sh
             op=operations[0]["id"];receipt=json.loads(operations[0]["receipt"])["receiptId"]
     with _current_approved_artifact(root,session,op,receipt) as (_,_,_,manifest):
         require(manifest["evidenceSha256"]==evidence_sha,"KEYPOINT_APPROVAL_STALE")
-    return {"operationId":op,"receiptId":receipt,"evidenceSha256":evidence_sha}
+    return {"operationId":op,"receiptId":receipt,"evidenceSha256":evidence_sha,
+            "projectionPolicies":sorted(sha for sha,raw in pins.items() if json_object(raw)["taskProfile"]==PROFILE)}
 
 
-def publish_approved_revision(root,destination,*,owner,offline,session,operation_id,receipt_id):
+def publish_approved_revision(root,destination,*,owner,offline,session,operation_id,receipt_id,all_policies=False):
     """Publish immutable approved MOCK bytes, rechecking current authority."""
     require(offline is True,"KEYPOINT_OFFLINE_REQUIRED")
     _owner(owner);root=_directory(root);dest=_destination(destination,root)
-    with _current_approved_artifact(root,session,operation_id,receipt_id) as (raw,coco,image,manifest):
+    with _current_approved_artifact(root,session,operation_id,receipt_id,all_policies=all_policies) as (raw,coco,image,manifest):
         with tempfile.TemporaryDirectory(prefix=".keypoints-artifact-",dir=dest.parent) as tmp:
             stage=Path(tmp)/"artifact";stage.mkdir()
             (stage/"images").mkdir()

@@ -14,6 +14,9 @@ from backend.studio.cv2d_keypoint_storage import (
 from backend.studio.mock_catalog import MockSession
 from desktop.studio_icons import icon_button
 
+OBSERVATION_LABELS={ "PRESENT":"Наблюдается · PRESENT", "ABSENT":"Не наблюдается · ABSENT",
+    "UNKNOWN":"Не определено · UNKNOWN", "NOT_ASSESSABLE":"Не поддаётся оценке · NOT_ASSESSABLE"}
+
 
 class KeypointHistoryDialog(QDialog):
     """Browse verified R9 history. Selection alone never writes a revision."""
@@ -128,7 +131,7 @@ class KeypointPanel(QWidget):
         self.validate=QPushButton("Проверить точки")
         self.coco_preview=QPushButton("Просмотр COCO…")
         self.support_edit=QPushButton("Изменить опорный прямоугольник…")
-        self.support_edit.setToolTip("Новая ревизия: прямоугольник, точки и атрибуты сохраняются совместно")
+        self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save")
         self.approved_export=QPushButton("Экспорт проверенной COCO-ревизии…")
         self.approved_export.setToolTip("Только текущая независимо одобренная MOCK-ревизия; без допуска к обучению")
         self.coco_import=QPushButton("Импорт COCO…")
@@ -147,6 +150,8 @@ class KeypointPanel(QWidget):
         self.observation_field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.observation_field.setMinimumContentsLength(12)
         self.observation_state.setAccessibleName("Состояние наблюдаемого атрибута")
+        self.observation_state.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.observation_state.setMinimumContentsLength(14)
         self.observation_apply=QPushButton("Применить атрибут")
         self.observation_editor=QPushButton("Редактор Facial Expression / AU…")
         self.status=QLabel();self.status.setWordWrap(True)
@@ -227,7 +232,8 @@ class KeypointPanel(QWidget):
         fields=observation_definitions(context["snapshot"],context["objects"],context["instance_ids"])
         enabled=any(fields.values())
         self.canvas.install_keypoints(view["landmarks"],view["editorContext"],
-            attributes=view["attributes"] if enabled else None,observation_context=context if enabled else None)
+            attributes=view["attributes"] if enabled else None,observation_context=context if enabled else None,
+            support_correction=self.support_correction)
         self.instance.blockSignals(True);self.instance.clear()
         self.schema_choice.blockSignals(True);self.schema_choice.clear()
         objects={o["id"]:o for o in view["objects"]}
@@ -348,7 +354,7 @@ class KeypointPanel(QWidget):
         self.observation_state.clear()
         if field is not None:
             if not field["required"]:self.observation_state.addItem("Не задано",None)
-            for state in OBSERVATION_STATES:self.observation_state.addItem(state,state)
+            for state in OBSERVATION_STATES:self.observation_state.addItem(OBSERVATION_LABELS[state],state)
             value=self.canvas.observations["instances"].get(identifier,{}).get(field_id)
             self.observation_state.setCurrentIndex(self.observation_state.findData(value))
 
@@ -376,7 +382,7 @@ class KeypointPanel(QWidget):
             key=field["attributeId"];combo=QComboBox()
             combo.setObjectName("keypoint_observation_"+key)
             if not field["required"]:combo.addItem("Не задано",None)
-            for state in OBSERVATION_STATES:combo.addItem(state,state)
+            for state in OBSERVATION_STATES:combo.addItem(OBSERVATION_LABELS[state],state)
             combo.setCurrentIndex(combo.findData(before["instances"].get(identifier,{}).get(key)))
             form.addRow(field["name"],combo);choices[key]=combo
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(body);layout.addWidget(scroll,1)
@@ -412,7 +418,7 @@ class KeypointPanel(QWidget):
         self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.approved_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.support_edit.setEnabled(editable and self.support_correction)
-        self.support_edit.setToolTip("Новая ревизия: прямоугольник, точки и атрибуты сохраняются совместно"
+        self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
             if self.support_correction else "Только BBOX_SUPPORT_ONLY исходного материала; Geometry Intent, ISTE и производные защищены")
         self.coco_import.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.hflip_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
@@ -507,7 +513,7 @@ class KeypointPanel(QWidget):
             from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt
             from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
             resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
-            read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
+            read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha,for_augmentation=True)
         except Exception as exc:
             self.status.setText(f"Аугментация недоступна: {exc}");return
         if QMessageBox.question(self.host,"Keypoints · отражение",
@@ -547,17 +553,17 @@ class KeypointPanel(QWidget):
         head=(self.root,self.identifier,self.revision,self.evidence_sha)
         point_generation=self.canvas.landmarks
         x,y,w,h=_rectangle(next(obj for obj in self.canvas.objects if obj["id"]==identifier))
-        dialog=QDialog(self.host);dialog.setWindowTitle("Опорный прямоугольник · сохранить ревизию")
+        dialog=QDialog(self.host);dialog.setWindowTitle("Опорный прямоугольник · черновик")
         layout=QVBoxLayout(dialog)
         note=QLabel("Координаты границ в пикселях. Точки не перемещаются автоматически. "
-                    "Изменения точек и атрибутов будут сохранены вместе с областью; "
-                    "для отмены сохранения доступна история ревизий.")
+                    "Изменения области, точек и атрибутов входят в общую историю Undo/Redo. "
+                    "Для сохранения нажмите штатную кнопку Save.")
         note.setWordWrap(True);layout.addWidget(note)
         form=QFormLayout();fields=[]
         for key,label,value in zip(("left","top","right","bottom"),("Слева (X)","Сверху (Y)","Справа (X)","Снизу (Y)"),(x,y,x+w,y+h)):
             edit=QLineEdit(str(value));edit.setObjectName("support_"+key);fields.append(edit);form.addRow(label,edit)
         layout.addLayout(form)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
         if dialog.exec()!=QDialog.DialogCode.Accepted:return
         try:
@@ -566,10 +572,8 @@ class KeypointPanel(QWidget):
                     or not self.support_edit.isEnabled()):
                 raise ValueError("KEYPOINT_SUPPORT_CONTEXT_CHANGED")
             box=[float(edit.text()) for edit in fields]
-            result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,self.evidence_sha,
-                self.canvas.landmarks,attributes=self.canvas.observations,support_boxes={identifier:box})
+            self.canvas.edit_keypoint_support(identifier,box)
         except Exception as exc:self.status.setText(str(exc));return
-        self._reload_saved(result,selection,self.filter.text())
 
     def _export_approved(self):
         from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt,publish_approved_revision
@@ -580,6 +584,12 @@ class KeypointPanel(QWidget):
             pin=resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
         except Exception as exc:
             self.status.setText(f"Экспорт недоступен: {exc}");return
+        all_policies=False
+        if len(pin["projectionPolicies"])>1:
+            choices=["Все схемы · производная COCO-проекция","Точная COCO-проекция проверенного wire"]
+            selected,ok=QInputDialog.getItem(self.host,"Keypoints · экспорт","Проекция",choices,0,False)
+            if not ok:return
+            all_policies=selected==choices[0]
         if QMessageBox.question(self.host,"Keypoints · экспорт",
                 "Экспортировать независимо одобренную MOCK-ревизию? "
                 "Подтвердите завершение других MOCK-сессий. Это не допуск к обучению.")!=QMessageBox.StandardButton.Yes:return
@@ -590,7 +600,7 @@ class KeypointPanel(QWidget):
             control.checkpoint()
             control.publish()
             return publish_approved_revision(root,dest,owner=session.user_id,offline=True,session=session,
-                operation_id=pin["operationId"],receipt_id=pin["receiptId"])
+                operation_id=pin["operationId"],receipt_id=pin["receiptId"],all_policies=all_policies)
         progress=KeypointAugmentationDialog(self.host,operation,title="Keypoints · экспорт COCO",label="Keypoints COCO export")
         progress.exec()
         if progress.job.error:self.status.setText(f"Экспорт не выполнен: {progress.job.error}")
@@ -630,12 +640,12 @@ class KeypointPanel(QWidget):
     def _validate(self):
         self.issues.clear()
         try:
-            normalize_content(self.canvas.landmarks,**self.canvas.keypoint_context,check_supervision=True)
+            normalize_content(self.canvas.landmarks,**self.canvas.keypoint_context_for(self.canvas.objects),check_supervision=True)
         except ValueError as exc:
             # Ordered inspection hints, not a second admission validator.
             for row in self.canvas.keypoint_rows():
                 identifier=row["instanceId"];definition=self._definition(identifier)
-                x,y,w,h=self.canvas.keypoint_context["bindings"][identifier].bbox
+                x,y,w,h=self.canvas.keypoint_context_for(self.canvas.objects)["bindings"][identifier].bbox
                 for point,slot in zip(row["points"],definition["slots"]):
                     xy=point["xy"]
                     if point["state"]=="UNKNOWN" or (point["state"]=="NOT_LABELED" and slot["required"]):
@@ -680,7 +690,8 @@ class KeypointPanel(QWidget):
         if not self.save.isEnabled():return
         selection,query=self.canvas.keypoint_selection,self.filter.text()
         try:result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
-                                          self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations)
+                                          self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations,
+                                          support_boxes=self.canvas.keypoint_support_boxes())
         except Exception as exc:
             self.status.setText(str(exc));return
         self._reload_saved(result,selection,query)

@@ -45,9 +45,16 @@ def prepared(tmp_path,request):
         MockOutbox(studio,session,authority);MockReview(authority)
         with transaction(authority.db,write=True) as db:_ensure(db)
         objects=[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}]
+        if request.param=="segmentation":
+            objects[0]["points"]=[[0,0],[7,0],[0,3]]
+        if request.param=="mask-segmentation":
+            import numpy as np
+            from backend.studio.geometry import mask_from_array
+            mask=np.zeros((3,7),dtype=np.uint8);mask[:,:4]=1;mask[2,3]=0
+            objects=[{"id":"obj","categoryId":"PL-DAMAGE","geometryType":"MASK","maskRle":mask_from_array(mask,7,3)}]
         if request.param in ("multi","bootstrap-multi"):
             objects.append(dict(objects[0],id="obj-2",categoryId="PL-HEALTHY"))
-        if request.param in ("intent","segmentation","bootstrap-intent","bootstrap-segmentation"):
+        if request.param in ("intent","segmentation","mask-segmentation","bootstrap-intent","bootstrap-segmentation"):
             from backend.studio.cv2d_task_policy import build_policy
             from backend.studio.cv2d_policy_authority import publish
             from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
@@ -57,7 +64,7 @@ def prepared(tmp_path,request):
                 guideline_version="1",guideline_text="Review bounds.")
             publish(authority,"taxonomy-admin-plants",detection)
             draft=save_runtime_geometry_draft(studio,session,authority,identifier,base["revision"],
-                objects,[claim(detection)],{"obj":({"intent":"REGION_CONTOUR","sourceTool":"DRAW"}
+                objects,[claim(detection)],{"obj":({"intent":"REGION_CONTOUR","sourceTool":"BRUSH" if request.param=="mask-segmentation" else "DRAW"}
                     if request.param.endswith("segmentation") else {"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"})},
                 migrate=True)["asset"]
         else:
@@ -78,7 +85,7 @@ def prepared(tmp_path,request):
         with preview_readonly_scope(),transaction(studio.db_path) as db:
             _,rev,_=_context(studio,db,session,authority,identifier,draft["revision"],d,t)
         content=revision_content(d,t,rev,p)
-        if request.param=="segmentation":content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+        if request.param.endswith("segmentation"):content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
         if request.param=="multi":
             other=kp_policy(d,t,domain="other",code=HEALTHY_CODE,
                             schema=dict(wide_schema(21),definitionId="demo-21"))
@@ -247,6 +254,7 @@ def test_publication_verifier_handles_empty_scope_inventory(tmp_path):
     _verify_publications(tmp_path)
 
 
+@pytest.mark.parametrize("prepared",["bbox","intent","segmentation","mask-segmentation"],indirect=True)
 def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     from backend.studio.cv2d_keypoint_publication import (publish_policy_snapshot,submit_snapshot,
         review_snapshot,_build,validate_snapshot,revoke_approval_snapshot,publish_approved_revision)
@@ -271,11 +279,6 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     review=dict(session=session,operation_id=operation,receipt_id=receipt["receiptId"],reviewer="reviewer-plants")
     review_snapshot(submitted,claimed,**common,**review)
     review_snapshot(claimed,approved,**common,**review,decision="APPROVED")
-    if "geometryIntentSha256" in head:
-        with pytest.raises(ValueError,match="KEYPOINT_HFLIP_PARENT_UNSUPPORTED"):
-            augment(approved,tmp/"unsupported-intent")
-        assert not (tmp/"unsupported-intent").exists()
-        return
     expected=read_keypoint_hflip_preview(approved,session,identifier,args["number"],args["evidence_sha"])
     def fail(phase):
         if phase=="BEFORE_COMMIT":raise RuntimeError("injected rollback")
@@ -293,7 +296,13 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
     app=QApplication.instance() or QApplication([])
     studio=Studio(workspace_for(tmp/"authority",session))
-    window=StudioWindow(studio)
+    if "geometryIntentSha256" in head:
+        from desktop.client_shell import ClientWindow
+        from backend.studio.mock_catalog import MockCatalog
+        monkeypatch.setenv("MLF_KEYPOINT_ROOT",str(approved))
+        window=ClientWindow(studio,session,MockCatalog(tmp/"authority",mlh915=True))
+        window.open_page(window.editor_page)
+    else:window=StudioWindow(studio)
     window.resize(1280,800);window.show();app.processEvents()
     try:
         window.load_asset(identifier)
@@ -314,7 +323,7 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
         monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(dest),""))
         window.mock_augmentation_btn.click()
         child,sha=panel.identifier,panel.evidence_sha
-        assert child!=identifier and panel.revision==1 and panel.root==dest
+        assert child!=identifier and panel.revision==1 and panel.root==dest,panel.status.text()
         assert panel.canvas.image.width()==7 and panel.canvas.image.height()==3
         assert panel.canvas.landmarks["instances"]==expected["landmarks"]["instances"]
         assert panel.coco_preview.isEnabled()
@@ -336,21 +345,40 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     from io import BytesIO
     assert Image.open(BytesIO(view["image"])).convert("RGB").getpixel((6,1))==(250,0,0)
     assert view["landmarks"]["instances"]==expected["landmarks"]["instances"]
+    if view["landmarks"]["instances"][0]["regionRole"]=="TRUE_SEGMENTATION":
+        import numpy as np
+        from backend.studio.geometry import coco_stats
+        from pycocotools import mask as coco_mask
+        parent=read_keypoint_editor(approved,session,identifier,args["number"],args["evidence_sha"])
+        a=coco_mask.decode(coco_stats(parent["objects"][0],7,3)["rle"])
+        b=coco_mask.decode(coco_stats(view["objects"][0],7,3)["rle"])
+        assert np.array_equal(b,np.fliplr(a)) and not np.array_equal(a,b)
     assert read_keypoint_editor(approved,session,identifier,args["number"],args["evidence_sha"])["evidenceSha256"]==args["evidence_sha"]
     with pytest.raises(ValueError,match="KEYPOINT_HFLIP_DUPLICATE"):
         augment(dest,tmp/"duplicate")
+    with pytest.raises(ValueError,match="KEYPOINT_HFLIP_DUPLICATE"):
+        read_keypoint_hflip_preview(dest,session,identifier,args["number"],args["evidence_sha"],for_augmentation=True)
+    with pytest.raises(ValueError,match="KEYPOINT_HFLIP_PARENT_UNSUPPORTED"):
+        read_keypoint_hflip_preview(dest,session,child,1,sha,for_augmentation=True)
     raw=_build(dest,session,child,1,sha,digest(p))
     assert validate_snapshot(dest,session,raw)["assetId"]==child
     from backend.studio.cv2d_keypoint_augmentation import replay
     from backend.studio.cv2d_keypoint_storage import _selected_pair
     payload=_read(raw);source=json_object(payload["metadata.json"])["source"]
     revision=json_object(payload["annotation.json"])
+    from backend.studio.cv2d_keypoint_augmentation import _parent_intent
+    intent=_parent_intent(payload)
+    assert (intent is not None)==("geometryIntentSha256" in head)
     with _selected_pair(dest,session) as (_,authority,_,_):
         for key in ("parentReceiptId","parentArchiveSha256","parentDecisionSha256","parentEvidenceSha256"):
             with pytest.raises(ValueError,match="KEYPOINT_HFLIP_REPLAY"):
-                replay(authority,session,dict(source,**{key:"0"*64}),revision,view["image"])
+                replay(authority,session,dict(source,**{key:"0"*64}),revision,view["image"],intent=intent)
         with pytest.raises(ValueError,match="KEYPOINT_HFLIP_REPLAY"):
-            replay(authority,session,source,revision,b"tampered")
+            replay(authority,session,source,revision,b"tampered",intent=intent)
+    if intent is not None:
+        with _selected_pair(dest,session) as (_,authority,_,_):
+            with pytest.raises(ValueError,match="KEYPOINT_HFLIP_INTENT_REPLAY"):
+                replay(authority,session,source,revision,view["image"])
     assert _read(raw)["images/canonical.png"]==expected["image"]
     # Independent child review is mandatory. The parent's receipt cannot be
     # used to publish the child. Verify real approved COCO bytes afterwards.
@@ -637,6 +665,9 @@ def test_all_schemas_coco_union_native_export(prepared,monkeypatch):
     assert sorted(len(c["keypoints"]) for c in coco["categories"])==[17,21]
     assert sorted(len(a["keypoints"]) for a in coco["annotations"])==[51,63]
     assert len({a["id"] for a in coco["annotations"]})==2
+    for policy in all_preview["policies"]:
+        fragment=json_object(read_keypoint_coco_preview(*args,policy)["cocoBytes"])
+        assert all(c in coco["categories"] for c in fragment["categories"])
     app=QApplication.instance() or QApplication([])
     window=StudioWindow(keypoint=args)
     window.show();app.processEvents()
@@ -728,6 +759,17 @@ def test_joint_bbox_points_native_save_history_recovery(prepared,monkeypatch):
                     panel.canvas.edit_keypoint(instance,point["id"],point["state"],[2,1])
             changed=deepcopy(panel.canvas.landmarks)
             correction([2,0,6,3])
+            assert panel.revision==head["revision"] and panel.canvas.keypoint_dirty()
+            assert panel.canvas.objects[0]["points"]==[[2,0],[6,0],[6,3],[2,3]]
+            assert read_keypoint_editor(*args)==before
+            window.history_action(panel.canvas.undo)
+            assert panel.canvas.objects==before["objects"] and panel.canvas.landmarks==changed
+            window.history_action(panel.canvas.redo)
+            assert panel.canvas.objects[0]["points"]==[[2,0],[6,0],[6,3],[2,3]]
+            panel.canvas.locked_objects.add(instance)
+            assert not panel.canvas.can_undo()
+            panel.canvas.locked_objects.remove(instance)
+            panel.save.click()
             assert panel.revision==head["revision"]+1,panel.status.text()
             latest=(panel.root,session,identifier,panel.revision,panel.evidence_sha)
             saved=read_keypoint_editor(*latest)
@@ -751,3 +793,64 @@ def test_joint_bbox_points_native_save_history_recovery(prepared,monkeypatch):
     destination=tmp/"joint-restored"
     restore_keypoint_authority(bundle,destination,anchor,owner=session.user_id)
     assert read_keypoint_editor(destination,*current[1:])==read_keypoint_editor(*current)
+
+@pytest.mark.parametrize("prepared",["multi"],indirect=True)
+def test_approved_multischema_coco_projection_from_native_editor(prepared,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QFileDialog,QInputDialog,QMessageBox
+    from desktop.app import StudioWindow
+    from backend.studio.cv2d_keypoint_storage import _selected_pair
+    from backend.studio.cv2d_keypoint_publication import (publish_policy_snapshot,submit_snapshot,
+        review_snapshot,publish_approved_revision,revoke_approval_snapshot)
+    from backend.studio.cv2d_submission import _read
+    from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
+    from backend.studio.db import transaction
+    tmp,root,session,identifier,head,p=prepared
+    common=dict(owner="qualification",offline=True)
+    with _selected_pair(root,session) as (studio,_,_,_):
+        with transaction(studio.db_path) as db:
+            row=db.execute("SELECT policies FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+                           (identifier,head["revision"])).fetchone()
+            pins=json_object(row["policies"])
+    for i,value in enumerate(pins.values()):
+        dest=tmp/f"policy-{i}"
+        publish_policy_snapshot(root,dest,**common,administrator="taxonomy-admin-plants",raw=canonical(value))
+        root=dest
+    operation=str(uuid.uuid4());submitted=tmp/"submitted";claimed=tmp/"claimed";approved=tmp/"approved"
+    receipt=submit_snapshot(root,submitted,**common,session=session,identifier=identifier,
+        number=head["revision"],evidence_sha=head["evidenceSha256"],policy_sha=digest(p),operation_id=operation)["receipt"]
+    review=dict(session=session,operation_id=operation,receipt_id=receipt["receiptId"],reviewer="reviewer-plants")
+    review_snapshot(submitted,claimed,**common,**review)
+    review_snapshot(claimed,approved,**common,**review,decision="APPROVED")
+    args=(approved,session,identifier,head["revision"],head["evidenceSha256"])
+    original=tmp/"original"
+    publish_approved_revision(approved,original,**common,session=session,operation_id=operation,receipt_id=receipt["receiptId"])
+    target=tmp/"all-approved"
+    app=QApplication.instance() or QApplication([])
+    window=StudioWindow(keypoint=args)
+    try:
+        window.show();app.processEvents()
+        monkeypatch.setattr(QInputDialog,"getItem",lambda *a,**k:(a[3][0],True))
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(target),""))
+        window.keypoint_panel.approved_export.click()
+        assert target.is_dir(),window.keypoint_panel.status.text()
+    finally:window.close();window.deleteLater();app.processEvents()
+    archive=(target/"submission.zip").read_bytes()
+    assert archive==(original/"submission.zip").read_bytes()
+    wire=_read(archive)["instances.coco.json"]
+    coco=(target/"instances.coco.json").read_bytes()
+    manifest=json_object((target/"manifest.json").read_bytes())
+    assert manifest["scope"]=="MOCK_APPROVED_REVISION_DERIVED_COCO" and not manifest["trainingEligible"]
+    assert manifest["wireCocoSha256"]==digest(wire) and manifest["cocoSha256"]==digest(coco)
+    assert manifest["archiveSha256"]==digest(archive) and manifest["receiptId"]==receipt["receiptId"]
+    assert manifest["previewSha256"]==digest(canonical(manifest["projection"]))
+    expected=json_object(read_keypoint_coco_preview(*args,all_policies=True)["cocoBytes"])
+    expected["images"][0]["file_name"]="images/canonical.png"
+    assert json_object(coco)==expected
+    assert len(expected["annotations"])==2 and len(json_object(wire)["annotations"])==1
+    revoked=tmp/"revoked"
+    revoke_approval_snapshot(approved,revoked,**common,**review,reason="Recheck anatomy")
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        publish_approved_revision(revoked,tmp/"rejected",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"],all_policies=True)
+    assert not (tmp/"rejected").exists()

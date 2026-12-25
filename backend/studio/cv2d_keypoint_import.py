@@ -147,7 +147,7 @@ def read_keypoint_coco_preview(root,session,identifier,expected,evidence_sha,pol
         require(policy_sha in options,"KEYPOINT_IMPORT_POLICY")
         _,cats,objects,_,_=_revision(descriptor,taxonomy,revision)
         codes=json_object(pins[policy_sha])["landmarkDefinitions"]
-        category_ids={k:i+1 for i,k in enumerate(sorted(k for k,c in cats.items() if c["code"] in codes))}
+        category_ids={k:c["cocoId"] for k,c in cats.items() if c["code"] in codes}
         annotation_ids={k:i+1 for i,k in enumerate(sorted(o["id"] for o in objects
                                                          if o["categoryId"] in category_ids))}
         preview=preview_keypoints_coco_candidate(current["evidence"],evidence_sha,descriptor,taxonomy,
