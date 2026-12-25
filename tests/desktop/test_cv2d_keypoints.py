@@ -1455,6 +1455,14 @@ def test_keypoint_true_segmentation_coco_support_and_boundary(kind,monkeypatch):
     assert json_object(raw)["schemaVersion"]==MASK_EVIDENCE_VERSION
     assert results[digest(kp)]["status"]=="CANDIDATE_READY"
     assert verify_keypoint_evidence_set(raw,digest(raw),d,t,revision,pins,geometry_intent=proof)==results
+    from backend.studio.cv2d_keypoint_coco_candidate import project_keypoints_candidate
+    projected=project_keypoints_candidate(raw,digest(raw),d,t,revision,pins,digest(kp),
+        image_id=1,file_name="asset.png",category_ids={"PL-DAMAGE":1},
+        annotation_ids={"object-1":1},geometry_intent=proof)
+    ann=projected["coco"]["annotations"][0]
+    assert ann["bbox"]==[1.,0.,5.,3.] and ann["area"]==(14 if kind=="MASK" else 15)
+    assert ann["segmentation"]==coco_stats(obj,7,3)["segmentation"]
+    assert ann["keypoints"][:3]==[3.,1.,1]
     boundary=deepcopy(content);boundary["instances"][0]["points"][0]["xy"]=[6.,1.]
     _,blocked=build_keypoint_evidence_set(d,t,revision,claims,boundary,geometry_intent=proof)
     assert "KEYPOINT_OUTSIDE_SUPPORT" in blocked[digest(kp)]["reasons"]
@@ -2158,3 +2166,58 @@ def test_keypoint_normalization_size_is_exact_compact_utf8():
     assert normalized==normalize_content(value,**context)
     assert size==len(json.dumps(normalized,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
     assert size==len(canonical(normalized))
+
+def test_keypoints_coco_candidate_projection_and_independent_reader():
+    from pycocotools.coco import COCO
+    from backend.studio.cv2d_keypoint_coco_candidate import project_keypoints_candidate
+    import json
+    d,t,revision=revision_fixture()
+    policy=kp_policy(d,t)
+    content=revision_content(d,t,revision,policy)
+    content["instances"][0]["points"]=[
+        {"id":"left","state":"VISIBLE","xy":[0.,0.]},
+        {"id":"right","state":"OCCLUDED_LABELED","xy":[6.,2.]},
+        {"id":"center","state":"NOT_APPLICABLE","xy":None}]
+    raw,_=build_keypoint_evidence_set(d,t,revision,[claim(policy)],content)
+    pins={digest(policy):policy}
+    kwargs=dict(image_id=10,file_name="asset.png",category_ids={"PL-DAMAGE":3},
+                annotation_ids={"object-1":20})
+    result=project_keypoints_candidate(raw,digest(raw),d,t,revision,pins,digest(policy),**kwargs)
+    coco=COCO()
+    coco.dataset=json.loads(json.dumps(result["coco"],allow_nan=False))
+    coco.createIndex()
+    ann=coco.loadAnns([20])[0]
+    assert ann["keypoints"]==[0.,0.,2,6.,2.,1,0,0,0]
+    assert ann["num_keypoints"]==2
+    assert ann["bbox"]==[0.,0.,7.,3.] and ann["area"]==21.
+    assert ann["segmentation"]==[] and ann["iscrowd"]==0
+    assert coco.cats[3]["skeleton"]==[[1,2]]
+    assert result["source"]["instances"]["object-1"]["unlocatedStates"]=={"center":"NOT_APPLICABLE"}
+    assert project_keypoints_candidate(raw,digest(raw),d,t,revision,pins,digest(policy),**kwargs)==result
+    with pytest.raises(ValueError,match="KEYPOINT_BYTES_DIGEST"):
+        project_keypoints_candidate(raw,"0"*64,d,t,revision,pins,digest(policy),**kwargs)
+    with pytest.raises(ValueError,match="KEYPOINT_COCO_ANNOTATION_IDS"):
+        project_keypoints_candidate(raw,digest(raw),d,t,revision,pins,digest(policy),
+                                   **dict(kwargs,annotation_ids={"object-1":True}))
+    with pytest.raises(ValueError,match="KEYPOINT_COCO_FILE_NAME"):
+        project_keypoints_candidate(raw,digest(raw),d,t,revision,pins,digest(policy),
+                                   **dict(kwargs,file_name="bad"+chr(0)))
+    content["instances"][0]["points"][2]["state"]="UNKNOWN"
+    blocked,_=build_keypoint_evidence_set(d,t,revision,[claim(policy)],content)
+    with pytest.raises(ValueError,match="KEYPOINT_COCO_BLOCKED"):
+        project_keypoints_candidate(blocked,digest(blocked),d,t,revision,pins,digest(policy),**kwargs)
+
+def test_keypoint_coco_preview_rebuilds_exact_bytes_and_rejects_stale():
+    from backend.studio.cv2d_keypoint_coco_candidate import (
+        preview_keypoints_coco_candidate, verify_keypoints_coco_preview)
+    d,t,revision=revision_fixture()
+    kp=kp_policy(d,t)
+    raw,_=build_keypoint_evidence_set(d,t,revision,[claim(kp)],revision_content(d,t,revision,kp))
+    args=(raw,digest(raw),d,t,revision,{digest(kp):kp},digest(kp))
+    kwargs=dict(image_id=1,file_name="asset.png",category_ids={"PL-DAMAGE":1},
+                annotation_ids={"object-1":1})
+    preview=preview_keypoints_coco_candidate(*args,**kwargs)
+    assert digest(preview["cocoBytes"])==preview["evidence"]["cocoSha256"]
+    assert verify_keypoints_coco_preview(preview["previewSha256"],*args,**kwargs)==preview["cocoBytes"]
+    with pytest.raises(ValueError,match="KEYPOINT_COCO_PREVIEW_STALE"):
+        verify_keypoints_coco_preview(preview["previewSha256"],*args,**dict(kwargs,file_name="other.png"))
