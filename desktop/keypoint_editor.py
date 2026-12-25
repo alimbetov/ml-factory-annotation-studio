@@ -1,4 +1,6 @@
 """Restricted Keypoints inspector/controller hosted by the existing StudioWindow."""
+import json
+from collections import Counter
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
@@ -7,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox,QComboBox,QDialog,QHBoxLayout,QLabel,QL
 from backend.studio.cv2d_keypoints import LABELED, UNLOCATED, normalize_content
 from backend.studio.typed_attributes import OBSERVATION_STATES, observation_definitions
 from backend.studio.cv2d_keypoint_storage import (
-    read_keypoint_editor,read_keypoint_history,save_keypoint_revision,restore_keypoint_revision,
+    read_keypoint_editor,read_keypoint_history,read_keypoint_history_revision,save_keypoint_revision,restore_keypoint_revision,
 )
 from backend.studio.mock_catalog import MockSession
 from desktop.studio_icons import icon_button
@@ -28,6 +30,7 @@ class KeypointHistoryDialog(QDialog):
         self.note=QLabel("Восстановление создаёт новый черновик. Старые ревизии сохраняются.")
         self.note.setWordWrap(True);layout.addWidget(self.note)
         self.rows=QListWidget();layout.addWidget(self.rows,1)
+        self.summary=QLabel();self.summary.setWordWrap(True);layout.addWidget(self.summary)
         nav=QHBoxLayout()
         self.previous=QPushButton("Назад");self.next=QPushButton("Далее")
         nav.addWidget(self.previous);nav.addWidget(self.next);layout.addLayout(nav)
@@ -69,7 +72,20 @@ class KeypointHistoryDialog(QDialog):
 
     def _selection_changed(self,current,previous):
         target=current.data(Qt.ItemDataRole.UserRole) if current else None
-        self.target=target if target and target[0]!=self.context[3] else None
+        self.target=None
+        self.summary.clear()
+        if target:
+            try:
+                proof=read_keypoint_history_revision(*self.context,target_revision=target[0],
+                                                     target_evidence_sha=target[1])
+                content=json.loads(proof["evidence"])["landmarkContent"]
+                rows=content["instances"]
+                counts=Counter(p["state"] for row in rows for p in row["points"])
+                detail=" · ".join(f"{state}: {count}" for state,count in sorted(counts.items()))
+                self.summary.setText(f"Экземпляров: {len(rows)} · {detail}")
+                if target[0]!=self.context[3]:self.target=target
+            except Exception as exc:
+                self.summary.setText(f"Ревизия не прошла проверку: {exc}")
         self.restore.setEnabled(self.target is not None)
 
     def _previous(self):

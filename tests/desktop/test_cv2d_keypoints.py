@@ -1944,6 +1944,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
             assert dialog.rows.count()==2 and not dialog.restore.isEnabled()
             dialog.rows.setCurrentRow(1)
             assert dialog.restore.isEnabled()
+            assert "Экземпляров:" in dialog.summary.text()
             dialog.next.click()
             assert dialog.previous.isEnabled() and dialog.rows.count()>0
             dialog.previous.click()
