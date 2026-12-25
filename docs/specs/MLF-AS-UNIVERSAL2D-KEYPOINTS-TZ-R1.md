@@ -687,3 +687,9 @@ Consolidated local package sweep (Keypoints, existing task/mapping contracts, le
 - Local integration tests exercise actual isolated SQLite policy/receipt/review records, idempotency, invalid roles, missing claim, tamper, unknown versions, stale policy and independent COCO reading. Exact-SHA multi-platform CI, real licensed domain fixtures and physical qualification remain open. G2 stays IN DEVELOPMENT.
 
 - Final Linux offscreen regression: 165 passed, 93 warnings. Final focused publication suite: 3 passed across bbox, axis-aligned intent and verified segmentation intent. The wire boundary rejects malformed field types as well as unknown versions.
+
+### G2 MOCK approval revocation
+
+- Explicit revocation records an independent MOCK reviewer, reason and exact receipt, archive, manifest and original decision digests in the existing team event ledger of a new offline isolated pair. Repeated identical revocation is idempotent and conflicting requests fail closed.
+- Publication and submission retries reject revoked approvals. Recovery validates the event against the original approval and accepted local outbox, rejecting orphaned or altered records. Published historical bytes and the original decision remain unchanged.
+- No new table, LIVE endpoint or training admission is introduced. SARA/ISTE lineage, independently reviewed real-data qualification and exact-SHA cross-platform CI remain open. G2 stays IN DEVELOPMENT.

@@ -4,7 +4,7 @@ Every mutation forks an independently verified recovery snapshot. There is no
 in-place authority migration, LIVE endpoint or training admission. Existing
 policy, outbox and review tables must already be initialized.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 import json
@@ -182,6 +182,12 @@ def submit_snapshot(source,destination,*,owner,offline,session,identifier,number
                             row,receipt=_receipt(remote,session,operation_id)
                             require(row["archive"]==raw and json.loads(existing["receipt"])==receipt,
                                     "KEYPOINT_IDEMPOTENCY_CONFLICT")
+                            if remote.execute("""SELECT 1 FROM team_events
+                                WHERE project=? AND action=? AND target=?""",
+                                (session.project_id,REVOKE_ACTION,operation_id)).fetchone():
+                                approved=_approved_decision(remote,session,operation_id,receipt)
+                                require(_revocation(remote,session,operation_id,receipt,approved) is None,
+                                        "KEYPOINT_APPROVAL_REVOKED")
                         else:
                             _tables(remote,("semantic_mock_receipts",))
                             require(remote.execute("""SELECT 1 FROM semantic_mock_receipts
@@ -231,6 +237,10 @@ def review_snapshot(source,destination,*,owner,offline,session,operation_id,rece
                 key=(session.project_id,session.user_id,operation_id)
                 claim=db.execute("SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
                 prior=db.execute("SELECT * FROM semantic_review_decisions WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
+                if prior is not None and prior["decision"]=="APPROVED":
+                    approved=_approved_decision(db,session,operation_id,receipt)
+                    require(_revocation(db,session,operation_id,receipt,approved) is None,
+                            "KEYPOINT_APPROVAL_REVOKED")
                 if decision is None:
                     require(prior is None,"KEYPOINT_REVIEW_ALREADY_DECIDED")
                     if claim is None:
@@ -255,6 +265,73 @@ def _wire_policy(raw):
     return _json(_read(raw)["metadata.json"])["keypoints"]["projectionPolicySha256"]
 
 
+REVOKE_ACTION="KEYPOINT_APPROVAL_REVOKED"
+
+
+def _approved_decision(db,session,operation_id,receipt):
+    _tables(db,("semantic_review_claims","semantic_review_decisions","team_events"))
+    key=(session.project_id,session.user_id,operation_id)
+    decision=db.execute("SELECT * FROM semantic_review_decisions WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
+    claim=db.execute("SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
+    require(decision is not None and claim is not None and decision["decision"]=="APPROVED"
+        and REVIEWERS.get(decision["reviewer"])==session.project_id and decision["reviewer"]!=session.user_id
+        and (claim["receipt_id"],claim["reviewer"])==(receipt["receiptId"],decision["reviewer"])
+        and (decision["receipt_id"],decision["manifest_sha"],decision["archive_sha"])==
+            (receipt["receiptId"],receipt["manifestDigest"],receipt["archiveSha256"]),"KEYPOINT_APPROVAL_REQUIRED")
+    return dict(decision)
+
+
+def _revocation(db,session,operation_id,receipt,decision):
+    """Validate append-only MOCK team events against the exact prior approval."""
+    rows=db.execute("""SELECT * FROM team_events WHERE project=? AND action=? AND target=? ORDER BY id""",
+                    (session.project_id,REVOKE_ACTION,operation_id)).fetchall()
+    require(len(rows)<=1,"KEYPOINT_REVOCATION_CONFLICT")
+    if not rows:return None
+    from datetime import datetime
+    event=rows[0];detail=json_object(event["detail"].encode("utf-8"))
+    require(canonical(detail).decode()==event["detail"] and isinstance(event["created_at"],str)
+            and event["created_at"].endswith("Z"),"KEYPOINT_REVOCATION_MISMATCH")
+    datetime.fromisoformat(event["created_at"].replace("Z","+00:00"))
+    require(REVIEWERS.get(event["actor"])==session.project_id and event["actor"]!=session.user_id
+        and set(detail)=={"userId","receiptId","manifestDigest","archiveSha256","decisionSha256","reason"}
+        and detail["userId"]==session.user_id and detail["receiptId"]==receipt["receiptId"]
+        and detail["manifestDigest"]==receipt["manifestDigest"]
+        and detail["archiveSha256"]==receipt["archiveSha256"]
+        and detail["decisionSha256"]==digest(canonical(decision))
+        and isinstance(detail["reason"],str) and 0<len(detail["reason"].strip())<=2000,
+        "KEYPOINT_REVOCATION_MISMATCH")
+    return dict(event)
+
+
+def revoke_approval_snapshot(source,destination,*,owner,offline,session,operation_id,receipt_id,reviewer,reason):
+    """Append a revocation to a new offline copy; retain the original decision."""
+    if REVIEWERS.get(reviewer)!=session.project_id or reviewer==session.user_id:
+        raise PermissionError("Independent MOCK reviewer required")
+    require(isinstance(reason,str) and 0<len(reason.strip())<=2000,"KEYPOINT_REVOCATION_REASON")
+    def operation(root):
+        with _selected_pair(root,session) as (_,authority,_,_):
+            with _authority_writer(root) as db:
+                authority.check_member(session,db)
+                row,receipt=_receipt(db,session,operation_id)
+                require(receipt["receiptId"]==receipt_id,"KEYPOINT_RECEIPT_MISMATCH")
+                info=validate(row["archive"],session,authority)
+                require(info.get("keypoints"),"KEYPOINT_RECEIPT_MISMATCH")
+                decision=_approved_decision(db,session,operation_id,receipt)
+                existing=_revocation(db,session,operation_id,receipt,decision)
+                if existing is not None:
+                    require(existing["actor"]==reviewer and
+                        json_object(existing["detail"].encode())["reason"]==reason.strip(),
+                        "KEYPOINT_REVOCATION_CONFLICT")
+                else:
+                    detail={"userId":session.user_id,"receiptId":receipt_id,
+                        "manifestDigest":receipt["manifestDigest"],"archiveSha256":receipt["archiveSha256"],
+                        "decisionSha256":digest(canonical(decision)),"reason":reason.strip()}
+                    db.execute("INSERT INTO team_events(project,actor,action,target,detail,created_at) VALUES (?,?,?,?,?,?)",
+                        (session.project_id,reviewer,REVOKE_ACTION,operation_id,canonical(detail).decode(),utc_now()))
+        return {"status":"MOCK_APPROVAL_REVOKED","receiptId":receipt_id}
+    return _fork(source,destination,owner=owner,offline=offline,operation=operation)
+
+
 def publish_approved_revision(root,destination,*,owner,offline,session,operation_id,receipt_id):
     """Publish immutable approved MOCK bytes, rechecking current authority."""
     require(offline is True,"KEYPOINT_OFFLINE_REQUIRED")
@@ -265,15 +342,9 @@ def publish_approved_revision(root,destination,*,owner,offline,session,operation
         with transaction(authority.db) as db:
             row,receipt=_receipt(db,session,operation_id)
             require(receipt["receiptId"]==receipt_id,"KEYPOINT_RECEIPT_MISMATCH")
-            _tables(db,("semantic_review_claims","semantic_review_decisions"))
-            key=(session.project_id,session.user_id,operation_id)
-            decision=db.execute("SELECT * FROM semantic_review_decisions WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
-            claim=db.execute("SELECT * FROM semantic_review_claims WHERE project=? AND user_id=? AND operation_id=?",key).fetchone()
-            require(decision is not None and claim is not None and decision["decision"]=="APPROVED"
-                and REVIEWERS.get(decision["reviewer"])==session.project_id and decision["reviewer"]!=session.user_id
-                and (claim["receipt_id"],claim["reviewer"])==(receipt_id,decision["reviewer"])
-                and (decision["receipt_id"],decision["manifest_sha"],decision["archive_sha"])==
-                    (receipt_id,receipt["manifestDigest"],receipt["archiveSha256"]),"KEYPOINT_APPROVAL_REQUIRED")
+            decision=_approved_decision(db,session,operation_id,receipt)
+            require(_revocation(db,session,operation_id,receipt,decision) is None,
+                    "KEYPOINT_APPROVAL_REVOKED")
             MockReview._require_current(db,session.project_id,session.user_id,receipt)
             raw=row["archive"]
             info=validate(raw,session,authority)
@@ -353,3 +424,28 @@ def _verify_publications(root):
                         accepted,receipt=_receipt(remote,session,row["id"])
                         require(accepted["archive"]==row["archive"] and json.loads(row["receipt"])==receipt,
                                 "KEYPOINT_RECEIPT_MISMATCH")
+                        if remote.execute("""SELECT 1 FROM team_events
+                            WHERE project=? AND action=? AND target=?""",
+                            (session.project_id,REVOKE_ACTION,row["id"])).fetchone():
+                            decision=_approved_decision(remote,session,row["id"],receipt)
+                            _revocation(remote,session,row["id"],receipt,decision)
+    # Reject orphaned revocation events as well as events attached to legacy receipts.
+    paths=_scope_paths(root)
+    with closing(sqlite3.connect((root/AUTHORITY).absolute().as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "team_events" not in tables:return
+        for event in db.execute("SELECT * FROM team_events WHERE action=?",(REVOKE_ACTION,)):
+            detail=json_object(event["detail"].encode())
+            session=MockSession(detail["userId"],event["project"])
+            path=paths.get(_key(session.user_id,session.project_id))
+            require(path is not None,"KEYPOINT_REVOCATION_ORPHAN")
+            row,receipt=_receipt(db,session,event["target"])
+            require(version(row["archive"])==VERSION,"KEYPOINT_REVOCATION_ORPHAN")
+            with keypoint_readonly_scope(path,root/AUTHORITY),transaction(path) as local:
+                require(local.execute("""SELECT 1 FROM semantic_outbox
+                    WHERE id=? AND archive_sha=? AND state='ACCEPTED'""",
+                    (event["target"],receipt["archiveSha256"])).fetchone() is not None,
+                    "KEYPOINT_REVOCATION_ORPHAN")
+            decision=_approved_decision(db,session,event["target"],receipt)
+            _revocation(db,session,event["target"],receipt,decision)

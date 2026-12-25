@@ -154,6 +154,44 @@ def test_authority_wire_review_and_published_bytes(prepared):
         assert pixels.size==(image["width"],image["height"])
     assert manifest["trainingEligible"] is False
     assert not (tmp/"not-approved").exists() and not (tmp/"no-claim").exists()
+    from backend.studio.cv2d_keypoint_publication import revoke_approval_snapshot
+    with pytest.raises(PermissionError):
+        revoke_approval_snapshot(approved,tmp/"forged-revoke",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"],reviewer="annotator-a",reason="Correction")
+    with pytest.raises(ValueError,match="KEYPOINT_REVOCATION_REASON"):
+        revoke_approval_snapshot(approved,tmp/"empty-revoke",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason=" ")
+    revoked=tmp/"revoked"
+    revoke_approval_snapshot(approved,revoked,**common,session=session,operation_id=operation,
+        receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason="Incorrect landmarks")
+    repeated_revoke=tmp/"repeated-revoke"
+    revoke_approval_snapshot(revoked,repeated_revoke,**common,session=session,operation_id=operation,
+        receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason="Incorrect landmarks")
+    with pytest.raises(ValueError,match="KEYPOINT_REVOCATION_CONFLICT"):
+        revoke_approval_snapshot(revoked,tmp/"conflicting-revoke",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason="Other reason")
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        publish_approved_revision(revoked,tmp/"revoked-artifact",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"])
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        submit_snapshot(revoked,tmp/"revoked-retry",**common,session=session,identifier=identifier,
+            number=n,evidence_sha=sha,policy_sha=digest(p),operation_id=operation)
+    assert (artifact/"submission.zip").read_bytes()==raw
+    assert not (tmp/"revoked-artifact").exists()
+    # Corrupt only the isolated test copy. An invalid audit event must not
+    # become a valid revocation or permit a new artifact.
+    import sqlite3
+    db=sqlite3.connect(repeated_revoke/"mock-authority.sqlite3")
+    try:
+        row=db.execute("SELECT id,detail FROM team_events WHERE action='KEYPOINT_APPROVAL_REVOKED'").fetchone()
+        detail=json_object(row[1].encode());detail["decisionSha256"]="0"*64
+        db.execute("UPDATE team_events SET detail=? WHERE id=?",(canonical(detail).decode(),row[0]))
+        db.commit()
+    finally:db.close()
+    with pytest.raises(ValueError,match="KEYPOINT_REVOCATION_MISMATCH"):
+        publish_approved_revision(repeated_revoke,tmp/"corrupt-artifact",**common,session=session,
+            operation_id=operation,receipt_id=receipt["receiptId"])
+    assert not (tmp/"corrupt-artifact").exists()
     from test_cv2d_keypoints import definition
     with _selected_pair(approved,session) as (_,_,descriptor,taxonomy):
         changed=definition();changed["slots"][0]["name"]="Changed"
@@ -171,3 +209,13 @@ def test_authority_wire_review_and_published_bytes(prepared):
                                   operation_id=operation,receipt_id=receipt["receiptId"])
     assert not (tmp/"stale").exists()
 
+
+
+def test_publication_verifier_handles_empty_scope_inventory(tmp_path):
+    import sqlite3
+    from backend.studio.authority_recovery import AUTHORITY
+    from backend.studio.cv2d_keypoint_publication import _verify_publications
+
+    with sqlite3.connect(tmp_path / AUTHORITY) as db:
+        db.execute("CREATE TABLE team_events(id INTEGER PRIMARY KEY, project TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT, created_at TEXT)")
+    _verify_publications(tmp_path)
