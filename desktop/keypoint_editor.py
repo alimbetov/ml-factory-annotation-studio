@@ -125,6 +125,9 @@ class KeypointPanel(QWidget):
         self.history=QPushButton("История ревизий…")
         self.history.setToolTip("Просмотреть проверенную историю и восстановить черновик")
         self.validate=QPushButton("Проверить точки")
+        self.coco_preview=QPushButton("Просмотр COCO…")
+        self.coco_import=QPushButton("Импорт COCO…")
+        self.coco_preview.setToolTip("Просмотр сохранённой ревизии без публикации")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.issues.setMinimumContentsLength(12)
         self.observation_title=QLabel("Наблюдаемые атрибуты / AU")
@@ -155,7 +158,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.coco_preview,self.coco_import,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -170,6 +173,8 @@ class KeypointPanel(QWidget):
         self.previous_missing.clicked.connect(lambda:self._navigate_missing(-1))
         self.next_missing.clicked.connect(lambda:self._navigate_missing(1))
         self.validate.clicked.connect(self._validate)
+        self.coco_preview.clicked.connect(self._open_coco_preview)
+        self.coco_import.clicked.connect(self._open_coco_import)
         self.issues.activated.connect(self._jump_issue)
         self.apply.clicked.connect(self._apply)
         self.observation_field.currentIndexChanged.connect(self._observation_selected)
@@ -337,6 +342,8 @@ class KeypointPanel(QWidget):
             widget.setEnabled(editable and self.observation_field.count()>0)
         self.save.setEnabled(idle and self.canvas.keypoint_dirty())
         self.history.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.coco_import.setEnabled(idle and not self.canvas.keypoint_dirty())
 
     def _tool_changed(self,mode):
         try:self.canvas.set_tool(mode);self.canvas.setFocus()
@@ -365,6 +372,35 @@ class KeypointPanel(QWidget):
             if point["state"] in ("UNKNOWN","NOT_LABELED"):
                 self.canvas.select_keypoint(instance,point["id"]);return
         self.status.setText("Нет пропущенных точек в текущей разметке.")
+
+    def _open_coco_import(self):
+        from desktop.keypoint_coco_import import KeypointsImportDialog
+        if self.canvas.keypoint_dirty() or self.canvas.has_unfinished_geometry():return
+        selection,query=self.canvas.keypoint_selection,self.filter.text()
+        context=(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
+        dialog=KeypointsImportDialog(self,context)
+        if dialog.exec()==QDialog.DialogCode.Accepted and dialog.result is not None:
+            self._reload_saved(dialog.result,selection,query)
+
+    def _open_coco_preview(self):
+        from PySide6.QtWidgets import QInputDialog
+        from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
+        from desktop.keypoint_coco_preview import KeypointsCocoPreviewDialog
+        try:
+            if self.canvas.has_unfinished_geometry() or self.canvas.keypoint_dirty():
+                raise ValueError("Сначала сохраните черновик")
+            args=(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
+            policies=read_keypoint_coco_preview(*args)["policies"]
+            if not policies:
+                raise ValueError("Нет политики Keypoints")
+            policy=policies[0]
+            if len(policies)>1:
+                policy,ok=QInputDialog.getItem(self,"Политика Keypoints","SHA-256 политики",policies,0,False)
+                if not ok:return
+            preview=read_keypoint_coco_preview(*args,policy)
+            KeypointsCocoPreviewDialog(self,preview).exec()
+        except (ValueError,PermissionError,OSError) as exc:
+            self.status.setText(str(exc))
 
     def _validate(self):
         self.issues.clear()

@@ -398,7 +398,7 @@ def restore_keypoint_revision(root,session,identifier,expected,expected_evidence
 
 
 def _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
-                              content=None,target=None,attributes=None,checkpoint):
+                              content=None,target=None,attributes=None,import_request=None,preview_sha=None,confirmed=False,checkpoint):
     if preview_readonly_active():
         raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
     root=_directory(root)
@@ -411,13 +411,25 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
         _verify_fenced_scopes(root)
         with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
             with _keypoint_write_transaction(studio.db_path,lock=held) as db:
-                _,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
+                asset,revision,provenance=_context(studio,db,session,authority,identifier,expected,descriptor,taxonomy)
                 current,pins,intent=_verified_revision(db,session,authority,identifier,revision,provenance,
                                                       descriptor,taxonomy,expected_evidence_sha)
                 observations=_observation_context(descriptor,taxonomy,revision,current)
                 value=json_object(current["evidence"])
                 claims=[(raw,sha,value["entries"][sha]["evidence"]["facts"]) for sha,raw in pins.items()]
                 bundle,claims=_policy_bundle(claims,keypoint_candidate=True)
+                if import_request is not None:
+                    from .cv2d_keypoint_import import preview_keypoints_import
+                    require(confirmed is True, "KEYPOINT_IMPORT_CONFIRMATION")
+                    require(type(import_request) is dict and set(import_request)=={
+                        "raw","reference_png","image_id","category_map","instance_map",
+                        "source_definitions","policy_sha"}, "KEYPOINT_IMPORT_REQUEST")
+                    preview=preview_keypoints_import(**import_request,canonical_png=asset["canonical_blob"],
+                        evidence=current["evidence"],evidence_sha=expected_evidence_sha,
+                        descriptor=descriptor,taxonomy=taxonomy,revision=revision,pins=pins,
+                        geometry_intent=intent,iste_ancestor=current.get("isteAncestor"))
+                    require(preview["previewSha256"]==preview_sha, "KEYPOINT_IMPORT_PREVIEW_STALE")
+                    content=preview["content"]
                 if target is not None:
                     historical=_historical_revision(db,identifier,revision,target[0],observations)
                     past,past_pins,_=_verified_revision(db,session,authority,identifier,historical,provenance,
