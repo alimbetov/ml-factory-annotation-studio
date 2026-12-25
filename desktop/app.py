@@ -2446,6 +2446,10 @@ class StudioWindow(QMainWindow):
         self.keypoints_toggle.setToolTip("Открыть проверенную R9-ревизию в этом StudioWindow")
         self.keypoints_toggle.clicked.connect(self.toggle_keypoints)
         header.addWidget(self.keypoints_toggle)
+        self.mock_augmentation_btn=QPushButton("Аугментация · MOCK")
+        self.mock_augmentation_btn.setObjectName("mock_augmentation_entry")
+        self.mock_augmentation_btn.clicked.connect(self.open_augmentation)
+        header.addWidget(self.mock_augmentation_btn)
         self.materials_btn=QPushButton("Материалы")
         self.materials_btn.setCheckable(True)
         self.materials_btn.setChecked(True)
@@ -2952,9 +2956,9 @@ class StudioWindow(QMainWindow):
             concept_ui.install(self,inspector_page("Concept"))
         right_l = inspector_page("AUG")
         right_l.addWidget(self._heading("Source-Aware ROI Augmentation"))
-        self.augment_btn = QPushButton("Source-Aware ROI Augmentation")
+        self.augment_btn = QPushButton("Аугментация · MOCK…")
         self.augment_btn.setObjectName("augment_button")
-        self.augment_btn.clicked.connect(self.rotation_profile_dialog)
+        self.augment_btn.clicked.connect(self.open_augmentation)
         right_l.addWidget(self.augment_btn)
         aug_note = QLabel("Извлечение из оригинала с фиксированной размерностью и проверкой сохранности объектов.")
         aug_note.setWordWrap(True)
@@ -3825,7 +3829,7 @@ class StudioWindow(QMainWindow):
                            self.editor_actions_layout):
                 lock_layout(layout)
             for widget in (self.left_panel,self.tool_rail,self.materials_btn,
-                           self.inspector_btn,self.focus_btn):
+                           self.inspector_btn,self.focus_btn,self.mock_augmentation_btn):
                 if id(widget) not in visited:
                     visited.add(id(widget))
                     self._keypoint_disabled.append((widget,widget.isEnabled()))
@@ -5111,9 +5115,12 @@ class StudioWindow(QMainWindow):
         self.approve_btn.setEnabled(self.can_approve_current())
         stale = self.studio.augmentation_stale_reason(self.asset["id"]) if active and self.asset["kind"]=="AUGMENTED_IMAGE" else None
         if stale:self.approve_btn.setEnabled(False)
-        sara_base=active and self.asset["kind"]=="CANONICAL_IMAGE" and self.asset["operation"]=="PREPARE"
-        self.augment_btn.setEnabled(sara_base and not stale and not negative and self._job is None and not self.dirty and not pending and self.asset["status"] == "APPROVED")
-        self.augment_btn.setToolTip(stale or "SARA: подтверждённая вырезка 1:1 из оригинала, без Resize/Letterbox")
+        augmentation_enabled=self._job is None and self.keypoint_panel is None
+        self.augment_btn.setEnabled(augmentation_enabled)
+        self.mock_augmentation_btn.setEnabled(augmentation_enabled)
+        augmentation_hint=self.augmentation_entry()[1]
+        self.augment_btn.setToolTip(augmentation_hint)
+        self.mock_augmentation_btn.setToolTip(augmentation_hint)
         approved, _ = self.studio.export_counts()
         self.export_btn.setEnabled(approved > 0 and not self.dirty and not pending)
         self.submit_btn.setEnabled(approved > 0 and not self.dirty and not pending)
@@ -5301,8 +5308,75 @@ class StudioWindow(QMainWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def augmentation_entry(self):
+        """Describe the next safe step into the existing MOCK/SARA workflow."""
+        if self._job is not None or self.keypoint_panel is not None:
+            return "BUSY", "Завершите текущую операцию или закройте Keypoints."
+        if self.dirty or self.canvas.has_unfinished_geometry():
+            return "SAVE", "Сначала завершите разметку и сохраните черновик."
+        if self.asset is None:
+            return "IMPORT", "Импортируйте исходное фото, затем подготовьте вырезку 1:1."
+        asset=self.asset
+        if asset["kind"]=="AUGMENTED_IMAGE":
+            if asset.get("parentId"):
+                return "PARENT", "Для новой серии откройте исходную вырезку. Повторная аугментация результата запрещена."
+            return "BLOCKED", "У результата отсутствует исходная вырезка."
+        if asset["kind"]=="CANONICAL_IMAGE" and asset["operation"]=="PREPARE":
+            if asset.get("imageDisposition")=="NEGATIVE":
+                return "BLOCKED", "Отрицательные примеры не участвуют в SARA."
+            if asset["status"]=="APPROVED" and asset.get("objects"):
+                return "READY", "Вырезка подтверждена. Доступен предпросмотр SARA."
+            if self.can_approve_current():
+                return "APPROVE", "Проверьте разметку вырезки и подтвердите её локально."
+            return "ANNOTATE", "Разметьте объекты вырезки, сохраните черновик и подтвердите его."
+        if asset["kind"]=="CANONICAL_IMAGE" and asset["revision"]==0:
+            return "PREPARE", "Подготовьте вырезку 1:1 из исходника до разметки."
+        return "BLOCKED", ("SARA требует вырезку, подготовленную до разметки. "
+                           "Выберите исходник без ревизий или готовую подтверждённую вырезку.")
+
+    def open_augmentation(self):
+        state, message=self.augmentation_entry()
+        if state=="READY":
+            self.rotation_profile_dialog()
+            return
+        actions={"IMPORT":"Импортировать фото…","PREPARE":"Подготовить вырезку…",
+                 "APPROVE":"Подтвердить разметку…","PARENT":"Открыть исходную вырезку"}
+        dialog=QMessageBox(self)
+        dialog.setWindowTitle("Аугментация · MOCK")
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.setText(message)
+        action=None
+        if state in actions:
+            action=dialog.addButton(actions[state],QMessageBox.ButtonRole.ActionRole)
+        dialog.addButton(QMessageBox.StandardButton.Close)
+        context=self.saved_modal_context() if self.asset is not None else None
+        dialog.exec()
+        if action is None or dialog.clickedButton() is not action:
+            return
+        # Recheck after the modal dialog, including the current saved revision.
+        if self.augmentation_entry()[0]!=state:
+            self.status.setText("Контекст аугментации изменился. Откройте режим повторно.")
+            return
+        if context is not None and not self.saved_modal_current(context):
+            return
+        if state=="IMPORT":
+            self.import_dialog()
+        elif state=="PREPARE":
+            self.prepare_dialog()
+        elif state=="APPROVE":
+            if QMessageBox.question(self,"Локальное подтверждение",
+                    "Вы проверили разметку вырезки? Подтвердить текущую ревизию в Mock?")!=QMessageBox.StandardButton.Yes:
+                return
+            if self.saved_modal_current(context):
+                self.approve()
+        elif state=="PARENT":
+            try:
+                self.load_asset(self.asset["parentId"])
+            except Exception as exc:
+                self.show_error(exc)
+
     def rotation_profile_dialog(self):
-        if not self.augment_btn.isEnabled() or self.asset["kind"]!="CANONICAL_IMAGE" or self.asset["operation"]!="PREPARE":
+        if self.augmentation_entry()[0]!="READY":
             return
         from backend.studio.rotation_augmentation import PROFILES
         context=self.saved_modal_context()

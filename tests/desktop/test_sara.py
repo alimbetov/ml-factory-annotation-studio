@@ -84,3 +84,68 @@ def test_profile_read_only_fixed_canvas_and_confirmation(tmp_path):
         dialog=RotationPreviewDialog(sample);dialog.show();app.processEvents()
         assert all(not v.pixmap().isNull() for v in dialog.views)
         dialog.reject()
+
+
+def test_mock_augmentation_entry_follows_real_sara_workflow(tmp_path, monkeypatch):
+    """The visible MOCK entry guides preparation and never bypasses SARA."""
+    monkeypatch.setenv("QT_QPA_PLATFORM","offscreen")
+    from PySide6.QtWidgets import QApplication
+    from backend.studio.service import DesktopStudio
+    from desktop.app import StudioWindow
+
+    app=QApplication.instance() or QApplication([])
+    studio=DesktopStudio(tmp_path/"work")
+    window=StudioWindow(studio)
+    try:
+        assert window.mock_augmentation_btn.isEnabled()
+        initial_asset=window.asset
+        window.asset=None
+        assert window.augmentation_entry()[0]=="IMPORT"
+        window.asset=initial_asset
+        yy,xx=np.indices((128,128))
+        image=np.stack((xx*2,yy*2,(xx+yy)%256),axis=-1).astype(np.uint8)
+        path=tmp_path/"original.png"
+        Image.fromarray(image).save(path)
+        root=studio.import_file(path)
+        window.load_asset(root["id"])
+        assert window.augmentation_entry()[0]=="PREPARE"
+        # Exercise the actual header entry and modal action without opening
+        # the separate interactive crop editor in this regression.
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QMessageBox
+        opened=[]
+        monkeypatch.setattr(window,"prepare_dialog",lambda:opened.append("prepare"))
+        def choose_prepare():
+            dialog=QApplication.activeModalWidget()
+            assert isinstance(dialog,QMessageBox)
+            next(button for button in dialog.buttons()
+                 if button.text()=="Подготовить вырезку…").click()
+        QTimer.singleShot(0,choose_prepare)
+        window.mock_augmentation_btn.click()
+        assert opened==["prepare"]
+        with pytest.raises(ValueError):
+            studio.preview_rotation_profile(root["id"],0,"LIGHT")
+
+        prepared=studio.prepare_image(root["id"],0,Recipe(crop=(32,32,64,64)))
+        window.load_asset(prepared["id"])
+        assert window.augmentation_entry()[0]=="ANNOTATE"
+        draft=studio.save(prepared["id"],0,[{"id":"p","categoryId":"class-1",
+            "points":[[20,24],[32,24],[32,36],[20,36]]}])
+        window.load_asset(draft["id"])
+        assert window.augmentation_entry()[0]=="APPROVE"
+        with pytest.raises(ValueError):
+            studio.preview_rotation_profile(draft["id"],draft["revision"],"LIGHT")
+
+        approved=studio.approve_mock(draft["id"],draft["revision"])
+        window.load_asset(approved["id"])
+        assert window.augmentation_entry()[0]=="READY"
+        plan=studio.preview_rotation_profile(approved["id"],approved["revision"],"LIGHT")
+        assert plan["mode"]=="SARA"
+        child=studio.augment_parameterized(approved["id"],approved["revision"],"ROTATE_AFFINE",
+                                          {"degrees":90,"photometric":[]})
+        window.load_asset(child["id"])
+        assert window.augmentation_entry()[0]=="PARENT"
+        assert child["status"]=="DRAFT"
+    finally:
+        window.close()
+        app.processEvents()
