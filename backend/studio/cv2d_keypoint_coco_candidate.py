@@ -109,3 +109,51 @@ def verify_keypoints_coco_preview(preview_sha, *args, **kwargs):
     preview = preview_keypoints_coco_candidate(*args, **kwargs)
     require(preview["previewSha256"] == preview_sha, "KEYPOINT_COCO_PREVIEW_STALE")
     return preview["cocoBytes"]
+
+def preview_keypoints_coco_union(raw, sha, descriptor, taxonomy_raw, revision, pinned_policies,
+                                 *, policy_shas, image_id, file_name,
+                                 geometry_intent=None, iste_ancestor=None):
+    """One saved image, all selected exact policy targets, no duplicate annotations.
+
+    Every requested policy has to pass the existing strict projector; an
+    incomplete policy is not silently dropped. Different categories may
+    have different K, but overlapping policy definitions must be identical.
+    """
+    from .training_class_mapping import canonical, digest
+    require(type(policy_shas) is list and bool(policy_shas)
+            and len(policy_shas)==len(set(policy_shas))
+            and set(policy_shas)<=set(pinned_policies),"KEYPOINT_COCO_POLICY")
+    _,cats,objects,_,_=_revision(descriptor,taxonomy_raw,revision)
+    scopes={}
+    for pin in sorted(policy_shas):
+        policy=json_object(pinned_policies[pin])
+        require(policy["taskProfile"]==PROFILE,"KEYPOINT_COCO_POLICY")
+        scopes[pin]={key for key,cat in cats.items() if cat["code"] in policy["landmarkDefinitions"]}
+    selected=set().union(*scopes.values())
+    category_ids={key:i+1 for i,key in enumerate(sorted(selected))}
+    annotation_ids={key:i+1 for i,key in enumerate(sorted(
+        o["id"] for o in objects if o["categoryId"] in selected))}
+    categories={};annotations={};instances={};sources={};images=None
+    for pin,scope in scopes.items():
+        projection=project_keypoints_candidate(raw,sha,descriptor,taxonomy_raw,revision,pinned_policies,pin,
+            image_id=image_id,file_name=file_name,category_ids={k:category_ids[k] for k in scope},
+            annotation_ids={o["id"]:annotation_ids[o["id"]] for o in objects if o["categoryId"] in scope},
+            geometry_intent=geometry_intent,iste_ancestor=iste_ancestor)
+        fragment=projection["coco"]
+        require(images is None or images==fragment["images"],"KEYPOINT_COCO_UNION_IMAGE")
+        images=fragment["images"]
+        for items,target in ((fragment["categories"],categories),(fragment["annotations"],annotations)):
+            for item in items:
+                require(item["id"] not in target or target[item["id"]]==item,"KEYPOINT_COCO_UNION_CONFLICT")
+                target[item["id"]]=item
+        for identifier,loss in projection["source"]["instances"].items():
+            require(identifier not in instances or instances[identifier]==loss,"KEYPOINT_COCO_UNION_CONFLICT")
+            instances[identifier]=loss
+        sources[pin]=projection["source"]
+    coco=canonical({"images":images,"categories":[categories[k] for k in sorted(categories)],
+                    "annotations":[annotations[k] for k in sorted(annotations)]})
+    evidence={"cocoSha256":digest(coco),"source":{
+        "evidenceSha256":sha,"revisionContentSha256":json_object(raw)["revisionContentSha256"],
+        "policySha256":sorted(policy_shas),"instances":instances,
+        "policySources":sources}}
+    return {"cocoBytes":coco,"evidence":evidence,"previewSha256":digest(canonical(evidence))}

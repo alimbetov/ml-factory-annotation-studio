@@ -1,12 +1,15 @@
 """Read-only visualization of the exact serialized Keypoints COCO preview."""
 from pathlib import Path
 import zipfile
+import tempfile
+import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPen, QBrush, QPixmap
 from PySide6.QtWidgets import (QDialog, QGraphicsScene, QGraphicsView, QLabel,
                                QVBoxLayout, QCheckBox, QPushButton, QFileDialog, QMessageBox)
-from backend.studio.training_class_mapping import digest, json_object, require
+from backend.studio.training_class_mapping import canonical, digest, json_object, require
+from backend.studio.content_store import ContentStore, _publish_no_replace
 
 
 class _FitView(QGraphicsView):
@@ -21,6 +24,7 @@ class KeypointsCocoPreviewDialog(QDialog):
         super().__init__(parent)
         raw=preview["cocoBytes"]
         require(digest(raw)==preview["evidence"]["cocoSha256"],"KEYPOINT_PREVIEW_BYTES")
+        require(digest(canonical(preview["evidence"]))==preview["previewSha256"],"KEYPOINT_PREVIEW_DIGEST")
         coco=json_object(raw)
         image=QPixmap()
         require(image.loadFromData(preview["image"],"PNG"),"KEYPOINT_PREVIEW_IMAGE")
@@ -29,11 +33,18 @@ class KeypointsCocoPreviewDialog(QDialog):
                 "KEYPOINT_PREVIEW_IMAGE")
         self._coco_bytes=raw
         self._image_bytes=preview["image"]
+        require(coco["images"][0]["file_name"]=="image.png","KEYPOINT_PREVIEW_IMAGE_NAME")
+        self._manifest=canonical({"scope":"SAVED_KEYPOINT_DRAFT","trainingEligible":False,
+            "reviewVerified":False,"revision":preview["revision"],"imageSha256":digest(self._image_bytes),
+            "previewSha256":preview["previewSha256"],"projection":preview["evidence"],
+            "facialAttributesExported":False})
+
         self.setWindowTitle("COCO Keypoints · сохранённая ревизия")
         self.resize(850,620)
         layout=QVBoxLayout(self)
         summary=QLabel(f"Ревизия {preview['revision']} · {len(coco['annotations'])} объектов\n"
-                       f"COCO SHA-256: {digest(raw)}")
+                       f"COCO SHA-256: {digest(raw)}\n"
+                       "Наблюдаемые атрибуты / AU не включаются в COCO.")
         summary.setWordWrap(True);summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(summary)
         self.labels=QCheckBox("Имена точек")
@@ -73,16 +84,21 @@ class KeypointsCocoPreviewDialog(QDialog):
         if not name:
             return
         path=Path(name)
-        created=False
         try:
-            with path.open("xb") as stream:
-                created=True
-                with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED) as archive:
-                    archive.writestr("instances.json",self._coco_bytes)
-                    archive.writestr("image.png",self._image_bytes)
+            # Write a complete ZIP beside its target, then publish exclusively.
+            # Never leave a half-written final archive after cancellation/failure.
+            if path.exists():raise FileExistsError("Файл результата уже существует")
+            with tempfile.TemporaryDirectory(prefix=".keypoints-coco-",dir=path.parent) as temporary:
+                stage=Path(temporary)/"preview.zip"
+                with stage.open("xb") as stream:
+                    with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("instances.json",self._coco_bytes)
+                        archive.writestr("image.png",self._image_bytes)
+                        archive.writestr("keypoints-manifest.json",self._manifest)
+                    stream.flush();os.fsync(stream.fileno())
+                _publish_no_replace(stage,path)
+                ContentStore._sync_directory(path.parent)
         except Exception as exc:
-            if created:
-                path.unlink(missing_ok=True)
             QMessageBox.warning(self,"Не удалось сохранить COCO",str(exc))
             return
         QMessageBox.information(self,"COCO сохранён",

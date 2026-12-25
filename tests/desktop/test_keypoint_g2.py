@@ -174,7 +174,10 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:None)
     dialog.export_button.click()
     with zipfile.ZipFile(exported) as archive:
-        assert archive.namelist()==["instances.json","image.png"]
+        assert archive.namelist()==["instances.json","image.png","keypoints-manifest.json"]
+        manifest=json_object(archive.read("keypoints-manifest.json"))
+        assert manifest["projection"]==preview["evidence"] and manifest["trainingEligible"] is False
+        assert manifest["imageSha256"]==digest(preview["image"]) and not manifest["facialAttributesExported"]
         assert archive.read("instances.json")==preview["cocoBytes"]
         assert archive.read("image.png")==preview["image"]
     before=exported.read_bytes()

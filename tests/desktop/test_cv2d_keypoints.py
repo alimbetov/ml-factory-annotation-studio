@@ -1721,6 +1721,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
                     type="ENUM",required=False,constraints={"options":list(options)},augmentationPolicy=policy)
     taxonomy["attributeDefinitions"]=[
         field("AU-demo",OBSERVATION_STATES,["PL-DAMAGE","PL-HEALTHY"]),
+        field("AU-second",OBSERVATION_STATES,["PL-DAMAGE"]),
         field("invariant",OBSERVATION_STATES,["PL-DAMAGE"],"INHERIT"),
         field("other",["A","B"],["PL-DAMAGE"]),
         dict(attributeId="stage",name="stage",scope="MATERIAL",categoryIds=["PL-LEAF"],
@@ -1768,6 +1769,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         with closing(sqlite3.connect(db_path)) as db:return list(db.iterdump())
     before=dump()
     candidate=deepcopy(initial_attrs);candidate["instances"]["face-a"]["AU-demo"]="PRESENT"
+    candidate["instances"]["face-a"]["AU-second"]="NOT_ASSESSABLE"
     landmarks=deepcopy(view["landmarks"]);landmarks["instances"][0]["points"][0]["xy"]=[2.,1.]
     for key,value in (("other","B"),("invariant","PRESENT"),("AU-demo","INVALID")):
         bad=deepcopy(initial_attrs);bad["instances"]["face-a"][key]=value
@@ -1791,7 +1793,7 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
     window=StudioWindow(keypoint=(root,session,identifier,n,sha));editor=window.keypoint_panel
     try:
         window.show();app.processEvents()
-        assert editor.observation_field.count()==1 and editor.observation_field.currentData()=="AU-demo"
+        assert editor.observation_field.count()==2 and editor.observation_field.currentData()=="AU-demo"
         assert editor.observation_state.currentData()=="UNKNOWN"
         selected=editor.canvas.keypoint_selection
         calls=[]
@@ -1824,8 +1826,16 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         editor.x.setText("2");editor.y.setText("1");editor.apply.click()
         assert editor.canvas.landmarks==landmarks and len(editor.canvas._undo)==1
         assert not editor.history.isEnabled()
-        editor.observation_state.setCurrentIndex(editor.observation_state.findData("PRESENT"))
-        editor.observation_apply.click()
+        from PySide6.QtWidgets import QDialog,QComboBox
+        def edit_aus(dialog):
+            for name,value in (("AU-demo","PRESENT"),("AU-second","NOT_ASSESSABLE")):
+                combo=dialog.findChild(QComboBox,"keypoint_observation_"+name)
+                assert combo is not None
+                combo.setCurrentIndex(combo.findData(value))
+            return QDialog.DialogCode.Accepted
+        with monkeypatch.context() as patch:
+            patch.setattr(QDialog,"exec",edit_aus)
+            editor.observation_editor.click()
         assert editor.canvas.observations==candidate and len(editor.canvas._undo)==2
         editor.canvas.locked_objects.add("face-a");assert not editor.canvas.can_undo()
         editor.canvas.locked_objects.clear()

@@ -96,18 +96,21 @@ class KeypointCanvasMixin:
         return observation_definitions(c["snapshot"],c["objects"],c["instance_ids"]).get(identifier,[])
 
     def edit_observation(self,identifier,attribute,state):
+        return self.edit_observations(identifier,{attribute:state})
+
+    def edit_observations(self,identifier,changes):
         self._check_keypoint_edit(identifier)
+        allowed={d["attributeId"] for d in self.observation_fields(identifier)}
         if (self.observations is None or self.has_unfinished_geometry() or
                 not self.keypoint_selection or self.keypoint_selection[0]!=identifier or
-                attribute not in {d["attributeId"] for d in self.observation_fields(identifier)}):
+                type(changes) is not dict or not changes or not set(changes)<=allowed):
             raise ValueError("KEYPOINT_ATTRIBUTE_CONTEXT")
         candidate=deepcopy(self.observations)
         values=candidate["instances"].setdefault(identifier,{})
-        if state is None:
-            if attribute not in values:return False
-            values.pop(attribute)
-            if not values:candidate["instances"].pop(identifier)
-        else:values[attribute]=state
+        for attribute,state in changes.items():
+            if state is None:values.pop(attribute,None)
+            else:values[attribute]=state
+        if not values:candidate["instances"].pop(identifier,None)
         changed=self._commit_draft(self.objects,landmarks=self.landmarks,observations=candidate)
         if changed:self.changed.emit();self.update()
         return changed

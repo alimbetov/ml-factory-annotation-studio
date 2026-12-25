@@ -129,13 +129,19 @@ def _read_bound(root,session,identifier,expected,evidence_sha,operation):
             return operation(asset,revision,descriptor,taxonomy,current,pins,intent)
 
 
-def read_keypoint_coco_preview(root,session,identifier,expected,evidence_sha,policy_sha=None):
+def read_keypoint_coco_preview(root,session,identifier,expected,evidence_sha,policy_sha=None,*,all_policies=False):
     """Read the saved revision only; the UI cannot promote a draft."""
     from .cv2d_task_policy import _revision
-    from .cv2d_keypoint_coco_candidate import preview_keypoints_coco_candidate
+    from .cv2d_keypoint_coco_candidate import preview_keypoints_coco_candidate,preview_keypoints_coco_union
+    require(type(all_policies) is bool and not (all_policies and policy_sha is not None),"KEYPOINT_COCO_POLICY")
     def operation(asset,revision,descriptor,taxonomy,current,pins,intent):
         options=sorted(sha for sha,raw in pins.items()
                        if json_object(raw)["taskProfile"]=="KEYPOINT_DETECTION")
+        if all_policies:
+            preview=preview_keypoints_coco_union(current["evidence"],evidence_sha,descriptor,taxonomy,
+                revision,pins,policy_shas=options,image_id=1,file_name="image.png",
+                geometry_intent=intent,iste_ancestor=current.get("isteAncestor"))
+            return dict(preview,image=asset["canonical_blob"],revision=expected,policies=options)
         if policy_sha is None:
             return {"policies":options}
         require(policy_sha in options,"KEYPOINT_IMPORT_POLICY")

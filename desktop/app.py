@@ -3792,7 +3792,7 @@ class StudioWindow(QMainWindow):
                 pin=context.context()
             panel=KeypointPanel(self,*pin)
             # Never silently co-edit a different legacy geometry/image authority.
-            if panel.canvas.objects!=self.canvas.objects or panel.canvas.image!=self.canvas.image:
+            if getattr(panel,"anchor_objects",panel.canvas.objects)!=self.canvas.objects or panel.canvas.image!=self.canvas.image:
                 raise ValueError("KEYPOINT_STUDIO_ASSET_MISMATCH: R9 image/geometry differs from current material")
         except Exception as exc:
             if panel is not None:

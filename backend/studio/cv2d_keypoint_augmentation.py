@@ -210,9 +210,11 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
                     require(asset["kind"] == "CANONICAL_IMAGE", "KEYPOINT_HFLIP_PARENT_UNSUPPORTED")
                     require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_outbox'").fetchone()
                             is not None,"KEYPOINT_APPROVAL_REQUIRED")
-                    outbox = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=? AND state='ACCEPTED'",
-                                        (identifier, number)).fetchone()
-                    require(outbox is not None, "KEYPOINT_APPROVAL_REQUIRED")
+                    outboxes = db.execute("SELECT id,archive FROM semantic_outbox WHERE asset_id=? AND revision=? AND state='ACCEPTED' LIMIT 2",
+                                        (identifier, number)).fetchall()
+                    require(bool(outboxes), "KEYPOINT_APPROVAL_REQUIRED")
+                    require(len(outboxes)==1, "KEYPOINT_APPROVAL_AMBIGUOUS")
+                    outbox=outboxes[0]
                     policy_sha = _wire_policy(outbox["archive"])
                     require(_build(stage, session, identifier, number, evidence_sha, policy_sha) == outbox["archive"],
                             "KEYPOINT_APPROVAL_STALE")

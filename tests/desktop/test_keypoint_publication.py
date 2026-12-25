@@ -305,6 +305,12 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
         assert panel is not None and panel.augment.isEnabled()
         assert window.mock_augmentation_btn.isEnabled() and window.augmentation_entry()[0]=="KEYPOINTS"
         monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        native_export=tmp/"native-approved-coco"
+        monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(native_export),""))
+        panel.approved_export.click()
+        assert (native_export/"instances.coco.json").is_file(),panel.status.text()
+        assert json_object((native_export/"manifest.json").read_bytes())["receiptId"]==receipt["receiptId"]
+        assert panel.root==approved and panel.revision==args["number"]
         monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(dest),""))
         window.mock_augmentation_btn.click()
         child,sha=panel.identifier,panel.evidence_sha
@@ -613,3 +619,135 @@ def test_mock_bootstrap_rejects_and_rolls_back(prepared):
         assert not target.exists() and not list(target.parent.glob(".bootstrap-*"))
         assert studio.get_asset(identifier)==original and studio.lock.is_locked
         assert studio.lock.lock_counter==1
+
+@pytest.mark.parametrize("prepared",["multi"],indirect=True)
+def test_all_schemas_coco_union_native_export(prepared,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QInputDialog,QFileDialog,QMessageBox
+    from desktop.app import StudioWindow
+    from desktop.keypoint_coco_preview import KeypointsCocoPreviewDialog
+    from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+    import zipfile
+    tmp,root,session,identifier,head,_=prepared
+    args=(root,session,identifier,head["revision"],head["evidenceSha256"])
+    all_preview=read_keypoint_coco_preview(*args,all_policies=True)
+    assert read_keypoint_coco_preview(*args,all_policies=True)==all_preview
+    coco=json_object(all_preview["cocoBytes"])
+    assert len(coco["images"])==1 and len(coco["categories"])==2 and len(coco["annotations"])==2
+    assert sorted(len(c["keypoints"]) for c in coco["categories"])==[17,21]
+    assert sorted(len(a["keypoints"]) for a in coco["annotations"])==[51,63]
+    assert len({a["id"] for a in coco["annotations"]})==2
+    app=QApplication.instance() or QApplication([])
+    window=StudioWindow(keypoint=args)
+    window.show();app.processEvents()
+    target=tmp/"all.zip"
+    try:
+        monkeypatch.setattr(QInputDialog,"getItem",lambda *a,**k:(a[3][0],True))
+        monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(target),""))
+        monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:None)
+        def export(dialog):
+            dialog.export_button.click();return 0
+        monkeypatch.setattr(KeypointsCocoPreviewDialog,"exec",export)
+        window.keypoint_panel.coco_preview.click()
+        assert target.exists(),window.keypoint_panel.status.text()
+        with zipfile.ZipFile(target) as zip:
+            assert zip.read("instances.json")==all_preview["cocoBytes"]
+            manifest=json_object(zip.read("keypoints-manifest.json"))
+            assert manifest["projection"]==all_preview["evidence"] and manifest["trainingEligible"] is False
+        assert read_keypoint_editor(*args)["evidenceSha256"]==head["evidenceSha256"]
+    finally:window.close();window.deleteLater();app.processEvents()
+    view=read_keypoint_editor(*args)
+    view["landmarks"]["instances"][0]["points"][0].update(state="UNKNOWN",xy=None)
+    updated=save_keypoint_revision(*args,view["landmarks"])
+    latest=(root,session,identifier,updated["revision"],updated["evidenceSha256"])
+    with pytest.raises(ValueError,match="KEYPOINT_COCO_BLOCKED"):
+        read_keypoint_coco_preview(*latest,all_policies=True)
+    # No implicit dropping of blocked targets; explicit other policy still works.
+    ready=next(sha for sha,result in updated["results"].items() if result["status"]=="CANDIDATE_READY")
+    assert len(json_object(read_keypoint_coco_preview(*latest,ready)["cocoBytes"])["annotations"])==1
+
+
+@pytest.mark.parametrize("prepared",["bbox","intent","segmentation"],indirect=True)
+def test_joint_bbox_points_native_save_history_recovery(prepared,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QDialog,QLineEdit,QMessageBox
+    from desktop.client_shell import ClientWindow
+    from desktop.keypoint_studio import KeypointContextDialog
+    from backend.studio.service import DesktopStudio
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.cv2d_keypoint_storage import (read_keypoint_editor,save_keypoint_revision,
+        restore_keypoint_revision,read_keypoint_history,backup_keypoint_authority,restore_keypoint_authority)
+    tmp,root,session,identifier,head,_=prepared
+    args=(root,session,identifier,head["revision"],head["evidenceSha256"])
+    before=read_keypoint_editor(*args)
+    if "geometryIntentSha256" in head:
+        assert not before["supportCorrection"]
+        with pytest.raises(ValueError,match="KEYPOINT_SUPPORT_CORRECTION_FENCED"):
+            save_keypoint_revision(*args,before["landmarks"],support_boxes={"obj":[0,0,6,3]})
+        assert read_keypoint_editor(*args)==before
+        return
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setenv("MLF_KEYPOINT_ROOT",str(root))
+    authority=MockCatalog(tmp/"authority",mlh915=True)
+    errors=[]
+    monkeypatch.setattr(QMessageBox,"warning",lambda *a:errors.append(a) or QMessageBox.StandardButton.Ok)
+    original_exec=KeypointContextDialog.exec
+    def accept_context(dialog):
+        dialog.accept()
+        return dialog.result()
+    monkeypatch.setattr(KeypointContextDialog,"exec",accept_context)
+    with DesktopStudio(workspace_for(authority.root,session)) as studio:
+        legacy=studio.get_asset(identifier)
+        window=ClientWindow(studio,session,authority)
+        window.show();window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+        try:
+            window.keypoints_toggle.click();panel=window.keypoint_panel
+            assert panel is not None,errors
+            assert panel.support_edit.isEnabled()
+            # No approved receipt: neither native button should open a file dialog.
+            panel.approved_export.click();assert "KEYPOINT_APPROVAL_REQUIRED" in panel.status.text()
+            panel.augment.click();assert "KEYPOINT_APPROVAL_REQUIRED" in panel.status.text()
+            instance,slot=panel.canvas.keypoint_selection
+            panel.canvas.edit_keypoint(instance,slot,"VISIBLE",[2,1])
+            changed=deepcopy(panel.canvas.landmarks)
+            def correction(box):
+                def accept(dialog):
+                    for key,value in zip(("left","top","right","bottom"),box):
+                        dialog.findChild(QLineEdit,"support_"+key).setText(str(value))
+                    return QDialog.DialogCode.Accepted
+                with monkeypatch.context() as patch:
+                    patch.setattr(QDialog,"exec",accept)
+                    panel.support_edit.click()
+            correction([2,0,7,3])
+            assert "KEYPOINT_SUPPORT_POINT_OUTSIDE" in panel.status.text()
+            assert panel.revision==head["revision"] and panel.canvas.landmarks==changed
+            assert read_keypoint_editor(*args)==before
+            # Move every located point inside a box that excludes the historical points.
+            for point in panel.canvas.keypoint_rows()[0]["points"]:
+                if point["xy"] is not None:
+                    panel.canvas.select_keypoint(instance,point["id"])
+                    panel.canvas.edit_keypoint(instance,point["id"],point["state"],[2,1])
+            changed=deepcopy(panel.canvas.landmarks)
+            correction([2,0,6,3])
+            assert panel.revision==head["revision"]+1,panel.status.text()
+            latest=(panel.root,session,identifier,panel.revision,panel.evidence_sha)
+            saved=read_keypoint_editor(*latest)
+            assert saved["objects"][0]["points"]==[[2,0],[6,0],[6,3],[2,3]]
+            assert saved["anchorObjects"]==before["objects"]
+            assert saved["landmarks"]["instances"]==changed["instances"] and not panel.canvas.keypoint_dirty()
+            assert studio.get_asset(identifier)==legacy
+            assert window.leave_keypoints()
+            window.keypoints_toggle.click()
+            assert window.keypoint_panel is not None,errors
+            assert window.keypoint_panel.canvas.objects==saved["objects"]
+            assert window.leave_keypoints()
+        finally:window.close();window.deleteLater();app.processEvents()
+    restored=restore_keypoint_revision(*latest,target_revision=head["revision"],target_evidence_sha=head["evidenceSha256"])
+    current=(root,session,identifier,restored["revision"],restored["evidenceSha256"])
+    assert read_keypoint_editor(*current)["objects"]==before["objects"]
+    assert read_keypoint_editor(*current)["landmarks"]["instances"]==before["landmarks"]["instances"]
+    assert len(read_keypoint_history(*current)["entries"])==3
+    bundle=tmp/"joint-backup"
+    anchor=backup_keypoint_authority(root,bundle,owner=session.user_id,offline=True)["manifestSha256"]
+    destination=tmp/"joint-restored"
+    restore_keypoint_authority(bundle,destination,anchor,owner=session.user_id)
+    assert read_keypoint_editor(destination,*current[1:])==read_keypoint_editor(*current)

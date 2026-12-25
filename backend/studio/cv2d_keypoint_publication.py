@@ -334,10 +334,9 @@ def revoke_approval_snapshot(source,destination,*,owner,offline,session,operatio
     return _fork(source,destination,owner=owner,offline=offline,operation=operation)
 
 
-def publish_approved_revision(root,destination,*,owner,offline,session,operation_id,receipt_id):
-    """Publish immutable approved MOCK bytes, rechecking current authority."""
-    require(offline is True,"KEYPOINT_OFFLINE_REQUIRED")
-    _owner(owner);root=_directory(root);dest=_destination(destination,root)
+@contextmanager
+def _current_approved_artifact(root,session,operation_id,receipt_id):
+    """One exact approved artifact, rechecked against the live fenced pair."""
     _verify_fenced_scopes(root)
     _verify_publications(root)
     with _selected_pair(root,session) as (_,authority,_,_):
@@ -366,18 +365,47 @@ def publish_approved_revision(root,destination,*,owner,offline,session,operation
                 "reviewedAt":decision["decided_at"],"archiveSha256":digest(raw),
                 "manifestDigest":receipt["manifestDigest"],"cocoSha256":digest(coco),
                 "imageFile":"images/canonical.png","imageSha256":digest(image),
-                "evidenceSha256":info["evidenceSha256"],"policySha256":_wire_policy(raw)}
-            with tempfile.TemporaryDirectory(prefix=".keypoints-artifact-",dir=dest.parent) as tmp:
-                stage=Path(tmp)/"artifact";stage.mkdir()
-                (stage/"images").mkdir()
-                for name,data in (("submission.zip",raw),("instances.coco.json",coco),
-                                  ("images/canonical.png",image),
-                                  ("manifest.json",canonical(manifest))):
-                    (stage/name).write_bytes(data)
-                _sync_tree(stage)
-                _publish_no_replace(stage,dest)
-                ContentStore._sync_directory(dest.parent)
+                "evidenceSha256":info["evidenceSha256"],"policySha256":_wire_policy(raw),
+                "facialAttributesExported":False}
+            yield raw,coco,image,manifest
+
+
+def resolve_approved_keypoint_receipt(root,session,identifier,number,evidence_sha):
+    """Discover the current accepted local operation; no invented approval or role."""
+    root=_directory(root)
+    _verify_fenced_scopes(root)
+    with _selected_pair(root,session) as (studio,authority,descriptor,taxonomy):
+        with transaction(studio.db_path) as db:
+            _,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
+            _verified_revision(db,session,authority,identifier,revision,provenance,descriptor,taxonomy,evidence_sha)
+            require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_outbox'").fetchone()
+                    is not None,"KEYPOINT_APPROVAL_REQUIRED")
+            operations=db.execute("""SELECT id,receipt FROM semantic_outbox
+                WHERE asset_id=? AND revision=? AND state='ACCEPTED' LIMIT 2""",(identifier,number)).fetchall()
+            require(bool(operations),"KEYPOINT_APPROVAL_REQUIRED")
+            require(len(operations)==1,"KEYPOINT_APPROVAL_AMBIGUOUS")
+            op=operations[0]["id"];receipt=json.loads(operations[0]["receipt"])["receiptId"]
+    with _current_approved_artifact(root,session,op,receipt) as (_,_,_,manifest):
+        require(manifest["evidenceSha256"]==evidence_sha,"KEYPOINT_APPROVAL_STALE")
+    return {"operationId":op,"receiptId":receipt,"evidenceSha256":evidence_sha}
+
+
+def publish_approved_revision(root,destination,*,owner,offline,session,operation_id,receipt_id):
+    """Publish immutable approved MOCK bytes, rechecking current authority."""
+    require(offline is True,"KEYPOINT_OFFLINE_REQUIRED")
+    _owner(owner);root=_directory(root);dest=_destination(destination,root)
+    with _current_approved_artifact(root,session,operation_id,receipt_id) as (raw,coco,image,manifest):
+        with tempfile.TemporaryDirectory(prefix=".keypoints-artifact-",dir=dest.parent) as tmp:
+            stage=Path(tmp)/"artifact";stage.mkdir()
+            (stage/"images").mkdir()
+            for name,data in (("submission.zip",raw),("instances.coco.json",coco),
+                              ("images/canonical.png",image),("manifest.json",canonical(manifest))):
+                (stage/name).write_bytes(data)
+            _sync_tree(stage)
+            _publish_no_replace(stage,dest)
+            ContentStore._sync_directory(dest.parent)
     return dict(manifest,destination=str(dest))
+
 
 
 def validate_snapshot(root,session,raw):
