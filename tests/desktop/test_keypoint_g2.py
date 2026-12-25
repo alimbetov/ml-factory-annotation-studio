@@ -95,7 +95,8 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
         identifier=identifier,expected=draft["revision"],claims=[claim(p)],content=content)
     n,sha=head["revision"],head["evidenceSha256"]
     args=(root,session,identifier,n,sha)
-    from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
+    from backend.studio.cv2d_keypoint_transform_preview import (
+        read_keypoint_hflip_preview, verify_keypoint_hflip_preview)
     from backend.studio.geometry import OPERATIONS, transform_objects
     from backend.studio.images import transpose_png
     from backend.studio.cv2d_keypoint_storage import read_keypoint_editor
@@ -106,6 +107,22 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     assert Image.open(BytesIO(mirrored["image"])).convert("RGB").getpixel((6,1))==(250,0,0)
     assert mirrored["objects"]==transform_objects(before["objects"],7,3,"HFLIP",{"PL-DAMAGE":"damage"})[0]
     assert mirrored["sourceEvidenceSha256"]==sha and not mirrored["trainingEligible"]
+    assert verify_keypoint_hflip_preview(*args,mirrored) is True
+    for field,change in (
+        ("image",lambda v:b"wrong"),
+        ("imageSha256",lambda v:"0"*64),
+        ("sourceProvenanceSha256",lambda v:"0"*64),
+        ("objects",lambda v:[]),
+        ("landmarks",lambda v:dict(v,instances=[])),
+        ("trainingEligible",lambda v:True),
+    ):
+        altered=deepcopy(mirrored);altered[field]=change(altered[field])
+        with pytest.raises(ValueError,match="HFLIP_PREVIEW_MISMATCH"):
+            verify_keypoint_hflip_preview(*args,altered)
+    with pytest.raises(ValueError,match="HFLIP_PREVIEW_FIELDS"):
+        verify_keypoint_hflip_preview(*args,dict(mirrored,extra=True))
+    with pytest.raises(ValueError):
+        verify_keypoint_hflip_preview(root,session,identifier,n,"0"*64,mirrored)
     assert mirrored["landmarks"]["instances"][0]["points"][0]["xy"]==[5.0,1.0]
     assert read_keypoint_editor(*args)["evidence"]==before["evidence"]
     with pytest.raises(ValueError):
@@ -177,6 +194,8 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     saved=dialog.result
 
     assert saved["revision"]==n+1
+    with pytest.raises(Exception):
+        verify_keypoint_hflip_preview(*args,mirrored)
     assert json_object(saved["evidence"])["landmarkContent"]["instances"][0]["points"][0]["xy"]==[0,0]
     with pytest.raises(Exception):
         apply_keypoint_import(*args,req,result["previewSha256"],confirmed=True)

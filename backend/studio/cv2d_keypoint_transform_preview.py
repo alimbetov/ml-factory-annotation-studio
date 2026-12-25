@@ -49,3 +49,24 @@ def read_keypoint_hflip_preview(root, session, identifier, expected, expected_ev
                     "sourceImageSha256": revision["imageSha256"], "imageSha256": digest(image),
                     "sourceProvenanceSha256": digest(provenance),
                     "operation": "HFLIP", "trainingEligible": False}
+
+
+def verify_keypoint_hflip_preview(root, session, identifier, expected, expected_evidence_sha, candidate):
+    """Rebuild every candidate field from the exact current verified parent.
+
+    Success validates a transient preview only. A separate admitted writer must
+    perform this check inside its own transaction before persisting a child.
+    """
+    from .training_class_mapping import canonical
+    require(type(candidate) is dict and set(candidate) == {
+        "image", "objects", "landmarks", "sourceRevision", "sourceEvidenceSha256",
+        "sourceImageSha256", "imageSha256", "sourceProvenanceSha256", "operation",
+        "trainingEligible"}, "KEYPOINT_HFLIP_PREVIEW_FIELDS")
+    require(type(candidate["image"]) is bytes, "KEYPOINT_HFLIP_PREVIEW_IMAGE")
+    expected_candidate = read_keypoint_hflip_preview(root, session, identifier, expected,
+                                                      expected_evidence_sha)
+    require(candidate["image"] == expected_candidate["image"], "KEYPOINT_HFLIP_PREVIEW_MISMATCH")
+    require(canonical({k: v for k, v in candidate.items() if k != "image"}) ==
+            canonical({k: v for k, v in expected_candidate.items() if k != "image"}),
+            "KEYPOINT_HFLIP_PREVIEW_MISMATCH")
+    return True
