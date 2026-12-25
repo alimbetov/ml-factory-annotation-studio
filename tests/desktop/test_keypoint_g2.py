@@ -101,6 +101,21 @@ def test_isolated_import_preview_commit_and_native_dialog(tmp_path,monkeypatch):
     assert len(dialog.label_items)==3
     dialog.labels.setChecked(True)
     assert all(item.isVisible() for item in dialog.label_items)
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    import zipfile
+    exported=tmp_path/"preview.zip"
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(exported),"ZIP"))
+    monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:None)
+    dialog.export_button.click()
+    with zipfile.ZipFile(exported) as archive:
+        assert archive.namelist()==["instances.json","image.png"]
+        assert archive.read("instances.json")==preview["cocoBytes"]
+        assert archive.read("image.png")==preview["image"]
+    before=exported.read_bytes()
+    errors=[]
+    monkeypatch.setattr(QMessageBox,"warning",lambda *args:errors.append(args))
+    dialog.export_button.click()
+    assert errors and exported.read_bytes()==before
     dialog.close()
     coco=json_object(preview["cocoBytes"])
     coco["annotations"][0]["keypoints"][:3]=[0,0,2]

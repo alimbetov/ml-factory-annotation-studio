@@ -1,8 +1,11 @@
 """Read-only visualization of the exact serialized Keypoints COCO preview."""
+from pathlib import Path
+import zipfile
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPen, QBrush, QPixmap
 from PySide6.QtWidgets import (QDialog, QGraphicsScene, QGraphicsView, QLabel,
-                               QVBoxLayout, QCheckBox)
+                               QVBoxLayout, QCheckBox, QPushButton, QFileDialog, QMessageBox)
 from backend.studio.training_class_mapping import digest, json_object, require
 
 
@@ -24,6 +27,8 @@ class KeypointsCocoPreviewDialog(QDialog):
         require(len(coco["images"])==1 and
                 (image.width(),image.height())==(coco["images"][0]["width"],coco["images"][0]["height"]),
                 "KEYPOINT_PREVIEW_IMAGE")
+        self._coco_bytes=raw
+        self._image_bytes=preview["image"]
         self.setWindowTitle("COCO Keypoints · сохранённая ревизия")
         self.resize(850,620)
         layout=QVBoxLayout(self)
@@ -33,6 +38,10 @@ class KeypointsCocoPreviewDialog(QDialog):
         layout.addWidget(summary)
         self.labels=QCheckBox("Имена точек")
         layout.addWidget(self.labels)
+        self.export_button=QPushButton("Сохранить COCO и изображение…")
+        self.export_button.setToolTip("Черновик одной сохранённой ревизии, без одобрения для обучения")
+        self.export_button.clicked.connect(self._export)
+        layout.addWidget(self.export_button)
         self.scene=QGraphicsScene(self)
         self.scene.addPixmap(image)
         self.scene.setSceneRect(0,0,image.width(),image.height())
@@ -58,3 +67,23 @@ class KeypointsCocoPreviewDialog(QDialog):
                 label.setVisible(False);self.label_items.append(label)
         self.labels.toggled.connect(lambda visible:[item.setVisible(visible) for item in self.label_items])
         self.view=_FitView(self.scene,self);layout.addWidget(self.view,1)
+
+    def _export(self):
+        name,_=QFileDialog.getSaveFileName(self,"Сохранить COCO Keypoints","keypoints-coco.zip","ZIP (*.zip)")
+        if not name:
+            return
+        path=Path(name)
+        created=False
+        try:
+            with path.open("xb") as stream:
+                created=True
+                with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("instances.json",self._coco_bytes)
+                    archive.writestr("image.png",self._image_bytes)
+        except Exception as exc:
+            if created:
+                path.unlink(missing_ok=True)
+            QMessageBox.warning(self,"Не удалось сохранить COCO",str(exc))
+            return
+        QMessageBox.information(self,"COCO сохранён",
+            "Архив содержит изображение и COCO сохранённой ревизии. Это предварительный экспорт без допуска к обучению.")
