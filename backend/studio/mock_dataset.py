@@ -28,32 +28,36 @@ class MockDatasetRegistry:
         self.authority = authority
         self.review = MockReview(authority)
         with transaction(authority.db, write=True) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_versions (
-                project TEXT NOT NULL, dataset_id TEXT NOT NULL, version INTEGER NOT NULL,
-                manifest BLOB NOT NULL, manifest_sha TEXT NOT NULL,
-                PRIMARY KEY(project,dataset_id,version))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_group_splits (
-                project TEXT NOT NULL, dataset_id TEXT NOT NULL, group_id TEXT NOT NULL,
-                split TEXT NOT NULL CHECK(split IN ('TRAIN','VAL','TEST')),
-                PRIMARY KEY(project,dataset_id,group_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_image_splits (
-                project TEXT NOT NULL, dataset_id TEXT NOT NULL, image_sha TEXT NOT NULL,
-                split TEXT NOT NULL CHECK(split IN ('TRAIN','VAL','TEST')),
-                PRIMARY KEY(project,dataset_id,image_sha))""")
-            for table in ("mock_dataset_versions","mock_dataset_group_splits","mock_dataset_image_splits"):
-                for action in ("UPDATE","DELETE"):
-                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()}
-                        BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
-            # REPLACE can bypass DELETE triggers when recursive_triggers is OFF.
-            # Reject conflicting INSERT before SQLite resolves the conflict.
-            for table,key in (("mock_dataset_versions","version"),
-                              ("mock_dataset_group_splits","group_id"),
-                              ("mock_dataset_image_splits","image_sha")):
-                db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_replace
-                    BEFORE INSERT ON {table}
-                    WHEN EXISTS (SELECT 1 FROM {table}
-                        WHERE project=NEW.project AND dataset_id=NEW.dataset_id AND {key}=NEW.{key})
-                    BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
+            self._initialize(db)
+
+    @staticmethod
+    def _initialize(db):
+        db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_versions (
+            project TEXT NOT NULL, dataset_id TEXT NOT NULL, version INTEGER NOT NULL,
+            manifest BLOB NOT NULL, manifest_sha TEXT NOT NULL,
+            PRIMARY KEY(project,dataset_id,version))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_group_splits (
+            project TEXT NOT NULL, dataset_id TEXT NOT NULL, group_id TEXT NOT NULL,
+            split TEXT NOT NULL CHECK(split IN ('TRAIN','VAL','TEST')),
+            PRIMARY KEY(project,dataset_id,group_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS mock_dataset_image_splits (
+            project TEXT NOT NULL, dataset_id TEXT NOT NULL, image_sha TEXT NOT NULL,
+            split TEXT NOT NULL CHECK(split IN ('TRAIN','VAL','TEST')),
+            PRIMARY KEY(project,dataset_id,image_sha))""")
+        for table in ("mock_dataset_versions","mock_dataset_group_splits","mock_dataset_image_splits"):
+            for action in ("UPDATE","DELETE"):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()}
+                    BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
+        # REPLACE can bypass DELETE triggers when recursive_triggers is OFF.
+        # Reject conflicting INSERT before SQLite resolves the conflict.
+        for table,key in (("mock_dataset_versions","version"),
+                          ("mock_dataset_group_splits","group_id"),
+                          ("mock_dataset_image_splits","image_sha")):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_replace
+                BEFORE INSERT ON {table}
+                WHEN EXISTS (SELECT 1 FROM {table}
+                    WHERE project=NEW.project AND dataset_id=NEW.dataset_id AND {key}=NEW.{key})
+                BEGIN SELECT RAISE(ABORT,'Immutable dataset registry'); END""")
 
     @staticmethod
     def _identity(dataset_id):

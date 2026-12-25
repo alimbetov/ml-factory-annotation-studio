@@ -134,6 +134,8 @@ class KeypointPanel(QWidget):
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save")
         self.approved_export=QPushButton("Экспорт проверенной COCO-ревизии…")
         self.approved_export.setToolTip("Только текущая независимо одобренная MOCK-ревизия; без допуска к обучению")
+        self.dataset_export=QPushButton("Экспорт датасета COCO…")
+        self.dataset_export.setToolTip("Одобренные MOCK-ревизии, выбор TRAIN / VAL / TEST, dataset.zip")
         self.coco_import=QPushButton("Импорт COCO…")
         self.hflip_preview=QPushButton("Предпросмотр отражения…")
         self.hflip_preview.setToolTip("Показать отражение сохранённой ревизии без создания файла")
@@ -174,7 +176,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.approved_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.observation_editor,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -192,6 +194,7 @@ class KeypointPanel(QWidget):
         self.validate.clicked.connect(self._validate)
         self.coco_preview.clicked.connect(self._open_coco_preview)
         self.approved_export.clicked.connect(self._export_approved)
+        self.dataset_export.clicked.connect(self._export_dataset)
         self.support_edit.clicked.connect(self._edit_support)
         self.coco_import.clicked.connect(self._open_coco_import)
         self.hflip_preview.clicked.connect(self._open_hflip_preview)
@@ -417,6 +420,7 @@ class KeypointPanel(QWidget):
         self.history.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.approved_export.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.dataset_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.support_edit.setEnabled(editable and self.support_correction)
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
             if self.support_correction else "Только BBOX_SUPPORT_ONLY исходного материала; Geometry Intent, ISTE и производные защищены")
@@ -605,6 +609,64 @@ class KeypointPanel(QWidget):
         progress.exec()
         if progress.job.error:self.status.setText(f"Экспорт не выполнен: {progress.job.error}")
         elif progress.job.result:self.status.setText(f"COCO сохранён · {progress.job.result['destination']}")
+
+    def _export_dataset(self):
+        from PySide6.QtWidgets import QDialogButtonBox,QFormLayout
+        from backend.studio.cv2d_keypoint_dataset import approved_selections,publish_keypoint_dataset
+        from backend.studio.mock_review import REVIEWERS
+        from desktop.keypoint_augmentation import KeypointAugmentationDialog
+        if not self.dataset_export.isEnabled():return
+        head=(self.root,self.identifier,self.revision,self.evidence_sha)
+        root,session=self.root,self.session
+        try:
+            candidates=approved_selections(root,session)
+            if not candidates:raise ValueError("Нет независимо одобренных ревизий в текущей MOCK-области")
+        except Exception as exc:
+            self.status.setText(str(exc));return
+        dialog=QDialog(self.host);dialog.setWindowTitle("Keypoints · датасет COCO")
+        layout=QVBoxLayout(dialog)
+        note=QLabel("Выберите одобренные ревизии и явно назначьте выборки. "
+                    "Изображения одной группы не могут попасть в разные выборки. "
+                    "Производные включаются только в TRAIN. Требуется одна совместимая схема.")
+        note.setWordWrap(True);layout.addWidget(note)
+        form=QFormLayout()
+        reviewer=QComboBox();reviewer.addItems([r for r,p in REVIEWERS.items()
+                                                if p==session.project_id and r!=session.user_id])
+        form.addRow("MOCK reviewer",reviewer)
+        dataset_id=QLineEdit("keypoints-dataset");form.addRow("Идентификатор",dataset_id)
+        from PySide6.QtWidgets import QSpinBox
+        version=QSpinBox();version.setRange(0,2147483646);form.addRow("Текущая версия (0 = новая)",version)
+        layout.addLayout(form)
+        scroll=QScrollArea();scroll.setWidgetResizable(True)
+        panel=QWidget();rows=QFormLayout(panel);choices=[]
+        for item in candidates:
+            combo=QComboBox();combo.addItems(["Не включать","TRAIN","VAL","TEST"])
+            if item["assetId"]==self.identifier and item["revision"]==self.revision:combo.setCurrentIndex(1)
+            rows.addRow(item["assetId"]+" · r"+str(item["revision"]),combo);choices.append((item,combo))
+        scroll.setWidget(panel);layout.addWidget(scroll)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+        dialog.resize(680,480)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        selections=[(session.user_id,i["operationId"],i["receiptId"],c.currentText())
+                    for i,c in choices if c.currentIndex()>0]
+        if not selections:
+            self.status.setText("Выберите хотя бы одну ревизию");return
+        if QMessageBox.question(self.host,"Keypoints · экспорт датасета",
+                "Подтвердите выбранную роль MOCK reviewer и завершение других MOCK-сессий. "
+                "Экспорт не является допуском к обучению.")!=QMessageBox.StandardButton.Yes:return
+        dest,_=QFileDialog.getSaveFileName(self.host,"Новая папка датасета",str(root.parent/(root.name+"-dataset")))
+        if not dest or not self.dataset_export.isEnabled() or head!=(self.root,self.identifier,self.revision,self.evidence_sha):return
+        # Read Qt widgets only on the UI thread; worker receives immutable values.
+        selected_reviewer, selected_id, selected_version=reviewer.currentText(),dataset_id.text(),version.value()
+        def operation(control):
+            return publish_keypoint_dataset(root,dest,owner=session.user_id,offline=True,
+                reviewer=selected_reviewer,dataset_id=selected_id,expected_version=selected_version,
+                selections=selections,checkpoint=control.checkpoint,before_publish=control.publish)
+        progress=KeypointAugmentationDialog(self.host,operation,title="Keypoints · датасет COCO",label="Keypoints dataset export")
+        progress.exec()
+        if progress.job.error:self.status.setText(f"Экспорт не выполнен: {progress.job.error}")
+        elif progress.job.result:self.status.setText(f"Датасет сохранён · {progress.job.result['path']}")
 
     def _open_coco_import(self):
         from desktop.keypoint_coco_import import KeypointsImportDialog

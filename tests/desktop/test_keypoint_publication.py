@@ -186,6 +186,29 @@ def test_authority_wire_review_and_published_bytes(prepared):
     with Image.open(artifact/image["file_name"]) as pixels:
         assert pixels.size==(image["width"],image["height"])
     assert manifest["trainingEligible"] is False
+    from backend.studio.cv2d_keypoint_dataset import publish_keypoint_dataset, approved_selections
+    import zipfile
+    selected = [(session.user_id,operation,receipt["receiptId"],"VAL")]
+    assert approved_selections(approved,session)[0]["receiptId"] == receipt["receiptId"]
+    dataset = publish_keypoint_dataset(approved,tmp/"dataset",**common,reviewer="reviewer-plants",
+        dataset_id="keypoints-test",expected_version=0,selections=selected)
+    with zipfile.ZipFile(dataset["path"]) as z:
+        assert digest(z.read("dataset-version.json")) == dataset["manifestSha256"]
+        for line in z.read("checksums.sha256").decode().splitlines():
+            sha_, name = line.split("  ",1)
+            assert digest(z.read(name)) == sha_
+        z.extractall(tmp/"dataset-reader")
+        assert not _json(z.read("TRAIN/instances.json"))["images"]
+        assert not _json(z.read("TEST/instances.json"))["images"]
+    dataset_coco=COCO(str(tmp/"dataset-reader"/"VAL"/"instances.json"))
+    assert len(dataset_coco.anns)==len(coco.anns)
+    for img in dataset_coco.imgs.values():
+        assert (tmp/"dataset-reader"/"VAL"/img["file_name"]).exists()
+    with pytest.raises(ValueError,match="Cross-version split conflict"):
+        publish_keypoint_dataset(dataset["authority"],tmp/"leak",**common,reviewer="reviewer-plants",
+            dataset_id="keypoints-test",expected_version=1,
+            selections=[(*selected[0][:3],"TEST")])
+    assert not (tmp/"leak").exists()
     assert not (tmp/"not-approved").exists() and not (tmp/"no-claim").exists()
     from backend.studio.cv2d_keypoint_publication import revoke_approval_snapshot
     with pytest.raises(PermissionError):
@@ -197,6 +220,16 @@ def test_authority_wire_review_and_published_bytes(prepared):
     revoked=tmp/"revoked"
     revoke_approval_snapshot(approved,revoked,**common,session=session,operation_id=operation,
         receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason="Incorrect landmarks")
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REVOKED"):
+        publish_keypoint_dataset(revoked,tmp/"revoked-dataset",**common,reviewer="reviewer-plants",
+            dataset_id="keypoints-test",expected_version=0,selections=selected)
+    assert not (tmp/"revoked-dataset").exists()
+    def refuse_publish():
+        raise RuntimeError("cancelled")
+    with pytest.raises(RuntimeError,match="cancelled"):
+        publish_keypoint_dataset(approved,tmp/"cancelled-dataset",**common,reviewer="reviewer-plants",
+            dataset_id="keypoints-test",expected_version=0,selections=selected,before_publish=refuse_publish)
+    assert not (tmp/"cancelled-dataset").exists()
     repeated_revoke=tmp/"repeated-revoke"
     revoke_approval_snapshot(revoked,repeated_revoke,**common,session=session,operation_id=operation,
         receipt_id=receipt["receiptId"],reviewer="reviewer-plants",reason="Incorrect landmarks")
@@ -320,6 +353,18 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
         assert (native_export/"instances.coco.json").is_file(),panel.status.text()
         assert json_object((native_export/"manifest.json").read_bytes())["receiptId"]==receipt["receiptId"]
         assert panel.root==approved and panel.revision==args["number"]
+        if "geometryIntentSha256" not in head:
+            native_dataset=tmp/"native-dataset"
+            from PySide6.QtWidgets import QDialog
+            original_exec=QDialog.exec
+            def accept_selection(dialog):
+                if dialog.windowTitle()=="Keypoints · датасет COCO":return QDialog.DialogCode.Accepted
+                return original_exec(dialog)
+            with monkeypatch.context() as patch:
+                patch.setattr(QDialog,"exec",accept_selection)
+                patch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(native_dataset),""))
+                panel.dataset_export.click()
+            assert (native_dataset/"dataset.zip").is_file(),panel.status.text()
         monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(dest),""))
         window.mock_augmentation_btn.click()
         child,sha=panel.identifier,panel.evidence_sha
@@ -400,6 +445,21 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     coco=COCO(str(artifact/"instances.coco.json"))
     assert coco.loadAnns(coco.getAnnIds())[0]["keypoints"]==[5.0,1.0,2]*3
     assert (artifact/"images/canonical.png").read_bytes()==expected["image"]
+    from backend.studio.cv2d_keypoint_dataset import publish_keypoint_dataset,approved_selections
+    import zipfile
+    candidates=approved_selections(child_approved,session)
+    assert {i["assetId"] for i in candidates}=={identifier,child}
+    selection=[(session.user_id,i["operationId"],i["receiptId"],"TRAIN") for i in candidates]
+    bundle_args=dict(reviewer="reviewer-plants",dataset_id="keypoints-family",expected_version=0)
+    family=publish_keypoint_dataset(child_approved,tmp/"family-dataset",**common,**bundle_args,selections=selection)
+    with zipfile.ZipFile(family["path"]) as z:
+        assert len(json_object(z.read("TRAIN/instances.json"))["images"])==2
+        assert len(json_object(z.read("instances.json"))["annotations"])==2
+        assert json_object(z.read("dataset-version.json"))["groupCounts"]=={"TRAIN":1,"VAL":0,"TEST":0}
+    with pytest.raises(ValueError,match="SARA_TRAIN_ONLY"):
+        publish_keypoint_dataset(child_approved,tmp/"family-leak",**common,**bundle_args,
+            selections=[(session.user_id,child_op,child_receipt["receiptId"],"VAL")])
+    assert not (tmp/"family-leak").exists()
     bundle=tmp/"child-backup"
     anchor=backup_keypoint_authority(dest,bundle,**common)["manifestSha256"]
     restored=tmp/"child-restored"
