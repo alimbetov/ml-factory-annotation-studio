@@ -19,6 +19,7 @@ class KeypointCanvasMixin:
         self._keypoint_render_source = None
         self._keypoint_render_rows = {}
         self._keypoint_render_tokens = {}
+        self._keypoint_preview_render = None
 
     def install_keypoints(self, content, context, *, attributes=None, observation_context=None):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
@@ -200,7 +201,20 @@ class KeypointCanvasMixin:
                 for state in ("VISIBLE","OCCLUDED_LABELED")}
         return located,lines,points
 
+    def _keypoint_preview_row(self,row):
+        # Retain only one transient vector row, never a history snapshot.
+        identifier,slot,state,_,_=self._keypoint_gesture
+        xy=None if self._keypoint_preview is None else tuple(self._keypoint_preview)
+        key=(self._keypoint_render_tokens[identifier],slot,state,xy)
+        cached=self._keypoint_preview_render
+        if cached is None or cached[0]!=key:
+            cached=(key,self._keypoint_render_row(row,(slot,xy,state)))
+            self._keypoint_preview_render=cached
+        return cached[1]
+
     def _paint_keypoints(self,painter,map_point):
+        if self._keypoint_gesture is None:
+            self._keypoint_preview_render=None
         slots=("keypoints-before","keypoints-after")
         if self.landmarks is None or not self.overlays_visible or self.overlay_mode!="POLYGON":
             for slot in slots:self._paint_cache.pop(slot,None)
@@ -264,8 +278,7 @@ class KeypointCanvasMixin:
                 painter.setOpacity(1.0 if identifier==self.selected_object_id else 0.42)
                 located,lines,points=self._keypoint_render_rows[identifier]
                 if self._keypoint_gesture is not None and self._keypoint_gesture[0]==identifier:
-                    located,lines,points=self._keypoint_render_row(row,(self._keypoint_gesture[1],
-                        self._keypoint_preview,self._keypoint_gesture[2]))
+                    located,lines,points=self._keypoint_preview_row(row)
                 painter.save()
                 try:
                     painter.setWorldTransform(transform,True)

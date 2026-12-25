@@ -1490,6 +1490,18 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeyp
         QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
         QTest.mouseMove(canvas,end,20)
         assert canvas._keypoint_gesture is not None and not canvas._undo
+        # Identical preview frames reuse the transient vector row.
+        canvas.grab()
+        row=canvas._keypoint_row("object-1")
+        first=canvas._keypoint_preview_row(row)
+        assert canvas._keypoint_preview_row(row) is first
+        original_preview=canvas._keypoint_preview
+        canvas._keypoint_preview=[31.,31.]
+        second=canvas._keypoint_preview_row(row)
+        assert second is not first
+        assert second[0]["left"][0].x()==31.
+        canvas._keypoint_preview=original_preview
+        assert canvas._keypoint_preview_row(row) is not second
         # Repeated pointer positions must not schedule redundant paint work.
         from PySide6.QtCore import QPointF
         with monkeypatch.context() as patch:
