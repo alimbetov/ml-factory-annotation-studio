@@ -497,6 +497,21 @@ class ClientWindow(StudioWindow):
         self.outbox.local_sara_generation=bool(enabled)
         self.update_state()
 
+    def _managed_keypoint_legacy_reason(self,identifier):
+        # The managed copy is bound to the exact original revision. Ordinary
+        # Geometry must not write a competing successor after bootstrap.
+        from backend.studio.cv2d_keypoint_bootstrap import managed_root
+        parent=self.authority.root.parent/(self.authority.root.name+"-keypoints")
+        if not os.path.lexists(parent):return ""
+        try:
+            exists=managed_root(self.authority,self.session,identifier).exists()
+        except (OSError,ValueError):
+            return "Keypoints: невозможно безопасно проверить сохранённую разметку. Geometry доступна только для просмотра."
+        if exists:
+            return ("Keypoints: Geometry доступна только для просмотра. "
+                    "Откройте Keypoints для совместного редактирования области и точек.")
+        return ""
+
     def update_state(self):
         if not hasattr(self, "export_btn"):
             return
@@ -507,16 +522,33 @@ class ClientWindow(StudioWindow):
             reason=reason or self.canvas.shape_reason
         elif self.canvas.iste_chain_required and self.canvas.iste_guard is None:
             reason=reason or "ISTE: включите Protect для редактирования v9"
+        managed_reason=self._managed_keypoint_legacy_reason(self.asset["id"]) if self.asset else ""
+        reason=managed_reason or reason
         self.canvas.edit_block_reason = reason
         self.canvas.setToolTip(reason or "Щёлкайте мышью по изображению, затем нажмите «Завершить полигон».")
         self.finish.setToolTip(reason or "Завершить полигон")
         super().update_state()
         if self.keypoint_panel is not None:
             return  # R9 mode must not re-enable subclass Geometry actions
+        self.keypoints_toggle.setText("Открыть Keypoints" if managed_reason else "Keypoints…")
+        self.keypoints_toggle.setToolTip(managed_reason or "Выбрать схему Keypoints или открыть сохранённую разметку")
+        if managed_reason:
+            # Existing Canvas guards cover tools/gestures, Save, AI acceptance
+            # and item mutations. Also fence actions with independent enablement.
+            for widget in (self.discard_derivative_btn,self.negative_btn,self.ai_run):
+                widget.setEnabled(False)
+                widget.setToolTip(managed_reason)
+            self.image_meta.setText(self.image_meta.text()+" · Geometry: просмотр")
+            self.image_meta.setToolTip(managed_reason)
+        else:
+            self.ai_run.setToolTip("Предложить / уточнить AI-маску")
+            self.negative_btn.setToolTip("Явное подтверждение отрицательного примера; требуется дополнительная проверка")
+            self.image_meta.setToolTip(self.image_meta.text())
         if hasattr(self,"editor_task_btn"):
             self.editor_task_btn.setEnabled(bool(self.asset and self.asset["status"]=="DRAFT" and self.asset["revision"]>0
-                and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and self._job is None and not self.dirty
-                and not self.canvas.has_unfinished_geometry()))
+                and self.asset["kind"]=="CANONICAL_IMAGE" and not unbound and not managed_reason
+                and self._job is None and not self.dirty and not self.canvas.has_unfinished_geometry()))
+            self.editor_task_btn.setToolTip(managed_reason or "Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")
         if hasattr(self,"iste_protect_btn"):
             active=self.canvas.iste_guard is not None
             self.iste_protect_btn.setChecked(active)
@@ -1382,6 +1414,10 @@ class ClientWindow(StudioWindow):
     def saved_target_current(self,context,target):
         """Validate a saved target without requiring it to be the active editor asset."""
         from desktop.smart_contour_ui import editor_context
+        reason=self._managed_keypoint_legacy_reason(target["id"])
+        if reason:
+            self.status.setText(reason)
+            return False
         if (editor_context(self)!=context[0] or self.asset!=context[1]
                 or self._job is not None or self.dirty or self.canvas.has_unfinished_geometry()
                 or self.draft_changed()
@@ -1399,6 +1435,8 @@ class ClientWindow(StudioWindow):
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
+            reason=self._managed_keypoint_legacy_reason(identifier)
+            if reason:raise ValueError(reason)
             studio=self.studio
             context=self.saved_modal_context()
             target=studio.get_asset(identifier)
@@ -1618,6 +1656,8 @@ class ClientWindow(StudioWindow):
             return
         identifier = item.data(Qt.ItemDataRole.UserRole)
         try:
+            reason=self._managed_keypoint_legacy_reason(identifier)
+            if reason:raise ValueError(reason)
             studio,cache,descriptor=self.studio,self.taxonomy_cache,self.taxonomy_descriptor
             context=self.saved_modal_context()
             current, _ = self.taxonomy_repository.current()
@@ -1880,6 +1920,11 @@ class ClientWindow(StudioWindow):
         except Exception as exc:self.show_error(exc)
 
     def save(self):
+        if self.keypoint_panel is None and self.asset is not None:
+            reason=self._managed_keypoint_legacy_reason(self.asset["id"])
+            if reason:
+                self.status.setText(reason)
+                return
         if self.keypoint_panel is not None or not self.canvas.intent_enabled:
             return super().save()
         if self.asset is None or self._job is not None or self.canvas.edit_block_reason or self.canvas.has_unfinished_geometry():
@@ -1946,7 +1991,23 @@ class ClientWindow(StudioWindow):
         except Exception as exc:
             self.show_error(exc)
 
+    def augmentation_entry(self):
+        if self.keypoint_panel is None and self.asset is not None and self._job is None:
+            if self._managed_keypoint_legacy_reason(self.asset["id"]):
+                return "OPEN_KEYPOINTS", "Открыть Keypoints и выполнить аугментацию с сохранением точек."
+        return super().augmentation_entry()
+
+    def open_augmentation(self):
+        if self.augmentation_entry()[0]=="OPEN_KEYPOINTS":
+            self.toggle_keypoints()
+            if self.keypoint_panel is None:return
+        super().open_augmentation()
+
     def open_coco_preview(self):
+        if self.keypoint_panel is None and self.asset is not None and self._job is None:
+            if self._managed_keypoint_legacy_reason(self.asset["id"]):
+                self.toggle_keypoints()
+                if self.keypoint_panel is None:return
         if self.keypoint_panel is not None:
             button=self.keypoint_panel.coco_preview
             if self._job is None and button.isEnabled():button.click()
@@ -2278,6 +2339,8 @@ class ClientWindow(StudioWindow):
             QMessageBox.warning(self,"Universal2D","Сначала сохраните или завершите текущую операцию редактора.")
             return
         try:
+            reason=self._managed_keypoint_legacy_reason(identifier)
+            if reason:raise ValueError(reason)
             from backend.studio.cv2d_policy_authority import list_current
             from backend.studio.cv2d_preview import preview_tasks
             from backend.studio.cv2d_revision_draft import save_task_draft,save_runtime_geometry_draft,runtime_geometry_state

@@ -3893,7 +3893,9 @@ class StudioWindow(QMainWindow):
         self.keypoint_panel=panel
         self._keypoint_accept_drops=self.acceptDrops()
         self.setAcceptDrops(False)
-        self.keypoints_toggle.setText("Вернуться к Geometry")
+        managed=getattr(panel,"managed_base",None) is not None
+        self.keypoints_toggle.setText("Geometry · просмотр" if managed else "Вернуться к Geometry")
+        if managed:self.keypoints_toggle.setToolTip("Вернуться к просмотру исходной геометрии; разметка сохраняется в Keypoints")
         self._set_keypoint_geometry_controls_enabled(False)
         if hasattr(panel,"augment"):panel._sync()
         panel.canvas.setFocus()
@@ -3946,6 +3948,7 @@ class StudioWindow(QMainWindow):
         panel=self.keypoint_panel
         if panel is None:
             return True
+        managed=getattr(panel,"managed_base",None) is not None
         if not panel.confirm_close():
             return False
         if hasattr(panel,"session") and hasattr(self,"_keypoint_roots"):
@@ -3968,7 +3971,8 @@ class StudioWindow(QMainWindow):
         panel.deleteLater()
         self.update_state()
         self.canvas.setFocus()
-        self.status.setText("Geometry · контекст неизменён; Keypoints R9 закрыт.")
+        self.status.setText(self.canvas.edit_block_reason if managed and self.canvas.edit_block_reason
+                            else "Geometry · контекст неизменён; Keypoints R9 закрыт.")
         return True
 
     def history_action(self, action):

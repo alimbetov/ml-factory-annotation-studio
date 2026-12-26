@@ -723,14 +723,107 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
             assert latest[0]==draft["revision"]+2,panel.status.text()
             assert studio.get_asset(identifier)==legacy
             assert window.leave_keypoints()
+            # AS-DEF-091: ordinary Geometry must not invalidate the managed
+            # anchor by inviting edits that can never be reconciled by R9.
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+            assert window.keypoints_toggle.isEnabled()
+            assert "Keypoints" in window.canvas.edit_block_reason
+            assert not window.tool_buttons["BOX"].isEnabled()
+            assert not window.save_btn.isEnabled()
+            assert not window.discard_derivative_btn.isEnabled()
+            assert not window.editor_task_btn.isEnabled()
+            assert not window.saved_target_current(window.saved_modal_context(),legacy)
+            before=deepcopy(window.canvas._history_state())
+            QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,
+                             pos=window.canvas.map_point((1,1)).toPoint())
+            app.processEvents()
+            assert window.canvas._history_state()==before and not window.dirty
+            assert "Keypoints" in window.status.text()
+            window.save()
+            assert studio.get_asset(identifier)==legacy
             window.keypoints_toggle.click()
             assert window.keypoint_panel is not None,warnings
             assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==latest
             assert len(seen)==1
+            if draft["operation"] is None and window.keypoint_panel.support_edit.isEnabled() and len(seen[0].choices)==1:
+                # Use the existing native support editor, then the common
+                # Preview and Augmentation actions from the Geometry view.
+                from PySide6.QtWidgets import QDialog,QLineEdit,QDialogButtonBox
+                from desktop.keypoint_coco_preview import KeypointsCocoPreviewDialog
+                def support():
+                    dialog=app.activeModalWidget()
+                    assert isinstance(dialog,QDialog)
+                    dialog.findChild(QLineEdit,"support_right").setText("6")
+                    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+                panel=window.keypoint_panel
+                old_points=deepcopy(panel.canvas.landmarks["instances"][0]["points"])
+                QTimer.singleShot(0,support);panel.support_edit.click()
+                assert window.save_btn.isEnabled(),panel.status.text()
+                window.save_btn.click()
+                latest=(panel.revision,panel.evidence_sha)
+                verified=read_keypoint_editor(destination,session,identifier,*latest)
+                assert verified["landmarks"]["instances"][0]["points"]==old_points
+                assert panel.canvas.objects[0]["points"]==[[0,0],[6,0],[6,3],[0,3]]
+                assert studio.get_asset(identifier)==legacy
+                # COCO requires explicitly resolved visibility; no UNKNOWN
+                # values are silently mapped to v=0 by the new dispatch.
+                for row in deepcopy(panel.canvas.landmarks["instances"]):
+                    for point in row["points"]:
+                        if point["state"]=="UNKNOWN":
+                            panel.canvas.select_keypoint(row["instanceId"],point["id"])
+                            panel.canvas.edit_keypoint(row["instanceId"],point["id"],"NOT_LABELED",None)
+                assert window.save_btn.isEnabled()
+                window.save_btn.click()
+                latest=(panel.revision,panel.evidence_sha)
+                assert window.leave_keypoints()
+                previews=[]
+                def preview():
+                    dialog=app.activeModalWidget()
+                    if isinstance(dialog,KeypointsCocoPreviewDialog):
+                        previews.append(json_object(dialog._coco_bytes))
+                        dialog.reject()
+                timer=QTimer();timer.timeout.connect(preview);timer.start(20)
+                watchdog=QTimer();watchdog.setSingleShot(True)
+                watchdog.timeout.connect(lambda:app.activeModalWidget().reject() if app.activeModalWidget() else None)
+                watchdog.start(30000)
+                try:window.coco_preview_btn.click()
+                finally:timer.stop();watchdog.stop()
+                assert window.keypoint_panel is not None and len(previews)==1,window.keypoint_panel.status.text()
+                assert previews[0]["annotations"][0]["num_keypoints"]==1
+                assert window.leave_keypoints()
+                operations=[]
+                def augmentation():
+                    dialog=app.activeModalWidget()
+                    if isinstance(dialog,QDialog) and dialog.objectName()=="keypoint_augmentation_operations":
+                        operations.append(dialog.objectName());dialog.reject()
+                timer=QTimer();timer.timeout.connect(augmentation);timer.start(20)
+                watchdog.start(30000)
+                try:window.mock_augmentation_btn.click()
+                finally:timer.stop();watchdog.stop()
+                assert window.keypoint_panel is not None and operations==["keypoint_augmentation_operations"]
+                assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==latest
             assert window.leave_keypoints()
             with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
                 reopen_mock_keypoints(authority,session,identifier,draft["revision"]+1)
             assert studio.get_asset(identifier)==legacy and studio.lock.is_locked
+            if draft["operation"] is None and len(seen[0].choices)==1 and not window.canvas.saved_intent_present:
+                # A different, unmanaged material still supports ordinary
+                # Geometry; the fence must not leak across navigation.
+                from PIL import Image
+                from backend.studio.project_taxonomy import TaxonomyAuthority
+                path=tmp/"ordinary.png";Image.new("RGB",(64,48),(88,55,12)).save(path)
+                other=studio.import_file(path)
+                descriptor,raw=TaxonomyAuthority(authority).current(session)
+                window.taxonomy_cache.store(descriptor,raw)
+                studio.bind_project_taxonomy(window.taxonomy_cache,descriptor,other["id"],["PL-LEAF"])
+                window.load_asset(other["id"]);app.processEvents()
+                assert not window.canvas.edit_block_reason
+                assert window.tool_buttons["BOX"].isEnabled()
+                assert "Keypoints:" not in window.ai_run.toolTip()
+                window.load_asset(identifier);app.processEvents()
+                assert "Keypoints" in window.canvas.edit_block_reason
+                assert window.keypoints_toggle.isEnabled()
         finally:
             window.close();window.deleteLater();app.processEvents()
     # The isolated draft is durable across new sessions; no environment setup.
