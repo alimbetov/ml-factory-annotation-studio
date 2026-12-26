@@ -914,3 +914,118 @@ def test_approved_multischema_coco_projection_from_native_editor(prepared,monkey
         publish_approved_revision(revoked,tmp/"rejected",**common,session=session,
             operation_id=operation,receipt_id=receipt["receiptId"],all_policies=True)
     assert not (tmp/"rejected").exists()
+
+
+@pytest.mark.parametrize("prepared",["bootstrap-multi"],indirect=True)
+def test_managed_keypoint_policy_and_review(prepared,monkeypatch):
+    from backend.studio.service import DesktopStudio
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.cv2d_keypoint_bootstrap import initialize_mock_keypoints,reopen_mock_keypoints
+    from backend.studio.cv2d_keypoint_managed import (entries,latest,advance,publish_current_policy,
+        review_current,review_preview)
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+    tmp,root,session,identifier,draft,_=prepared
+    authority=MockCatalog(root,mlh915=True)
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        base,number,sha=initialize_mock_keypoints(studio,session,authority,identifier,draft["revision"],
+            {"PL-DAMAGE":"body17","PL-HEALTHY":"body17"},True,confirmed=True)
+    view=read_keypoint_editor(base,session,identifier,number,sha)
+    content=view["landmarks"]
+    for obj in content["instances"]:
+        for i,p in enumerate(obj["points"]):
+            p.update(state="VISIBLE" if i==0 else "NOT_LABELED",xy=[2,1] if i==0 else None)
+    saved=save_keypoint_revision(base,session,identifier,number,sha,content)
+    number,sha=saved["revision"],saved["evidenceSha256"]
+    row,=entries(authority,session.project_id)
+    assert len(row["policies"])==2 and len({p["domain"] for p in row["policies"]})==2
+    from PySide6.QtWidgets import QApplication,QMessageBox,QInputDialog,QFileDialog
+    from desktop.keypoint_managed_review import ManagedKeypointsDialog
+    from desktop.client_shell import ClientWindow
+    app=QApplication.instance() or QApplication([])
+    warnings=[]
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox,"warning",lambda *args:warnings.append(str(args[-1])) or QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *args:pytest.fail("manual authority path requested"))
+    admin=ManagedKeypointsDialog(authority,"taxonomy-admin-plants",admin=True)
+    def cancel():
+        raise RuntimeError("cancel before commit")
+    with pytest.raises(RuntimeError,match="cancel before commit"):
+        publish_current_policy(row,"taxonomy-admin-plants",row["policies"][0]["sha"],before_publish=cancel)
+    assert latest(base)==(base,0)
+    for _ in range(2):
+        row,=entries(authority,session.project_id)
+        p=next(p for p in row["policies"] if p["current"]!=p["sha"])
+        admin.policies.setCurrentIndex(admin.policies.findData(p["sha"]))
+        assert admin.publish.isEnabled()
+        admin.publish.click()
+        assert not warnings,warnings
+    admin.close();admin.deleteLater()
+    row,=entries(authority,session.project_id)
+    assert all(p["current"]==p["sha"] for p in row["policies"])
+    assert latest(base)[1]==2
+    with pytest.raises(ValueError,match="KEYPOINT_MANAGED_HEAD_CHANGED"):
+        advance(base,base,lambda *_:pytest.fail("stale operation executed"))
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *args:(args[3][0],True))
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            window.show();window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None and panel.managed_base==base,warnings
+            assert panel.submit_revision.isEnabled()
+            panel.submit_revision.click()
+            assert panel.root==latest(base)[0] and latest(base)[1]==3,panel.status.text()
+            assert window.leave_keypoints()
+        finally:
+            window.close();window.deleteLater();app.processEvents()
+    row,=entries(authority,session.project_id)
+    assert row["state"]=="PENDING_REVIEW" and review_preview(row)
+    with pytest.raises(PermissionError):
+        review_current(row,session.user_id)
+    from backend.studio.mock_review import REVIEWERS
+    reviewer=next(r for r,p in REVIEWERS.items() if p==session.project_id)
+    review=ManagedKeypointsDialog(authority,reviewer)
+    assert review.claim.isEnabled()
+    review.claim.click()
+    row,=entries(authority,session.project_id)
+    assert row["state"]=="IN_REVIEW" and review.approve.isEnabled()
+    review.approve.click()
+    assert not warnings,warnings
+    review.close();review.deleteLater();app.processEvents()
+    row,=entries(authority,session.project_id)
+    assert row["state"]=="APPROVED" and latest(base)[1]==5
+    assert reopen_mock_keypoints(authority,session,identifier,draft["revision"])[0]==row["root"]
+    from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt
+    assert resolve_approved_keypoint_receipt(row["root"],session,identifier,number,sha)["receiptId"]==row["receipt"]["receiptId"]
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            window.show();window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None and panel.augment.isEnabled(),warnings
+            panel.augment.click()
+            assert panel.root==latest(base)[0] and latest(base)[1]==6,panel.status.text()
+            assert panel.identifier!=identifier
+            assert window.leave_keypoints()
+        finally:
+            window.close();window.deleteLater();app.processEvents()
+    rows=entries(authority,session.project_id)
+    assert len(rows)==2 and {r["state"] for r in rows}=={"APPROVED","DRAFT"}
+
+
+def test_keypoint_source_exact_bytes_on_autocrlf(tmp_path,monkeypatch):
+    import subprocess
+    from backend.studio import cv2d_keypoint_bootstrap as bootstrap
+    root=bootstrap.SOURCE.parents[2]
+    assert digest(bootstrap.SOURCE.read_bytes())==bootstrap.SOURCE_SHA
+    if (root/".git").exists():
+        raw=subprocess.check_output(["git","-c","core.autocrlf=true","cat-file","--filters",
+            "HEAD:docs/qualification/keypoints-g0-face-hand-sources.json"],cwd=root)
+        assert digest(raw)==bootstrap.SOURCE_SHA
+    corrupted=tmp_path/"changed.json"
+    corrupted.write_bytes(bootstrap.SOURCE.read_bytes().replace(b"\n",b"\r\n"))
+    monkeypatch.setattr(bootstrap,"SOURCE",corrupted)
+    with pytest.raises(ValueError,match="KEYPOINT_PRESET_SOURCE_DIGEST"):
+        bootstrap.preset_definitions("002002000")

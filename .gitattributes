@@ -1,2 +1,4 @@
 # Contract fixtures are byte-addressed; preserve committed bytes on every OS.
 /docs/contracts/examples/minimal-submission/** -text
+# Keypoints source evidence is pinned to the exact committed byte sequence.
+/docs/qualification/keypoints-g0-face-hand-sources.json -text

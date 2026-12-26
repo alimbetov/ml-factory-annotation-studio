@@ -94,7 +94,7 @@ def _candidate(studio,session,authority,identifier,expected,selection,coverage):
                 require(key in PRESETS,"KEYPOINT_PRESET_UNKNOWN")
                 code=categories[cid]["code"]
                 definition=preset_definitions(code)[key]
-                policy=build_keypoint_policy(descriptor,taxonomy,domain="mock-"+key,
+                policy=build_keypoint_policy(descriptor,taxonomy,domain="mock-"+key+"-"+code,
                     selection_mode="EXACT",category_code=code,guideline_version="1",
                     guideline_text="Unapproved manual source candidate; "+SOURCE_SHA+
                         ". Verify anatomy and project suitability before independent admission.",
@@ -182,7 +182,8 @@ def initialize_mock_keypoints(studio,session,authority,identifier,expected,selec
 
 
 def reopen_mock_keypoints(authority,session,identifier,legacy_revision):
-    root=managed_root(authority,session,identifier)
+    from .cv2d_keypoint_managed import latest
+    root,_=latest(managed_root(authority,session,identifier))
     with transaction(authority.db) as remote:
         authority.check_member(session,remote)
         current=TaxonomyAuthority.current_row(remote,session.project_id)

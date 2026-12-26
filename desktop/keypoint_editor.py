@@ -1,6 +1,7 @@
 """Restricted Keypoints inspector/controller hosted by the existing StudioWindow."""
 import json
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
@@ -110,6 +111,16 @@ class KeypointPanel(QWidget):
         self.host=host
         self.root,self.session,self.identifier=Path(root),session,identifier
         self.revision,self.evidence_sha=revision,evidence_sha
+        self.managed_base=None
+        authority=getattr(host,"authority",None)
+        asset=getattr(host,"asset",None)
+        if authority is not None and asset is not None:
+            from backend.studio.cv2d_keypoint_bootstrap import managed_root
+            from backend.studio.cv2d_keypoint_managed import latest
+            base=managed_root(authority,session,asset["id"])
+            if base.exists() and self.root.parent==base.parent and (self.root==base or self.root.name.startswith(base.name+".g")):
+                if latest(base)[0]!=self.root:raise ValueError("Контекст Keypoints изменился: откройте материал повторно")
+                self.managed_base=base
         self.canvas=Canvas()
         self.instance,self.slot,self.visibility=QComboBox(),QComboBox(),QComboBox()
         self.schema_choice=QComboBox()
@@ -134,6 +145,8 @@ class KeypointPanel(QWidget):
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save")
         self.approved_export=QPushButton("Экспорт проверенной COCO-ревизии…")
         self.approved_export.setToolTip("Только текущая независимо одобренная MOCK-ревизия; без допуска к обучению")
+        self.submit_revision=QPushButton("Отправить Keypoints на проверку…")
+        self.submit_revision.setToolTip("Отправка текущей сохранённой ревизии в отдельную роль MOCK Reviewer")
         self.dataset_export=QPushButton("Экспорт датасета COCO…")
         self.dataset_export.setToolTip("Одобренные MOCK-ревизии, выбор TRAIN / VAL / TEST, dataset.zip")
         self.coco_import=QPushButton("Импорт COCO…")
@@ -176,7 +189,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.observation_editor,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -194,6 +207,7 @@ class KeypointPanel(QWidget):
         self.validate.clicked.connect(self._validate)
         self.coco_preview.clicked.connect(self._open_coco_preview)
         self.approved_export.clicked.connect(self._export_approved)
+        self.submit_revision.clicked.connect(self._submit_managed)
         self.dataset_export.clicked.connect(self._export_dataset)
         self.support_edit.clicked.connect(self._edit_support)
         self.coco_import.clicked.connect(self._open_coco_import)
@@ -420,6 +434,7 @@ class KeypointPanel(QWidget):
         self.history.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.coco_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.approved_export.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.submit_revision.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
         self.dataset_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.support_edit.setEnabled(editable and self.support_correction)
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
@@ -520,21 +535,29 @@ class KeypointPanel(QWidget):
             read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha,for_augmentation=True)
         except Exception as exc:
             self.status.setText(f"Аугментация недоступна: {exc}");return
+        base=self.managed_base
         if QMessageBox.question(self.host,"Keypoints · отражение",
                 "Создать новый черновик с отражёнными пикселями, контурами и точками? "
                 "Подтвердите сохранение категорий материала и завершение других MOCK-сессий. "
-                "Исходная R9 authority останется неизменной; результат сохранится в новой папке.")!=QMessageBox.StandardButton.Yes:
+                +("Исходная ревизия сохранится." if base is not None else "Исходная R9 authority останется неизменной; результат сохранится в новой папке."))!=QMessageBox.StandardButton.Yes:
             return
-        dest,_=QFileDialog.getSaveFileName(self.host,"Имя новой папки R9",
-                                          str(self.root.parent/(self.root.name+"-hflip")))
-        if not dest or not self.augment.isEnabled() or head!=(self.root,self.identifier,self.revision,self.evidence_sha):return
+        dest=None
+        if base is None:
+            dest,_=QFileDialog.getSaveFileName(self.host,"Имя новой папки R9",
+                                              str(self.root.parent/(self.root.name+"-hflip")))
+        if (base is None and not dest) or not self.augment.isEnabled() or head!=(self.root,self.identifier,self.revision,self.evidence_sha):return
         root,identifier,number,sha=head
         session=self.session
         def operation(control):
             control.progress("Проверка родительской ревизии и создание R9-копии…")
-            return augment_keypoint_snapshot(root,dest,owner=session.user_id,offline=True,
-                session=session,identifier=identifier,number=number,evidence_sha=sha,confirmed=True,
-                checkpoint=lambda phase:control.checkpoint(),before_publish=control.publish)
+            def apply(source,target):
+                return augment_keypoint_snapshot(source,target,owner=session.user_id,offline=True,
+                    session=session,identifier=identifier,number=number,evidence_sha=sha,confirmed=True,
+                    checkpoint=lambda phase:control.checkpoint(),before_publish=control.publish)
+            if base is not None:
+                from backend.studio.cv2d_keypoint_managed import advance
+                return advance(base,root,apply)
+            return apply(root,dest)
         dialog=KeypointAugmentationDialog(self.host,operation)
         dialog.exec()
         if dialog.job.error:
@@ -543,7 +566,7 @@ class KeypointPanel(QWidget):
         if result is None:return
         try:
             self._switch_material(result["destination"],result["assetId"],result["revision"],result["evidenceSha256"])
-            self.status.setText(f'Создан производный черновик · {result["destination"]}')
+            self.status.setText("Создан производный черновик" if base is not None else f'Создан производный черновик · {result["destination"]}')
         except Exception as exc:
             self.status.setText(f'Результат сохранён в {result["destination"]}, но открыть его не удалось: {exc}')
 
@@ -579,6 +602,42 @@ class KeypointPanel(QWidget):
             self.canvas.edit_keypoint_support(identifier,box)
         except Exception as exc:self.status.setText(str(exc));return
 
+    def _submit_managed(self):
+        from backend.studio.cv2d_keypoint_managed import revision_status,submit_current
+        from desktop.keypoint_augmentation import KeypointAugmentationDialog
+        if not self.submit_revision.isEnabled():return
+        root,identifier,number,sha=self.root,self.identifier,self.revision,self.evidence_sha
+        try:
+            status=revision_status(root,self.session,identifier,number,sha)
+            if status["receipt"] is not None:
+                raise ValueError("Ревизия уже отправлена: "+status["state"])
+            policies=status["policies"]
+            if not policies or any(p["current"]!=p["sha"] for p in policies):
+                raise ValueError("Схема не утверждена. Откройте отдельную роль администратора классификатора → Keypoints.")
+            choices=[p["domain"] for p in policies]
+            selected=0
+            if len(choices)>1:
+                choice,ok=QInputDialog.getItem(self.host,"Keypoints","COCO-проекция",choices,0,False)
+                if not ok:return
+                selected=choices.index(choice)
+        except Exception as exc:self.status.setText(str(exc));return
+        if QMessageBox.question(self.host,"Keypoints","Отправить сохранённую ревизию на независимую проверку? Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return
+        if (root,identifier,number,sha)!=(self.root,self.identifier,self.revision,self.evidence_sha) or not self.submit_revision.isEnabled():return
+        base,session,policy=self.managed_base,self.session,policies[selected]["sha"]
+        def operation(control):
+            return submit_current(base,root,session,identifier,number,sha,policy,
+                checkpoint=control.checkpoint,before_publish=control.publish)
+        dialog=KeypointAugmentationDialog(self.host,operation,title="Keypoints · отправка",label="Keypoints submit")
+        dialog.exec()
+        if dialog.job.error:self.status.setText(str(dialog.job.error));return
+        if dialog.job.result:
+            self._switch_material(dialog.job.result["destination"],identifier,number,sha)
+            self.status.setText("Ревизия отправлена. Откройте отдельную роль MOCK Reviewer.")
+
+    def _current_managed(self):
+        from backend.studio.cv2d_keypoint_managed import current
+        return current(self.managed_base,self.root) if self.managed_base else nullcontext()
+
     def _export_approved(self):
         from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt,publish_approved_revision
         from desktop.keypoint_augmentation import KeypointAugmentationDialog
@@ -603,8 +662,9 @@ class KeypointPanel(QWidget):
         def operation(control):
             control.checkpoint()
             control.publish()
-            return publish_approved_revision(root,dest,owner=session.user_id,offline=True,session=session,
-                operation_id=pin["operationId"],receipt_id=pin["receiptId"],all_policies=all_policies)
+            with self._current_managed():
+                return publish_approved_revision(root,dest,owner=session.user_id,offline=True,session=session,
+                    operation_id=pin["operationId"],receipt_id=pin["receiptId"],all_policies=all_policies)
         progress=KeypointAugmentationDialog(self.host,operation,title="Keypoints · экспорт COCO",label="Keypoints COCO export")
         progress.exec()
         if progress.job.error:self.status.setText(f"Экспорт не выполнен: {progress.job.error}")
@@ -660,9 +720,10 @@ class KeypointPanel(QWidget):
         # Read Qt widgets only on the UI thread; worker receives immutable values.
         selected_reviewer, selected_id, selected_version=reviewer.currentText(),dataset_id.text(),version.value()
         def operation(control):
-            return publish_keypoint_dataset(root,dest,owner=session.user_id,offline=True,
-                reviewer=selected_reviewer,dataset_id=selected_id,expected_version=selected_version,
-                selections=selections,checkpoint=control.checkpoint,before_publish=control.publish)
+            with self._current_managed():
+                return publish_keypoint_dataset(root,dest,owner=session.user_id,offline=True,
+                    reviewer=selected_reviewer,dataset_id=selected_id,expected_version=selected_version,
+                    selections=selections,checkpoint=control.checkpoint,before_publish=control.publish)
         progress=KeypointAugmentationDialog(self.host,operation,title="Keypoints · датасет COCO",label="Keypoints dataset export")
         progress.exec()
         if progress.job.error:self.status.setText(f"Экспорт не выполнен: {progress.job.error}")
@@ -674,8 +735,11 @@ class KeypointPanel(QWidget):
         selection,query=self.canvas.keypoint_selection,self.filter.text()
         context=(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
         dialog=KeypointsImportDialog(self,context)
-        if dialog.exec()==QDialog.DialogCode.Accepted and dialog.result is not None:
-            self._reload_saved(dialog.result,selection,query)
+        try:
+            with self._current_managed():
+                if dialog.exec()==QDialog.DialogCode.Accepted and dialog.result is not None:
+                    self._reload_saved(dialog.result,selection,query)
+        except Exception as exc:self.status.setText(str(exc))
 
     def _open_coco_preview(self):
         from PySide6.QtWidgets import QInputDialog
@@ -751,9 +815,13 @@ class KeypointPanel(QWidget):
     def _save(self):
         if not self.save.isEnabled():return
         selection,query=self.canvas.keypoint_selection,self.filter.text()
-        try:result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
-                                          self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations,
-                                          support_boxes=self.canvas.keypoint_support_boxes())
+        try:
+            from contextlib import nullcontext
+            from backend.studio.cv2d_keypoint_managed import current
+            with current(self.managed_base,self.root) if self.managed_base else nullcontext():
+                result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
+                    self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations,
+                    support_boxes=self.canvas.keypoint_support_boxes())
         except Exception as exc:
             self.status.setText(str(exc));return
         self._reload_saved(result,selection,query)
@@ -773,8 +841,11 @@ class KeypointPanel(QWidget):
             self.status.setText("Контекст изменился. Откройте историю повторно.");return
         selection,query=self.canvas.keypoint_selection,self.filter.text()
         try:
-            result=restore_keypoint_revision(self.root,self.session,self.identifier,*head,
-                target_revision=target[0],target_evidence_sha=target[1])
+            from contextlib import nullcontext
+            from backend.studio.cv2d_keypoint_managed import current
+            with current(self.managed_base,self.root) if self.managed_base else nullcontext():
+                result=restore_keypoint_revision(self.root,self.session,self.identifier,*head,
+                    target_revision=target[0],target_evidence_sha=target[1])
         except Exception as exc:
             self.status.setText(str(exc));return
         self._reload_saved(result,selection,query)

@@ -77,7 +77,8 @@ def _fork(source,destination,*,owner,offline,operation,checkpoint=lambda:None,be
     return dict(result,destination=str(dest),trainingEligible=False,mode="MOCK")
 
 
-def publish_policy_snapshot(source,destination,*,owner,offline,administrator,raw,expected_sha=None):
+def publish_policy_snapshot(source,destination,*,owner,offline,administrator,raw,expected_sha=None,
+                            checkpoint=lambda:None,before_publish=lambda:None):
     """Explicit MOCK administrator publication into a new isolated pair."""
     project=TAXONOMY_ADMINS.get(administrator)
     if project is None:raise PermissionError("MOCK taxonomy administrator required")
@@ -121,7 +122,7 @@ def publish_policy_snapshot(source,destination,*,owner,offline,administrator,raw
             bundle=canonical({sha:json_object(raw)})
             policy_receipts(db,project,descriptor,taxonomy,bundle,current=True)
         return {"policySha256":sha,"status":"MOCK_POLICY_PUBLISHED"}
-    return _fork(source,destination,owner=owner,offline=offline,operation=operation)
+    return _fork(source,destination,owner=owner,offline=offline,operation=operation,checkpoint=checkpoint,before_publish=before_publish)
 
 
 def _build(root,session,identifier,number,evidence_sha,policy_sha):
@@ -155,7 +156,8 @@ def _receipt(db,session,operation):
     return row,receipt
 
 
-def submit_snapshot(source,destination,*,owner,offline,session,identifier,number,evidence_sha,policy_sha,operation_id):
+def submit_snapshot(source,destination,*,owner,offline,session,identifier,number,evidence_sha,policy_sha,operation_id,
+                    checkpoint=lambda:None,before_publish=lambda:None):
     """Freeze and accept exact bytes under an explicit idempotency key."""
     require(str(uuid.UUID(operation_id))==operation_id,"KEYPOINT_OPERATION_ID")
     def operation(root):
@@ -209,11 +211,11 @@ def submit_snapshot(source,destination,*,owner,offline,session,identifier,number
                                 (operation_id,identifier,number,info["manifestDigest"],digest(raw),raw,
                                  info["taskId"],"ACCEPTED",json.dumps(receipt),now,now))
         return {"receipt":receipt,"status":"MOCK_ACCEPTED"}
-    return _fork(source,destination,owner=owner,offline=offline,operation=operation)
+    return _fork(source,destination,owner=owner,offline=offline,operation=operation,checkpoint=checkpoint,before_publish=before_publish)
 
 
 def review_snapshot(source,destination,*,owner,offline,session,operation_id,receipt_id,reviewer,
-                    decision=None,comment=""):
+                    decision=None,comment="",checkpoint=lambda:None,before_publish=lambda:None):
     """Claim or decide using the existing independent MOCK review authority."""
     if REVIEWERS.get(reviewer)!=session.project_id or reviewer==session.user_id:
         raise PermissionError("Independent MOCK reviewer required")
@@ -259,7 +261,7 @@ def review_snapshot(source,destination,*,owner,offline,session,operation_id,rece
                          decision,comment.strip(),utc_now()))
                     status=decision
         return {"status":status,"receiptId":receipt_id}
-    return _fork(source,destination,owner=owner,offline=offline,operation=operation)
+    return _fork(source,destination,owner=owner,offline=offline,operation=operation,checkpoint=checkpoint,before_publish=before_publish)
 
 
 def _wire_policy(raw):

@@ -2794,8 +2794,15 @@ class TaxonomyAdminDialog(QDialog):
         self.policy_settings=QPushButton("Настройки ML Task Policy…")
         self.policy_settings.clicked.connect(self.configure_task_policy)
         layout.addWidget(self.policy_settings)
+        keypoints=QPushButton("Схемы Keypoints…")
+        keypoints.clicked.connect(self.configure_keypoints)
+        layout.addWidget(keypoints)
         self.identity.currentTextChanged.connect(self.refresh)
         self.refresh()
+
+    def configure_keypoints(self):
+        from desktop.keypoint_managed_review import ManagedKeypointsDialog
+        ManagedKeypointsDialog(self.registry.authority,self.identity.currentText(),admin=True,parent=self).exec()
 
     def configure_task_policy(self):
         from desktop.cv2d_task_dialog import TaskPolicyAdminDialog
@@ -2946,6 +2953,9 @@ class ReviewDialog(QDialog):
         self.claim_button=QPushButton("Принять к проверке")
         self.claim_button.clicked.connect(self.claim_review)
         tools.addWidget(self.claim_button)
+        keypoints=QPushButton("Проверка Keypoints…")
+        keypoints.clicked.connect(self.open_keypoints_review)
+        tools.addWidget(keypoints)
         refresh = QPushButton("Обновить очередь")
         refresh.clicked.connect(self.reload)
         tools.addWidget(refresh)
@@ -2959,6 +2969,10 @@ class ReviewDialog(QDialog):
         self.identity.currentTextChanged.connect(self.reload)
         self.queue.currentItemChanged.connect(self.inspect)
         self.reload()
+
+    def open_keypoints_review(self):
+        from desktop.keypoint_managed_review import ManagedKeypointsDialog
+        ManagedKeypointsDialog(self.service.authority,self.identity.currentText(),parent=self).exec()
 
     def open_team_lead(self):
         from desktop.team_lead_dialog import TeamLeadDialog
