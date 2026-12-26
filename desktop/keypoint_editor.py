@@ -154,6 +154,7 @@ class KeypointPanel(QWidget):
         self.hflip_preview.setToolTip("Показать отражение сохранённой ревизии без создания файла")
         self.augment=QPushButton("Аугментация · Отражение…")
         self.augment.setToolTip("Создать производное изображение и черновик Keypoints в новой проверенной R9-копии")
+        self.project_materials=QPushButton("Материалы проекта…")
         self.family=QPushButton("Исходное / производные…")
         self.coco_preview.setToolTip("Просмотр сохранённой ревизии без публикации")
         self.issues=QComboBox();self.issues.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -189,7 +190,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.project_materials,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.observation_editor,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -214,6 +215,8 @@ class KeypointPanel(QWidget):
         self.hflip_preview.clicked.connect(self._open_hflip_preview)
         self.augment.clicked.connect(self._augment)
         self.family.clicked.connect(self._open_family)
+        self.project_materials.clicked.connect(self._open_project_material)
+        self.project_materials.setVisible(self.managed_base is not None)
         self.issues.activated.connect(self._jump_issue)
         self.apply.clicked.connect(self._apply)
         self.observation_field.currentIndexChanged.connect(self._observation_selected)
@@ -436,6 +439,7 @@ class KeypointPanel(QWidget):
         self.approved_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.submit_revision.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
         self.dataset_export.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.project_materials.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
         self.support_edit.setEnabled(editable and self.support_correction)
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
             if self.support_correction else "Только BBOX_SUPPORT_ONLY исходного материала; Geometry Intent, ISTE и производные защищены")
@@ -508,6 +512,24 @@ class KeypointPanel(QWidget):
             self.root,self.identifier,self.revision,self.evidence_sha=old
             self._load()
             raise
+
+    def _open_project_material(self):
+        if not self.project_materials.isEnabled():return
+        host=self.host
+        try:
+            # Use the existing project-scoped material list, not storage paths.
+            items=[a for a in host.studio.list_asset_metadata() if a["kind"]=="CANONICAL_IMAGE"
+                   and a["revision"]>0 and a["status"]=="DRAFT" and a["objectCount"]>0 and a["id"]!=host.asset["id"]]
+            if not items:
+                self.status.setText("Нет других сохранённых материалов проекта.");return
+            choices=[f'{a["name"]} · {a["width"]}×{a["height"]} · {i+1}' for i,a in enumerate(items)]
+            choice,ok=QInputDialog.getItem(host,"Keypoints","Материал проекта",choices,0,False)
+            if not ok or not self.project_materials.isEnabled():return
+            identifier=items[choices.index(choice)]["id"]
+            if not host.leave_keypoints():return
+            host.load_asset(identifier)
+            host.toggle_keypoints()
+        except Exception as exc:host.show_error(exc)
 
     def _open_family(self):
         from backend.studio.cv2d_keypoint_augmentation import family_members
@@ -676,6 +698,11 @@ class KeypointPanel(QWidget):
         from backend.studio.mock_review import REVIEWERS
         from desktop.keypoint_augmentation import KeypointAugmentationDialog
         if not self.dataset_export.isEnabled():return
+        if self.managed_base is not None:
+            from desktop.keypoint_dataset_manager import KeypointDatasetManagerDialog
+            KeypointDatasetManagerDialog(self.host.authority,self.session.project_id,self.host,
+                                         selected_asset=self.identifier).exec()
+            return
         head=(self.root,self.identifier,self.revision,self.evidence_sha)
         root,session=self.root,self.session
         try:

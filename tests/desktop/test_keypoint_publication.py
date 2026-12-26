@@ -1029,3 +1029,135 @@ def test_keypoint_source_exact_bytes_on_autocrlf(tmp_path,monkeypatch):
     monkeypatch.setattr(bootstrap,"SOURCE",corrupted)
     with pytest.raises(ValueError,match="KEYPOINT_PRESET_SOURCE_DIGEST"):
         bootstrap.preset_definitions("002002000")
+
+
+@pytest.mark.parametrize("prepared",["bootstrap-local"],indirect=True)
+def test_project_managed_keypoints_multi_material_dataset(prepared,monkeypatch):
+    import zipfile
+    from PIL import Image
+    from backend.studio.service import DesktopStudio
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
+    from backend.studio.cv2d_keypoint_bootstrap import initialize_mock_keypoints
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+    from backend.studio.cv2d_keypoint_managed import entries,publish_current_policy,submit_current,review_current
+    from backend.studio.cv2d_keypoint_managed_dataset import (managed_approved_entries,managed_dataset_version,
+        publish_managed_keypoint_dataset,export_managed_dataset_zip)
+    from PySide6.QtWidgets import QApplication,QMessageBox,QInputDialog,QFileDialog
+    from desktop.client_shell import ClientWindow
+    from desktop.keypoint_dataset_manager import KeypointDatasetManagerDialog
+    tmp,root,session,identifier,draft,_=prepared
+    authority=MockCatalog(root,mlh915=True)
+    reviewer="reviewer-plants"
+    ids=[identifier]
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        for i in range(3):
+            if i:
+                path=tmp/f"material-{i}.png";Image.new("RGB",(7,3),(20,i*40,120)).save(path)
+                asset=studio.import_file(path);identifier=asset["id"];ids.append(identifier)
+                descriptor,taxonomy=TaxonomyAuthority(authority).current(session)
+                cache=TaxonomyCache(studio,session,authority);cache.store(descriptor,taxonomy)
+                studio.bind_project_taxonomy(cache,descriptor,identifier,["PL-LEAF"])
+                draft=studio.save(identifier,0,[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}])
+            base,number,sha=initialize_mock_keypoints(studio,session,authority,identifier,draft["revision"],
+                {"PL-DAMAGE":"body17"},True,confirmed=True,register_local=True)
+            content=read_keypoint_editor(base,session,identifier,number,sha)["landmarks"]
+            for obj in content["instances"]:
+                for j,p in enumerate(obj["points"]):
+                    p.update(state="VISIBLE" if j==0 else "NOT_LABELED",xy=[2,1] if j==0 else None)
+            save_keypoint_revision(base,session,identifier,number,sha,content)
+    def row_for(identifier):
+        return next(r for r in entries(authority,session.project_id) if r["identifier"]==identifier)
+    for identifier in ids:
+        row=row_for(identifier)
+        publish_current_policy(row,"taxonomy-admin-plants",row["policies"][0]["sha"])
+        row=row_for(identifier)
+        submit_current(row["base"],row["root"],session,identifier,row["revision"],row["evidenceSha256"],row["policies"][0]["sha"])
+        review_current(row_for(identifier),reviewer)
+        review_current(row_for(identifier),reviewer,"APPROVED")
+    rows=managed_approved_entries(authority,reviewer)
+    assert len(rows)==3 and len({r["root"] for r in rows})==3
+    assert len({r["policies"][0]["sha"] for r in rows})==1
+    app=QApplication.instance() or QApplication([])
+    warnings=[]
+    monkeypatch.setattr(QMessageBox,"question",lambda *args:QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox,"warning",lambda *args:warnings.append(str(args[-1])) or QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QInputDialog,"getItem",lambda *args:(next(label for label in args[3] if "material-1.png" in label),True))
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        try:
+            window.show();window.open_page(window.editor_page);window.load_asset(ids[0]);app.processEvents()
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None and panel.project_materials.isEnabled(),warnings
+            panel.project_materials.click()
+            assert window.keypoint_panel is not None and window.keypoint_panel.identifier==ids[1],warnings
+            assert window.leave_keypoints()
+        finally:
+            window.close();window.deleteLater();app.processEvents()
+    selection=[(r["session"].user_id,r["receipt"]["operationId"],r["receipt"]["receiptId"],split)
+               for r,split in zip(rows,("TRAIN","VAL","TEST"))]
+    def cancel():raise RuntimeError("cancel before publish")
+    args=dict(reviewer=reviewer,dataset_id="keypoints-dataset",expected_version=0,selections=selection)
+    with pytest.raises(RuntimeError,match="cancel before publish"):
+        publish_managed_keypoint_dataset(authority,**args,before_publish=cancel)
+    assert managed_dataset_version(authority,reviewer,"keypoints-dataset")==0
+    dialog=KeypointDatasetManagerDialog(authority,session.project_id,reviewer=reviewer)
+    assert len(dialog.rows)==3 and dialog.expected==0,dialog.status.text()
+    by_id={r["identifier"]:split for r,split in zip(rows,("TRAIN","VAL","TEST"))}
+    for entry,combo in dialog.rows:combo.setCurrentText(by_id[entry["identifier"]])
+    dialog.create.click()
+    assert dialog.expected==1,dialog.status.text()
+    out=tmp/"dataset.zip"
+    monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *args:(str(out),"ZIP"))
+    dialog.export.click()
+    assert out.is_file(),dialog.status.text()
+    dialog.close();dialog.deleteLater();app.processEvents()
+    with zipfile.ZipFile(out) as archive:
+        manifest=json_object(archive.read("dataset-version.json"))
+        assert len(manifest["items"])==3 and manifest["groupCounts"]=={"TRAIN":1,"VAL":1,"TEST":1}
+        for split in ("TRAIN","VAL","TEST"):
+            coco=json_object(archive.read(f"{split}/instances.json"))
+            assert len(coco["images"])==len(coco["annotations"])==1
+            assert len(coco["annotations"][0]["keypoints"])==51
+            assert f'{split}/{coco["images"][0]["file_name"]}' in archive.namelist()
+        full=json_object(archive.read("instances.json"))
+        assert len({i["id"] for i in full["images"]})==len({a["id"] for a in full["annotations"]})==3
+    with pytest.raises(ValueError,match="Dataset version conflict"):
+        publish_managed_keypoint_dataset(authority,**args)
+    with pytest.raises(ValueError,match="Cross-version split conflict"):
+        publish_managed_keypoint_dataset(authority,**dict(args,expected_version=1,
+            selections=[(*selection[0][:3],"VAL")]))
+    assert managed_dataset_version(authority,reviewer,"keypoints-dataset")==1
+    result=publish_managed_keypoint_dataset(authority,**dict(args,expected_version=1,selections=[selection[1]]))
+    assert result["version"]==2 and managed_dataset_version(authority,reviewer,"keypoints-dataset")==2
+    second=tmp/"second.zip"
+    export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",1,second)
+    assert second.read_bytes()==out.read_bytes()
+    # Even a coherent stored ZIP must be identical to a fresh authority replay.
+    from pathlib import Path
+    stored=Path(result["path"])
+    original=stored.read_bytes()
+    stored.write_bytes(original+b"tampered")
+    with pytest.raises(ValueError,match="Frozen dataset ZIP mismatch"):
+        export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",2,tmp/"tampered.zip")
+    assert not (tmp/"tampered.zip").exists()
+    stored.write_bytes(original)
+    from desktop.keypoint_managed_review import ManagedKeypointsDialog
+    review=ManagedKeypointsDialog(authority,reviewer)
+    revoke_index=next(i for i,r in enumerate(review.rows) if r["identifier"]==rows[0]["identifier"])
+    review.queue.setCurrentRow(revoke_index);review.comment.setText("Correction required")
+    assert review.revoke.isEnabled()
+    review.revoke.click()
+    assert row_for(rows[0]["identifier"])["state"]=="REVOKED"
+    review.close();review.deleteLater();app.processEvents()
+    with pytest.raises(ValueError,match="Approved current managed receipt required"):
+        export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",1,tmp/"revoked.zip")
+    assert not (tmp/"revoked.zip").exists() and out.read_bytes()==second.read_bytes()
+    export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",2,tmp/"unaffected.zip")
+    with DesktopStudio(workspace_for(root,session)) as studio:
+        material=studio.get_asset(rows[1]["identifier"])
+        studio.save(material["id"],material["revision"],material["objects"])
+    with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
+        export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",2,tmp/"stale.zip")
+    assert not (tmp/"stale.zip").exists() and not warnings

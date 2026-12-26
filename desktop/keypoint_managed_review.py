@@ -2,7 +2,7 @@
 import json
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QListWidget,QComboBox,
     QPlainTextEdit,QPushButton,QLineEdit,QMessageBox,QHBoxLayout)
-from backend.studio.cv2d_keypoint_managed import entries,publish_current_policy,review_current,review_preview
+from backend.studio.cv2d_keypoint_managed import entries,publish_current_policy,review_current,review_preview,revoke_current
 from backend.studio.project_taxonomy import TAXONOMY_ADMINS
 from backend.studio.mock_review import REVIEWERS
 from desktop.keypoint_augmentation import KeypointAugmentationDialog
@@ -20,20 +20,21 @@ class ManagedKeypointsDialog(QDialog):
         self.queue=QListWidget();layout.addWidget(self.queue,1)
         self.policies=QComboBox();layout.addWidget(self.policies)
         self.detail=QPlainTextEdit();self.detail.setReadOnly(True);layout.addWidget(self.detail,2)
-        self.comment=QLineEdit();self.comment.setPlaceholderText("Комментарий (обязателен при возврате)")
+        self.comment=QLineEdit();self.comment.setPlaceholderText("Комментарий (обязателен при возврате или отзыве)")
         self.comment.setMaxLength(2000);layout.addWidget(self.comment)
         self.preview=QPushButton("Просмотреть изображение и точки");layout.addWidget(self.preview)
         self.preview.clicked.connect(self.inspect_image)
         actions=QHBoxLayout()
         self.publish=QPushButton("Утвердить схему MOCK");self.claim=QPushButton("Принять к проверке")
         self.approve=QPushButton("Утвердить MOCK");self.reject_revision=QPushButton("Вернуть на доработку")
+        self.revoke=QPushButton("Отозвать одобрение")
         for button,callback in ((self.publish,self.publish_policy),(self.claim,lambda:self.review(None)),
-               (self.approve,lambda:self.review("APPROVED")),(self.reject_revision,lambda:self.review("CHANGES_REQUESTED"))):
+               (self.approve,lambda:self.review("APPROVED")),(self.reject_revision,lambda:self.review("CHANGES_REQUESTED")),(self.revoke,self.revoke_approval)):
             actions.addWidget(button);button.clicked.connect(callback)
         layout.addLayout(actions)
         refresh=QPushButton("Обновить");refresh.clicked.connect(self.reload);layout.addWidget(refresh)
         self.publish.setVisible(admin);self.policies.setVisible(admin)
-        for widget in (self.claim,self.approve,self.reject_revision,self.preview,self.comment):widget.setVisible(not admin)
+        for widget in (self.claim,self.approve,self.reject_revision,self.revoke,self.preview,self.comment):widget.setVisible(not admin)
         self.queue.currentRowChanged.connect(self.inspect)
         self.policies.currentIndexChanged.connect(self.sync)
         self.rows=[];self.reload()
@@ -76,6 +77,7 @@ class ManagedKeypointsDialog(QDialog):
         self.claim.setEnabled(bool(row and row["state"]=="PENDING_REVIEW"))
         claimed=bool(row and row["state"]=="IN_REVIEW" and row["reviewer"]==self.identity)
         self.approve.setEnabled(claimed);self.reject_revision.setEnabled(claimed)
+        self.revoke.setEnabled(bool(not self.admin and row and row["state"]=="APPROVED"))
 
     def inspect_image(self):
         row=self.selected()
@@ -110,4 +112,15 @@ class ManagedKeypointsDialog(QDialog):
             QMessageBox.warning(self,"Keypoints","Укажите причину возврата.");return
         if QMessageBox.question(self,"Keypoints","Подтвердить действие независимого MOCK reviewer? Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return
         self.run_action(lambda control:review_current(row,self.identity,decision,comment,
+            checkpoint=control.checkpoint,before_publish=control.publish))
+
+    def revoke_approval(self):
+        if not self.revoke.isEnabled():return
+        row=self.selected();reason=self.comment.text()
+        if not reason.strip():
+            QMessageBox.warning(self,"Keypoints","Укажите причину отзыва.");return
+        if QMessageBox.question(self,"Keypoints","Отозвать одобрение текущей ревизии? "
+                "История сохранится; новые датасеты и аугментация этой ревизии будут заблокированы. "
+                "Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return
+        self.run_action(lambda control:revoke_current(row,self.identity,reason,
             checkpoint=control.checkpoint,before_publish=control.publish))

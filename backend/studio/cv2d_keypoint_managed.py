@@ -94,13 +94,14 @@ def revision_status(root,session,identifier,number,sha):
                     reviewer=decision["reviewer"] if decision else claim["reviewer"] if claim else None)
 
 
-def entries(authority,project):
+def entries(authority,project,*,checkpoint=lambda:None):
     """Discover only app-managed current heads in the selected MOCK project."""
     parent=_directory(authority.root).parent/(authority.root.name+"-keypoints")
     if not parent.exists():return []
     parent=_directory(parent)
     result=[]
     for base in sorted(parent.iterdir()):
+        checkpoint()
         if not re.fullmatch("[0-9a-f]{64}",base.name):continue
         root,_=latest(base)
         paths=_scope_paths(root)
@@ -121,9 +122,10 @@ def entries(authority,project):
                     anchor=ids[0]
                     selected=[r["id"] for r in rows if r["id"]==anchor or r["parent_id"]==anchor]
             for identifier in selected:
+                checkpoint()
                 number,sha=resolve_keypoint_head(root,session,identifier)
                 status=revision_status(root,session,identifier,number,sha)
-                result.append(dict(status,base=base,root=root,session=session))
+                result.append(dict(status,base=base,root=root,session=session,anchor=anchor))
     return result
 
 
@@ -173,3 +175,29 @@ def review_current(entry,reviewer,decision=None,comment="",**callbacks):
     return advance(entry["base"],entry["root"],lambda source,dest:review_snapshot(
         source,dest,owner=reviewer,offline=True,session=session,operation_id=receipt["operationId"],
         receipt_id=receipt["receiptId"],reviewer=reviewer,decision=decision,comment=comment,**callbacks))
+
+
+def validate_live_anchor(authority,entry):
+    """Reject stale material/taxonomy against the ordinary MOCK project."""
+    from .mock_catalog import workspace_for
+    from .db import preview_readonly_scope
+    from .cv2d_keypoint_bootstrap import reopen_mock_keypoints
+    session=entry["session"]
+    with preview_readonly_scope(),transaction(workspace_for(authority.root,session)/"studio.sqlite3") as db:
+        row=db.execute("SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=?",(entry["anchor"],)).fetchone()
+        require(row[0] is not None and db.execute("""SELECT 1 FROM assets a WHERE a.id=?
+            AND NOT EXISTS (SELECT 1 FROM discarded_assets d WHERE d.asset_id=a.id)""",(entry["anchor"],)).fetchone(),
+                "KEYPOINT_MANAGED_LIVE_MATERIAL_MISSING")
+        legacy_revision=row[0]
+    root,*_=reopen_mock_keypoints(authority,session,entry["anchor"],legacy_revision)
+    require(root==entry["root"],"KEYPOINT_MANAGED_HEAD_CHANGED")
+
+def revoke_current(entry,reviewer,reason,**callbacks):
+    from .cv2d_keypoint_publication import revoke_approval_snapshot
+    require(entry["state"]=="APPROVED","KEYPOINT_APPROVAL_REQUIRED")
+    review_preview(entry)
+    session=entry["session"]
+    receipt=entry["receipt"]
+    return advance(entry["base"],entry["root"],lambda source,dest:revoke_approval_snapshot(
+        source,dest,owner=reviewer,offline=True,session=session,operation_id=receipt["operationId"],
+        receipt_id=receipt["receiptId"],reviewer=reviewer,reason=reason,**callbacks))

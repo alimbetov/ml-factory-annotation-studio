@@ -307,7 +307,8 @@ def _revocation(db,session,operation_id,receipt,decision):
     return dict(event)
 
 
-def revoke_approval_snapshot(source,destination,*,owner,offline,session,operation_id,receipt_id,reviewer,reason):
+def revoke_approval_snapshot(source,destination,*,owner,offline,session,operation_id,receipt_id,reviewer,reason,
+                             checkpoint=lambda:None,before_publish=lambda:None):
     """Append a revocation to a new offline copy; retain the original decision."""
     if REVIEWERS.get(reviewer)!=session.project_id or reviewer==session.user_id:
         raise PermissionError("Independent MOCK reviewer required")
@@ -333,7 +334,7 @@ def revoke_approval_snapshot(source,destination,*,owner,offline,session,operatio
                     db.execute("INSERT INTO team_events(project,actor,action,target,detail,created_at) VALUES (?,?,?,?,?,?)",
                         (session.project_id,reviewer,REVOKE_ACTION,operation_id,canonical(detail).decode(),utc_now()))
         return {"status":"MOCK_APPROVAL_REVOKED","receiptId":receipt_id}
-    return _fork(source,destination,owner=owner,offline=offline,operation=operation)
+    return _fork(source,destination,owner=owner,offline=offline,operation=operation,checkpoint=checkpoint,before_publish=before_publish)
 
 
 @contextmanager

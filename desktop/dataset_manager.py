@@ -58,6 +58,7 @@ class DatasetManagerDialog(QDialog):
         for title,action in (("Загрузить утверждённые пакеты",self.load_receipts),
                 ("Выбрать все утверждённые из группы текущей строки",self.select_source_group),
                 ("Создать следующую версию",self.create_version),
+                ("Keypoints · датасеты проекта…",self.open_keypoints),
                 ("CV2D · TRAIN Pool / Split Recipe",self.configure_recipe),
                 ("CV2D · Freeze проверенный рецепт",self.freeze_recipe),
                 ("Показать выбранную версию",self.load_version),
@@ -71,6 +72,12 @@ class DatasetManagerDialog(QDialog):
             self.controls.append(button)
         self.receipts.itemSelectionChanged.connect(self.refresh_groups)
         self.load_receipts()
+
+    def open_keypoints(self):
+        from desktop.keypoint_dataset_manager import KeypointDatasetManagerDialog
+        from backend.studio.mock_review import REVIEWERS
+        KeypointDatasetManagerDialog(self.registry.authority,REVIEWERS[self.reviewer],
+                                     self,reviewer=self.reviewer).exec()
 
     def run_task(self, operation, success):
         if self.job is not None:

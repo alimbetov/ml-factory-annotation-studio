@@ -49,14 +49,15 @@ def approved_selections(root, session):
             return candidates
 
 
-def _collect(root, project, selections, checkpoint):
+def _collect(root, project, selections, checkpoint, *, resolve_root=None):
     items, records, images, provenance = [], {}, {}, {}
     taxonomy = descriptor = None
     total = retained = 0
     for user, operation, receipt, split in sorted(selections):
         checkpoint()
         session = MockSession(user, project)
-        with _current_approved_artifact(root, session, operation, receipt) as (raw, _, image, pin):
+        selected_root=resolve_root(user,operation,receipt) if resolve_root else root
+        with _current_approved_artifact(selected_root, session, operation, receipt) as (raw, _, image, pin):
             total += len(raw)
             require(total <= MAX_EXPORT, "Dataset export size limit")
             p = _read(raw)
@@ -64,7 +65,7 @@ def _collect(root, project, selections, checkpoint):
             meta = json_object(p["metadata.json"])
             source = meta["source"]
             derived = source["schemaVersion"] == DERIVED
-            with _selected_pair(root, session) as (_, authority, d, tax):
+            with _selected_pair(selected_root, session) as (_, authority, d, tax):
                 if derived:
                     require(split == "TRAIN", "SARA_TRAIN_ONLY")
                     from .cv2d_keypoint_publication import _receipt
@@ -165,6 +166,51 @@ def _archive(path, snapshot, raw, candidate, images, provenance, descriptor, tax
         os.fsync(stream.fileno())
 
 
+def _snapshot(project,reviewer,dataset_id,expected_version,items,records,descriptor,taxonomy):
+    groups = {i["groupId"]:i["split"] for i in items}
+    snapshot = dict(schemaVersion="MOCK_DATASET_SNAPSHOT_1", mode="MOCK", projectId=project,
+        datasetId=dataset_id, version=expected_version+1, createdAt=utc_now(), createdBy=reviewer,
+        taxonomySha256=descriptor.sha256, splitPolicy="EXPLICIT_PROJECT_SOURCE_SHA256_V1",
+        qualification="PREPARATION_ONLY", trainingEligible=False,
+        groupCounts={s:sum(v==s for v in groups.values()) for s in SPLITS}, items=items)
+    validate_snapshot_inventory(snapshot)
+    raw = canonical(snapshot)
+    candidate = build_keypoint_recipe_candidate(raw,digest(raw),descriptor,taxonomy,records,
+        {r["policy_sha"] for r in records.values()})
+    return snapshot,raw,candidate
+
+
+def _insert_snapshot(db,project,dataset_id,snapshot,raw):
+    validate_snapshot_inventory(snapshot)
+    require(canonical(snapshot)==raw and snapshot["projectId"]==project and snapshot["datasetId"]==dataset_id,
+            "Dataset snapshot mismatch")
+    for item in snapshot["items"]:
+        for table,column,key in (("mock_dataset_group_splits","group_id",item["groupId"]),
+                                 ("mock_dataset_image_splits","image_sha",item["imageSha256"])):
+            MockDatasetRegistry._lock_split(db,table,column,project,dataset_id,key,item["split"])
+    db.execute("INSERT INTO mock_dataset_versions VALUES (?,?,?,?,?)",
+        (project,dataset_id,snapshot["version"],raw,digest(raw)))
+    frozen=MockDatasetRegistry._read_snapshot(db,project,dataset_id,snapshot["version"])
+    require(frozen["manifest"]==snapshot and frozen["manifestSha256"]==digest(raw),"Dataset snapshot mismatch")
+
+
+def _freeze_registry(root,project,dataset_id,expected_version,snapshot,raw,*,history=None):
+    with _authority_writer(root) as db:
+        MockDatasetRegistry._initialize(db)
+        previous=db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
+            (project,dataset_id)).fetchone()[0]
+        if history is not None:
+            # Imported only from verified previous managed dataset publications.
+            # Never silently merge an unrelated legacy registry using the same ID.
+            require(previous==0 and len(history)==expected_version,"Dataset registry conflict")
+            for i,old in enumerate(history,1):
+                require(old["version"]==i,"Dataset version conflict")
+                _insert_snapshot(db,project,dataset_id,old,canonical(old))
+        else:
+            require(previous==expected_version,"Dataset version conflict")
+        _insert_snapshot(db,project,dataset_id,snapshot,raw)
+
+
 def publish_keypoint_dataset(source, destination, *, owner, offline, reviewer, dataset_id,
                              expected_version, selections, checkpoint=lambda:None, before_publish=lambda:None):
     """Freeze registry and publish a ZIP plus its independently verified pair.
@@ -186,30 +232,8 @@ def publish_keypoint_dataset(source, destination, *, owner, offline, reviewer, d
 
         def operation(root):
             items, records, images, provenance, descriptor, taxonomy = _collect(root,project,selections,checkpoint)
-            groups = {i["groupId"]:i["split"] for i in items}
-            snapshot = dict(schemaVersion="MOCK_DATASET_SNAPSHOT_1", mode="MOCK", projectId=project,
-                datasetId=dataset_id, version=expected_version+1, createdAt=utc_now(), createdBy=reviewer,
-                taxonomySha256=descriptor.sha256, splitPolicy="EXPLICIT_PROJECT_SOURCE_SHA256_V1",
-                qualification="PREPARATION_ONLY", trainingEligible=False,
-                groupCounts={s:sum(v==s for v in groups.values()) for s in SPLITS}, items=items)
-            validate_snapshot_inventory(snapshot)
-            raw = canonical(snapshot)
-            candidate = build_keypoint_recipe_candidate(raw,digest(raw),descriptor,taxonomy,records,
-                {r["policy_sha"] for r in records.values()})
-            with _authority_writer(root) as db:
-                MockDatasetRegistry._initialize(db)
-                previous = db.execute("SELECT COALESCE(MAX(version),0) FROM mock_dataset_versions WHERE project=? AND dataset_id=?",
-                    (project,dataset_id)).fetchone()[0]
-                require(previous == expected_version, "Dataset version conflict")
-                for item in items:
-                    for table,column,key in (("mock_dataset_group_splits","group_id",item["groupId"]),
-                                             ("mock_dataset_image_splits","image_sha",item["imageSha256"])):
-                        MockDatasetRegistry._lock_split(db,table,column,project,dataset_id,key,item["split"])
-                db.execute("INSERT INTO mock_dataset_versions VALUES (?,?,?,?,?)",
-                    (project,dataset_id,expected_version+1,raw,digest(raw)))
-                frozen = MockDatasetRegistry._read_snapshot(db,project,dataset_id,expected_version+1)
-                require(frozen["manifest"] == snapshot and frozen["manifestSha256"] == digest(raw),
-                    "Dataset snapshot mismatch")
+            snapshot,raw,candidate=_snapshot(project,reviewer,dataset_id,expected_version,items,records,descriptor,taxonomy)
+            _freeze_registry(root,project,dataset_id,expected_version,snapshot,raw)
             checkpoint()
             _archive(stage/"dataset.zip",snapshot,raw,candidate,images,provenance,descriptor,taxonomy)
             return {"manifestSha256":digest(raw), "version":expected_version+1, "items":len(items)}
