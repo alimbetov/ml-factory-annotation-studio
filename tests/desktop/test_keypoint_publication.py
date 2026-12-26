@@ -366,7 +366,19 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
                 panel.dataset_export.click()
             assert (native_dataset/"dataset.zip").is_file(),panel.status.text()
         monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(dest),""))
-        window.mock_augmentation_btn.click()
+        from PySide6.QtWidgets import QPushButton,QDialog
+        original_exec=QDialog.exec
+        def choose_transform(dialog):
+            if dialog.objectName()=="keypoint_augmentation_operations":
+                for name in ("VFLIP","Rotation","Crop"):
+                    button=dialog.findChild(QPushButton,"keypoint_augmentation_"+name)
+                    assert not button.isEnabled() and button.toolTip()
+                dialog.findChild(QPushButton,"keypoint_augmentation_HFLIP").click()
+                return dialog.result()
+            return original_exec(dialog)
+        with monkeypatch.context() as patch:
+            patch.setattr(QDialog,"exec",choose_transform)
+            window.mock_augmentation_btn.click()
         child,sha=panel.identifier,panel.evidence_sha
         assert child!=identifier and panel.revision==1 and panel.root==dest,panel.status.text()
         assert panel.canvas.image.width()==7 and panel.canvas.image.height()==3
@@ -1161,3 +1173,130 @@ def test_project_managed_keypoints_multi_material_dataset(prepared,monkeypatch):
     with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
         export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",2,tmp/"stale.zip")
     assert not (tmp/"stale.zip").exists() and not warnings
+
+@pytest.mark.parametrize("prepared",["segmentation","mask-segmentation"],indirect=True)
+def test_native_region_points_joint_revision(prepared,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QDialog,QCheckBox,QMessageBox
+    from desktop.app import Canvas
+    from desktop.client_shell import ClientWindow
+    from desktop.keypoint_studio import KeypointContextDialog
+    from backend.studio.service import DesktopStudio
+    from backend.studio.mock_catalog import MockCatalog,workspace_for
+    from backend.studio.cv2d_keypoint_storage import (
+        read_keypoint_editor,restore_keypoint_revision,read_keypoint_history,save_keypoint_revision,
+        backup_keypoint_authority,restore_keypoint_authority)
+    tmp,root,session,identifier,head,_=prepared
+    args=(root,session,identifier,head["revision"],head["evidenceSha256"])
+    before=read_keypoint_editor(*args)
+    assert before["regionCorrection"] and not before["supportCorrection"]
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setenv("MLF_KEYPOINT_ROOT",str(root))
+    authority=MockCatalog(tmp/"authority",mlh915=True)
+    errors=[]
+    monkeypatch.setattr(QMessageBox,"warning",lambda *a:errors.append(a) or QMessageBox.StandardButton.Ok)
+    def context(dialog):
+        dialog.accept()
+        return dialog.result()
+    monkeypatch.setattr(KeypointContextDialog,"exec",context)
+    with DesktopStudio(workspace_for(authority.root,session)) as studio:
+        window=ClientWindow(studio,session,authority)
+        window.show();window.open_page(window.editor_page);window.load_asset(identifier);app.processEvents()
+        try:
+            window.keypoints_toggle.click()
+            panel=window.keypoint_panel
+            assert panel is not None,errors
+            assert panel.region_edit.isEnabled()
+            mask=before["objects"][0].get("geometryType")=="MASK"
+            def edit(dialog):
+                assert dialog.objectName()=="keypoint_region_editor"
+                canvas=dialog.findChild(Canvas)
+                if mask:
+                    canvas.brush_radius=1;canvas.paint_stroke([[5,1]])
+                else:canvas.move_vertex(1,[6,0])
+                dialog.findChild(QCheckBox,"keypoint_region_confirm").setChecked(True)
+                return QDialog.DialogCode.Accepted
+            with monkeypatch.context() as patch:
+                patch.setattr(QDialog,"exec",edit)
+                panel.region_edit.click()
+            assert panel.canvas.objects!=before["objects"],panel.status.text()
+            revised=deepcopy(panel.canvas.objects)
+            panel.canvas.undo();assert panel.canvas.objects==before["objects"]
+            panel.canvas.redo();assert panel.canvas.objects==revised
+            instance,slot=panel.canvas.keypoint_selection
+            panel.canvas.edit_keypoint(instance,slot,"VISIBLE",[5,1] if mask else [2,1])
+            changed=deepcopy(panel.canvas.landmarks["instances"])
+            assert read_keypoint_editor(*args)==before
+            with pytest.raises(ValueError,match="KEYPOINT_REGION_CORRECTION_FENCED"):
+                save_keypoint_revision(*args,panel.canvas.landmarks,region_objects=revised)
+            bad=deepcopy(revised);bad[0]["id"]="another"
+            with pytest.raises(ValueError,match="KEYPOINT_REGION_IDENTITY"):
+                save_keypoint_revision(*args,panel.canvas.landmarks,region_objects=bad,region_confirmed=True)
+            assert read_keypoint_editor(*args)==before
+            panel.save.click()
+            assert panel.revision==head["revision"]+1,panel.status.text()
+            latest=(panel.root,session,identifier,panel.revision,panel.evidence_sha)
+            saved=read_keypoint_editor(*latest)
+            assert saved["objects"]==revised and saved["landmarks"]["instances"]==changed
+            assert saved["anchorObjects"]==before["objects"]
+            assert saved["geometryIntentSha256"]!=head["geometryIntentSha256"]
+            assert not panel.canvas.keypoint_dirty()
+            assert window.leave_keypoints()
+            window.keypoints_toggle.click()
+            assert window.keypoint_panel is not None,errors
+            assert window.keypoint_panel.canvas.objects==revised
+            assert window.leave_keypoints()
+        finally:window.close();window.deleteLater();app.processEvents()
+    restored=restore_keypoint_revision(*latest,target_revision=head["revision"],target_evidence_sha=head["evidenceSha256"])
+    current=(root,session,identifier,restored["revision"],restored["evidenceSha256"])
+    after=read_keypoint_editor(*current)
+    assert after["objects"]==before["objects"]
+    assert after["landmarks"]["instances"]==before["landmarks"]["instances"]
+    assert len(read_keypoint_history(*current)["entries"])==3
+    bundle=tmp/"region-backup"
+    anchor=backup_keypoint_authority(root,bundle,owner=session.user_id,offline=True)["manifestSha256"]
+    destination=tmp/"region-restored"
+    restore_keypoint_authority(bundle,destination,anchor,owner=session.user_id)
+    assert read_keypoint_editor(destination,*current[1:])==after
+
+def test_all_native_anatomy_candidates_structural_contract():
+    from backend.studio.cv2d_keypoint_bootstrap import preset_definitions
+    from backend.studio.cv2d_keypoints import read_definition
+    definitions=preset_definitions("001001001")
+    expected={"body17":(17,19,True),"hand21-mediapipe":(21,21,False),
+              "hand21-mmpose":(21,20,False),"faceBasic":(5,0,True),
+              "face68":(68,0,True),"face468":(468,124,False),"face478":(478,132,False)}
+    assert set(definitions)==set(expected)
+    for key,definition in definitions.items():
+        slots,edges,mirror=expected[key]
+        assert (len(definition["slots"]),len(definition["edges"]),definition["hflip"] is not None)==(slots,edges,mirror)
+        raw=canonical(definition)
+        assert read_definition(raw,digest(raw))==definition
+        ids=[slot["id"] for slot in definition["slots"]]
+        assert ids==[str(i) for i in range(slots)]
+        assert definition["definitionId"]==key+"-source-candidate"
+        if mirror:
+            mapping=dict(zip(ids,definition["hflip"]))
+            assert set(mapping.values())==set(ids) and all(mapping[mapping[i]]==i for i in ids)
+    assert definitions["hand21-mediapipe"]["definitionId"]!=definitions["hand21-mmpose"]["definitionId"]
+    assert definitions["face468"]["definitionId"]!=definitions["face478"]["definitionId"]
+
+@pytest.mark.parametrize("prepared",["bbox"],indirect=True)
+def test_joint_bbox_expansion_accepts_points_outside_previous_support(prepared):
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+    _,root,session,identifier,head,_=prepared
+    args=(root,session,identifier,head["revision"],head["evidenceSha256"])
+    before=read_keypoint_editor(*args)
+    points=deepcopy(before["landmarks"])
+    for point in points["instances"][0]["points"]:
+        if point["xy"] is not None:point["xy"]=[1,1]
+    shrink=save_keypoint_revision(*args,points,support_boxes={"obj":[0,0,3,3]})
+    latest=(*args[:3],shrink["revision"],shrink["evidenceSha256"])
+    narrow=read_keypoint_editor(*latest)
+    points=deepcopy(narrow["landmarks"])
+    points["instances"][0]["points"][0].update(state="VISIBLE",xy=[5,1])
+    with pytest.raises(ValueError,match="KEYPOINT_SUPPORT_POINT_OUTSIDE"):
+        save_keypoint_revision(*latest,points,support_boxes={"obj":[0,0,4,3]})
+    assert read_keypoint_editor(*latest)==narrow
+    expanded=save_keypoint_revision(*latest,points,support_boxes={"obj":[0,0,7,3]})
+    saved=read_keypoint_editor(*args[:3],expanded["revision"],expanded["evidenceSha256"])
+    assert saved["objects"]==before["objects"] and saved["landmarks"]["instances"]==points["instances"]

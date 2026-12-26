@@ -15,6 +15,7 @@ class KeypointCanvasMixin:
         self.observation_context=self.observations=self.saved_observations=None
         self._keypoint_definitions = {}
         self.saved_support_objects = None
+        self.region_correction = False
         self.keypoint_selection = self._keypoint_gesture = self._keypoint_preview = None
         self.keypoint_show_points, self.keypoint_show_edges, self.keypoint_show_labels = True, True, False
         self._keypoint_render_source = None
@@ -22,7 +23,7 @@ class KeypointCanvasMixin:
         self._keypoint_render_tokens = {}
         self._keypoint_preview_render = None
 
-    def install_keypoints(self, content, context, *, attributes=None, observation_context=None, support_correction=False):
+    def install_keypoints(self, content, context, *, attributes=None, observation_context=None, support_correction=False, region_correction=False):
         if (self.image.isNull() or self.has_unfinished_geometry() or self._undo or self._redo
                 or self.mask_operation is not None or self.iste_pending_ai is not None
                 or self.keypoint_context is not None):
@@ -47,6 +48,10 @@ class KeypointCanvasMixin:
         if support_correction:
             if any(b.region_role!="BBOX_SUPPORT_ONLY" for b in context["bindings"].values()):
                 raise ValueError("KEYPOINT_SUPPORT_ROLE")
+            self.saved_support_objects=deepcopy(self.objects)
+        if region_correction:
+            if support_correction:raise ValueError("KEYPOINT_REGION_MUTATION_CONFLICT")
+            self.region_correction=True
             self.saved_support_objects=deepcopy(self.objects)
         self.landmarks=normalized
         self.saved_landmarks=deepcopy(normalized)
@@ -121,7 +126,7 @@ class KeypointCanvasMixin:
         return changed
 
     def keypoint_support_boxes(self):
-        if self.saved_support_objects is None:return None
+        if self.saved_support_objects is None or self.region_correction:return None
         from backend.studio.cv2d_keypoint_storage import _support_delta
         from backend.studio.cv2d_keypoint_policy import _rectangle
         ids=_support_delta(self.saved_support_objects,self.objects,set(self.keypoint_context["bindings"]))
@@ -131,27 +136,40 @@ class KeypointCanvasMixin:
                 x,y,w,h=_rectangle(obj);boxes[obj["id"]]=[x,y,x+w,y+h]
         return boxes or None
 
+    def keypoint_region_objects(self):
+        return deepcopy(self.objects) if self.region_correction and self.objects!=self.saved_support_objects else None
+
     def keypoint_context_for(self,objects):
         if self.saved_support_objects is None:
             if objects!=self.objects:raise ValueError("KEYPOINT_GEOMETRY_FENCED")
             return self.keypoint_context
         from dataclasses import replace
-        from backend.studio.cv2d_keypoint_storage import _support_delta
-        from backend.studio.cv2d_keypoint_policy import _rectangle
+        from backend.studio.cv2d_keypoint_storage import _support_delta,_region_delta
+        from backend.studio.cv2d_keypoint_policy import _rectangle,_mask_bbox
         base=self.keypoint_context
-        ids=_support_delta(self.saved_support_objects,objects,set(base["bindings"]))
+        ids=(_region_delta(self.saved_support_objects,objects,set(base["bindings"]),base["width"],base["height"])
+             if self.region_correction else _support_delta(self.saved_support_objects,objects,set(base["bindings"])))
         bindings=dict(base["bindings"])
         for obj in objects:
-            if obj["id"] in ids:bindings[obj["id"]]=replace(bindings[obj["id"]],bbox=_rectangle(obj))
+            if obj["id"] in ids:bindings[obj["id"]]=replace(bindings[obj["id"]],bbox=_mask_bbox(obj,base["width"],base["height"]) if self.region_correction else _rectangle(obj))
         return dict(base,bindings=bindings)
 
     def edit_keypoint_support(self,identifier,box):
         self._check_keypoint_edit(identifier)
-        if self.saved_support_objects is None or self.has_unfinished_geometry():
+        if self.saved_support_objects is None or self.region_correction or self.has_unfinished_geometry():
             raise ValueError("KEYPOINT_GEOMETRY_FENCED")
         from backend.studio.cv2d_keypoint_storage import _correct_support_boxes
         objects=_correct_support_boxes(dict(objects=self.objects,width=self.image.width(),
             height=self.image.height()),self.landmarks,{identifier:box})
+        changed=self._commit_draft(objects,landmarks=self.landmarks,keypoint_support=True)
+        if changed:self.changed.emit();self.update()
+        return changed
+
+    def edit_keypoint_region(self,identifier,obj,*,confirmed):
+        self._check_keypoint_edit(identifier)
+        if not self.region_correction or confirmed is not True or self.has_unfinished_geometry():
+            raise ValueError("KEYPOINT_GEOMETRY_FENCED")
+        objects=[deepcopy(obj) if o["id"]==identifier else o for o in self.objects]
         changed=self._commit_draft(objects,landmarks=self.landmarks,keypoint_support=True)
         if changed:self.changed.emit();self.update()
         return changed

@@ -33,7 +33,7 @@ from .cv2d_revision_draft import (
     _keypoint_intent_context, _intent_payload_row, _keypoint_iste_ancestor,
 )
 from .cv2d_keypoint_policy import (build_keypoint_evidence_set, _verify_keypoint_evidence_set, PROFILE,
-    EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION, _rectangle)
+    EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION, _rectangle, _mask_bbox, SEGMENTATION_PROFILES)
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .cv2d_policy_authority import verify_pins
 from .mock_catalog import MockCatalog, MockSession, workspace_for
@@ -352,6 +352,37 @@ def _support_correction_allowed(db,identifier,pins):
             and bool(pins) and all(json_object(raw)["taskProfile"]==PROFILE for raw in pins.values()))
 
 
+def _region_correction_allowed(db,identifier,pins):
+    """Existing true-contour semantics only; never mutate a replay-bound chain."""
+    asset=db.execute("SELECT kind FROM assets WHERE id=?",(identifier,)).fetchone()
+    return (asset is not None and asset["kind"]=="CANONICAL_IMAGE"
+            and has_geometry_intent(db,identifier)
+            and any(json_object(raw)["taskProfile"] in SEGMENTATION_PROFILES for raw in pins.values())
+            and (workspace_schema_family(db)!=9 or db.execute(
+                "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(identifier,)).fetchone() is None))
+
+
+def _region_delta(before,after,ids,width,height):
+    """Same-instance, same-class, same-representation contour correction."""
+    from .geometry import validate_objects
+    require(type(after) is list and len(before)==len(after),"KEYPOINT_REGION_IDENTITY")
+    changed=set()
+    for a,b in zip(before,after):
+        if a==b:continue
+        require(type(b) is dict and a["id"] in ids and
+                (a["id"],a["categoryId"])==(b.get("id"),b.get("categoryId")),
+                "KEYPOINT_REGION_IDENTITY")
+        # No hidden conversion between canonical polygon and exact RLE.
+        if a.get("geometryType")=="MASK":
+            require(b.get("geometryType")=="MASK" and set(a)==set(b),"KEYPOINT_REGION_REPRESENTATION")
+        else:
+            require(set(a)==set(b)=={"id","categoryId","points"},"KEYPOINT_REGION_REPRESENTATION")
+        require(validate_objects([b],width,height,{a["categoryId"]})==[b],"KEYPOINT_REGION_GEOMETRY")
+        _mask_bbox(b,width,height)
+        changed.add(a["id"])
+    return changed
+
+
 def _support_delta(before,after,ids):
     """Keep exact instance identity, order, categories and non-support fields."""
     require(len(before)==len(after),"KEYPOINT_SUPPORT_IDENTITY")
@@ -368,7 +399,11 @@ def _support_delta(before,after,ids):
 def _correct_support_boxes(revision,points,boxes):
     require(type(boxes) is dict and bool(boxes) and all(type(box) is list for box in boxes.values()),
             "KEYPOINT_SUPPORT_BOXES")
+    require(type(points) is dict and type(points.get("instances")) is list and
+            all(type(row) is dict and type(row.get("instanceId")) is str and type(row.get("points")) is list
+                for row in points["instances"]),"KEYPOINT_SUPPORT_CONTENT")
     rows={row["instanceId"]:row for row in points["instances"]}
+    require(len(rows)==len(points["instances"]),"KEYPOINT_SUPPORT_CONTENT")
     require(set(boxes)<=set(rows),"KEYPOINT_SUPPORT_IDENTITY")
     objects=[]
     for obj in revision["objects"]:
@@ -378,10 +413,14 @@ def _correct_support_boxes(revision,points,boxes):
                     "KEYPOINT_SUPPORT_BOXES")
             x0,y0,x1,y1=box
             require(0<=x0<x1<=revision["width"] and 0<=y0<y1<=revision["height"],"KEYPOINT_SUPPORT_BOXES")
-            require(rows[obj["id"]]["regionRole"]=="BBOX_SUPPORT_ONLY","KEYPOINT_SUPPORT_ROLE")
+            require(rows[obj["id"]].get("regionRole")=="BBOX_SUPPORT_ONLY","KEYPOINT_SUPPORT_ROLE")
             _rectangle(obj)
             for point in rows[obj["id"]]["points"]:
+                require(type(point) is dict and "xy" in point,"KEYPOINT_SUPPORT_CONTENT")
                 if point["xy"] is not None:
+                    require(type(point["xy"]) is list and len(point["xy"])==2 and
+                            all(type(v) in (float,int) and math.isfinite(v) for v in point["xy"]),
+                            "KEYPOINT_SUPPORT_CONTENT")
                     x,y=point["xy"]
                     require(x0<=x<x1 and y0<=y<y1,"KEYPOINT_SUPPORT_POINT_OUTSIDE")
             obj=dict(obj,points=[[float(x0),float(y0)],[float(x1),float(y0)],
@@ -402,8 +441,9 @@ def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha)
                                            descriptor,taxonomy,expected_evidence_sha,for_editor=True)
             observations=_observation_context(descriptor,taxonomy,revision,result)
             allowed=_support_correction_allowed(db,identifier,pins)
+            region_allowed=_region_correction_allowed(db,identifier,pins)
             anchor=revision["objects"]
-            if allowed:
+            if allowed or region_allowed:
                 first=db.execute("""SELECT MIN(revision) FROM cv2d_revision_drafts WHERE asset_id=?
                     AND json_extract(CAST(evidence AS TEXT),'$.schemaVersion') IN (?,?,?)""",
                     (identifier,EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION)).fetchone()[0]
@@ -414,7 +454,7 @@ def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha)
                                         descriptor,taxonomy,proof["evidence_sha"])
                     anchor=historical["objects"]
             return {**result,"image":asset["canonical_blob"],"objects":revision["objects"],
-                    "anchorObjects":anchor,"supportCorrection":allowed,
+                    "anchorObjects":anchor,"supportCorrection":allowed,"regionCorrection":region_allowed,
                     "landmarks":json_object(result["evidence"])["landmarkContent"],
                     "attributes":revision["attributes"],
                     "observationContext":observations}
@@ -434,14 +474,19 @@ def _historical_revision(db,identifier,revision,number,observation_context):
         row=db.execute("SELECT policies FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
                        (identifier,revision["annotationRevision"])).fetchone()
         pins={sha:canonical(value) for sha,value in json_object(row["policies"]).items()}
-        require(_support_correction_allowed(db,identifier,pins),"KEYPOINT_HISTORY_CONTEXT_CHANGED")
-        _support_delta(revision["objects"],objects,set(observation_context["instance_ids"]))
+        ids=set(observation_context["instance_ids"])
+        if _support_correction_allowed(db,identifier,pins):
+            _support_delta(revision["objects"],objects,ids)
+        elif _region_correction_allowed(db,identifier,pins):
+            # The historical revision is verified with its own intent and bbox.
+            _region_delta(revision["objects"],objects,ids,revision["width"],revision["height"])
+        else:raise ValueError("KEYPOINT_HISTORY_CONTEXT_CHANGED")
     _check_observations(observation_context,revision["attributes"],attributes)
     return dict(revision,annotationRevision=number,objects=objects,attributes=attributes)
 
 
 def read_keypoint_history_revision(root,session,identifier,expected,expected_evidence_sha,
-                                   *,target_revision,target_evidence_sha):
+                                   *,target_revision,target_evidence_sha,include_observations=False):
     """Read a verified historical point revision against an exact current head."""
     root=_directory(root)
     _verify_fenced_scopes(root)
@@ -454,6 +499,13 @@ def read_keypoint_history_revision(root,session,identifier,expected,expected_evi
             historical=_historical_revision(db,identifier,revision,target_revision,observations)
             result,_,_=_verified_revision(db,session,authority,identifier,historical,provenance,
                                           descriptor,taxonomy,target_evidence_sha)
+            if include_observations:
+                from .typed_attributes import observation_definitions
+                ids={r["instanceId"] for r in json_object(result["evidence"])["landmarkContent"]["instances"]}
+                definitions=observation_definitions(observations["snapshot"],historical["objects"],ids)
+                values=historical["attributes"]["instances"]
+                result["observations"]={identifier:{d["attributeId"]:values.get(identifier,{}).get(d["attributeId"])
+                    for d in fields} for identifier,fields in definitions.items() if fields}
             return result
 
 
@@ -491,10 +543,11 @@ def read_keypoint_history(root,session,identifier,expected,expected_evidence_sha
 
 
 def save_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,content,
-                           *,attributes=None,support_boxes=None,checkpoint=lambda phase:None):
-    """Append points, permitted bbox support corrections and observations in one DRAFT."""
+                           *,attributes=None,support_boxes=None,region_objects=None,region_confirmed=False,checkpoint=lambda phase:None):
+    """Append points, permitted support/contour corrections and observations in one DRAFT."""
     return _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,
-                                     content=content,attributes=attributes,support_boxes=support_boxes,checkpoint=checkpoint)
+                                     content=content,attributes=attributes,support_boxes=support_boxes,region_objects=region_objects,
+                                     region_confirmed=region_confirmed,checkpoint=checkpoint)
 
 
 def restore_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
@@ -505,7 +558,8 @@ def restore_keypoint_revision(root,session,identifier,expected,expected_evidence
 
 
 def _append_keypoint_revision(root,session,identifier,expected,expected_evidence_sha,*,
-                              content=None,target=None,attributes=None,support_boxes=None,import_request=None,preview_sha=None,confirmed=False,checkpoint):
+                              content=None,target=None,attributes=None,support_boxes=None,region_objects=None,region_confirmed=False,
+                              import_request=None,preview_sha=None,confirmed=False,checkpoint):
     if preview_readonly_active():
         raise PermissionError("COCO_PREVIEW_WRITE_FORBIDDEN")
     root=_directory(root)
@@ -553,14 +607,38 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                     points=past_value["landmarkContent"]
                 attributes=revision["attributes"] if attributes is None else _check_observations(observations,revision["attributes"],attributes)
                 ancestor=current.get("isteAncestor")
+                require(not (support_boxes is not None and region_objects is not None),"KEYPOINT_REGION_MUTATION_CONFLICT")
+                if region_objects is not None:
+                    require(target is None and import_request is None and region_confirmed is True
+                            and _region_correction_allowed(db,identifier,pins) and ancestor is None,
+                            "KEYPOINT_REGION_CORRECTION_FENCED")
+                    require(bool(_region_delta(revision["objects"],region_objects,set(observations["instance_ids"]),
+                                               revision["width"],revision["height"])),"KEYPOINT_REGION_UNCHANGED")
+                    objects=region_objects
                 if target is None:
-                    raw,_=build_keypoint_evidence_set(descriptor,taxonomy,revision,claims,content,
-                                                     geometry_intent=intent,iste_ancestor=ancestor)
+                    # A draft's content pin must match the source revision. Geometry
+                    # and landmark coordinates are then validated together against
+                    # the proposed support, not the superseded bbox.
+                    require(type(content) is dict and content.get("baseRevisionContentSha256")==_revision(descriptor,taxonomy,revision)[3],
+                            "KEYPOINT_BASE_REVISION_MISMATCH")
+                    if support_boxes is not None:
+                        require(import_request is None and _support_correction_allowed(db,identifier,pins),
+                                "KEYPOINT_SUPPORT_CORRECTION_FENCED")
+                        objects=_correct_support_boxes(revision,content,support_boxes)
+                    proposed=dict(revision,objects=objects)
+                    proposed_intent=intent
+                    if intent is not None and objects!=revision["objects"]:
+                        hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
+                               for k,v in json_object(intent[0])["objects"].items()}
+                        legacy_pins={k:v for k,v in pins.items() if json_object(v)["taskProfile"]!=PROFILE}
+                        proof=build_geometry_intent(descriptor,taxonomy,proposed,legacy_pins,hints)
+                        proposed_intent=(proof,digest(proof))
+                    content=dict(content,baseRevisionContentSha256=_revision(descriptor,taxonomy,proposed)[3])
+                    raw,_=build_keypoint_evidence_set(descriptor,taxonomy,proposed,claims,content,
+                                                     geometry_intent=proposed_intent,iste_ancestor=ancestor)
                     points=json_object(raw)["landmarkContent"]
-                if support_boxes is not None:
-                    require(target is None and import_request is None and _support_correction_allowed(db,identifier,pins),
-                            "KEYPOINT_SUPPORT_CORRECTION_FENCED")
-                    objects=_correct_support_boxes(revision,points,support_boxes)
+                elif support_boxes is not None:
+                    raise ValueError("KEYPOINT_SUPPORT_CORRECTION_FENCED")
                 number=expected+1
                 studio._insert_revision(db,identifier,number,"DRAFT",objects,"local-annotator",
                      disposition=revision["imageDisposition"],attributes=attributes,

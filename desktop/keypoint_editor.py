@@ -35,6 +35,8 @@ class KeypointHistoryDialog(QDialog):
         self.note.setWordWrap(True);layout.addWidget(self.note)
         self.rows=QListWidget();layout.addWidget(self.rows,1)
         self.summary=QLabel();self.summary.setWordWrap(True);layout.addWidget(self.summary)
+        self.observations=QListWidget();self.observations.setAccessibleName("Наблюдения выбранной ревизии")
+        layout.addWidget(self.observations,1);self.observations.hide()
         nav=QHBoxLayout()
         self.previous=QPushButton("Назад");self.next=QPushButton("Далее")
         nav.addWidget(self.previous);nav.addWidget(self.next);layout.addLayout(nav)
@@ -77,16 +79,20 @@ class KeypointHistoryDialog(QDialog):
     def _selection_changed(self,current,previous):
         target=current.data(Qt.ItemDataRole.UserRole) if current else None
         self.target=None
-        self.summary.clear()
+        self.summary.clear();self.observations.clear();self.observations.hide()
         if target:
             try:
                 proof=read_keypoint_history_revision(*self.context,target_revision=target[0],
-                                                     target_evidence_sha=target[1])
+                                                     target_evidence_sha=target[1],include_observations=True)
                 content=json.loads(proof["evidence"])["landmarkContent"]
                 rows=content["instances"]
                 counts=Counter(p["state"] for row in rows for p in row["points"])
                 detail=" · ".join(f"{state}: {count}" for state,count in sorted(counts.items()))
                 self.summary.setText(f"Экземпляров: {len(rows)} · {detail}")
+                for identifier,fields in sorted(proof["observations"].items()):
+                    for name,state in sorted(fields.items()):
+                        self.observations.addItem(f"{identifier} · {name}: {OBSERVATION_LABELS.get(state,'Не заполнено')}")
+                self.observations.setVisible(self.observations.count()>0)
                 if target[0]!=self.context[3]:self.target=target
             except Exception as exc:
                 self.summary.setText(f"Ревизия не прошла проверку: {exc}")
@@ -141,6 +147,7 @@ class KeypointPanel(QWidget):
         self.history.setToolTip("Просмотреть проверенную историю и восстановить черновик")
         self.validate=QPushButton("Проверить точки")
         self.coco_preview=QPushButton("Просмотр COCO…")
+        self.region_edit=QPushButton("Редактировать область Polygon/RLE…")
         self.support_edit=QPushButton("Изменить опорный прямоугольник…")
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save")
         self.approved_export=QPushButton("Экспорт проверенной COCO-ревизии…")
@@ -190,7 +197,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.support_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.project_materials,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.support_edit,self.region_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.project_materials,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.observation_editor,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -211,6 +218,7 @@ class KeypointPanel(QWidget):
         self.submit_revision.clicked.connect(self._submit_managed)
         self.dataset_export.clicked.connect(self._export_dataset)
         self.support_edit.clicked.connect(self._edit_support)
+        self.region_edit.clicked.connect(self._edit_region)
         self.coco_import.clicked.connect(self._open_coco_import)
         self.hflip_preview.clicked.connect(self._open_hflip_preview)
         self.augment.clicked.connect(self._augment)
@@ -244,6 +252,8 @@ class KeypointPanel(QWidget):
         view=read_keypoint_editor(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
         self.anchor_objects=view["anchorObjects"]
         self.support_correction=view["supportCorrection"]
+        self.region_correction=view["regionCorrection"]
+        self.iste_ancestor=view.get("isteAncestor") is not None
         self.canvas.categories={o["categoryId"]:o["categoryId"] for o in view["objects"]}
         self.canvas.colors={k:QColor("#65ae91") for k in self.canvas.categories}
         self.canvas.set_asset(view["image"],view["objects"])
@@ -253,7 +263,7 @@ class KeypointPanel(QWidget):
         enabled=any(fields.values())
         self.canvas.install_keypoints(view["landmarks"],view["editorContext"],
             attributes=view["attributes"] if enabled else None,observation_context=context if enabled else None,
-            support_correction=self.support_correction)
+            support_correction=self.support_correction,region_correction=self.region_correction)
         self.instance.blockSignals(True);self.instance.clear()
         self.schema_choice.blockSignals(True);self.schema_choice.clear()
         objects={o["id"]:o for o in view["objects"]}
@@ -364,7 +374,8 @@ class KeypointPanel(QWidget):
         if index>=0:self.observation_field.setCurrentIndex(index)
         self.observation_field.blockSignals(False)
         self.observation_hint.setText("Ручная разметка видимого действия. UNKNOWN и NOT_ASSESSABLE не означают ABSENT."
-            if fields else "Нет допущенных атрибутов для выбранного экземпляра.")
+            if fields else ("Наблюдения защищены исходной ISTE-ревизией." if self.iste_ancestor
+                            else "Нет допущенных атрибутов для выбранного экземпляра."))
         self._observation_selected()
 
     def _observation_selected(self,*_):
@@ -440,6 +451,8 @@ class KeypointPanel(QWidget):
         self.submit_revision.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
         self.dataset_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.project_materials.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
+        self.region_edit.setEnabled(editable and self.region_correction)
+        self.region_edit.setToolTip("Редактирование контура того же объекта; активная ISTE-цепочка защищена")
         self.support_edit.setEnabled(editable and self.support_correction)
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
             if self.support_correction else "Только BBOX_SUPPORT_ONLY исходного материала; Geometry Intent, ISTE и производные защищены")
@@ -545,6 +558,25 @@ class KeypointPanel(QWidget):
             self._switch_material(self.root,chosen["id"],chosen["revision"],chosen["evidence_sha"])
         except Exception as exc:self.status.setText(f"Не удалось открыть материал: {exc}")
 
+    def open_augmentation_operations(self):
+        """Expose the frozen operation policy in the normal MOCK entry."""
+        if not self.augment.isEnabled():return
+        dialog=QDialog(self.host);dialog.setWindowTitle("Keypoints · Аугментация")
+        dialog.setObjectName("keypoint_augmentation_operations")
+        layout=QVBoxLayout(dialog)
+        for title,reason in (
+            ("HFLIP · Горизонтальное отражение","Проверка утверждённой схемы и родительского одобрения."),
+            ("VFLIP · Вертикальное отражение","Нет утверждённой политики вертикального отражения."),
+            ("Rotation · 90° / 180° / 270°","Нет утверждённой политики поворота и доказательства происхождения."),
+            ("Crop · Обрезка","Нет утверждённой политики потери supervision и происхождения точек."),
+        ):
+            row=QPushButton(title);row.setObjectName("keypoint_augmentation_"+title.split()[0])
+            row.setEnabled(title.startswith("HFLIP"));row.setToolTip(reason);layout.addWidget(row)
+            label=QLabel(reason);label.setWordWrap(True);layout.addWidget(label)
+            if row.isEnabled():row.clicked.connect(dialog.accept)
+        close=QPushButton("Закрыть");close.clicked.connect(dialog.reject);layout.addWidget(close)
+        if dialog.exec()==QDialog.DialogCode.Accepted and self.augment.isEnabled():self._augment()
+
     def _augment(self):
         from backend.studio.cv2d_keypoint_augmentation import augment_keypoint_snapshot
         from desktop.keypoint_augmentation import KeypointAugmentationDialog
@@ -591,6 +623,53 @@ class KeypointPanel(QWidget):
             self.status.setText("Создан производный черновик" if base is not None else f'Создан производный черновик · {result["destination"]}')
         except Exception as exc:
             self.status.setText(f'Результат сохранён в {result["destination"]}, но открыть его не удалось: {exc}')
+
+    def _edit_region(self):
+        from copy import deepcopy
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QDialogButtonBox,QSpinBox
+        from desktop.app import Canvas
+        if not self.region_edit.isEnabled():return
+        selection=self.canvas.keypoint_selection
+        identifier=selection[0]
+        head=(self.root,self.identifier,self.revision,self.evidence_sha)
+        point_generation=self.canvas.landmarks
+        original=next(o for o in self.canvas.objects if o["id"]==identifier)
+        dialog=QDialog(self.host);dialog.setObjectName("keypoint_region_editor")
+        dialog.setWindowTitle("Область объекта · Polygon/RLE");dialog.resize(780,620)
+        layout=QVBoxLayout(dialog)
+        editor=Canvas();editor.categories=dict(self.canvas.categories);editor.colors=dict(self.canvas.colors)
+        editor.category=original["categoryId"]
+        editor._install_asset_image(QImage(self.canvas.image),[deepcopy(original)])
+        editor.set_overlay("POLYGON",0)
+        tools=QHBoxLayout();layout.addLayout(tools)
+        mask=original.get("geometryType")=="MASK"
+        for title,mode in (("Кисть","BRUSH"),("Ластик","ERASER")) if mask else (("Вершины","MOVE"),("Вставить вершину","INSERT"),("Удалить вершину","DELETE")):
+            button=QPushButton(title);button.clicked.connect(lambda checked=False,m=mode:editor.set_tool(m));tools.addWidget(button)
+        editor.set_tool("BRUSH" if mask else "MOVE")
+        if mask:
+            radius=QSpinBox();radius.setRange(1,100);radius.setValue(5)
+            editor.brush_radius=radius.value();radius.valueChanged.connect(lambda value:setattr(editor,"brush_radius",value))
+            tools.addWidget(radius)
+        for title,action in (("Отменить",editor.undo),("Повторить",editor.redo)):
+            button=QPushButton(title);button.clicked.connect(action);tools.addWidget(button)
+        layout.addWidget(editor,1)
+        note=QLabel();note.setWordWrap(True);editor.editBlocked.connect(note.setText);layout.addWidget(note)
+        confirm=QCheckBox("Контур того же объекта; тип и назначение не изменились")
+        confirm.setObjectName("keypoint_region_confirm");layout.addWidget(confirm)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        ok=buttons.button(QDialogButtonBox.StandardButton.Ok);ok.setEnabled(False)
+        confirm.toggled.connect(ok.setEnabled);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        try:
+            if (not confirm.isChecked() or editor.has_unfinished_geometry() or len(editor.objects)!=1
+                    or head!=(self.root,self.identifier,self.revision,self.evidence_sha)
+                    or selection!=self.canvas.keypoint_selection or point_generation is not self.canvas.landmarks
+                    or not self.region_edit.isEnabled()):
+                raise ValueError("KEYPOINT_REGION_CONTEXT_CHANGED")
+            self.canvas.edit_keypoint_region(identifier,editor.objects[0],confirmed=True)
+        except Exception as exc:self.status.setText(str(exc))
 
     def _edit_support(self):
         from PySide6.QtWidgets import QDialogButtonBox,QFormLayout
@@ -848,7 +927,8 @@ class KeypointPanel(QWidget):
             with current(self.managed_base,self.root) if self.managed_base else nullcontext():
                 result=save_keypoint_revision(self.root,self.session,self.identifier,self.revision,
                     self.evidence_sha,self.canvas.landmarks,attributes=self.canvas.observations,
-                    support_boxes=self.canvas.keypoint_support_boxes())
+                    support_boxes=self.canvas.keypoint_support_boxes(),region_objects=self.canvas.keypoint_region_objects(),
+                    region_confirmed=self.region_correction)
         except Exception as exc:
             self.status.setText(str(exc));return
         self._reload_saved(result,selection,query)

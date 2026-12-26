@@ -1865,6 +1865,14 @@ def test_native_observation_points_atomic_revision_history_restore(tmp_path,fami
         saved=read_keypoint_editor(root,session,identifier,editor.revision,editor.evidence_sha)
         assert saved["attributes"]==candidate and saved["objects"]==expected_objects
         assert saved["landmarks"]["instances"]==landmarks["instances"] and not saved["trainingEligible"]
+        from desktop.keypoint_editor import KeypointHistoryDialog
+        dialog=KeypointHistoryDialog(window,root,session,identifier,editor.revision,editor.evidence_sha)
+        assert any("AU-demo" in dialog.observations.item(i).text() and "PRESENT" in
+                   dialog.observations.item(i).text() for i in range(dialog.observations.count()))
+        dialog.rows.setCurrentRow(1)
+        assert any("AU-demo" in dialog.observations.item(i).text() and "UNKNOWN" in
+                   dialog.observations.item(i).text() for i in range(dialog.observations.count()))
+        dialog.close()
         # Navigation crosses instance boundaries and wraps without editing.
         first=editor.canvas._keypoint_row("face-a")["points"][0]["id"]
         second=editor.canvas._keypoint_row("face-b")["points"][0]["id"]

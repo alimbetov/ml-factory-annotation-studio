@@ -1006,18 +1006,24 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 from backend.studio.cv2d_keypoint_storage import _support_delta
                 if self.saved_support_objects is None or landmarks!=self.landmarks or observations is not None:
                     raise ValueError("KEYPOINT_GEOMETRY_FENCED")
-                changed=_support_delta(self.objects,objects,set(self.keypoint_context["bindings"]))
-                for identifier in changed:self._check_keypoint_edit(identifier)
-                # Reuse the authoritative support rectangle/located-point check.
-                from backend.studio.cv2d_keypoint_policy import _rectangle
-                from backend.studio.cv2d_keypoint_storage import _correct_support_boxes
-                boxes={}
-                for obj in objects:
-                    if obj["id"] in changed:
-                        x,y,w,h=_rectangle(obj);boxes[obj["id"]]=[x,y,x+w,y+h]
-                if boxes and _correct_support_boxes(dict(objects=self.objects,width=self.image.width(),
-                        height=self.image.height()),landmarks,boxes)!=objects:
-                    raise ValueError("KEYPOINT_SUPPORT_IDENTITY")
+                if self.region_correction:
+                    from backend.studio.cv2d_keypoint_storage import _region_delta
+                    changed=_region_delta(self.objects,objects,set(self.keypoint_context["bindings"]),
+                                          self.image.width(),self.image.height())
+                    for identifier in changed:self._check_keypoint_edit(identifier)
+                else:
+                    changed=_support_delta(self.objects,objects,set(self.keypoint_context["bindings"]))
+                    for identifier in changed:self._check_keypoint_edit(identifier)
+                    # Reuse the authoritative support rectangle/located-point check.
+                    from backend.studio.cv2d_keypoint_policy import _rectangle
+                    from backend.studio.cv2d_keypoint_storage import _correct_support_boxes
+                    boxes={}
+                    for obj in objects:
+                        if obj["id"] in changed:
+                            x,y,w,h=_rectangle(obj);boxes[obj["id"]]=[x,y,x+w,y+h]
+                    if boxes and _correct_support_boxes(dict(objects=self.objects,width=self.image.width(),
+                            height=self.image.height()),landmarks,boxes)!=objects:
+                        raise ValueError("KEYPOINT_SUPPORT_IDENTITY")
             normalized,normalized_size=normalize_content_with_size(landmarks,**self.keypoint_context_for(objects))
             before={r["instanceId"]:r for r in self.keypoint_rows()}
             for row in normalized["instances"]:
@@ -5392,7 +5398,7 @@ class StudioWindow(QMainWindow):
     def open_augmentation(self):
         state, message=self.augmentation_entry()
         if state=="KEYPOINTS":
-            self.keypoint_panel.augment.click()
+            self.keypoint_panel.open_augmentation_operations()
             return
         if self.keypoint_panel is not None:
             self.status.setText(message)
