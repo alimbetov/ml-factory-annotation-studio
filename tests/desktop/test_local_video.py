@@ -1,5 +1,6 @@
 """Local video -> verified PTS -> Qt annotation -> augmentation -> COCO."""
 from __future__ import annotations
+from qt_worker_wait import worker_tick
 
 import io
 import json
@@ -136,7 +137,7 @@ def test_qt_video_import_roi_sara_coco_backup_and_reopen(tmp_path, ffmpeg, qt_ap
     def wait_job(expected_change=None):
         until = time.monotonic() + 30
         while time.monotonic() < until:
-            QTest.qWait(20)
+            worker_tick(20)
             if warnings or (window._job is None and
                             (expected_change is None or window.asset["id"] != expected_change)):
                 break

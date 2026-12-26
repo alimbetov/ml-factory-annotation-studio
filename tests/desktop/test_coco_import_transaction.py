@@ -1,3 +1,4 @@
+from qt_worker_wait import worker_tick
 import json
 import sqlite3
 import pytest
@@ -123,7 +124,7 @@ def test_actual_qt_coco_entry_mapping_and_confirmation(material,tmp_path,monkeyp
         QTest.mouseClick(window.coco_import_btn,Qt.MouseButton.LeftButton)
         deadline=time.monotonic()+20
         while (window._job is not None or not clicked) and time.monotonic()<deadline:
-            QTest.qWait(20)
+            worker_tick(20)
         assert window._job is None and clicked and not errors,errors
         assert seen==["COCO image","Сопоставление класса"]
         saved=studio.get_asset(asset["id"])

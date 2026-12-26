@@ -1,4 +1,5 @@
 """Cooperative cancel, publication boundary and real Qt worker failure/retry."""
+from qt_worker_wait import worker_tick
 import threading
 
 import pytest
@@ -56,7 +57,7 @@ def test_worker_failure_and_retry_keep_gui_alive(tmp_path, monkeypatch):
         for _ in range(1000):
             if window._job is None:
                 return
-            QTest.qWait(10)
+            worker_tick(10)
         pytest.fail("worker timeout")
 
     try:
@@ -121,7 +122,7 @@ def test_worker_startup_failure_recovers_gui_and_allows_retry(tmp_path, monkeypa
         for _ in range(1000):
             if window._job is None:
                 break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and completed == [42]
         assert window.splitter.isEnabled() and window.acceptDrops()
         assert window.editor_toolbar.isEnabled()
@@ -160,7 +161,7 @@ def test_worker_cancel_button_restores_controls(tmp_path, monkeypatch):
         for _ in range(1000):
             if window._job is None:
                 break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and not completed and not errors
         assert window.splitter.isEnabled() and window.acceptDrops()
         assert window.editor_toolbar.isEnabled()
@@ -169,6 +170,41 @@ def test_worker_cancel_button_restores_controls(tmp_path, monkeypatch):
     finally:
         release.set()
         if window._job:
+            window._job.wait(5000)
+            app.processEvents()
+        window.close()
+
+
+def test_worker_polling_does_not_starve_python_thread(tmp_path, monkeypatch):
+    """Real Qt job must progress while the GUI waits, including queued completion."""
+    import time
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow(Studio(tmp_path / "work"))
+    errors, completed = [], []
+    monkeypatch.setattr(window, "show_error", lambda error: errors.append(str(error)))
+    window.show()
+
+    def operation(control):
+        # Many short blocking steps model the repeated GIL reacquisition of
+        # SQLite I/O. No fake result, worker replacement, or changed timeout
+        # in any retained application scenario.
+        for _ in range(1000):
+            control.checkpoint()
+            time.sleep(.001)
+        return 1000
+
+    try:
+        window.start_job("worker polling regression", operation, completed.append)
+        deadline = time.monotonic() + 6
+        while window._job is not None and time.monotonic() < deadline:
+            worker_tick(10)
+        assert window._job is None, "Worker starved while processing GUI events"
+        assert completed == [1000] and not errors
+        assert window.splitter.isEnabled() and window.editor_toolbar.isEnabled()
+    finally:
+        if window._job is not None:
+            window._job.control.cancel()
             window._job.wait(5000)
             app.processEvents()
         window.close()

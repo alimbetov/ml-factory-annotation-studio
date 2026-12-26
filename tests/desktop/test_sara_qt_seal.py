@@ -1,4 +1,5 @@
 """SEAL.3: Qt button/worker routes, deterministic modal responses; not physical UAT."""
+from qt_worker_wait import worker_tick
 import io
 import time
 import json
@@ -26,7 +27,7 @@ def wait(app,window,warnings,predicate=lambda:True):
     while time.monotonic()<deadline:
         app.processEvents()
         if warnings or (window._job is None and predicate()):break
-        QTest.qWait(15)
+        worker_tick(15)
     assert not warnings,warnings
     assert window._job is None and predicate(),"Qt worker or transition did not finish"
 

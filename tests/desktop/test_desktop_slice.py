@@ -1,5 +1,6 @@
 """Exercise real Qt widgets, persisted revisions and an independently read COCO export."""
 from __future__ import annotations
+from qt_worker_wait import worker_tick
 
 import concurrent.futures
 import io
@@ -88,7 +89,7 @@ def test_actual_qt_flow_with_historical_rotation_fixture_and_coco(tmp_path, qt_a
         for _ in range(1000):
             if window._job is None:
                 return
-            QTest.qWait(10)
+            worker_tick(10)
         pytest.fail("Background job did not finish")
 
     assert window.findChild(type(window.save_btn), "import_button").isVisible()

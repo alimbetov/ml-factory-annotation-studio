@@ -1,4 +1,5 @@
 """Actual Studio and independent COCO decoding with asymmetric synthetic source."""
+from qt_worker_wait import worker_tick
 import io,json,zipfile
 import numpy as np
 import pytest
@@ -104,7 +105,6 @@ def test_service_gate_and_stale_draft_approval(tmp_path):
 
 def test_qt_approval_gate_and_actual_overlay(tmp_path):
     from PySide6.QtWidgets import QApplication
-    from PySide6.QtTest import QTest
     from PySide6.QtCore import Qt
     from desktop.app import StudioWindow
     app=QApplication.instance() or QApplication([])
@@ -124,7 +124,7 @@ def test_qt_approval_gate_and_actual_overlay(tmp_path):
         window.load_asset(historical["id"])
         for _ in range(1000):
             if window._job is None:break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and window.asset["parentId"]==root["id"]
         assert not any(x.isEnabled() for x in controls)
         for idx,mask in enumerate((a,b)):

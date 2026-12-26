@@ -1,4 +1,5 @@
 """Actual Qt widget interactions on a bound MOCK project. No physical OS or ML accuracy claim."""
+from qt_worker_wait import worker_tick
 import copy
 import time
 
@@ -346,7 +347,7 @@ def test_ai_polygon_preview_confirm_reject(editor,monkeypatch):
         press(window.contour_ai_btn)
         for i in range(1000):
             if window._job is None:break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and not errors
         assert canvas.contour_preview is None
         if len(calls)==1: assert canvas.objects==original
@@ -403,7 +404,7 @@ def test_contrast_button_no_model_preview_and_undo(editor,monkeypatch,mode,expan
     assert choices==["К центру (сжать)","От центра (расширить)","В обе стороны"]
     for _ in range(1000):
         if window._job is None:break
-        QTest.qWait(10)
+        worker_tick(10)
     assert window._job is None and not errors
     assert canvas.objects!=original and canvas.contour_preview is None
     assert len(canvas.objects[0]["points"])==4
@@ -1331,7 +1332,7 @@ def review_dialogs(editor):
 def wait_for_editor_job(window, errors):
     deadline = time.monotonic() + 60
     while window._job is not None and time.monotonic() < deadline:
-        QTest.qWait(10)
+        worker_tick(10)
     assert window._job is None and not errors, (errors, window.status.text())
 
 

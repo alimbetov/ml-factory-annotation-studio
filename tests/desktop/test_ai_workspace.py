@@ -1,4 +1,5 @@
 """Qt proposal UI contract, explicitly synthetic; actual SAM worker qualification separate."""
+from qt_worker_wait import worker_tick
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -25,7 +26,7 @@ def test_ai_ui_accept_and_reset(tmp_path,monkeypatch):
         QTest.mouseClick(window.ai_run,Qt.MouseButton.LeftButton)
         for _ in range(1000):
             if window._job is None: break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None
         assert window.ai_proposal is not None and not window.canvas.ai_preview.isNull()
         assert window.studio.get_asset("demo-image")["revision"]==0
@@ -59,7 +60,7 @@ def test_ai_failure_manual_fallback_save_reopen(tmp_path,monkeypatch):
         QTest.mouseClick(window.ai_run,Qt.MouseButton.LeftButton)
         for _ in range(1000):
             if window._job is None: break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and errors
         assert window.ai_proposal is None and not window.ai_accept.isEnabled()
         assert window.studio.get_asset("demo-image")["revision"]==0

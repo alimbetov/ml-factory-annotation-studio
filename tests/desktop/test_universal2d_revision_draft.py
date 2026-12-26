@@ -1,4 +1,5 @@
 """Actual workspace DRAFT persistence, no approval or submission shortcuts."""
+from qt_worker_wait import worker_tick
 import sqlite3
 import pytest
 from PIL import Image
@@ -841,7 +842,7 @@ def test_mock_window_runtime_intent_save_reopen(tmp_path,monkeypatch):
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
                 app.processEvents()
-                QTest.qWait(10)
+                worker_tick(10)
             assert window._job is None and not errors
             assert window.asset["revision"]==result["asset"]["revision"]+1
             expected={"object1":{"intent":"UNKNOWN","sourceTool":"UNKNOWN"}}
@@ -1214,7 +1215,7 @@ def test_v8_new_local_source_registration_is_not_submission(tmp_path,monkeypatch
             deadline=time.monotonic()+30
             while w._job is not None and time.monotonic()<deadline:
                 app.processEvents()
-                QTest.qWait(10)
+                worker_tick(10)
             assert w._job is None and not errors,errors
             with transaction(studio.db_path) as db:
                 mapping=resolve(db,studio._asset(db,target["id"]),session)
@@ -1279,7 +1280,7 @@ def test_eng_b1_actual_selected_draft_aabb_read_only(tmp_path,monkeypatch,kind):
             deadline=time.monotonic()+30
             while (window._job is not None or window._derived_timer.isActive() or window._derived_refresh_pending) and time.monotonic()<deadline:
                 app.processEvents()
-                QTest.qWait(10)
+                worker_tick(10)
             assert window._job is None and not errors,errors
         try:
             window.show()
@@ -1345,7 +1346,7 @@ def test_eng_r3_development_selector_actual_worker(tmp_path,monkeypatch,mode):
         def idle():
             deadline=time.monotonic()+30
             while time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
                 if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:break
             assert window._job is None and not errors,errors
         try:
@@ -1447,7 +1448,7 @@ def test_eng_c1_ellipse_actual_worker_versioned_draft(tmp_path,monkeypatch,close
             QTest.mouseRelease(w.canvas,Qt.MouseButton.LeftButton,pos=b)
             deadline=time.monotonic()+30
             while w._job is not None and time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             assert w._job is None and not errors,errors
             assert len(w.canvas.objects)==1 and len(w.canvas._undo)==1
             obj=w.canvas.objects[0]
@@ -1502,7 +1503,7 @@ def test_eng_c2_freehand_actual_worker_and_versioned_save(tmp_path,monkeypatch,c
             QTest.mouseRelease(w.canvas,Qt.MouseButton.LeftButton,pos=points[-1])
             deadline=time.monotonic()+30
             while w._job is not None and time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             assert w._job is None and not errors,errors
             assert len(w.canvas.objects)==1 and len(w.canvas._undo)==1
             obj=w.canvas.objects[0]
@@ -1714,7 +1715,7 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
                 app.processEvents()
-                QTest.qWait(10)
+                worker_tick(10)
             assert window._job is None and not errors,errors
         try:
             window.resize(1440,900)
@@ -1931,7 +1932,7 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
         def idle():
             deadline=time.monotonic()+30
             while time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
                 if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:
                     break
             assert window._job is None and not window._derived_timer.isActive()
@@ -2000,7 +2001,7 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
                 try:
                     deadline=time.monotonic()+10
                     while not entered.is_set() and time.monotonic()<deadline:
-                        app.processEvents();QTest.qWait(10)
+                        app.processEvents();worker_tick(10)
                     assert entered.is_set() and window._job is not None
                     assert window.job_cancel.isEnabled()
                     QTest.mouseClick(window.job_cancel,Qt.MouseButton.LeftButton)
@@ -2067,7 +2068,7 @@ def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch,close_test_
             window.overlay.setCurrentIndex(window.overlay.findData("SEMANTIC_MAP"))
             deadline=time.monotonic()+30
             while time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
                 if window._job is None and not window._derived_timer.isActive() and not window._derived_refresh_pending:break
             assert window._job is None and not errors,errors
             result=window.canvas._current_derived_view()
@@ -2214,7 +2215,7 @@ def test_iste_manual_candidate_actual_history_save(tmp_path,monkeypatch,mode,exp
         def idle():
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             assert window._job is None and not errors,errors
         try:
             window.resize(1440,900);window.show();window.open_page(window.editor_page)
@@ -2738,7 +2739,7 @@ def test_iste_ai_actual_client_pending_preview_undo_save(tmp_path,monkeypatch,mu
                         break
                 elif now>=deadline:
                     break
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             if window._job is not None:
                 import sys, traceback
                 job=window._job
@@ -3086,7 +3087,7 @@ def test_v7_native_shapes(tmp_path,monkeypatch,close_test_editor,tool):
             for pos in points[1:]:QTest.mouseMove(c,pos)
             QTest.mouseRelease(c,left,pos=points[-1])
             deadline=time.monotonic()+20
-            while w._job is not None and time.monotonic()<deadline:QTest.qWait(10)
+            while w._job is not None and time.monotonic()<deadline:worker_tick(10)
             assert not errors and len(c.objects)==1 and w.dirty,(errors,w.status.text())
             expected=copy.deepcopy(c.objects)
             assert not c.geometry_intent
@@ -3184,12 +3185,12 @@ def test_iste_selects_semantic_policy_with_other_published_profiles(tmp_path,mon
             window.finish.click()
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             assert window._job is None and window.dirty and not errors,errors
             window.save_btn.click()
             deadline=time.monotonic()+30
             while window._job is not None and time.monotonic()<deadline:
-                app.processEvents();QTest.qWait(10)
+                app.processEvents();worker_tick(10)
             assert window._job is None and confirmed==[True] and not errors,errors
             assert window.asset["revision"]==saved["revision"]+1
             assert len(list_current(authority,session))==3

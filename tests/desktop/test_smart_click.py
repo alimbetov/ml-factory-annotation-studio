@@ -1,4 +1,5 @@
 """Native Qt Smart Click routing; synthetic prediction, no accuracy claim."""
+from qt_worker_wait import worker_tick
 import threading
 import numpy as np
 import pytest
@@ -47,7 +48,7 @@ def wait_idle(window):
     for _ in range(1000):
         if not window._ai_timer.isActive() and window._job is None:
             return
-        QTest.qWait(10)
+        worker_tick(10)
     pytest.fail("Smart Click did not finish")
 
 
@@ -137,7 +138,7 @@ def test_late_result_after_clear_is_discarded(editor,monkeypatch):
     click(window,20,20)
     for _ in range(300):
         if window._job is not None: break
-        QTest.qWait(10)
+        worker_tick(10)
     try:
         assert window._job is not None
         window.clear_ai()

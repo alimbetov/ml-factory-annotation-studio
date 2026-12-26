@@ -1,4 +1,5 @@
 """SARA-only desktop product: no legacy creation routes or visible selectors."""
+from qt_worker_wait import worker_tick
 import io,json
 import numpy as np
 import pytest
@@ -73,7 +74,7 @@ def test_single_user_action_real_source_roi_and_no_legacy_controls(tmp_path,monk
         for _ in range(2000):
             app.processEvents()
             if window._job is None and window.asset["id"]!=parent["id"]:break
-            QTest.qWait(10)
+            worker_tick(10)
         assert window._job is None and window.asset["parentId"]==parent["id"]
         c=window.asset
         assert (c["width"],c["height"],c["status"])==(128,128,"DRAFT")
