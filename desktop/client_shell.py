@@ -2943,6 +2943,11 @@ class ReviewDialog(QDialog):
         self.verified_cv2d=False
         self.buttons = []
         decisions=QHBoxLayout()
+        # Keep the review lifecycle together; five navigation/review buttons
+        # in one row exceed the compact window under wider native font metrics.
+        self.claim_button=QPushButton("Принять к проверке")
+        self.claim_button.clicked.connect(self.claim_review)
+        decisions.addWidget(self.claim_button)
         for title, decision in (("Утвердить MOCK", "APPROVED"), ("Вернуть на доработку", "CHANGES_REQUESTED")):
             button = QPushButton(title)
             button.clicked.connect(lambda checked=False, d=decision: self.decide(d))
@@ -2950,9 +2955,6 @@ class ReviewDialog(QDialog):
             self.buttons.append(button)
         layout.addLayout(decisions)
         tools=QHBoxLayout()
-        self.claim_button=QPushButton("Принять к проверке")
-        self.claim_button.clicked.connect(self.claim_review)
-        tools.addWidget(self.claim_button)
         keypoints=QPushButton("Проверка Keypoints…")
         keypoints.clicked.connect(self.open_keypoints_review)
         tools.addWidget(keypoints)

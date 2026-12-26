@@ -90,27 +90,46 @@ def test_save_success_allows_transition(ui,monkeypatch):
     assert ui.resolve_workspace_edits() and not ui.dirty
 
 
-@pytest.mark.parametrize("theme",["dark","light"])
-def test_reviewer_compact_layout(tmp_path,theme):
+def _assert_reviewer_compact_layout(tmp_path,theme,*,wide_actions=False):
     from desktop.client_shell import ReviewDialog
     from desktop.studio_theme import studio_style
-    from PySide6.QtWidgets import QAbstractButton
+    from PySide6.QtWidgets import QPushButton
     from PySide6.QtTest import QTest
     app=QApplication.instance() or QApplication([])
     authority=MockCatalog(tmp_path)
     reviewer=ReviewDialog(authority)
     try:
         reviewer.setStyleSheet(studio_style(theme))
+        actions=reviewer.findChildren(QPushButton)
+        assert {b.text() for b in actions} >= {
+            "Принять к проверке","Проверка Keypoints…","Обновить очередь",
+            "Dataset Manager · MOCK","Управление проектом","Утвердить MOCK","Вернуть на доработку"}
+        if wide_actions:
+            # Deterministic larger native button minima: five in one row
+            # cannot fit 1280 pixels even on a different font/platform.
+            for button in actions:
+                button.setMinimumWidth(260)
         reviewer.resize(1280,800);reviewer.show();app.processEvents();QTest.qWait(30)
         assert (reviewer.width(),reviewer.height())==(1280,800)
         for control in (reviewer.identity,reviewer.queue,reviewer.detail,reviewer.image,
-                        reviewer.review_objects,reviewer.review_overlay,reviewer.comment,*reviewer.buttons):
+                        reviewer.review_objects,reviewer.review_overlay,reviewer.comment,*actions):
             assert control.isVisibleTo(reviewer)
             assert reviewer.rect().contains(control.mapTo(reviewer,control.rect().topLeft()))
             assert reviewer.rect().contains(control.mapTo(reviewer,control.rect().bottomRight()))
         assert reviewer.image.height()>=320
-        assert not any(b.isEnabled() for b in reviewer.buttons)
+        assert not any(b.isEnabled() for b in (*reviewer.buttons,reviewer.claim_button))
+        assert all(b.isEnabled() for b in actions if b not in (*reviewer.buttons,reviewer.claim_button))
     finally:reviewer.close()
+
+
+@pytest.mark.parametrize("theme",["dark","light"])
+def test_reviewer_compact_layout(tmp_path,theme):
+    _assert_reviewer_compact_layout(tmp_path,theme)
+
+
+@pytest.mark.parametrize("theme",["dark","light"])
+def test_reviewer_compact_layout_wide_actions(tmp_path,theme):
+    _assert_reviewer_compact_layout(tmp_path,theme,wide_actions=True)
 
 
 def test_empty_incoming_actions_explain_refusal(ui,monkeypatch):
