@@ -1879,6 +1879,25 @@ def test_rq_integrated_geometry_rail_actual_save_reopen(tmp_path,monkeypatch,mod
                 assert revised["objects"]==edited and not window.dirty
                 assert runtime_geometry_state(studio,session,authority,identifier,revised["revision"],
                             include_presence=True)==(8,intent,True)
+                # New verified shape selection reveals its properties once;
+                # routine refresh and F11 must preserve a manual close.
+                info=window.box_info if mode=="BOX" else window.obb_info
+                assert window.inspector_btn.isChecked() and info.isVisible()
+                window.inspector_btn.click()
+                window.update_object_actions()
+                assert not window.inspector_btn.isChecked() and not info.isVisible()
+                window.focus_btn.click()
+                window.object_list.setCurrentRow(-1)
+                window.object_list.setCurrentRow(0)
+                window.update_object_actions()
+                assert not window.right_panel.isVisible()
+                window.focus_btn.click()
+                assert not window.inspector_btn.isChecked() and not info.isVisible()
+                window.object_list.setCurrentRow(-1)
+                window.object_list.setCurrentRow(0)
+                app.processEvents()
+                assert window.inspector_btn.isChecked() and info.isVisible()
+                assert studio.get_asset(identifier)==revised and not window.dirty
         finally:
             if window._job is not None:
                 window._job.control.cancel()
@@ -1945,7 +1964,9 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
                 assert result is not None and window.canvas.overlay_mode==mode
                 if mode in ("AABB","AABB_OBB"):assert result["aabb"]["cocoXYWH"]==[5,3,17,9]
                 if mode in ("OBB","AABB_OBB"):assert result["obb"]["area"]==pytest.approx(153)
-                if mode=="SEMANTIC_MAP":assert result["stats"]["classPixels"]["PL-DAMAGE"]==153
+                if mode=="SEMANTIC_MAP":
+                    assert result["stats"]["classPixels"]["PL-DAMAGE"]==153
+                    assert window.inspector_btn.isChecked() and window.derived_details.isVisible()
                 window.canvas.grab()
                 QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point((30,30)).toPoint())
                 assert not window.canvas.has_unfinished_geometry()
@@ -1959,6 +1980,8 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
             assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
             assert studio.get_asset(identifier)==saved
 
+            window.inspector_btn.click()
+            assert not window.right_panel.isVisible()
             # Cancel a real derived worker at a deterministic cooperative checkpoint.
             # The wrapper delays only the kernel; the original Qt worker, journal,
             # cancel button and publication path remain in use.
@@ -1985,12 +2008,14 @@ def test_rq_native_derived_sequence_and_legacy_feedback(tmp_path,monkeypatch,clo
                     release.set()
                 idle()
                 assert window.canvas._current_derived_view() is None
+                assert not window.inspector_btn.isChecked() and not window.derived_details.isVisible()
             assert (window.canvas._history_state(),window.canvas._undo,window.canvas._redo,window.dirty)==before
             assert studio.get_asset(identifier)==saved
             window.overlay.setCurrentIndex(window.overlay.findData("POLYGON"))
             window.overlay.setCurrentIndex(window.overlay.findData("SEMANTIC_MAP"))
             idle()
             assert window.canvas._current_derived_view() is not None
+            assert window.inspector_btn.isChecked() and window.derived_details.isVisible()
             # Supersede the exact policy while the view is displayed; action-time
             # verification must revoke it without waiting for the periodic timer.
             window._derived_authority_timer.stop()
@@ -2048,6 +2073,18 @@ def test_rq_semantic_conflict_navigation_native(tmp_path,monkeypatch,close_test_
             result=window.canvas._current_derived_view()
             assert result and set(result["conflict"]["objectIds"])=={"a","b"}
             assert result["conflict"]["pixelCount"]==25 and not result.get("tiles")
+            assert window.derived_details.isVisible()
+            assert window.inspector_btn.isChecked() and window.inspector_tabs.currentIndex()==0
+            window.inspector_btn.click()
+            window._update_derived_details()
+            assert not window.inspector_btn.isChecked() and not window.derived_details.isVisible()
+            window.focus_btn.click()
+            window._update_derived_details()
+            assert not window.right_panel.isVisible()
+            window.focus_btn.click()
+            assert not window.inspector_btn.isChecked()
+            window.inspector_btn.click()
+            app.processEvents()
             assert window.derived_details.isVisible()
             visited=[]
             def choose():

@@ -4647,10 +4647,33 @@ class StudioWindow(QMainWindow):
             self.status.setText(" · ".join(messages))
         self.start_job("Universal2D · derived "+mode+"…",operation,success)
 
+    def _present_object_inspector(self, attribute, context):
+        """Reveal a new object context once, not on every refresh or gesture."""
+        if (self.keypoint_panel is not None or getattr(self,"_keypoint_bootstrap_active",False)
+                or self._job is not None or self.canvas.has_unfinished_geometry()):
+            return
+        if getattr(self,attribute,None)==context:
+            return
+        setattr(self,attribute,context)
+        if context is None or self.focus_btn.isChecked():
+            return
+        # Reuse the existing Objects tab and toggle. A user who closes the
+        # inspector can keep it closed until the next distinct context.
+        self.inspector_btn.setChecked(True)
+        self.inspector_tabs.setCurrentIndex(0)
+
     def _update_derived_details(self):
         if not hasattr(self,"derived_details"):return
         result=self.canvas._current_derived_view()
-        self.derived_details.setVisible(bool(result and ("legend" in result or "conflict" in result)))
+        visible=bool(result and ("legend" in result or "conflict" in result))
+        self.derived_details.setVisible(visible)
+        if visible and self.asset is not None:
+            # A recomputation of the same result must not undo a manual close.
+            conflict=result.get("conflict")
+            context=(self.asset["id"],"conflict",tuple(conflict["objectIds"])) if conflict else (self.asset["id"],"legend")
+            self._present_object_inspector("_semantic_inspector_context",context)
+        elif self.canvas.overlay_mode!="SEMANTIC_MAP" or self.asset is None:
+            self._present_object_inspector("_semantic_inspector_context",None)
 
     def _show_derived_details(self):
         if self._job is not None:return
@@ -4749,18 +4772,25 @@ class StudioWindow(QMainWindow):
             return
         self._refresh_object_context()
         index = self.object_list.currentRow()
+        geometry_context=None
         if hasattr(self,"box_info"):
             bounds=self.canvas.selected_box_bounds()
             self.box_info.setVisible(bounds is not None)
             if bounds is not None:
                 x,y,u,v=bounds
+                geometry_context="BOX"
                 self.box_info.setText(f"BOX · X {x:.2f} · Y {y:.2f} px\nW {u-x:.2f} · H {v-y:.2f} px\nS {(u-x)*(v-y):.2f} px² (геометрическая площадь)")
         if hasattr(self,"obb_info"):
             frame=self.canvas.selected_obb_frame()
             self.obb_info.setVisible(frame is not None)
             if frame is not None:
                 cx,cy,bw,bh,a=frame
+                geometry_context="OBB"
                 self.obb_info.setText(f"OBB · C ({cx:.2f}, {cy:.2f}) px\nW {bw:.2f} · H {bh:.2f} px\nУгол локальной оси {math.degrees(a):.2f}°\nS {bw*bh:.2f} px² (геометрическая площадь)")
+        context=None
+        if geometry_context and self.asset is not None and 0<=self.canvas.selected_index<len(self.canvas.objects):
+            context=(self.asset["id"],self.canvas.objects[self.canvas.selected_index]["id"],geometry_context)
+        self._present_object_inspector("_geometry_inspector_context",context)
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)
