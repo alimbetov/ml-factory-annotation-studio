@@ -3992,9 +3992,13 @@ class StudioWindow(QMainWindow):
         self._update_derived_details()
         # clear_ai itself refreshes action availability. Publish dirty state first.
         self.dirty = self.draft_changed()
-        self.clear_ai()
-        self.refresh_object_list()
-        self.update_state()
+        self._geometry_mutation_refresh=True
+        try:
+            self.clear_ai()
+            self.refresh_object_list()
+            self.update_state()
+        finally:
+            self._geometry_mutation_refresh=False
 
     def set_annotation_visibility(self, visible):
         self.canvas.overlays_visible = visible
@@ -4647,8 +4651,8 @@ class StudioWindow(QMainWindow):
             self.status.setText(" · ".join(messages))
         self.start_job("Universal2D · derived "+mode+"…",operation,success)
 
-    def _present_object_inspector(self, attribute, context):
-        """Reveal a new object context once, not on every refresh or gesture."""
+    def _present_object_inspector(self, attribute, context, *, clean_geometry=False):
+        """Reveal new read-only contexts without resizing a draft gesture."""
         if (self.keypoint_panel is not None or getattr(self,"_keypoint_bootstrap_active",False)
                 or self._job is not None or self.canvas.has_unfinished_geometry()):
             return
@@ -4656,6 +4660,13 @@ class StudioWindow(QMainWindow):
             return
         setattr(self,attribute,context)
         if context is None or self.focus_btn.isChecked():
+            return
+        # A newly created/edited figure may become selected synchronously
+        # inside mouse release (and Undo/Redo may return to saved geometry).
+        # Its properties are updated, but do not change the viewport as a
+        # side effect of mutation. Record the context so a same-asset Save
+        # does not unexpectedly open the panel either.
+        if clean_geometry and (getattr(self,"_geometry_mutation_refresh",False) or self.draft_changed()):
             return
         # Reuse the existing Objects tab and toggle. A user who closes the
         # inspector can keep it closed until the next distinct context.
@@ -4790,7 +4801,7 @@ class StudioWindow(QMainWindow):
         context=None
         if geometry_context and self.asset is not None and 0<=self.canvas.selected_index<len(self.canvas.objects):
             context=(self.asset["id"],self.canvas.objects[self.canvas.selected_index]["id"],geometry_context)
-        self._present_object_inspector("_geometry_inspector_context",context)
+        self._present_object_inspector("_geometry_inspector_context",context,clean_geometry=True)
         allowed = (self.asset is not None and self._job is None and not self.canvas.edit_block_reason
                    and not self.canvas.has_unfinished_geometry()
                    and 0 <= index < len(self.canvas.objects)

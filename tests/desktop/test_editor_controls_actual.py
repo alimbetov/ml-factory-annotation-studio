@@ -83,10 +83,14 @@ def vertex(window, xy):
 
 def rectangle(window):
     tool(window, "BOX")
+    # Geometry creation must not resize the viewport as a side effect of
+    # selecting the newly created shape. Preserve the event-to-pixel oracle.
+    view=window.canvas.image_rect()
     first = vertex(window, (180, 180))
     assert len(window.canvas.pending) == 1
     assert not window.finish.isEnabled() and not window.save_btn.isEnabled()
     second = vertex(window, (420, 380))
+    assert window.canvas.image_rect()==view
     assert not window.canvas.pending and len(window.canvas.objects) == 1
     assert np.allclose(window.canvas.objects[0]["points"],
                        [[first[0], first[1]], [second[0], first[1]],
@@ -1257,6 +1261,16 @@ def test_context_inspector_tracks_selection_without_mutating_draft(editor):
     assert "Polygon" in window.object_context.text()
     assert before == window.canvas.objects
     assert window.dirty and not errors
+    if not window.focus_btn.isChecked():
+        # The existing explicit inspector action still exposes draft properties.
+        assert not window.inspector_btn.isChecked()
+        window.inspector_btn.click()
+        QApplication.processEvents()
+        assert window.box_info.isVisible()
+        assert window.canvas.objects==before and window.dirty
+        window.inspector_btn.click()
+        QApplication.processEvents()
+        assert not window.right_panel.isVisible()
     window.object_list.setCurrentRow(-1)
     assert "Объект не выбран" in window.object_context.text()
     assert before == window.canvas.objects
