@@ -75,7 +75,7 @@ def local_registration_required(studio,session,authority,identifier,expected):
                        "SELECT 1 FROM mock_source_mapping WHERE asset_id=?",(root["id"],)).fetchone() is None)
 
 
-def _candidate(studio,session,authority,identifier,expected,selection,coverage):
+def _candidate(studio,session,authority,identifier,expected,selection,coverage,transform_operations=None):
     require(type(selection) is dict and 0<len(selection)<=MAX_POLICIES,"KEYPOINT_PRESET_SELECTION_REQUIRED")
     require(type(coverage) is bool,"KEYPOINT_PRESET_COVERAGE")
     with preview_readonly_scope():
@@ -94,11 +94,11 @@ def _candidate(studio,session,authority,identifier,expected,selection,coverage):
                 require(key in PRESETS,"KEYPOINT_PRESET_UNKNOWN")
                 code=categories[cid]["code"]
                 definition=preset_definitions(code)[key]
-                policy=build_keypoint_policy(descriptor,taxonomy,domain="mock-"+key+"-"+code,
+                policy=build_keypoint_policy(descriptor,taxonomy,domain="mock-"+key+"-"+code+("-transforms" if transform_operations else ""),
                     selection_mode="EXACT",category_code=code,guideline_version="1",
                     guideline_text="Unapproved manual source candidate; "+SOURCE_SHA+
                         ". Verify anatomy and project suitability before independent admission.",
-                    definitions={code:definition})
+                    definitions={code:definition},transform_operations=transform_operations)
                 claims.append((policy,digest(policy),{"objectCoverage":"COMPLETE" if coverage else "UNKNOWN",
                                                     "negativeConfirmed":False}))
                 definitions[cid]=definition
@@ -140,7 +140,7 @@ def _candidate(studio,session,authority,identifier,expected,selection,coverage):
 
 
 def initialize_mock_keypoints(studio,session,authority,identifier,expected,selection,coverage,*,confirmed,
-                              register_local=False,checkpoint=lambda:None,before_publish=lambda:None):
+                              register_local=False,transform_operations=None,checkpoint=lambda:None,before_publish=lambda:None):
     """Caller owns the Studio lock and a modal, quiescent MOCK editor.
 
     Confirmation covers all other clients stopped, not policy approval.
@@ -163,7 +163,7 @@ def initialize_mock_keypoints(studio,session,authority,identifier,expected,selec
         source=register(studio,session,authority,identifier,confirmed=True)
         lease=authority.lease(session,source.task_id)
         authority.change_lease(session,source.task_id,lease["revision"],"claim")
-    claims,content=_candidate(studio,session,authority,identifier,expected,selection,coverage)
+    claims,content=_candidate(studio,session,authority,identifier,expected,selection,coverage,transform_operations)
     checkpoint()
     destination.parent.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix=".bootstrap-",dir=destination.parent) as temporary:
@@ -173,7 +173,7 @@ def initialize_mock_keypoints(studio,session,authority,identifier,expected,selec
         def step(phase):
             checkpoint()
             if phase=="BEFORE_PUBLISH":
-                require(_candidate(studio,session,authority,identifier,expected,selection,coverage)==(claims,content),
+                require(_candidate(studio,session,authority,identifier,expected,selection,coverage,transform_operations)==(claims,content),
                         "KEYPOINT_BOOTSTRAP_LIVE_CONTEXT_CHANGED")
                 before_publish()
         result=persist_keypoint_snapshot(bundle,destination,anchor,owner=session.user_id,

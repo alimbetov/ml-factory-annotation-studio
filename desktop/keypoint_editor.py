@@ -160,6 +160,7 @@ class KeypointPanel(QWidget):
         self.hflip_preview=QPushButton("Предпросмотр отражения…")
         self.hflip_preview.setToolTip("Показать отражение сохранённой ревизии без создания файла")
         self.augment=QPushButton("Аугментация · Отражение…")
+        self.transform_menu=QPushButton("Операции аугментации…")
         self.augment.setToolTip("Создать производное изображение и черновик Keypoints в новой проверенной R9-копии")
         self.project_materials=QPushButton("Материалы проекта…")
         self.family=QPushButton("Исходное / производные…")
@@ -197,7 +198,7 @@ class KeypointPanel(QWidget):
             if widget is self.instance:
                 side.addWidget(self.schema);side.addWidget(self.progress)
         for widget in (self.previous_missing,self.next_missing,self.apply,self.history,self.show_points,self.show_edges,
-                       self.show_labels,self.validate,self.support_edit,self.region_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.family,self.project_materials,self.issues,self.observation_title,self.observation_hint,
+                       self.show_labels,self.validate,self.support_edit,self.region_edit,self.coco_preview,self.submit_revision,self.approved_export,self.dataset_export,self.coco_import,self.hflip_preview,self.augment,self.transform_menu,self.family,self.project_materials,self.issues,self.observation_title,self.observation_hint,
                        self.observation_field,self.observation_state,self.observation_apply,self.observation_editor,self.status):side.addWidget(widget)
         side.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(panel);scroll.setMaximumWidth(340)
@@ -221,7 +222,8 @@ class KeypointPanel(QWidget):
         self.region_edit.clicked.connect(self._edit_region)
         self.coco_import.clicked.connect(self._open_coco_import)
         self.hflip_preview.clicked.connect(self._open_hflip_preview)
-        self.augment.clicked.connect(self._augment)
+        self.augment.clicked.connect(lambda:self._augment())
+        self.transform_menu.clicked.connect(self.open_augmentation_operations)
         self.family.clicked.connect(self._open_family)
         self.project_materials.clicked.connect(self._open_project_material)
         self.project_materials.setVisible(self.managed_base is not None)
@@ -254,6 +256,7 @@ class KeypointPanel(QWidget):
         self.support_correction=view["supportCorrection"]
         self.region_correction=view["regionCorrection"]
         self.iste_ancestor=view.get("isteAncestor") is not None
+        self.transform_operations=set(view["transformOperations"])
         self.canvas.categories={o["categoryId"]:o["categoryId"] for o in view["objects"]}
         self.canvas.colors={k:QColor("#65ae91") for k in self.canvas.categories}
         self.canvas.set_asset(view["image"],view["objects"])
@@ -459,6 +462,7 @@ class KeypointPanel(QWidget):
         self.coco_import.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.hflip_preview.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.augment.setEnabled(idle and not self.canvas.keypoint_dirty())
+        self.transform_menu.setEnabled(self.augment.isEnabled())
         self.family.setEnabled(idle and not self.canvas.keypoint_dirty())
         if getattr(self.host,"keypoint_panel",None) is self and hasattr(self.host,"save_btn"):
             self.host.save_btn.setEnabled(self.save.isEnabled() and self.host._job is None)
@@ -559,25 +563,47 @@ class KeypointPanel(QWidget):
         except Exception as exc:self.status.setText(f"Не удалось открыть материал: {exc}")
 
     def open_augmentation_operations(self):
-        """Expose the frozen operation policy in the normal MOCK entry."""
+        """Select a specific operation from the pinned policy, then reverify approval."""
         if not self.augment.isEnabled():return
         dialog=QDialog(self.host);dialog.setWindowTitle("Keypoints · Аугментация")
         dialog.setObjectName("keypoint_augmentation_operations")
-        layout=QVBoxLayout(dialog)
-        for title,reason in (
-            ("HFLIP · Горизонтальное отражение","Проверка утверждённой схемы и родительского одобрения."),
-            ("VFLIP · Вертикальное отражение","Нет утверждённой политики вертикального отражения."),
-            ("Rotation · 90° / 180° / 270°","Нет утверждённой политики поворота и доказательства происхождения."),
-            ("Crop · Обрезка","Нет утверждённой политики потери supervision и происхождения точек."),
+        layout=QVBoxLayout(dialog);selected=[]
+        def choose(op):
+            selected.append(op);dialog.accept()
+        for key,title,op in (
+            ("HFLIP","HFLIP · Горизонтальное отражение","HFLIP"),
+            ("VFLIP","VFLIP · Вертикальное отражение","VFLIP"),
+            ("Rotation","Rotation · 90°","ROTATE_90_CW"),
+            ("Rotation180","Rotation · 180°","ROTATE_180"),
+            ("Rotation270","Rotation · 270°","ROTATE_270_CW"),
+            ("Crop","Crop · Обрезка","CROP"),
         ):
-            row=QPushButton(title);row.setObjectName("keypoint_augmentation_"+title.split()[0])
-            row.setEnabled(title.startswith("HFLIP"));row.setToolTip(reason);layout.addWidget(row)
+            row=QPushButton(title);row.setObjectName("keypoint_augmentation_"+key)
+            enabled=op=="HFLIP" or op in self.transform_operations
+            row.setEnabled(enabled);reason=("Проверяется текущее родительское одобрение и точный результат."
+                if enabled else "Нет закреплённой политики разрешения этой операции.")
+            row.setToolTip(reason);layout.addWidget(row)
             label=QLabel(reason);label.setWordWrap(True);layout.addWidget(label)
-            if row.isEnabled():row.clicked.connect(dialog.accept)
+            row.clicked.connect(lambda checked=False,o=op:choose(o))
         close=QPushButton("Закрыть");close.clicked.connect(dialog.reject);layout.addWidget(close)
-        if dialog.exec()==QDialog.DialogCode.Accepted and self.augment.isEnabled():self._augment()
+        if dialog.exec()!=QDialog.DialogCode.Accepted or not selected or not self.augment.isEnabled():return
+        op=selected[0];crop=None
+        if op=="CROP":
+            from PySide6.QtWidgets import QFormLayout,QDialogButtonBox,QSpinBox
+            form=QDialog(self.host);form.setWindowTitle("Keypoints · Crop");form.setObjectName("keypoint_crop")
+            outer=QVBoxLayout(form);fields=QFormLayout();outer.addLayout(fields)
+            width,height=self.canvas.image.width(),self.canvas.image.height()
+            edits=[]
+            for title,maximum,minimum,value in (("X",width-1,0,0),("Y",height-1,0,0),
+                    ("Ширина",width,1,width),("Высота",height,1,height)):
+                field=QSpinBox();field.setRange(minimum,maximum);field.setValue(value);fields.addRow(title,field);edits.append(field)
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(form.accept);buttons.rejected.connect(form.reject);outer.addWidget(buttons)
+            if form.exec()!=QDialog.DialogCode.Accepted:return
+            crop=[field.value() for field in edits]
+        self._augment(op,crop)
 
-    def _augment(self):
+    def _augment(self,transform="HFLIP",crop=None):
         from backend.studio.cv2d_keypoint_augmentation import augment_keypoint_snapshot
         from desktop.keypoint_augmentation import KeypointAugmentationDialog
         if not self.augment.isEnabled():return
@@ -586,19 +612,19 @@ class KeypointPanel(QWidget):
             from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt
             from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
             resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
-            read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha,for_augmentation=True)
+            read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha,for_augmentation=True,transform=transform,crop=crop)
         except Exception as exc:
             self.status.setText(f"Аугментация недоступна: {exc}");return
         base=self.managed_base
-        if QMessageBox.question(self.host,"Keypoints · отражение",
-                "Создать новый черновик с отражёнными пикселями, контурами и точками? "
+        if QMessageBox.question(self.host,"Keypoints · "+transform,
+                "Создать новый черновик с преобразованными пикселями, контурами и точками? "
                 "Подтвердите сохранение категорий материала и завершение других MOCK-сессий. "
                 +("Исходная ревизия сохранится." if base is not None else "Исходная R9 authority останется неизменной; результат сохранится в новой папке."))!=QMessageBox.StandardButton.Yes:
             return
         dest=None
         if base is None:
             dest,_=QFileDialog.getSaveFileName(self.host,"Имя новой папки R9",
-                                              str(self.root.parent/(self.root.name+"-hflip")))
+                                              str(self.root.parent/(self.root.name+"-"+transform.lower())))
         if (base is None and not dest) or not self.augment.isEnabled() or head!=(self.root,self.identifier,self.revision,self.evidence_sha):return
         root,identifier,number,sha=head
         session=self.session
@@ -606,7 +632,7 @@ class KeypointPanel(QWidget):
             control.progress("Проверка родительской ревизии и создание R9-копии…")
             def apply(source,target):
                 return augment_keypoint_snapshot(source,target,owner=session.user_id,offline=True,
-                    session=session,identifier=identifier,number=number,evidence_sha=sha,confirmed=True,
+                    session=session,identifier=identifier,number=number,evidence_sha=sha,confirmed=True,transform=transform,crop=crop,
                     checkpoint=lambda phase:control.checkpoint(),before_publish=control.publish)
             if base is not None:
                 from backend.studio.cv2d_keypoint_managed import advance

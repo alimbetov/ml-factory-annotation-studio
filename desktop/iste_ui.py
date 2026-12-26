@@ -17,7 +17,8 @@ from backend.studio.cv2d_geometry import (iste_region_candidate,iste_validate_dr
 from backend.studio.cv2d_policy_authority import list_current
 from backend.studio.db import transaction
 from backend.studio.semantic_binding import revision_binding
-from backend.studio.typed_attributes import definitions
+from backend.studio.typed_attributes import definitions,read
+from backend.studio.cv2d_revision_draft import iste_empty_observations
 from backend.studio.segmentation import Prompts
 from desktop.smart_contour_ui import editor_context
 
@@ -60,13 +61,14 @@ def policy_context(window, *, policy_sha=None, choose=False):
         pin=revision_binding(db,asset["id"],asset["revision"])
         if pin is None or pin["sha"]!=policy["taxonomySha256"]:
             raise ValueError("ISTE: таксономия ревизии устарела")
+        unsupported=not iste_empty_observations(snapshot,read(db,asset["id"],asset["revision"],required_record=bool(definitions(snapshot))))
     # Existing semantic policy is a scope gate, not persisted ISTE authority.
     codes={c["category_code"] for c in policy["classes"]}
     categories={c["categoryId"]:window.canvas.categories[c["categoryId"]]
                 for c in snapshot["categories"] if c["code"] in codes
                 and c["categoryId"] in window.canvas.categories}
     if not categories: raise ValueError("ISTE: нет допустимых классов")
-    return sha,categories,bool(definitions(snapshot))
+    return sha,categories,unsupported
 
 
 def _preview(window,result,categories,ai,*,ai_commit=False):

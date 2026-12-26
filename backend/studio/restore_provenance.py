@@ -57,7 +57,7 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False,keypoint=False):
                 root=db.execute("SELECT canonical_sha,source_sha FROM assets WHERE id=?",(source["rootImageId"],)).fetchone()
                 require(root is not None and (root["canonical_sha"],root["source_sha"])==
                         (source["rootCanonicalSha256"],source["sourceSha256"]),"CV2D_RESTORE_SOURCE_ROOT")
-            elif keypoint and source["schemaVersion"]=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
+            elif keypoint and source["schemaVersion"] in ("CV2D_KEYPOINT_HFLIP_PROVENANCE_1","CV2D_KEYPOINT_TRANSFORM_PROVENANCE_1"):
                 from .cv2d_keypoint_augmentation import verify_local_edge
                 child=db.execute("SELECT * FROM assets WHERE id=?",(identifier,)).fetchone()
                 verify_local_edge(db,child,source)
@@ -75,7 +75,7 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False,keypoint=False):
             from .cv2d_keypoint_policy import (PROFILE,verify_keypoint_evidence_set)
             from .cv2d_revision_draft import _keypoint_iste_ancestor
             is_point=any(value.get("taskProfile")==PROFILE for value in policies.values())
-            require(source["schemaVersion"]!="CV2D_KEYPOINT_HFLIP_PROVENANCE_1" or is_point,
+            require(source["schemaVersion"] not in ("CV2D_KEYPOINT_HFLIP_PROVENANCE_1","CV2D_KEYPOINT_TRANSFORM_PROVENANCE_1") or is_point,
                     "KEYPOINT_HFLIP_RECOVERY_EVIDENCE")
             if is_point:
                 require(keypoint,"KEYPOINT_RESTORE_NOT_ADMITTED")

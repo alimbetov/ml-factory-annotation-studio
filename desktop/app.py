@@ -1473,7 +1473,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         # instance. This is a subdivision of the existing overlay budget.
         return self.PAINT_CACHE_BYTES * (2 if self.keypoint_context is not None else 1)
 
-    def _draw_cached_layer(self,painter,slot,content_key,draw):
+    def _draw_cached_layer(self,painter,slot,content_key,draw,*,opaque_rect=None):
         """Reuse a bounded viewport raster, never an authoritative image/mask.
 
         Same logical viewport, DPR, source content and paint properties only.
@@ -1482,7 +1482,14 @@ class Canvas(KeypointCanvasMixin, QWidget):
         """
         dpr=self.devicePixelRatioF()
         w,h=math.ceil(self.width()*dpr),math.ceil(self.height()*dpr)
-        key=(w,h,dpr,content_key,painter.opacity(),painter.renderHints(),painter.font())
+        origin=QPointF(0,0)
+        if opaque_rect is not None:
+            # Exact integer physical pixel rectangle, no transparent viewport
+            # margins or alpha blending on this opaque source-only cache.
+            origin=opaque_rect.topLeft()
+            w,h=round(opaque_rect.width()*dpr),round(opaque_rect.height()*dpr)
+        key=(w,h,dpr,content_key,painter.opacity(),painter.renderHints(),painter.font(),
+             origin.x(),origin.y(),opaque_rect is not None)
         cached=self._paint_cache.get(slot)
         if cached is None or cached[0]!=key:
             self._paint_cache.pop(slot,None)
@@ -1496,17 +1503,18 @@ class Canvas(KeypointCanvasMixin, QWidget):
                     required+used+retained>self.OVERLAY_BYTE_LIMIT):
                 draw(painter)
                 return
-            layer=QImage(w,h,QImage.Format.Format_ARGB32_Premultiplied)
+            layer=QImage(w,h,QImage.Format.Format_RGB32 if opaque_rect is not None else QImage.Format.Format_ARGB32_Premultiplied)
             if layer.isNull():
                 draw(painter)
                 return
             layer.setDevicePixelRatio(dpr)
-            layer.fill(Qt.GlobalColor.transparent)
+            layer.fill(Qt.GlobalColor.black if opaque_rect is not None else Qt.GlobalColor.transparent)
             worker=QPainter(layer)
             try:
                 worker.setRenderHints(painter.renderHints())
                 worker.setFont(painter.font())
                 worker.setOpacity(painter.opacity())
+                worker.translate(-origin.x(),-origin.y())
                 draw(worker)
             finally:
                 worker.end()
@@ -1514,7 +1522,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
             cached=self._paint_cache[slot]
         painter.save()
         painter.setOpacity(1.)
-        painter.drawImage(QPointF(0,0),cached[1])
+        painter.drawImage(origin,cached[1])
         painter.restore()
 
     def _draw_view_image(self,painter,slot,rect,source):
@@ -1537,7 +1545,10 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 painter.save()
                 try:
                     painter.translate(dx,dy)
-                    self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(base,source))
+                    aligned=all(abs(v*dpr-round(v*dpr))<=1e-9 for v in
+                                (base.x(),base.y(),base.width(),base.height()))
+                    opaque=base if aligned and not source.hasAlphaChannel() and painter.opacity()==1. else None
+                    self._draw_cached_layer(painter,slot,key,lambda target:target.drawImage(base,source),opaque_rect=opaque)
                 finally:painter.restore()
                 return
         key=(source.cacheKey(),rect.x(),rect.y(),rect.width(),rect.height())

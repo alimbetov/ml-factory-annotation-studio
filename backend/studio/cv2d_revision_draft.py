@@ -38,7 +38,7 @@ def _current_draft(studio,db,session,identifier,expected):
     require(rev is not None and rev["status"]=="DRAFT","CV2D_CURRENT_DRAFT_REQUIRED")
     from .db import KEYPOINT_SCHEMA_FAMILIES
     fenced_child=(db.execute("PRAGMA user_version").fetchone()[0] in KEYPOINT_SCHEMA_FAMILIES
-                  and asset["kind"]=="AUGMENTED_IMAGE" and asset["operation"]=="HFLIP")
+                  and asset["kind"]=="AUGMENTED_IMAGE" and asset["operation"] in ("HFLIP","VFLIP","ROTATE_90_CW","ROTATE_180","ROTATE_270_CW","CROP"))
     require(fenced_child or (asset["kind"]=="CANONICAL_IMAGE" and asset["parent_revision"] is None and
             asset["operation"] in (None,"PREPARE") and
             asset["source_format"] in ("PNG","JPEG","VIDEO_FRAME")),"CV2D_UNSUPPORTED_SOURCE_LINEAGE")
@@ -240,6 +240,15 @@ def read_current_task_draft(studio,session,authority,identifier,expected):
         _current_draft(studio,db,session,identifier,expected)
     return value
 
+def iste_empty_observations(snapshot,attributes):
+    """Legacy geometry operations may create an optional observation schema's
+    initial territory, but never transport, infer, or discard observed values."""
+    from .typed_attributes import OBSERVATION_STATES,EMPTY
+    return (attributes==EMPTY and all(d["scope"]=="INSTANCE" and not d["required"]
+        and d["type"]=="ENUM" and set(d["constraints"]["options"])==set(OBSERVATION_STATES)
+        and d.get("augmentationPolicy","REVIEW")=="REVIEW" for d in definitions(snapshot)))
+
+
 def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,provenance,
                             pins,intent,*,successor_evidence=None):
     """Replay the actual latest operation for a point-only successor.
@@ -262,10 +271,16 @@ def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,pr
     require(saved is not None and saved["status"]=="DRAFT","KEYPOINT_ISTE_ANCESTOR_REVISION")
     pinned,objects,labels,attributes,disposition=_saved_fields(db,identifier,saved)
     require(pinned["sha"]==descriptor.sha256 and
-            canonical([objects,labels,attributes,disposition])==
-            canonical([revision["objects"],revision["materialCategoryIds"],revision["attributes"],
-                       revision["imageDisposition"]]),"KEYPOINT_ISTE_GEOMETRY_CHANGED")
-    prior_revision=dict(revision,annotationRevision=number)
+            canonical([objects,labels,disposition])==
+            canonical([revision["objects"],revision["materialCategoryIds"],revision["imageDisposition"]]),"KEYPOINT_ISTE_GEOMETRY_CHANGED")
+    if canonical(attributes)!=canonical(revision["attributes"]):
+        from .typed_attributes import check_observation_transition
+        require(successor_evidence is not None and iste_empty_observations(json_object(taxonomy),attributes),
+                "KEYPOINT_ISTE_ATTRIBUTES")
+        rows=json_object(successor_evidence)["landmarkContent"]["instances"]
+        check_observation_transition(json_object(taxonomy),labels,objects,attributes,revision["attributes"],
+                                     {row["instanceId"] for row in rows})
+    prior_revision=dict(revision,annotationRevision=number,attributes=attributes)
     prior_task=_task_evidence_row(db,identifier,number,provenance)
     require(prior_task["policies"]==canonical({sha:json_object(raw) for sha,raw in pins.items()}),
             "KEYPOINT_ISTE_POLICY_CHANGED")
@@ -831,7 +846,8 @@ def save_runtime_geometry_draft(studio,session,authority,identifier,expected,
             require(pinned is not None and pinned["sha"]==descriptor.sha256==policy["taxonomySha256"],
                     "ISTE_SAVE_TAXONOMY")
             snapshot=json_object(taxonomy)
-            require(not definitions(snapshot),"ISTE_SAVE_ATTRIBUTES")
+            require(iste_empty_observations(snapshot,read(db,identifier,expected,required_record=bool(definitions(snapshot)))),
+                    "ISTE_SAVE_ATTRIBUTES")
             codes={row["category_code"] for row in policy["classes"]}
             categories={row["categoryId"]:row["name"] for row in snapshot["categories"]
                         if row["code"] in codes}
@@ -1003,7 +1019,9 @@ def _verify_iste_revision_rows(db,*,identifier=None,checkpoint=lambda:None):
             require(all(p is not None for p in pins) and pins[0]["sha"]==pins[1]["sha"],
                     "ISTE_CHAIN_TAXONOMY")
             snapshot=snapshot_for(db,pins[1])
-            require(not definitions(snapshot),"ISTE_CHAIN_ATTRIBUTES")
+            for n in (number-1,number):
+                require(iste_empty_observations(snapshot,read(db,aid,n,required_record=bool(definitions(snapshot)))),
+                        "ISTE_CHAIN_ATTRIBUTES")
             task=db.execute("SELECT policies,policies_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
                             (aid,number)).fetchone()
             require(task is not None and digest(task["policies"])==task["policies_sha"],"ISTE_CHAIN_POLICY")

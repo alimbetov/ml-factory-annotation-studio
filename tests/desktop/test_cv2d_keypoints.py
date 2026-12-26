@@ -1009,8 +1009,8 @@ def test_keypoint_physical_fence_is_sticky(physical,family):
             assert db.execute("PRAGMA user_version").fetchone()[0]==physical
 
 
-@pytest.mark.parametrize("target_family,retained_family",[(7,9),(8,7),(9,8)])
-def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path,target_family,retained_family):
+@pytest.mark.parametrize("target_family,retained_family,with_observations",[(7,9,False),(8,7,False),(9,8,False),(9,8,True)])
+def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path,target_family,retained_family,with_observations):
     import sqlite3
     from contextlib import closing
     import numpy as np
@@ -1031,6 +1031,16 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
     from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot,read_keypoint_snapshot
 
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
+    if with_observations:
+        from backend.studio.project_taxonomy import snapshot_bytes
+        from backend.studio.typed_attributes import OBSERVATION_STATES
+        registry=TaxonomyAuthority(authority)
+        row,(_,raw)=registry.admin_current("taxonomy-admin-plants")
+        value=json_object(raw);value["taxonomyVersion"]="2.0.0"
+        value["attributeDefinitions"]=[dict(attributeId="AU-demo",name="AU-demo",scope="INSTANCE",
+            categoryIds=["PL-DAMAGE"],type="ENUM",required=False,
+            constraints={"options":list(OBSERVATION_STATES)},augmentationPolicy="REVIEW")]
+        registry.activate("taxonomy-admin-plants",row["generation"],snapshot_bytes(value))
     session=MockSession("annotator-a","plants")
     other=MockSession("annotator-b","plants")
     workspaces={member:workspace_for(authority.root,member) for member in (session,other)}
@@ -1202,10 +1212,10 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
         if target_family==9:
             from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
             view=read_keypoint_editor(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
-            assert not view["observationContext"]["instance_ids"]
+            assert bool(view["observationContext"]["instance_ids"])==with_observations
             attrs=deepcopy(view["attributes"])
             point_id=view["landmarks"]["instances"][0]["instanceId"]
-            attrs["instances"][point_id]={"AU-demo":"PRESENT"}
+            attrs["instances"][point_id]={"AU-foreign" if with_observations else "AU-demo":"PRESENT"}
             with closing(sqlite3.connect(carried_db)) as db:before_observations=list(db.iterdump())
             authority_path=carried_dest/"mock-authority.sqlite3"
             with closing(sqlite3.connect(authority_path)) as db:before_authority=list(db.iterdump())
@@ -1221,7 +1231,41 @@ def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path
                 assert reopened["landmarks"]==view["landmarks"]
                 assert reopened["attributes"]==view["attributes"]
                 assert reopened["isteAncestor"]==view["isteAncestor"]
-        final=_exercise_persistent_history(carried_dest,session,legacy,carried)
+            if with_observations:
+                from PySide6.QtWidgets import QApplication
+                from desktop.app import StudioWindow
+                from backend.studio.cv2d_keypoint_storage import restore_keypoint_revision
+                app=QApplication.instance() or QApplication([])
+                window=StudioWindow(keypoint=(carried_dest,session,legacy,number+1,carried["evidenceSha256"]))
+                try:
+                    editor=window.keypoint_panel
+                    assert editor.observation_field.currentData()=="AU-demo"
+                    selected=editor.canvas.keypoint_selection
+                    editor.canvas.edit_observation(selected[0],"AU-demo","PRESENT")
+                    editor.canvas.edit_keypoint(*selected,"VISIBLE",[5,5])
+                    editor.undo.click();editor.redo.click()
+                    editor.save.click()
+                    assert editor.revision==number+2,editor.status.text()
+                    active=(carried_dest,session,legacy,editor.revision,editor.evidence_sha)
+                    saved=read_keypoint_editor(*active)
+                    assert saved["attributes"]["instances"][point_id]=={"AU-demo":"PRESENT"}
+                    assert saved["isteAncestor"]==view["isteAncestor"]
+                    assert not editor.canvas.keypoint_dirty()
+                finally:
+                    window.close();window.deleteLater();app.processEvents()
+                undone=restore_keypoint_revision(*active,target_revision=number+1,target_evidence_sha=carried["evidenceSha256"])
+                assert read_keypoint_editor(*active[:3],undone["revision"],undone["evidenceSha256"])["attributes"]==view["attributes"]
+                redone=restore_keypoint_revision(*active[:3],undone["revision"],undone["evidenceSha256"],
+                    target_revision=active[3],target_evidence_sha=active[4])
+                checked=read_keypoint_editor(*active[:3],redone["revision"],redone["evidenceSha256"])
+                assert checked["attributes"]==saved["attributes"] and checked["isteAncestor"]==saved["isteAncestor"]
+                with closing(sqlite3.connect(carried_db)) as db:
+                    assert rows(db,"iste_revision_evidence")==snapshots[session]["iste_revision_evidence"]
+                from backend.studio.cv2d_keypoint_storage import read_keypoint_history_revision
+                first=read_keypoint_history_revision(carried_dest,session,legacy,redone["revision"],redone["evidenceSha256"],
+                    target_revision=number+1,target_evidence_sha=carried["evidenceSha256"])
+                _exercise_fenced_recovery(carried_dest,session,legacy,first,redone)
+        final=redone if with_observations else _exercise_persistent_history(carried_dest,session,legacy,carried)
         if target_family==9:
             # The R9 terminal gap cannot be authorized by a self-rehashed
             # candidate with a different historical operation reference.
@@ -2100,12 +2144,19 @@ def test_keypoint_fit_pan_source_cache_pixels(monkeypatch,dpr):
         finally:painter.end()
         return target
     try:
-        base=canvas.image_rect()
-        for dx,dy in [(0,0),(4,-3),(40,-21),(0.25,0.25),(-3,4)]:
-            shifted=QRectF(base);shifted.translate(dx,dy)
-            expected=render(shifted,False)
-            render(base,True)
-            assert render(shifted,True)==expected
+        # The actual fit may be fractional; also exercise the explicitly aligned
+        # opaque fast path independently of the platform's minimum widget size.
+        aligned=QRectF(20,20,canvas.width()-40,canvas.height()-40)
+        for base in (canvas.image_rect(),aligned):
+            for dx,dy in [(0,0),(4,-3),(40,-21),(0.25,0.25),(-3,4)]:
+                shifted=QRectF(base);shifted.translate(dx,dy)
+                expected=render(shifted,False)
+                render(base,True)
+                layer=canvas._paint_cache["source"][1]
+                if base==aligned:
+                    assert layer.format()==QImage.Format.Format_RGB32
+                    assert layer.width()==round(base.width()*dpr) and layer.height()==round(base.height()*dpr)
+                assert render(shifted,True)==expected
     finally:canvas.close()
 
 
@@ -2279,3 +2330,31 @@ def test_hflip_candidate_permutation_roundtrip_and_refusals():
     with pytest.raises(ValueError,match="HFLIP_NA_POLICY"):
         hflip_points_candidate(na,asymmetric,7,3)
     assert points==before
+
+
+def test_iste_optional_observation_admission_fails_closed():
+    from backend.studio.cv2d_revision_draft import iste_empty_observations
+    from backend.studio.typed_attributes import EMPTY,OBSERVATION_STATES
+    optional=dict(scope="INSTANCE",required=False,type="ENUM",constraints={"options":list(OBSERVATION_STATES)},
+        augmentationPolicy="REVIEW",categoryIds=["PL-DAMAGE"],attributeId="AU-demo",name="AU-demo")
+    assert iste_empty_observations({"attributeDefinitions":[optional]},EMPTY)
+    for change in ({"required":True},{"scope":"MATERIAL"},{"type":"TEXT"},{"augmentationPolicy":"INHERIT"},
+                   {"constraints":{"options":["PRESENT","ABSENT"]}}):
+        assert not iste_empty_observations({"attributeDefinitions":[dict(optional,**change)]},EMPTY)
+    assert not iste_empty_observations({"attributeDefinitions":[optional]},
+                                       {"material":{},"instances":{"obj":{"AU-demo":"PRESENT"}}})
+
+
+def test_transform_policy_v2_is_explicit_and_strict():
+    from backend.studio.cv2d_keypoint_policy import allowed_transform_operations,verify_keypoint_policy
+    d,t,_=revision_fixture()
+    old=kp_policy(d,t);assert not allowed_transform_operations({digest(old):json_object(old)})
+    raw=build_keypoint_policy(d,t,domain="transform-test",selection_mode="EXACT",category_code=DAMAGE_CODE,
+        guideline_version="1",guideline_text="Identity only for approved transforms.",
+        definitions={DAMAGE_CODE:dict(definition(),categoryCode=DAMAGE_CODE)},transform_operations=["VFLIP","CROP"])
+    value=verify_keypoint_policy(raw,digest(raw),d,t)
+    assert allowed_transform_operations({digest(raw):value})=={"VFLIP","CROP"}
+    assert not allowed_transform_operations({digest(raw):value,digest(old):json_object(old)})
+    value["transformPolicy"]["slotMapping"]="GUESS"
+    with pytest.raises(ValueError,match="KEYPOINT_POLICY_SEMANTIC_MISMATCH"):
+        verify_keypoint_policy(canonical(value),digest(canonical(value)),d,t)

@@ -134,7 +134,7 @@ def _validate(raw,session,authority):
         require(canonical(source)==canonical(expected) and png==decoded["canonical"]
                 and (revision["width"],revision["height"])==(decoded["width"],decoded["height"]),
                 "KEYPOINT_WIRE_SOURCE")
-    elif source.get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1":
+    elif source.get("schemaVersion") in ("CV2D_KEYPOINT_HFLIP_PROVENANCE_1","CV2D_KEYPOINT_TRANSFORM_PROVENANCE_1"):
         from .cv2d_keypoint_augmentation import replay, require_same_policy_facts
         remote, initial, _=replay(authority,session,source,revision,png,intent=intent)
         require_same_policy_facts(initial,evidence)

@@ -15,6 +15,9 @@ from .training_class_mapping import SHA, canonical, digest, json_object, require
 
 PROFILE = "KEYPOINT_DETECTION"
 POLICY_VERSION = "CV2D_KEYPOINT_POLICY_CANDIDATE_1"
+TRANSFORM_POLICY_VERSION = "CV2D_KEYPOINT_POLICY_CANDIDATE_2"
+TRANSFORM_OPERATIONS = frozenset(("VFLIP","ROTATE_90_CW","ROTATE_180","ROTATE_270_CW","CROP"))
+POLICY_VERSIONS = (POLICY_VERSION,TRANSFORM_POLICY_VERSION)
 EVIDENCE_SET_VERSION = "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_1"
 COMBINED_SERIALIZATION = "CV2D_REVISION_WITH_LANDMARKS_1"
 INTENT_EVIDENCE_VERSION = "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_2"
@@ -42,7 +45,7 @@ def _read(raw, sha, maximum):
 
 
 def build_keypoint_policy(descriptor,taxonomy_raw,*,domain,selection_mode="ALL",
-                          category_code=None,guideline_version,guideline_text,definitions):
+                          category_code=None,guideline_version,guideline_text,definitions,transform_operations=None):
     """Compile one definition per selected assignable INSTANCE/BOTH category."""
     policy=_policy_document(descriptor,taxonomy_raw,PROFILE,domain=domain,
         selection_mode=selection_mode,category_code=category_code,classification_mode=None,
@@ -60,6 +63,14 @@ def build_keypoint_policy(descriptor,taxonomy_raw,*,domain,selection_mode="ALL",
         require(size<=MAX_BYTES,"KEYPOINT_POLICY_SIZE")
         normalized[code]=value
     policy.update(schemaVersion=POLICY_VERSION,landmarkDefinitions=normalized)
+    if transform_operations is not None:
+        require(type(transform_operations) is list and bool(transform_operations)
+                and all(type(op) is str and op in TRANSFORM_OPERATIONS for op in transform_operations)
+                and len(set(transform_operations))==len(transform_operations),"KEYPOINT_TRANSFORM_POLICY")
+        policy.update(schemaVersion=TRANSFORM_POLICY_VERSION,
+                      transformPolicy={"operations":sorted(transform_operations),"slotMapping":"IDENTITY",
+                                       "cropOutside":"OPTIONAL_NOT_LABELED_REQUIRED_REJECT",
+                                       "cropRegion":"RETAIN_ALL_SCOPED_INSTANCES"})
     raw=canonical(policy)
     require(len(raw)<=MAX_BYTES,"KEYPOINT_POLICY_SIZE")
     return raw
@@ -67,13 +78,14 @@ def build_keypoint_policy(descriptor,taxonomy_raw,*,domain,selection_mode="ALL",
 
 def verify_keypoint_policy(raw,sha,descriptor,taxonomy_raw):
     value=_read(raw,sha,MAX_BYTES)
-    require(value.get("schemaVersion")==POLICY_VERSION and value.get("taskProfile")==PROFILE,
+    require(value.get("schemaVersion") in POLICY_VERSIONS and value.get("taskProfile")==PROFILE,
             "KEYPOINT_POLICY_VERSION")
     try:
         expected=build_keypoint_policy(descriptor,taxonomy_raw,domain=value["domain"],
             selection_mode=value["selectionMode"],category_code=value["scopeCategoryCode"],
             guideline_version=value["guidelineVersion"],guideline_text=value["guidelineText"],
-            definitions=value["landmarkDefinitions"])
+            definitions=value["landmarkDefinitions"],transform_operations=(value["transformPolicy"]["operations"]
+                if value["schemaVersion"]==TRANSFORM_POLICY_VERSION else None))
     except KeyError as exc:
         raise ValueError("KEYPOINT_POLICY_FIELDS") from exc
     require(raw==expected,"KEYPOINT_POLICY_SEMANTIC_MISMATCH")
@@ -99,6 +111,18 @@ def _rectangle(obj):
     return (x0,y0,x1-x0,y1-y0)
 
 
+def allowed_transform_operations(policies):
+    """Intersection of exact candidate policy capabilities; approval checked
+    independently by the reviewed-receipt caller."""
+    allowed=set(TRANSFORM_OPERATIONS)
+    found=False
+    for policy in policies.values():
+        if policy.get("taskProfile")!=PROFILE:continue
+        found=True
+        allowed.intersection_update(policy.get("transformPolicy",{}).get("operations",[]))
+    return allowed if found else set()
+
+
 def _parse_claims(descriptor,taxonomy_raw,claims,*,with_intent=False):
     require(type(claims) is list and 1<=len(claims)<=MAX_POLICIES,"KEYPOINT_POLICY_COUNT")
     policies={}
@@ -110,7 +134,7 @@ def _parse_claims(descriptor,taxonomy_raw,claims,*,with_intent=False):
         require(sha not in policies,"KEYPOINT_DUPLICATE_POLICY")
         # Only the explicit new version uses the new verifier. Legacy policy
         # verification remains unchanged and rejects R9 through old paths.
-        if value.get("schemaVersion")==POLICY_VERSION:
+        if value.get("schemaVersion") in POLICY_VERSIONS:
             policy=verify_keypoint_policy(raw,sha,descriptor,taxonomy_raw)
         else:
             policy=verify_policy(raw,sha,descriptor,taxonomy_raw)

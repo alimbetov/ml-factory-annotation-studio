@@ -151,6 +151,10 @@ class KeypointPresetDialog(QDialog):
         self.coverage.setToolTip("Это факт покрытия объектов, не подтверждение точек, анатомии или допуска к обучению. "
                                  "Выбранное значение фиксируется в этой цепочке черновика.")
         layout.addWidget(self.coverage)
+        self.transforms=QCheckBox("Предложить VFLIP / Rotation / Crop для утверждения администратором")
+        self.transforms.setToolTip("ID точек сохраняются при VFLIP/Rotation; Crop удаляет координаты только необязательных точек. "
+            "Утверждение зависит от анатомической семантики выбранной схемы.")
+        layout.addWidget(self.transforms)
         self.registration=QCheckBox("Зарегистрировать фото локально в MOCK (сохраняется при отмене)")
         self.registration.setToolTip("Не сетевой upload. Не используйте конфиденциальные материалы. "
                                      "Регистрация и взятие задания сохранятся даже при отмене подготовки Keypoints.")
@@ -198,13 +202,15 @@ def managed_context(parent,session,identifier):
     dialog=KeypointPresetDialog(parent,registration_required=registration)
     if dialog.exec()!=QDialog.DialogCode.Accepted:return None
     selected,coverage=dialog.selection(),dialog.coverage.isChecked()
+    from backend.studio.cv2d_keypoint_policy import TRANSFORM_OPERATIONS
+    transforms=sorted(TRANSFORM_OPERATIONS) if dialog.transforms.isChecked() else None
     confirmed=dialog.offline.isChecked()
     register_local=dialog.registration.isChecked()
     studio,authority=parent.studio,parent.authority
     def operation(control):
         control.progress("Проверка схем и создание изолированного черновика…")
         return initialize_mock_keypoints(studio,session,authority,identifier,expected,selected,coverage,
-            confirmed=confirmed,register_local=register_local,
+            confirmed=confirmed,register_local=register_local,transform_operations=transforms,
             checkpoint=control.checkpoint,before_publish=control.publish)
     progress=KeypointAugmentationDialog(parent,operation,title="Keypoints · подготовка",label="Keypoints bootstrap")
     parent._keypoint_bootstrap_active=True

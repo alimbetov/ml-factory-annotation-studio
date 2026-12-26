@@ -61,7 +61,7 @@ def _verify_source_family(db,tables,checkpoint,*,keypoint=False):
             raise ValueError("Invalid historical augmentation parent")
         # Only the R9 paired recovery path may accept a remote-reviewed DRAFT
         # parent. Check local bytes here; the paired verifier replays authority.
-        from .cv2d_keypoint_augmentation import VERSION, verify_local_edge
+        from .cv2d_keypoint_augmentation import VERSIONS, verify_local_edge
         from .cv2d_keypoint_policy import EVIDENCE_SET_VERSION, INTENT_EVIDENCE_VERSION, MASK_EVIDENCE_VERSION
         from .cv2d_task_policy import MAX_SET_BYTES
         from .training_class_mapping import json_object, require
@@ -72,7 +72,7 @@ def _verify_source_family(db,tables,checkpoint,*,keypoint=False):
                 json_object(row[1]).get("schemaVersion") in (EVIDENCE_SET_VERSION,INTENT_EVIDENCE_VERSION,MASK_EVIDENCE_VERSION),
                 "KEYPOINT_HFLIP_RECOVERY_EVIDENCE")
         source=json_object(row[0])
-        require(source.get("schemaVersion")==VERSION,"KEYPOINT_HFLIP_SOURCE_VERSION")
+        require(source.get("schemaVersion") in VERSIONS,"KEYPOINT_HFLIP_SOURCE_VERSION")
         verify_local_edge(db,asset,source)
 
 

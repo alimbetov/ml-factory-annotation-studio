@@ -45,16 +45,16 @@ def prepared(tmp_path,request):
         MockOutbox(studio,session,authority);MockReview(authority)
         with transaction(authority.db,write=True) as db:_ensure(db)
         objects=[{"id":"obj","categoryId":"PL-DAMAGE","points":[[0,0],[7,0],[7,3],[0,3]]}]
-        if request.param=="segmentation":
+        if request.param in ("segmentation","transform-segmentation"):
             objects[0]["points"]=[[0,0],[7,0],[0,3]]
-        if request.param=="mask-segmentation":
+        if request.param in ("mask-segmentation","transform-mask-segmentation"):
             import numpy as np
             from backend.studio.geometry import mask_from_array
             mask=np.zeros((3,7),dtype=np.uint8);mask[:,:4]=1;mask[2,3]=0
             objects=[{"id":"obj","categoryId":"PL-DAMAGE","geometryType":"MASK","maskRle":mask_from_array(mask,7,3)}]
         if request.param in ("multi","bootstrap-multi"):
             objects.append(dict(objects[0],id="obj-2",categoryId="PL-HEALTHY"))
-        if request.param in ("intent","segmentation","mask-segmentation","bootstrap-intent","bootstrap-segmentation"):
+        if request.param in ("intent","segmentation","mask-segmentation","bootstrap-intent","bootstrap-segmentation","transform-segmentation","transform-mask-segmentation"):
             from backend.studio.cv2d_task_policy import build_policy
             from backend.studio.cv2d_policy_authority import publish
             from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft
@@ -64,7 +64,7 @@ def prepared(tmp_path,request):
                 guideline_version="1",guideline_text="Review bounds.")
             publish(authority,"taxonomy-admin-plants",detection)
             draft=save_runtime_geometry_draft(studio,session,authority,identifier,base["revision"],
-                objects,[claim(detection)],{"obj":({"intent":"REGION_CONTOUR","sourceTool":"BRUSH" if request.param=="mask-segmentation" else "DRAW"}
+                objects,[claim(detection)],{"obj":({"intent":"REGION_CONTOUR","sourceTool":"BRUSH" if request.param.endswith("mask-segmentation") else "DRAW"}
                     if request.param.endswith("segmentation") else {"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"})},
                 migrate=True)["asset"]
         else:
@@ -81,11 +81,18 @@ def prepared(tmp_path,request):
         if request.param.startswith("bootstrap"):
             return tmp_path,authority.root,session,identifier,draft,(classifier if request.param=="bootstrap-classification" else None)
         p=kp_policy(d,t,schema=dict(wide_schema(17),definitionId="demo-17")) if request.param=="multi" else kp_policy(d,t)
+        if request.param.startswith("transform-"):
+            from backend.studio.cv2d_keypoint_policy import build_keypoint_policy,TRANSFORM_OPERATIONS
+            value=json_object(p)
+            p=build_keypoint_policy(d,t,domain=value["domain"],selection_mode="EXACT",
+                category_code=value["scopeCategoryCode"],guideline_version="1",guideline_text="Reviewed identity for these transforms.",
+                definitions=value["landmarkDefinitions"],transform_operations=sorted(TRANSFORM_OPERATIONS))
         claims=[claim(p)]
         with preview_readonly_scope(),transaction(studio.db_path) as db:
             _,rev,_=_context(studio,db,session,authority,identifier,draft["revision"],d,t)
         content=revision_content(d,t,rev,p)
         if request.param.endswith("segmentation"):content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+        if request.param.startswith("transform-"):content["instances"][0]["points"][-1]["xy"]=[3.,1.]
         if request.param=="multi":
             other=kp_policy(d,t,domain="other",code=HEALTHY_CODE,
                             schema=dict(wide_schema(21),definitionId="demo-21"))
@@ -631,6 +638,7 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
             combo.setCurrentIndex(combo.findData(key))
         assert not dialog.ok.isEnabled()
         dialog.offline.setChecked(True);dialog.coverage.setChecked(True)
+        dialog.transforms.setChecked(True)
         if dialog.registration_required:
             assert not dialog.ok.isEnabled()
             dialog.registration.setChecked(True)
@@ -656,6 +664,7 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
             assert panel.schema_choice.count()==len(seen[0].choices)
             view=read_keypoint_editor(destination,session,identifier,panel.revision,panel.evidence_sha)
             assert not view["trainingEligible"] and not view["reviewVerified"]
+            assert set(view["transformOperations"])=={"VFLIP","ROTATE_90_CW","ROTATE_180","ROTATE_270_CW","CROP"}
             if classifier is not None:
                 entry=json_object(view["evidence"])["entries"][digest(classifier)]
                 assert entry["evidence"]["facts"]=={"classStates":{"001001000":"POSITIVE"},"domainComplete":True}
@@ -1300,3 +1309,126 @@ def test_joint_bbox_expansion_accepts_points_outside_previous_support(prepared):
     expanded=save_keypoint_revision(*latest,points,support_boxes={"obj":[0,0,7,3]})
     saved=read_keypoint_editor(*args[:3],expanded["revision"],expanded["evidenceSha256"])
     assert saved["objects"]==before["objects"] and saved["landmarks"]["instances"]==points["instances"]
+
+@pytest.mark.parametrize("prepared",["transform-bbox","transform-segmentation","transform-mask-segmentation"],indirect=True)
+def test_persisted_approved_transform_v2(prepared,monkeypatch):
+    from PIL import Image
+    from io import BytesIO
+    from backend.studio.cv2d_keypoint_publication import (publish_policy_snapshot,submit_snapshot,
+        review_snapshot,_build,validate_snapshot)
+    from backend.studio.cv2d_keypoint_augmentation import augment_keypoint_snapshot,TRANSFORM_VERSION
+    from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,backup_keypoint_authority,restore_keypoint_authority
+    from backend.studio.cv2d_keypoint_transform_preview import read_keypoint_hflip_preview
+    from backend.studio.cv2d_submission import _read
+    tmp,root,session,identifier,head,p=prepared
+    common=dict(owner="qualification",offline=True)
+    args=dict(session=session,identifier=identifier,number=head["revision"],evidence_sha=head["evidenceSha256"])
+    with pytest.raises(ValueError,match="KEYPOINT_APPROVAL_REQUIRED"):
+        augment_keypoint_snapshot(root,tmp/"unauthorized-transform",**common,**args,confirmed=True,transform="VFLIP")
+    assert not (tmp/"unauthorized-transform").exists()
+    pub=tmp/"policy";submitted=tmp/"submitted";claimed=tmp/"claimed";approved=tmp/"approved"
+    publish_policy_snapshot(root,pub,**common,administrator="taxonomy-admin-plants",raw=p)
+    op=str(uuid.uuid4());receipt=submit_snapshot(pub,submitted,**common,**args,policy_sha=digest(p),operation_id=op)["receipt"]
+    review=dict(session=session,operation_id=op,receipt_id=receipt["receiptId"],reviewer="reviewer-plants")
+    review_snapshot(submitted,claimed,**common,**review)
+    review_snapshot(claimed,approved,**common,**review,decision="APPROVED")
+    before=read_keypoint_editor(approved,session,identifier,head["revision"],head["evidenceSha256"])
+    parent=Image.open(BytesIO(before["image"]))
+    for transform,crop,expected_xy in (
+        ("VFLIP",None,[1,1]),("ROTATE_90_CW",None,[1,1]),("ROTATE_180",None,[5,1]),
+        ("ROTATE_270_CW",None,[1,5]),("CROP",[0,0,3,3],[1,1])):
+        destination=tmp/transform
+        candidate=read_keypoint_hflip_preview(approved,session,identifier,head["revision"],head["evidenceSha256"],
+            for_augmentation=True,transform=transform,crop=crop)
+        if transform=="ROTATE_90_CW" or (transform=="CROP" and "geometryIntentSha256" not in head):
+            from PySide6.QtWidgets import QApplication,QDialog,QPushButton,QFileDialog,QMessageBox,QSpinBox
+            from desktop.app import StudioWindow
+            app=QApplication.instance() or QApplication([])
+            window=StudioWindow(keypoint=(approved,session,identifier,head["revision"],head["evidenceSha256"]))
+            try:
+                panel=window.keypoint_panel
+                original=QDialog.exec
+                def select(dialog):
+                    if dialog.objectName()=="keypoint_augmentation_operations":
+                        button=dialog.findChild(QPushButton,"keypoint_augmentation_"+("Crop" if crop else "Rotation"))
+                        assert button.isEnabled()
+                        button.click()
+                        return dialog.result()
+                    if dialog.objectName()=="keypoint_crop":
+                        fields=dialog.findChildren(QSpinBox)
+                        assert len(fields)==4
+                        for field,value in zip(fields,crop):field.setValue(value)
+                        dialog.accept()
+                        return dialog.result()
+                    return original(dialog)
+                with monkeypatch.context() as patch:
+                    patch.setattr(QDialog,"exec",select)
+                    patch.setattr(QMessageBox,"question",lambda *a:QMessageBox.StandardButton.Yes)
+                    patch.setattr(QFileDialog,"getSaveFileName",lambda *a:(str(destination),""))
+                    panel.transform_menu.click()
+                assert panel.root==destination and panel.identifier!=identifier,panel.status.text()
+                result={"assetId":panel.identifier,"evidenceSha256":panel.evidence_sha}
+            finally:window.close();window.deleteLater();app.processEvents()
+        else:
+            result=augment_keypoint_snapshot(approved,destination,**common,**args,confirmed=True,transform=transform,crop=crop)
+        child=read_keypoint_editor(destination,session,result["assetId"],1,result["evidenceSha256"])
+        assert child["landmarks"]["instances"]==candidate["landmarks"]["instances"]
+        points=child["landmarks"]["instances"][0]["points"]
+        assert points[0]["id"]=="left" and points[0]["xy"]==expected_xy
+        assert child["objects"]==candidate["objects"]
+        target=Image.open(BytesIO(child["image"]))
+        pixel={"VFLIP":Image.Transpose.FLIP_TOP_BOTTOM,"ROTATE_90_CW":Image.Transpose.ROTATE_270,
+            "ROTATE_180":Image.Transpose.ROTATE_180,"ROTATE_270_CW":Image.Transpose.ROTATE_90}
+        expected=parent.crop((0,0,3,3)) if crop else parent.transpose(pixel[transform])
+        assert target.size==expected.size and target.tobytes()==expected.tobytes()
+        from backend.studio.geometry import coco_stats
+        from pycocotools import mask as coco_mask
+        import numpy as np
+        original_mask=coco_mask.decode(coco_stats(before["objects"][0],*parent.size)["rle"])
+        wanted=Image.fromarray(original_mask)
+        wanted=wanted.crop((0,0,3,3)) if crop else wanted.transpose(pixel[transform])
+        actual_mask=coco_mask.decode(coco_stats(child["objects"][0],*target.size)["rle"])
+        assert np.array_equal(actual_mask,np.array(wanted))
+        if crop:assert points[-1]["state"]=="NOT_LABELED" and points[-1]["xy"] is None
+        wire=_build(destination,session,result["assetId"],1,result["evidenceSha256"],digest(p))
+        source=json_object(_read(wire)["metadata.json"])["source"]
+        assert source["schemaVersion"]==TRANSFORM_VERSION and source["operation"]==transform and source["crop"]==crop
+        assert validate_snapshot(destination,session,wire)["assetId"]==result["assetId"]
+        from backend.studio.cv2d_keypoint_augmentation import replay,_parent_intent
+        from backend.studio.cv2d_keypoint_storage import _selected_pair
+        payload=_read(wire)
+        wrong=dict(source,operation="ROTATE_180" if transform!="ROTATE_180" else "VFLIP",crop=None)
+        with _selected_pair(destination,session) as (_,authority,_,_):
+            with pytest.raises(ValueError,match="KEYPOINT_HFLIP_REPLAY"):
+                replay(authority,session,wrong,json_object(payload["annotation.json"]),payload["images/canonical.png"],
+                       intent=_parent_intent(payload))
+        if transform=="CROP":
+            bundle=tmp/"crop-backup";restored=tmp/"crop-restored"
+            anchor=backup_keypoint_authority(destination,bundle,owner="qualification",offline=True)["manifestSha256"]
+            restore_keypoint_authority(bundle,restored,anchor,owner="qualification")
+            assert read_keypoint_editor(restored,session,result["assetId"],1,result["evidenceSha256"])==child
+            if "geometryIntentSha256" not in head:
+                child_op=str(uuid.uuid4())
+                child_sub,child_claim,child_approved=(tmp/name for name in ("crop-sub","crop-claim","crop-approved"))
+                child_receipt=submit_snapshot(destination,child_sub,**common,session=session,identifier=result["assetId"],
+                    number=1,evidence_sha=result["evidenceSha256"],policy_sha=digest(p),operation_id=child_op)["receipt"]
+                child_review=dict(session=session,operation_id=child_op,receipt_id=child_receipt["receiptId"],
+                                  reviewer="reviewer-plants")
+                review_snapshot(child_sub,child_claim,**common,**child_review)
+                review_snapshot(child_claim,child_approved,**common,**child_review,decision="APPROVED")
+                from backend.studio.cv2d_keypoint_dataset import publish_keypoint_dataset
+                import zipfile
+                selection=[(session.user_id,child_op,child_receipt["receiptId"],"TRAIN")]
+                dataset=publish_keypoint_dataset(child_approved,tmp/"crop-dataset",**common,reviewer="reviewer-plants",
+                    dataset_id="crop-dataset",expected_version=0,selections=selection)
+                with zipfile.ZipFile(dataset["path"]) as archive:
+                    coco=json_object(archive.read("TRAIN/instances.json"))
+                    assert len(coco["images"])==1 and coco["images"][0]["width"]==3
+                    assert coco["annotations"][0]["keypoints"][-3:]==[0,0,0]
+                with pytest.raises(ValueError,match="SARA_TRAIN_ONLY"):
+                    publish_keypoint_dataset(child_approved,tmp/"crop-leak",**common,reviewer="reviewer-plants",
+                        dataset_id="crop-leak",expected_version=0,selections=[(*selection[0][:3],"VAL")])
+    assert read_keypoint_editor(approved,session,identifier,head["revision"],head["evidenceSha256"])==before
+    with pytest.raises(ValueError,match="KEYPOINT_CROP_REQUIRED_POINT"):
+        augment_keypoint_snapshot(approved,tmp/"bad-crop",**common,**args,confirmed=True,transform="CROP",crop=[2,0,4,3])
+    assert not (tmp/"bad-crop").exists()

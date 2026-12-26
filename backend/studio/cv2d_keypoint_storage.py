@@ -266,7 +266,8 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
     number=revision["annotationRevision"]
     row=_task_evidence_row(db,identifier,number,provenance)
     require(row["evidence_sha"]==expected_sha,"KEYPOINT_EXPECTED_EVIDENCE")
-    hflip=json_object(provenance).get("schemaVersion")=="CV2D_KEYPOINT_HFLIP_PROVENANCE_1"
+    from .cv2d_keypoint_augmentation import VERSIONS
+    hflip=json_object(provenance).get("schemaVersion") in VERSIONS
     if hflip:
         from .cv2d_keypoint_augmentation import require_same_policy_facts
         initial=_task_evidence_row(db,identifier,1,provenance)
@@ -303,8 +304,8 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
 def _observation_context(descriptor,taxonomy,revision,verified):
     snapshot=parse_snapshot(descriptor,taxonomy)
     ids={row["instanceId"] for row in json_object(verified["evidence"])["landmarkContent"]["instances"]}
-    if verified.get("isteAncestor") is not None:
-        ids=set()  # the existing ISTE ancestor remains strictly attribute-identical
+    if verified.get("isteAncestor") is not None and not snapshot["attributeDefinitions"]:
+        ids=set()  # historical geometry-only chain has no observations to edit
     return {"snapshot":snapshot,"labels":revision["materialCategoryIds"],"objects":revision["objects"],
             "instance_ids":sorted(ids)}
 
@@ -453,7 +454,9 @@ def read_keypoint_editor(root,session,identifier,expected,expected_evidence_sha)
                     _verified_revision(db,session,authority,identifier,historical,provenance,
                                         descriptor,taxonomy,proof["evidence_sha"])
                     anchor=historical["objects"]
+            from .cv2d_keypoint_policy import allowed_transform_operations
             return {**result,"image":asset["canonical_blob"],"objects":revision["objects"],
+                    "transformOperations":sorted(allowed_transform_operations({k:json_object(v) for k,v in pins.items()})),
                     "anchorObjects":anchor,"supportCorrection":allowed,"regionCorrection":region_allowed,
                     "landmarks":json_object(result["evidence"])["landmarkContent"],
                     "attributes":revision["attributes"],

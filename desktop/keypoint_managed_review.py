@@ -71,7 +71,9 @@ class ManagedKeypointsDialog(QDialog):
         row=self.selected()
         policy=next((p for p in row["policies"] if p["sha"]==self.policies.currentData()),None) if row else None
         if self.admin and policy:
-            self.detail.setPlainText(json.dumps(policy["definition"],ensure_ascii=False,indent=2))
+            raw=json.loads(policy["raw"])
+            self.detail.setPlainText(json.dumps({"landmarkDefinitions":policy["definition"],
+                **({"transformPolicy":raw["transformPolicy"]} if "transformPolicy" in raw else {})},ensure_ascii=False,indent=2))
         self.publish.setEnabled(bool(self.admin and policy and policy["current"]!=policy["sha"]))
         self.preview.setEnabled(bool(row and row["receipt"]))
         self.claim.setEnabled(bool(row and row["state"]=="PENDING_REVIEW"))
@@ -101,7 +103,7 @@ class ManagedKeypointsDialog(QDialog):
     def publish_policy(self):
         row=self.selected();sha=self.policies.currentData()
         if not self.publish.isEnabled():return
-        if QMessageBox.question(self,"Keypoints","Подтверждаете соответствие схемы категории и правилам разметки MOCK? Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return
+        if QMessageBox.question(self,"Keypoints","Подтверждаете соответствие схемы категории и указанных преобразований анатомической семантике и правилам разметки MOCK? Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return
         self.run_action(lambda control:publish_current_policy(row,self.identity,sha,
             checkpoint=control.checkpoint,before_publish=control.publish))
 

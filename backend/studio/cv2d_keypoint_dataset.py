@@ -7,7 +7,7 @@ import zipfile
 from .authority_recovery import _destination, _directory, _sync_tree
 from .content_store import ContentStore, _publish_no_replace
 from .cv2d_dataset_contract import SPLITS, validate_snapshot_inventory
-from .cv2d_keypoint_augmentation import VERSION as DERIVED, _parent_intent
+from .cv2d_keypoint_augmentation import VERSIONS as DERIVED, _parent_intent
 from .cv2d_keypoint_publication import _authority_writer, _current_approved_artifact, _fork
 from .cv2d_keypoint_recipe import build_keypoint_recipe_candidate
 from .cv2d_keypoint_storage import _selected_pair
@@ -64,7 +64,7 @@ def _collect(root, project, selections, checkpoint, *, resolve_root=None):
             rev = json_object(p["annotation.json"])
             meta = json_object(p["metadata.json"])
             source = meta["source"]
-            derived = source["schemaVersion"] == DERIVED
+            derived = source["schemaVersion"] in DERIVED
             with _selected_pair(selected_root, session) as (_, authority, d, tax):
                 if derived:
                     require(split == "TRAIN", "SARA_TRAIN_ONLY")
@@ -131,7 +131,7 @@ def _archive(path, snapshot, raw, candidate, images, provenance, descriptor, tax
                 prov = f'provenance/{image["id"]:06d}.json'
                 add(prov, provenance[key], "METADATA")
                 data = json_object(provenance[key])
-                derived = data["submissionMetadata"]["source"]["schemaVersion"] == DERIVED
+                derived = data["submissionMetadata"]["source"]["schemaVersion"] in DERIVED
                 fields = dict(imageId=key, imageVersion=1, width=image["width"], height=image["height"],
                     sourceAssetId=item["sourceId"], groupId=item["groupId"], split=split,
                     provenancePath=prov, annotationRevision=item["annotationRevision"])

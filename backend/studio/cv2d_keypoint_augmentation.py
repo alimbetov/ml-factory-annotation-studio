@@ -9,11 +9,15 @@ import uuid
 from filelock import FileLock
 
 from .cv2d_keypoint_policy import _verify_keypoint_evidence_set, build_keypoint_evidence_set, PROFILE
-from .cv2d_keypoint_transform_preview import hflip_candidate
+from .cv2d_keypoint_transform_preview import transform_candidate
 from .cv2d_task_policy import _revision, build_geometry_intent
 from .training_class_mapping import canonical, digest, json_object, require
 
 VERSION = "CV2D_KEYPOINT_HFLIP_PROVENANCE_1"
+TRANSFORM_VERSION = "CV2D_KEYPOINT_TRANSFORM_PROVENANCE_1"
+VERSIONS = (VERSION,TRANSFORM_VERSION)
+from .cv2d_keypoint_policy import TRANSFORM_OPERATIONS
+OPERATIONS = frozenset(("HFLIP",)) | TRANSFORM_OPERATIONS
 
 
 def _parent_payload(raw):
@@ -27,18 +31,20 @@ def _parent_payload(raw):
     return payload
 
 
-def _source(payload, receipt, decision, child, image_sha):
+def _source(payload, receipt, decision, child, image_sha,transform="HFLIP",crop=None):
     parent = json_object(payload["annotation.json"])
     source = json_object(payload["metadata.json"])["source"]
-    return {"schemaVersion": VERSION, "projectId": parent["projectId"], "userId": parent["userId"],
+    require(transform in OPERATIONS and (crop is None if transform!="CROP" else type(crop) is list), "KEYPOINT_TRANSFORM_OPERATION")
+    return {"schemaVersion": VERSION if transform=="HFLIP" else TRANSFORM_VERSION, "projectId": parent["projectId"], "userId": parent["userId"],
             "imageId": child, "sourceId": source["sourceId"], "sourceVersion": source["sourceVersion"],
             "sourceSha256": parent["sourceSha256"], "groupId": parent["groupId"], "imageSha256": image_sha,
-            "operation": "HFLIP", "parentImageId": parent["imageId"],
+            "operation": transform, "parentImageId": parent["imageId"],
             "parentRevision": parent["annotationRevision"], "parentImageSha256": parent["imageSha256"],
             "parentEvidenceSha256": digest(payload["task-evidence.json"]),
             "parentProvenanceSha256": parent["provenanceSha256"], "parentOperationId": receipt["operationId"],
             "parentReceiptId": receipt["receiptId"], "parentArchiveSha256": receipt["archiveSha256"],
-            "parentDecisionSha256": digest(canonical(decision))}
+            "parentDecisionSha256": digest(canonical(decision)),
+            **({"crop":crop} if transform!="HFLIP" else {})}
 
 
 def _parent_intent(payload):
@@ -56,7 +62,7 @@ def _child_intent(payload,descriptor,taxonomy,revision,claims):
     return raw,digest(raw)
 
 
-def _transform(payload, descriptor, taxonomy):
+def _transform(payload, descriptor, taxonomy,transform="HFLIP",crop=None):
     parent = json_object(payload["annotation.json"])
     evidence = payload["task-evidence.json"]
     policies = json_object(payload["task-policies.json"])
@@ -65,10 +71,10 @@ def _transform(payload, descriptor, taxonomy):
     _, context = _verify_keypoint_evidence_set(evidence, digest(evidence),
                                                descriptor, taxonomy, parent, pins,geometry_intent=intent)
     _, categories, _, _, _ = _revision(descriptor, taxonomy, parent)
-    candidate = hflip_candidate(payload["images/canonical.png"], parent,
+    candidate = transform_candidate(payload["images/canonical.png"], parent,
         canonical(json_object(payload["metadata.json"])["source"]),
         {"evidence": evidence, "editorContext": context,
-         **({"geometryIntentSha256":intent[1]} if intent is not None else {})}, digest(evidence), categories)
+         **({"geometryIntentSha256":intent[1]} if intent is not None else {})}, digest(evidence), categories,policies,transform,crop)
     claims = [(value, sha, json_object(evidence)["entries"][sha]["evidence"]["facts"])
               for sha, value in pins.items()]
     return parent, candidate, claims
@@ -143,7 +149,8 @@ def _local_parent(db, source, receipt=None, *, current=False):
 def verify_local_edge(db, asset, source):
     """Structural check in SQLite backup; paired recovery also checks real authority."""
     require(asset["kind"] == "AUGMENTED_IMAGE" and asset["source_blob"] is None
-            and asset["operation"] == source["operation"] == "HFLIP"
+            and asset["operation"] == source["operation"] and asset["operation"] in OPERATIONS
+            and source["schemaVersion"]==(VERSION if asset["operation"]=="HFLIP" else TRANSFORM_VERSION)
             and (asset["id"], asset["parent_id"], asset["parent_revision"], asset["canonical_sha"], asset["source_sha"])
             == (source["imageId"], source["parentImageId"], source["parentRevision"], source["imageSha256"],
                 source["sourceSha256"]), "KEYPOINT_HFLIP_EDGE")
@@ -157,14 +164,15 @@ def verify_local_edge(db, asset, source):
 
 def replay(authority, session, source, revision, png, *, current=False, intent=None):
     """Independent reconstruction from approved authority archive, never sender DB."""
-    require(source.get("schemaVersion") == VERSION, "KEYPOINT_HFLIP_SOURCE_VERSION")
+    require(source.get("schemaVersion") in VERSIONS, "KEYPOINT_HFLIP_SOURCE_VERSION")
     payload, receipt, decision, descriptor, taxonomy = _approved(
         authority, session, source["parentOperationId"], current=current)
-    parent, candidate, claims = _transform(payload, descriptor, taxonomy)
-    require(canonical(source) == canonical(_source(payload, receipt, decision, revision["imageId"], digest(png)))
+    parent, candidate, claims = _transform(payload, descriptor, taxonomy,source["operation"],source.get("crop"))
+    require(canonical(source) == canonical(_source(payload, receipt, decision, revision["imageId"], digest(png),source["operation"],source.get("crop")))
             and png == candidate["image"] and revision["objects"] == candidate["objects"]
             and all(revision[k] == parent[k] for k in ("projectId", "userId", "taxonomySha256", "sourceSha256",
-                            "groupId", "width", "height", "materialCategoryIds", "imageDisposition"))
+                            "groupId", "materialCategoryIds", "imageDisposition"))
+            and (revision["width"],revision["height"])==(candidate.get("width",parent["width"]),candidate.get("height",parent["height"]))
             and revision["attributes"] == parent["attributes"]
             and revision["imageId"] != parent["imageId"], "KEYPOINT_HFLIP_REPLAY")
     points = candidate["landmarks"]
@@ -183,7 +191,7 @@ def local_context(db, asset, session, authority, revision, *, current):
     require(row is not None and 0 < len(row[0]) <= 16384, "KEYPOINT_HFLIP_PROVENANCE_REQUIRED")
     raw = row[0]
     source = json_object(raw)
-    require(canonical(source) == raw and source["schemaVersion"] == VERSION, "KEYPOINT_HFLIP_PROVENANCE")
+    require(canonical(source) == raw and source["schemaVersion"] in VERSIONS, "KEYPOINT_HFLIP_PROVENANCE")
     verify_local_edge(db, asset, source)
     revision.update(sourceSha256=source["sourceSha256"], groupId=source["groupId"], provenanceSha256=digest(raw))
     initial = db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=1", (asset["id"],)).fetchone()
@@ -209,7 +217,7 @@ def local_context(db, asset, session, authority, revision, *, current):
 
 
 def augment_keypoint_snapshot(root, destination, *, owner, offline, session, identifier, number,
-                              evidence_sha, confirmed, checkpoint=lambda phase: None,
+                              evidence_sha, confirmed, transform="HFLIP",crop=None,checkpoint=lambda phase: None,
                               before_publish=lambda:None):
     """Publish an isolated, verified copy with one real derived DRAFT asset.
 
@@ -225,6 +233,7 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
     from .storage_budget import sqlite_write_budget
     from .material_contract import require_output
     require(confirmed is True, "KEYPOINT_HFLIP_CONFIRMATION")
+    require(transform in OPERATIONS,"KEYPOINT_TRANSFORM_OPERATION")
 
     def operation(stage):
         with _selected_pair(stage, session) as (studio, authority, descriptor, taxonomy):
@@ -247,14 +256,15 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
                     payload, receipt, decision, _, _ = _approved(authority, session, outbox["id"], current=True)
                     require(digest(payload["task-evidence.json"]) == evidence_sha, "KEYPOINT_APPROVAL_STALE")
                     require(not db.execute("""SELECT 1 FROM assets WHERE parent_id=? AND parent_revision=?
-                                              AND operation='HFLIP'""", (identifier, number)).fetchone(),
+                                              AND operation=?""", (identifier, number,transform)).fetchone(),
                             "KEYPOINT_HFLIP_DUPLICATE")
                     require_output(db, asset, rev["width"], rev["height"])
                     sqlite_write_budget(studio.workspace, 5*rev["width"]*rev["height"])
-                    _, candidate, claims = _transform(payload, descriptor, taxonomy)
+                    _, candidate, claims = _transform(payload, descriptor, taxonomy,transform,crop)
+                    width,height=candidate.get("width",rev["width"]),candidate.get("height",rev["height"])
                     child = str(uuid.uuid4())
                     png, sha = candidate["image"], candidate["imageSha256"]
-                    source = _source(payload, receipt, decision, child, sha)
+                    source = _source(payload, receipt, decision, child, sha,transform,crop)
                     raw = canonical(source)
                     _local_parent(db, source, receipt, current=True)
                     sqlite_write_budget(studio.workspace, len(png))
@@ -262,15 +272,15 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
                         (id,project_id,name,kind,source_id,source_blob,source_sha,source_format,
                          canonical_blob,canonical_sha,width,height,group_id,parent_id,parent_revision,operation,created_at)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (child, PROJECT_ID, asset["name"]+" · HFLIP", "AUGMENTED_IMAGE",
+                        (child, PROJECT_ID, asset["name"]+" · "+transform, "AUGMENTED_IMAGE",
                          asset["source_id"], None, asset["source_sha"], asset["source_format"], png, sha,
-                         rev["width"], rev["height"], asset["group_id"], identifier, number, "HFLIP", utc_now()))
+                         width,height, asset["group_id"], identifier, number, transform, utc_now()))
                     inherit_binding(db, identifier, child)
                     # The explicit confirmation applies only to this lossless mirror.
                     db.execute("UPDATE material_taxonomy_bindings SET material_json=? WHERE asset_id=?",
                                (json.dumps(rev["materialCategoryIds"], ensure_ascii=False), child))
                     successor = dict(rev, imageId=child, annotationRevision=1, imageSha256=sha,
-                                     objects=candidate["objects"], provenanceSha256=digest(raw))
+                                     objects=candidate["objects"], width=width,height=height,provenanceSha256=digest(raw))
                     child_intent=_child_intent(payload,descriptor,taxonomy,successor,claims)
                     studio._insert_revision(db, child, 1, "DRAFT", candidate["objects"], "augmentation",
                                             intent_write=child_intent is not None)
@@ -291,7 +301,7 @@ def augment_keypoint_snapshot(root, destination, *, owner, offline, session, ide
                     _, check, prov = _context(studio, db, session, authority, child, 1, descriptor, taxonomy)
                     _verified_revision(db, session, authority, child, check, prov, descriptor, taxonomy, digest(evidence))
                     return {"assetId": child, "revision": 1, "evidenceSha256": digest(evidence),
-                            "parentId": identifier, "parentRevision": number, "operation": "HFLIP", "status": "DRAFT"}
+                            "parentId": identifier, "parentRevision": number, "operation": transform, "status": "DRAFT"}
     return _fork(root, destination, owner=owner, offline=offline, operation=operation,
                  checkpoint=lambda:checkpoint("VERIFY"), before_publish=before_publish)
 
@@ -317,6 +327,6 @@ def family_members(root, session, identifier):
             return [dict(row) for row in db.execute("""SELECT a.id,a.name,r.revision,d.evidence_sha
                 FROM assets a JOIN annotation_revisions r ON r.asset_id=a.id
                 JOIN cv2d_revision_drafts d ON d.asset_id=a.id AND d.revision=r.revision
-                WHERE (a.id=? OR (a.parent_id=? AND a.operation='HFLIP'))
+                WHERE (a.id=? OR (a.parent_id=? AND a.operation IN ('HFLIP','VFLIP','ROTATE_90_CW','ROTATE_180','ROTATE_270_CW','CROP')))
                 AND a.id!=? AND r.revision=(SELECT MAX(revision) FROM annotation_revisions WHERE asset_id=a.id)
                 ORDER BY a.created_at,a.id""",(parent,parent,identifier))]
