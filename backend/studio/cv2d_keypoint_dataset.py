@@ -88,7 +88,7 @@ def _collect(root, project, selections, checkpoint, *, resolve_root=None):
             items.append(item)
             records[key] = dict(revision=rev, evidence=p["task-evidence.json"],
                 evidence_sha=pin["evidenceSha256"], pins={k:canonical(v) for k,v in json_object(p["task-policies.json"]).items()},
-                policy_sha=pin["policySha256"], geometry_intent=_parent_intent(p), iste_ancestor=None)
+                policy_sha=pin["policySha256"], geometry_intent=_parent_intent(p), iste_ancestor=pin.get("isteAncestor"))
             images[key] = image
             provenance[key] = canonical(dict(datasetItem=item, submissionMetadata=meta, annotation=rev,
                 sourceQC=pin, taskEvidence=json_object(p["task-evidence.json"]),

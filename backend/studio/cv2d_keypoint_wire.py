@@ -1,14 +1,15 @@
 """Isolated MOCK Keypoints 3.2 wire. Legacy dispatch and public APIs stay unchanged.
 
 Non-SARA sources, first-generation receipt-backed HFLIP derivatives and
-verified geometry intent without an ISTE ancestor are supported. Unknown
-lineage is rejected until separately qualified.
+verified geometry intent and terminal point/observation ISTE suffix are supported.
+Other lineage is rejected until separately qualified.
 """
 from datetime import datetime
 from . import cv2d_submission as legacy
 from .cv2d_keypoint_policy import PROFILE, _verify_keypoint_evidence_set, verify_keypoint_policy
 from .cv2d_keypoint_coco_candidate import project_keypoints_candidate
 from .cv2d_task_policy import verify_policy
+from .cv2d_revision_draft import ISTE_CHAIN_MAX_BYTES
 from .cv2d_policy_authority import verify_pins
 from .db import transaction
 from .project_taxonomy import TaxonomyAuthority, TAXONOMY_ADMINS, parse_snapshot
@@ -16,6 +17,130 @@ from .semantic_binding import instance_rows
 from .training_class_mapping import canonical, digest, json_object, require
 
 VERSION="3.2.0"
+ISTE_LINEAGE_VERSION="CV2D_KEYPOINT_ISTE_LINEAGE_1"
+# Keep the aggregate proof bounded by the existing maximum single ISTE chain.
+ISTE_LINEAGE_MAX_BYTES=ISTE_CHAIN_MAX_BYTES
+ISTE_LINEAGE_MAX_REVISIONS=128
+
+
+def _collect_iste_lineage(db,revision,provenance,ancestor,pins):
+    """Copy exact original historical evidence, not a new operation claim."""
+    from .cv2d_revision_draft import _saved_fields,_intent_payload_row,_task_evidence_row
+    if ancestor is None:return None
+    aid=revision["imageId"];last=ancestor["revision"]
+    legacy_pins={k:v for k,v in pins.items() if json_object(v)["taskProfile"]!=PROFILE}
+    # Read descriptors first, then bounded rows, in the caller's transaction.
+    rows=db.execute("""SELECT revision,length(payload) FROM iste_revision_evidence
+        WHERE asset_id=? AND revision<=? ORDER BY revision LIMIT ?""",
+        (aid,last,ISTE_LINEAGE_MAX_REVISIONS+1)).fetchall()
+    require(0<len(rows)<=ISTE_LINEAGE_MAX_REVISIONS and rows[-1][0]==last
+            and all(0<r[1]<=ISTE_LINEAGE_MAX_BYTES for r in rows)
+            and sum(r[1] for r in rows)<=ISTE_LINEAGE_MAX_BYTES,"KEYPOINT_WIRE_ISTE_SIZE")
+    first=rows[0][0]-1
+    require(first>0 and all(r[0]==first+i for i,r in enumerate(rows,1)),
+            "KEYPOINT_WIRE_ISTE_HISTORY")
+    states=[];operations=[];size=sum(r[1] for r in rows)
+    for number in range(first,last+1):
+        stored=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                          (aid,number)).fetchone()
+        require(stored is not None and stored["status"]=="DRAFT","KEYPOINT_WIRE_ISTE_HISTORY")
+        pinned,objects,labels,attrs,disposition=_saved_fields(db,aid,stored)
+        require(pinned["sha"]==revision["taxonomySha256"],"KEYPOINT_WIRE_ISTE_CONTEXT")
+        historical=dict(revision,annotationRevision=number,objects=objects,
+                        materialCategoryIds=labels,attributes=attrs,imageDisposition=disposition)
+        task=_task_evidence_row(db,aid,number,provenance)
+        intent=_intent_payload_row(db,aid,number)
+        require(task["policies"]==canonical({k:json_object(v) for k,v in legacy_pins.items()}),
+                "KEYPOINT_WIRE_ISTE_POLICY")
+        task_value=legacy._json(task["evidence"]);intent_value=legacy._json(intent["payload"])
+        require(digest(intent["payload"])==intent["payload_sha"],"KEYPOINT_WIRE_ISTE_HISTORY")
+        state={"revision":historical,"task":{"sha256":task["evidence_sha"],"value":task_value},
+               "intent":{"sha256":intent["payload_sha"],"value":intent_value}}
+        size+=len(canonical(state))
+        require(size<=ISTE_LINEAGE_MAX_BYTES,"KEYPOINT_WIRE_ISTE_SIZE")
+        states.append(state)
+        if number>first:
+            chain=db.execute("SELECT payload,payload_sha FROM iste_revision_evidence WHERE asset_id=? AND revision=?",
+                             (aid,number)).fetchone()
+            require(digest(chain["payload"])==chain["payload_sha"],"KEYPOINT_WIRE_ISTE_HISTORY")
+            operations.append({"sha256":chain["payload_sha"],"value":legacy._json(chain["payload"])})
+    return {"schemaVersion":ISTE_LINEAGE_VERSION,"states":states,"operations":operations}
+
+
+def _verify_iste_lineage(lineage,descriptor,taxonomy,revision,pins,intent,evidence):
+    """Replay the original chains independently of the sender's workspace."""
+    from .cv2d_revision_draft import iste_empty_observations,verify_iste_operation_chain
+    from .cv2d_task_policy import verify_evidence_set,verify_geometry_intent
+    from .typed_attributes import check_observation_transition
+    from .segmentation import ImageIdentity
+    point_evidence=json_object(evidence)
+    ancestor=point_evidence.get("isteAncestor")
+    if lineage is None:
+        require(ancestor is None,"KEYPOINT_WIRE_ISTE_REQUIRED")
+        return None
+    require(ancestor is not None and intent is not None and type(lineage) is dict
+            and set(lineage)=={"schemaVersion","states","operations"}
+            and lineage["schemaVersion"]==ISTE_LINEAGE_VERSION
+            and len(canonical(lineage))<=ISTE_LINEAGE_MAX_BYTES,"KEYPOINT_WIRE_ISTE_LINEAGE")
+    states,operations=lineage["states"],lineage["operations"]
+    require(type(states) is list and type(operations) is list
+            and 1<=len(operations)<=ISTE_LINEAGE_MAX_REVISIONS
+            and len(states)==len(operations)+1,"KEYPOINT_WIRE_ISTE_HISTORY")
+    legacy_pins={k:v for k,v in pins.items() if json_object(v)["taskProfile"]!=PROFILE}
+    require(len(legacy_pins)==1,"KEYPOINT_WIRE_ISTE_POLICY")
+    policy_sha,policy_raw=next(iter(legacy_pins.items()))
+    policy=verify_policy(policy_raw,policy_sha,descriptor,taxonomy)
+    require(policy["taskProfile"]=="SEMANTIC_SEGMENTATION"
+            and policy["semanticPolicy"]=="UNION_REJECT_IGNORE_V1","KEYPOINT_WIRE_ISTE_POLICY")
+    snapshot=parse_snapshot(descriptor,taxonomy)
+    codes={row["category_code"] for row in policy["classes"]}
+    categories={r["categoryId"]:r["name"] for r in snapshot["categories"] if r["code"] in codes}
+    require(type(ancestor) is dict and type(ancestor.get("revision")) is int,
+            "KEYPOINT_WIRE_ISTE_ANCHOR")
+    first=ancestor["revision"]-len(operations)
+    require(first>0 and ancestor["revision"]<revision["annotationRevision"],
+            "KEYPOINT_WIRE_ISTE_HISTORY")
+    mutable={"annotationRevision","objects","attributes","materialCategoryIds","imageDisposition"}
+    previous=None
+    for index,state in enumerate(states):
+        require(type(state) is dict and set(state)=={"revision","task","intent"},"KEYPOINT_WIRE_ISTE_HISTORY")
+        historical=state["revision"]
+        require(historical["annotationRevision"]==first+index and
+                canonical({k:v for k,v in historical.items() if k not in mutable})==
+                canonical({k:v for k,v in revision.items() if k not in mutable})
+                and iste_empty_observations(snapshot,historical["attributes"]),
+                "KEYPOINT_WIRE_ISTE_CONTEXT")
+        for item in (state["task"],state["intent"]):
+            require(type(item) is dict and set(item)=={"sha256","value"},"KEYPOINT_WIRE_ISTE_HISTORY")
+        verify_evidence_set(canonical(state["task"]["value"]),state["task"]["sha256"],
+                            descriptor,taxonomy,historical,legacy_pins)
+        proof=verify_geometry_intent(canonical(state["intent"]["value"]),state["intent"]["sha256"],
+                                    descriptor,taxonomy,historical,legacy_pins)
+        claims={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]} for k,v in proof["objects"].items()}
+        if previous is not None:
+            before,prior=previous
+            chain=operations[index-1]
+            require(type(chain) is dict and set(chain)=={"sha256","value"},"KEYPOINT_WIRE_ISTE_HISTORY")
+            protected=chain["value"].get("protectedIds")
+            require(type(protected) is list and all(type(x) is str for x in protected),"KEYPOINT_WIRE_ISTE_PROTECTION")
+            identity=ImageIdentity(revision["imageId"],revision["imageSha256"],first+index-1,
+                                   revision["width"],revision["height"])
+            verify_iste_operation_chain(canonical(chain["value"]),chain["sha256"],identity,descriptor.sha256,
+                policy_sha,categories,before["objects"],prior,set(protected),historical["objects"],claims)
+        previous=(historical,claims)
+    last=states[-1]
+    expected={"revision":historical["annotationRevision"],"isteEvidenceSha256":operations[-1]["sha256"],
+              "taskEvidenceSha256":last["task"]["sha256"],"geometryIntentSha256":last["intent"]["sha256"]}
+    require(canonical(expected)==canonical(ancestor),"KEYPOINT_WIRE_ISTE_ANCHOR")
+    require(canonical([historical[k] for k in ("objects","materialCategoryIds","imageDisposition")])==
+            canonical([revision[k] for k in ("objects","materialCategoryIds","imageDisposition")])
+            and proof["objects"]==json_object(intent[0])["objects"],"KEYPOINT_WIRE_ISTE_SUFFIX")
+    require(canonical(last["task"]["value"]["entries"][policy_sha]["evidence"]["facts"])==
+            canonical(point_evidence["entries"][policy_sha]["evidence"]["facts"]),"KEYPOINT_WIRE_ISTE_FACTS")
+    check_observation_transition(snapshot,revision["materialCategoryIds"],revision["objects"],
+        historical["attributes"],revision["attributes"],
+        {row["instanceId"] for row in point_evidence["landmarkContent"]["instances"]})
+    return expected
 
 
 def policy_receipts(db,project,descriptor,taxonomy,bundle,*,current):
@@ -38,7 +163,7 @@ def policy_receipts(db,project,descriptor,taxonomy,bundle,*,current):
     return pins,receipts
 
 
-def _projection(evidence,descriptor,taxonomy,revision,pins,policy_sha,intent):
+def _projection(evidence,descriptor,taxonomy,revision,pins,policy_sha,intent,ancestor=None):
     from .cv2d_task_policy import _revision
     _,cats,objects,_,_=_revision(descriptor,taxonomy,revision)
     policy=json_object(pins[policy_sha])
@@ -48,34 +173,38 @@ def _projection(evidence,descriptor,taxonomy,revision,pins,policy_sha,intent):
     result=project_keypoints_candidate(evidence,digest(evidence),descriptor,taxonomy,revision,pins,
         policy_sha,image_id=1,file_name="images/canonical.png",
         category_ids={k:c["cocoId"] for k,c in selected.items()},annotation_ids=ids,
-        geometry_intent=intent)
+        geometry_intent=intent,iste_ancestor=ancestor)
     return result["coco"]
 
 
-def _metadata(snapshot,revision,source,task_id,receipts,policy_sha,intent):
+def _metadata(snapshot,revision,source,task_id,receipts,policy_sha,intent,lineage=None):
     base=legacy._metadata(snapshot,revision,source,task_id)
     base["keypoints"]={"policyReceipts":receipts,"projectionPolicySha256":policy_sha,
         "geometryIntent":None if intent is None else {"sha256":intent[1],"value":json_object(intent[0])}}
+    if lineage is not None:base["keypoints"]["isteLineage"]=lineage
     return base
 
 
 def build_payload(descriptor,taxonomy,revision,provenance,png,evidence,bundle,receipts,policy_sha,
-                  intent,task_id,created_at):
+                  intent,task_id,created_at,*,lineage=None):
     require(revision["saraProvenanceSha256"] is None,"KEYPOINT_WIRE_SARA_UNSUPPORTED")
     require(digest(png)==revision["imageSha256"],"KEYPOINT_WIRE_IMAGE")
     policies=json_object(bundle)
     pins={k:canonical(v) for k,v in policies.items()}
     require(policy_sha in pins and json_object(pins[policy_sha])["taskProfile"]==PROFILE,
             "KEYPOINT_WIRE_POLICY")
+    ancestor=_verify_iste_lineage(lineage,descriptor,taxonomy,revision,pins,intent,evidence)
     results,_=_verify_keypoint_evidence_set(evidence,digest(evidence),descriptor,taxonomy,revision,pins,
-                                           geometry_intent=intent)
+                                           geometry_intent=intent,iste_ancestor=ancestor)
     require(all(r["status"]=="CANDIDATE_READY" for r in results.values()),"KEYPOINT_WIRE_BLOCKED")
     snapshot=parse_snapshot(descriptor,taxonomy)
     payload={"annotation.json":canonical(revision),"taxonomy.json":taxonomy,"task-policies.json":bundle,
         "task-evidence.json":evidence,"images/canonical.png":png,
         "metadata.json":canonical(_metadata(snapshot,revision,json_object(provenance),task_id,
-                                             receipts,policy_sha,intent)),
-        "instances.coco.json":canonical(_projection(evidence,descriptor,taxonomy,revision,pins,policy_sha,intent))}
+                                             receipts,policy_sha,intent,lineage)),
+        "instances.coco.json":canonical(_projection(evidence,descriptor,taxonomy,revision,pins,policy_sha,intent,ancestor))}
+    require(len(payload["metadata.json"])<=ISTE_LINEAGE_MAX_BYTES+legacy.MAX_SET_BYTES,
+            "KEYPOINT_WIRE_METADATA_SIZE")
     payload["manifest.json"]=canonical(legacy._manifest(revision,created_at,payload,VERSION))
     payload["checksums.sha256"]=legacy.checksums(payload)
     return legacy._pack(payload)
@@ -86,6 +215,8 @@ def _validate(raw,session,authority):
     manifest_raw=payload.pop("manifest.json")
     manifest=legacy._json(manifest_raw)
     revision=legacy._json(payload["annotation.json"])
+    require(len(payload["metadata.json"])<=ISTE_LINEAGE_MAX_BYTES+legacy.MAX_SET_BYTES,
+            "KEYPOINT_WIRE_METADATA_SIZE")
     meta=legacy._json(payload["metadata.json"])
     require(manifest.get("schemaVersion")==VERSION and revision.get("saraProvenanceSha256") is None,
             "KEYPOINT_WIRE_VERSION_OR_SARA")
@@ -105,7 +236,8 @@ def _validate(raw,session,authority):
         pins,receipts=policy_receipts(db,session.project_id,descriptor,taxonomy,
                                      payload["task-policies.json"],current=False)
     key=meta.get("keypoints")
-    require(type(key) is dict and set(key)=={"policyReceipts","projectionPolicySha256","geometryIntent"}
+    require(type(key) is dict and set(key) in ({"policyReceipts","projectionPolicySha256","geometryIntent"},
+                {"policyReceipts","projectionPolicySha256","geometryIntent","isteLineage"})
             and canonical(key["policyReceipts"])==canonical(receipts),"KEYPOINT_WIRE_POLICY_RECEIPTS")
     intent=None
     if key["geometryIntent"] is not None:
@@ -113,8 +245,10 @@ def _validate(raw,session,authority):
         require(type(item) is dict and set(item)=={"sha256","value"},"KEYPOINT_WIRE_INTENT")
         intent=(canonical(item["value"]),item["sha256"])
     evidence=payload["task-evidence.json"]
+    lineage=key.get("isteLineage")
+    ancestor=_verify_iste_lineage(lineage,descriptor,taxonomy,revision,pins,intent,evidence)
     results,_=_verify_keypoint_evidence_set(evidence,digest(evidence),descriptor,taxonomy,revision,pins,
-                                           geometry_intent=intent)
+                                           geometry_intent=intent,iste_ancestor=ancestor)
     require(all(r["status"]=="CANDIDATE_READY" for r in results.values()),"KEYPOINT_WIRE_BLOCKED")
     source=meta.get("source")
     require(type(source) is dict and digest(canonical(source))==revision["provenanceSha256"],
@@ -135,6 +269,7 @@ def _validate(raw,session,authority):
                 and (revision["width"],revision["height"])==(decoded["width"],decoded["height"]),
                 "KEYPOINT_WIRE_SOURCE")
     elif source.get("schemaVersion") in ("CV2D_KEYPOINT_HFLIP_PROVENANCE_1","CV2D_KEYPOINT_TRANSFORM_PROVENANCE_1"):
+        require(ancestor is None,"KEYPOINT_WIRE_ISTE_DERIVATIVE")
         from .cv2d_keypoint_augmentation import replay, require_same_policy_facts
         remote, initial, _=replay(authority,session,source,revision,png,intent=intent)
         require_same_policy_facts(initial,evidence)
@@ -149,14 +284,15 @@ def _validate(raw,session,authority):
             and digest(png)==revision["imageSha256"],"KEYPOINT_WIRE_SOURCE")
     snapshot=parse_snapshot(descriptor,taxonomy)
     require(payload["metadata.json"]==canonical(_metadata(snapshot,revision,expected,remote.task_id,
-        receipts,key["projectionPolicySha256"],intent)),"KEYPOINT_WIRE_METADATA")
+        receipts,key["projectionPolicySha256"],intent,lineage)),"KEYPOINT_WIRE_METADATA")
     require(key["projectionPolicySha256"] in pins,"KEYPOINT_WIRE_POLICY")
-    coco=_projection(evidence,descriptor,taxonomy,revision,pins,key["projectionPolicySha256"],intent)
+    coco=_projection(evidence,descriptor,taxonomy,revision,pins,key["projectionPolicySha256"],intent,ancestor)
     require(payload["instances.coco.json"]==canonical(coco),"KEYPOINT_WIRE_COCO")
     return {"cv2d":True,"keypoints":True,"manifestDigest":digest(manifest_raw),"archiveSha256":digest(raw),
         "assetId":revision["imageId"],"revision":revision["annotationRevision"],"taskId":remote.task_id,
         "taxonomySha256":descriptor.sha256,"policyBundle":payload["task-policies.json"],
-        "evidenceSha256":digest(evidence),"sara":None}
+        "evidenceSha256":digest(evidence),"sara":None,
+        **({"isteAncestor":ancestor} if ancestor is not None else {})}
 
 
 def validate(raw,session,authority):

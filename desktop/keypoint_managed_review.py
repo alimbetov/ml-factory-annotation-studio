@@ -62,8 +62,23 @@ class ManagedKeypointsDialog(QDialog):
             if not self.admin:
                 try:
                     from backend.studio.cv2d_submission import _read
-                    raw=review_preview(row)
-                    self.detail.setPlainText(json.dumps(json.loads(_read(raw)["task-evidence.json"]),ensure_ascii=False,indent=2))
+                    payload=_read(review_preview(row))
+                    annotation=json.loads(payload["annotation.json"])
+                    evidence=json.loads(payload["task-evidence.json"])
+                    lineage=json.loads(payload["metadata.json"])["keypoints"].get("isteLineage")
+                    from backend.studio.project_taxonomy import descriptor_from_bytes
+                    from backend.studio.typed_attributes import observation_definitions
+                    _,snapshot=descriptor_from_bytes(payload["taxonomy.json"])
+                    ids={r["instanceId"] for r in evidence["landmarkContent"]["instances"]}
+                    fields=observation_definitions(snapshot,annotation["objects"],ids)
+                    observed=annotation["attributes"]["instances"]
+                    observations={identifier:{field["attributeId"]:observed.get(identifier,{}).get(field["attributeId"])
+                        for field in definitions} for identifier,definitions in fields.items() if definitions}
+                    detail={"taskEvidence":evidence,"attributes":annotation["attributes"],"observations":observations}
+                    if lineage is not None:
+                        detail["isteLineage"]={"schemaVersion":lineage["schemaVersion"],
+                            "operationCount":len(lineage["operations"]),"anchor":evidence["isteAncestor"]}
+                    self.detail.setPlainText(json.dumps(detail,ensure_ascii=False,indent=2))
                 except Exception as exc:self.detail.setPlainText(str(exc))
         self.sync()
 

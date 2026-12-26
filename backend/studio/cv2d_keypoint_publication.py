@@ -19,7 +19,7 @@ from .cv2d_keypoint_storage import (backup_keypoint_authority,restore_keypoint_a
     _verify_recovery_pair,_verify_fenced_scopes,_selected_pair,_verified_revision)
 from .cv2d_revision_draft import _context,_task_evidence_row
 from .cv2d_keypoint_policy import verify_keypoint_policy, PROFILE
-from .cv2d_keypoint_wire import policy_receipts, build_payload, validate
+from .cv2d_keypoint_wire import policy_receipts, build_payload, validate, _collect_iste_lineage
 from .db import transaction,keypoint_readonly_scope,_keypoint_write_transaction,utc_now
 from .mock_review import REVIEWERS, MockReview
 from .project_taxonomy import TaxonomyAuthority,TAXONOMY_ADMINS
@@ -132,7 +132,7 @@ def _build(root,session,identifier,number,evidence_sha,policy_sha):
             asset,revision,provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
             current,pins,intent=_verified_revision(db,session,authority,identifier,revision,provenance,
                                                    descriptor,taxonomy,evidence_sha)
-            require(current.get("isteAncestor") is None,"KEYPOINT_WIRE_ISTE_ANCESTOR_UNSUPPORTED")
+            lineage=_collect_iste_lineage(db,revision,provenance,current.get("isteAncestor"),pins)
             row=_task_evidence_row(db,identifier,number,provenance)
             with transaction(authority.db) as remote:
                 authority.check_member(session,remote)
@@ -140,7 +140,7 @@ def _build(root,session,identifier,number,evidence_sha,policy_sha):
             source=json_object(provenance)
             task=authority._source(session,source["sourceId"],source["sourceVersion"])
             return build_payload(descriptor,taxonomy,revision,provenance,asset["canonical_blob"],
-                current["evidence"],row["policies"],receipts,policy_sha,intent,task.task_id,row["created_at"])
+                current["evidence"],row["policies"],receipts,policy_sha,intent,task.task_id,row["created_at"],lineage=lineage)
 
 
 def _receipt(db,session,operation):
@@ -370,7 +370,8 @@ def _current_approved_artifact(root,session,operation_id,receipt_id,*,all_polici
                 "manifestDigest":receipt["manifestDigest"],"cocoSha256":digest(coco),
                 "imageFile":"images/canonical.png","imageSha256":digest(image),
                 "evidenceSha256":info["evidenceSha256"],"policySha256":_wire_policy(raw),
-                "facialAttributesExported":False}
+                "facialAttributesExported":False,
+                **({"isteAncestor":info["isteAncestor"]} if "isteAncestor" in info else {})}
             if all_policies:
                 from .cv2d_keypoint_coco_candidate import preview_keypoints_coco_union
                 from .cv2d_keypoint_augmentation import _parent_intent
@@ -378,7 +379,8 @@ def _current_approved_artifact(root,session,operation_id,receipt_id,*,all_polici
                 policies=sorted(sha for sha,value in pins.items() if json_object(value)["taskProfile"]==PROFILE)
                 preview=preview_keypoints_coco_union(payload["task-evidence.json"],info["evidenceSha256"],
                     descriptor,taxonomy,json_object(payload["annotation.json"]),pins,policy_shas=policies,
-                    image_id=1,file_name="images/canonical.png",geometry_intent=_parent_intent(payload))
+                    image_id=1,file_name="images/canonical.png",geometry_intent=_parent_intent(payload),
+                    iste_ancestor=info.get("isteAncestor"))
                 # The original wire archive retains exactly the reviewed COCO.
                 # The additional view is a deterministic projection of the
                 # same reviewed evidence, not a new approval or a wire rewrite.
@@ -470,6 +472,15 @@ def _verify_publications(root):
                                      (row["asset_id"],row["revision"])).fetchone()
                     require(draft is not None and (draft["evidence_sha"],draft["policies_sha"])==
                             (info["evidenceSha256"],digest(info["policyBundle"])),"KEYPOINT_OUTBOX_DRAFT")
+                    if info.get("isteAncestor") is not None:
+                        from .cv2d_submission import _read
+                        payload=_read(row["archive"])
+                        meta=json_object(payload["metadata.json"])
+                        rev=json_object(payload["annotation.json"])
+                        pins={k:canonical(v) for k,v in json_object(info["policyBundle"]).items()}
+                        lineage=_collect_iste_lineage(db,rev,canonical(meta["source"]),info["isteAncestor"],pins)
+                        require(canonical(lineage)==canonical(meta["keypoints"]["isteLineage"]),
+                                "KEYPOINT_OUTBOX_ISTE_HISTORY")
                     with transaction(authority.db) as remote:
                         accepted,receipt=_receipt(remote,session,row["id"])
                         require(accepted["archive"]==row["archive"] and json.loads(row["receipt"])==receipt,
