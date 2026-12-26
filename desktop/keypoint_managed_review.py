@@ -77,7 +77,7 @@ class ManagedKeypointsDialog(QDialog):
                     detail={"taskEvidence":evidence,"attributes":annotation["attributes"],"observations":observations}
                     if lineage is not None:
                         detail["isteLineage"]={"schemaVersion":lineage["schemaVersion"],
-                            "operationCount":len(lineage["operations"]),"anchor":evidence["isteAncestor"]}
+                            "operationCount":sum(op is not None for op in lineage["operations"]),"anchor":evidence["isteAncestor"]}
                     self.detail.setPlainText(json.dumps(detail,ensure_ascii=False,indent=2))
                 except Exception as exc:self.detail.setPlainText(str(exc))
         self.sync()

@@ -249,18 +249,25 @@ def iste_empty_observations(snapshot,attributes):
         and d.get("augmentationPolicy","REVIEW")=="REVIEW" for d in definitions(snapshot)))
 
 
+def joint_iste_anchor(number,chain_sha,base_task_sha,intent_sha):
+    """The same-revision operation binds the preceding task, avoiding a hash cycle."""
+    return {"schemaVersion":"CV2D_KEYPOINT_ISTE_JOINT_1","revision":number,
+            "isteEvidenceSha256":chain_sha,"baseTaskEvidenceSha256":base_task_sha,
+            "geometryIntentSha256":intent_sha}
+
+
 def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,provenance,
                             pins,intent,*,successor_evidence=None):
-    """Replay the actual latest operation for a point-only successor.
+    """Replay the operation at or preceding the selected point revision.
 
-    The operation row remains at its original revision. A reference to it
-    cannot stand in for a changed object, policy, fact or intent. This is
-    restricted to the verified terminal point-only suffix.
+    A joint revision pins its own chain and the preceding task digest.
+    A point-only successor pins that same operation without changing geometry.
+    Historical reads resolve their own predecessor, not the current head.
     """
     if workspace_schema_family(db)!=9:
         return None
     latest=db.execute("""SELECT revision,payload_sha FROM iste_revision_evidence
-        WHERE asset_id=? ORDER BY revision DESC LIMIT 1""",(identifier,)).fetchone()
+        WHERE asset_id=? AND revision<=? ORDER BY revision DESC LIMIT 1""",(identifier,number)).fetchone()
     if latest is None:
         return None
     require(latest["revision"]<=number,"KEYPOINT_ISTE_ANCESTOR_CURRENT")
@@ -273,23 +280,36 @@ def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,pr
     require(pinned["sha"]==descriptor.sha256 and
             canonical([objects,labels,disposition])==
             canonical([revision["objects"],revision["materialCategoryIds"],revision["imageDisposition"]]),"KEYPOINT_ISTE_GEOMETRY_CHANGED")
-    if canonical(attributes)!=canonical(revision["attributes"]):
-        from .typed_attributes import check_observation_transition
-        require(successor_evidence is not None and iste_empty_observations(json_object(taxonomy),attributes),
-                "KEYPOINT_ISTE_ATTRIBUTES")
-        rows=json_object(successor_evidence)["landmarkContent"]["instances"]
-        check_observation_transition(json_object(taxonomy),labels,objects,attributes,revision["attributes"],
-                                     {row["instanceId"] for row in rows})
     prior_revision=dict(revision,annotationRevision=number,attributes=attributes)
     prior_task=_task_evidence_row(db,identifier,number,provenance)
-    require(prior_task["policies"]==canonical({sha:json_object(raw) for sha,raw in pins.items()}),
-            "KEYPOINT_ISTE_POLICY_CHANGED")
-    verify_evidence_set(prior_task["evidence"],prior_task["evidence_sha"],descriptor,taxonomy,prior_revision,pins)
     prior_intent=_intent_payload_row(db,identifier,number)
+    from .cv2d_keypoint_policy import PROFILE, verify_keypoint_evidence_set
+    historical_policies=json_object(prior_task["policies"])
+    mixed=any(v.get("taskProfile")==PROFILE for v in historical_policies.values())
+    legacy_policies={sha:v for sha,v in historical_policies.items() if v.get("taskProfile")!=PROFILE}
+    require(canonical(legacy_policies)==canonical({sha:json_object(raw) for sha,raw in pins.items()}),
+            "KEYPOINT_ISTE_POLICY_CHANGED")
     prior_proof=verify_geometry_intent(prior_intent["payload"],prior_intent["payload_sha"],
                                       descriptor,taxonomy,prior_revision,pins)
     require(intent is not None and prior_proof["objects"]==json_object(intent[0])["objects"],
             "KEYPOINT_ISTE_INTENT_CHANGED")
+    if mixed:
+        base_task=_task_evidence_row(db,identifier,number-1,provenance)
+        anchor=joint_iste_anchor(number,latest["payload_sha"],base_task["evidence_sha"],prior_intent["payload_sha"])
+        verify_keypoint_evidence_set(prior_task["evidence"],prior_task["evidence_sha"],descriptor,taxonomy,
+            prior_revision,{k:canonical(v) for k,v in historical_policies.items()},
+            geometry_intent=(prior_intent["payload"],prior_intent["payload_sha"]),iste_ancestor=anchor)
+    else:
+        verify_evidence_set(prior_task["evidence"],prior_task["evidence_sha"],descriptor,taxonomy,prior_revision,pins)
+        anchor={"revision":number,"isteEvidenceSha256":latest["payload_sha"],
+                "taskEvidenceSha256":prior_task["evidence_sha"],"geometryIntentSha256":prior_intent["payload_sha"]}
+    if canonical(attributes)!=canonical(revision["attributes"]):
+        from .typed_attributes import check_observation_transition
+        require(successor_evidence is not None and (mixed or iste_empty_observations(json_object(taxonomy),attributes)),
+                "KEYPOINT_ISTE_ATTRIBUTES")
+        rows=json_object(successor_evidence)["landmarkContent"]["instances"]
+        check_observation_transition(json_object(taxonomy),labels,objects,attributes,revision["attributes"],
+                                     {row["instanceId"] for row in rows})
     if successor_evidence is not None:
         old_entries=json_object(prior_task["evidence"])["entries"]
         new_entries=json_object(successor_evidence)["entries"]
@@ -297,8 +317,7 @@ def _keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,pr
                     canonical(old_entries[sha]["evidence"]["facts"])==
                     canonical(new_entries[sha]["evidence"]["facts"]) for sha in pins),
                 "KEYPOINT_ISTE_FACTS_CHANGED")
-    return {"revision":number,"isteEvidenceSha256":latest["payload_sha"],
-            "taskEvidenceSha256":prior_task["evidence_sha"],"geometryIntentSha256":prior_intent["payload_sha"]}
+    return anchor
 
 
 def _keypoint_intent_context(db,session,authority,identifier,number,descriptor,taxonomy,
@@ -884,12 +903,13 @@ def save_runtime_semantic_draft(studio,session,authority,identifier,expected,tas
 # Development-only serializable revision evidence candidate. Do not publish
 # these bytes in an existing sidecar until the reader/writer fence is agreed.
 ISTE_CHAIN_VERSION="ISTE_OPERATION_CHAIN_CANDIDATE_1"
+ISTE_JOINT_CHAIN_VERSION="ISTE_OPERATION_CHAIN_KEYPOINT_JOINT_2"
 ISTE_CHAIN_MAX_BYTES=16*1024*1024
 ISTE_CHAIN_MAX_OPERATIONS=50
 
 
 def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_objects,base_claims,
-                               protected,operations,*,checkpoint=lambda:None):
+                               protected,operations,*,checkpoint=lambda:None,joint=False):
     """Replay explicit AI/identity operations in order; no database side effects.
 
     The caller supplies trusted material/policy/taxonomy context and a fixed
@@ -927,6 +947,9 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
         require(isinstance(operation,dict) and set(operation)=={"kind","evidence"}
                 and isinstance(operation["evidence"],dict),"ISTE_CHAIN_OPERATION")
         kind=operation["kind"];evidence=operation["evidence"]
+        if joint:
+            require(kind=="MANUAL" and evidence.get("tool") in ("POLYGON_EDIT","REGION_CORRECTION"),
+                    "KEYPOINT_ISTE_MANUAL_REQUIRED")
         before=current;before_claims=claims
         require(evidence.get("protectedIds")==sorted(protected),"ISTE_CHAIN_PROTECTION")
         if kind=="AI":
@@ -946,7 +969,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
             claims=copy.deepcopy(before_claims)
         elif kind=="MANUAL":
             current,claims=iste_replay_manual(before,identity.width,identity.height,categories,before_claims,
-                                             protected,evidence,checkpoint=checkpoint)
+                                             protected,evidence,checkpoint=checkpoint,joint=joint)
         else:raise ValueError("ISTE_CHAIN_OPERATION")
         old_ids={o["id"] for o in before};new_ids={o["id"] for o in current}
         created=new_ids-old_ids
@@ -958,7 +981,7 @@ def build_iste_operation_chain(identity,taxonomy_sha,policy_sha,categories,base_
                         "afterObjectsSha256":digest(canonical(current)),
                         "beforeIntentSha256":digest(canonical(before_claims)),
                         "afterIntentSha256":digest(canonical(claims))})
-    value={"schemaVersion":ISTE_CHAIN_VERSION,"assetId":identity.asset_id,
+    value={"schemaVersion":ISTE_JOINT_CHAIN_VERSION if joint else ISTE_CHAIN_VERSION,"assetId":identity.asset_id,
            "canonicalSha256":identity.sha256,"baseRevision":identity.revision,
            "size":[identity.height,identity.width],"taxonomySha256":taxonomy_sha,
            "policySha256":policy_sha,"protectedIds":sorted(protected),
@@ -978,7 +1001,7 @@ def verify_iste_operation_chain(raw,expected_sha,identity,taxonomy_sha,policy_sh
     require(isinstance(raw,bytes) and 0<len(raw)<=ISTE_CHAIN_MAX_BYTES,"ISTE_CHAIN_SIZE")
     require(digest(raw)==expected_sha,"ISTE_CHAIN_CHECKSUM")
     value=json_object(raw)
-    require(value.get("schemaVersion")==ISTE_CHAIN_VERSION,"ISTE_CHAIN_VERSION")
+    require(value.get("schemaVersion") in (ISTE_CHAIN_VERSION,ISTE_JOINT_CHAIN_VERSION),"ISTE_CHAIN_VERSION")
     entries=value.get("operations")
     require(isinstance(entries,list) and 1<=len(entries)<=ISTE_CHAIN_MAX_OPERATIONS,
             "ISTE_CHAIN_COUNT")
@@ -987,7 +1010,8 @@ def verify_iste_operation_chain(raw,expected_sha,identity,taxonomy_sha,policy_sh
     except (KeyError,TypeError) as exc:
         raise ValueError("ISTE_CHAIN_OPERATION") from exc
     expected,_,objects,claims=build_iste_operation_chain(identity,taxonomy_sha,policy_sha,
-        categories,base_objects,base_claims,protected,operations,checkpoint=checkpoint)
+        categories,base_objects,base_claims,protected,operations,checkpoint=checkpoint,
+        joint=value["schemaVersion"]==ISTE_JOINT_CHAIN_VERSION)
     require(raw==expected,"ISTE_CHAIN_REPLAY_MISMATCH")
     require(canonical(objects)==canonical(final_objects) and canonical(claims)==canonical(final_claims),
             "ISTE_CHAIN_FINAL_MISMATCH")
@@ -1019,13 +1043,32 @@ def _verify_iste_revision_rows(db,*,identifier=None,checkpoint=lambda:None):
             require(all(p is not None for p in pins) and pins[0]["sha"]==pins[1]["sha"],
                     "ISTE_CHAIN_TAXONOMY")
             snapshot=snapshot_for(db,pins[1])
-            for n in (number-1,number):
-                require(iste_empty_observations(snapshot,read(db,aid,n,required_record=bool(definitions(snapshot)))),
-                        "ISTE_CHAIN_ATTRIBUTES")
-            task=db.execute("SELECT policies,policies_sha FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
-                            (aid,number)).fetchone()
+            task=db.execute("""SELECT policies,policies_sha FROM cv2d_revision_drafts
+                WHERE asset_id=? AND revision=? AND typeof(policies)='blob' AND length(policies) BETWEEN 1 AND ?""",
+                            (aid,number,MAX_SET_BYTES)).fetchone()
             require(task is not None and digest(task["policies"])==task["policies_sha"],"ISTE_CHAIN_POLICY")
             policies=json_object(task["policies"]);policy_sha=value.get("policySha256")
+            from .cv2d_keypoint_policy import PROFILE
+            mixed=any(v.get("taskProfile")==PROFILE for v in policies.values())
+            require(value.get("schemaVersion")== (ISTE_JOINT_CHAIN_VERSION if mixed else ISTE_CHAIN_VERSION),
+                    "ISTE_CHAIN_VERSION")
+            if mixed:
+                require(db.execute("PRAGMA user_version").fetchone()[0]==15,"ISTE_CHAIN_POLICY")
+                def mixed_task(n):
+                    return db.execute("""SELECT policies,evidence,evidence_sha FROM cv2d_revision_drafts
+                        WHERE asset_id=? AND revision=? AND typeof(policies)='blob' AND length(policies) BETWEEN 1 AND ?
+                        AND typeof(evidence)='blob' AND length(evidence) BETWEEN 1 AND ?""",
+                        (aid,n,MAX_SET_BYTES,MAX_SET_BYTES)).fetchone()
+                prior_task=mixed_task(number-1)
+                task=mixed_task(number)
+                require(task is not None and prior_task is not None and prior_task["policies"]==task["policies"]
+                        and digest(task["evidence"])==task["evidence_sha"]
+                        and digest(prior_task["evidence"])==prior_task["evidence_sha"],"ISTE_CHAIN_POLICY")
+                policies={k:v for k,v in policies.items() if v.get("taskProfile")!=PROFILE}
+            else:
+                for n in (number-1,number):
+                    require(iste_empty_observations(snapshot,read(db,aid,n,required_record=bool(definitions(snapshot)))),
+                            "ISTE_CHAIN_ATTRIBUTES")
             require(len(policies)==1 and policy_sha in policies,"ISTE_CHAIN_POLICY")
             policy=policies[policy_sha]
             require(digest(canonical(policy))==policy_sha and policy.get("taskProfile")=="SEMANTIC_SEGMENTATION"
@@ -1056,6 +1099,34 @@ def _verify_iste_revision_rows(db,*,identifier=None,checkpoint=lambda:None):
             require(isinstance(protected,list) and all(isinstance(i,str) for i in protected),"ISTE_CHAIN_PROTECTION")
             verify_iste_operation_chain(raw,sha,identity,pins[1]["sha"],policy_sha,categories,before,prior,
                                         set(protected),after,final,checkpoint=checkpoint)
+            if mixed:
+                from .typed_attributes import check_observation_transition
+                from .cv2d_keypoint_storage import _region_delta
+                point_task=json_object(task["evidence"])
+                prior_point=json_object(prior_task["evidence"])
+                ids={r["instanceId"] for r in prior_point["landmarkContent"]["instances"]}
+                require(ids=={r["instanceId"] for r in point_task["landmarkContent"]["instances"]},
+                        "KEYPOINT_ISTE_IDENTITY")
+                require(bool(_region_delta(before,after,ids,identity.width,identity.height)),
+                        "KEYPOINT_ISTE_GEOMETRY_CHANGED")
+                require(all(e["kind"]=="MANUAL" and e["evidence"]["tool"] in ("POLYGON_EDIT","REGION_CORRECTION")
+                            and e["evidence"]["candidate"]["id"] in ids for e in value["operations"]),
+                        "KEYPOINT_ISTE_MANUAL_REQUIRED")
+                require(all(canonical(prior_point["entries"][k]["evidence"]["facts"])==
+                            canonical(point_task["entries"][k]["evidence"]["facts"]) for k in prior_point["entries"]),
+                        "KEYPOINT_ISTE_FACTS_CHANGED")
+                prev=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                                (aid,number-1)).fetchone()
+                curr=db.execute("SELECT * FROM annotation_revisions WHERE asset_id=? AND revision=?",
+                                (aid,number)).fetchone()
+                _,_,old_labels,old_attrs,old_disposition=_saved_fields(db,aid,prev)
+                _,_,new_labels,new_attrs,new_disposition=_saved_fields(db,aid,curr)
+                require(old_labels==new_labels and old_disposition==new_disposition,"KEYPOINT_ISTE_CONTEXT")
+                check_observation_transition(snapshot,new_labels,after,old_attrs,new_attrs,ids)
+                intent_sha=db.execute("SELECT payload_sha FROM geometry_intent_evidence WHERE asset_id=? AND revision=?",
+                                     (aid,number)).fetchone()[0]
+                require(point_task.get("isteAncestor")==joint_iste_anchor(number,sha,prior_task["evidence_sha"],intent_sha),
+                        "KEYPOINT_ISTE_ANCHOR")
             for table in ("ai_acceptance_events","mask_operation_events"):
                 require(not db.execute(f"SELECT 1 FROM {table} WHERE asset_id=? AND revision=?",(aid,number)).fetchone(),
                         "ISTE_CHAIN_DUPLICATE_AUTHORITY")

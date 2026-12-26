@@ -24,7 +24,7 @@ def prepared(tmp_path,request):
     from backend.studio.authority_recovery import backup_authority
     from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot
     authority=MockCatalog(tmp_path/"authority",mlh915=True)
-    if request.param=="iste-observations":
+    if request.param in ("iste-observations","iste-mask-observations"):
         from backend.studio.project_taxonomy import snapshot_bytes
         from backend.studio.typed_attributes import OBSERVATION_STATES
         registry=TaxonomyAuthority(authority)
@@ -65,7 +65,7 @@ def prepared(tmp_path,request):
             objects=[{"id":"obj","categoryId":"PL-DAMAGE","geometryType":"MASK","maskRle":mask_from_array(mask,7,3)}]
         if request.param in ("multi","bootstrap-multi"):
             objects.append(dict(objects[0],id="obj-2",categoryId="PL-HEALTHY"))
-        if request.param=="iste-observations":
+        if request.param in ("iste-observations","iste-mask-observations","iste-plain"):
             from backend.studio.cv2d_task_policy import build_policy
             from backend.studio.cv2d_policy_authority import publish
             from backend.studio.cv2d_revision_draft import save_runtime_geometry_draft,build_iste_operation_chain
@@ -80,7 +80,16 @@ def prepared(tmp_path,request):
             categories={r["categoryId"]:r["name"] for r in json_object(t)["categories"]
                         if r["code"] in {x["category_code"] for x in json_object(sem)["classes"]}}
             hints={}
-            for tool,candidate in (("DRAW",objects[0]),("POLYGON_EDIT",dict(objects[0],points=[[0,0],[6,0],[6,3],[0,3]]))):
+            if request.param=="iste-mask-observations":
+                import numpy as np
+                from backend.studio.geometry import mask_from_array
+                mask=np.zeros((3,7),dtype=np.uint8);mask[:,:5]=1
+                obj={"id":"obj","categoryId":"PL-DAMAGE","geometryType":"MASK","maskRle":mask_from_array(mask,7,3)}
+                mask[:,4]=0
+                operations=(("BRUSH",obj),("ERASER",dict(obj,maskRle=mask_from_array(mask,7,3))))
+            else:
+                operations=(("DRAW",objects[0]),("POLYGON_EDIT",dict(objects[0],points=[[0,0],[6,0],[6,3],[0,3]])))
+            for tool,candidate in operations:
                 identity,_=studio.segmentation_input(identifier)
                 before=draft["objects"]
                 after,new_hints,evidence=iste_manual_candidate(before,7,3,categories,hints,set(),tool,candidate)
@@ -127,7 +136,7 @@ def prepared(tmp_path,request):
         with preview_readonly_scope(),transaction(studio.db_path) as db:
             _,rev,_=_context(studio,db,session,authority,identifier,draft["revision"],d,t)
         content=revision_content(d,t,rev,p)
-        if request.param.endswith("segmentation") or request.param=="iste-observations":content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
+        if request.param.endswith("segmentation") or request.param in ("iste-observations","iste-mask-observations","iste-plain"):content["instances"][0]["regionRole"]="TRUE_SEGMENTATION"
         if request.param.startswith("transform-"):content["instances"][0]["points"][-1]["xy"]=[3.,1.]
         if request.param=="multi":
             other=kp_policy(d,t,domain="other",code=HEALTHY_CODE,
@@ -1219,7 +1228,7 @@ def test_project_managed_keypoints_multi_material_dataset(prepared,monkeypatch):
         export_managed_dataset_zip(authority,reviewer,"keypoints-dataset",2,tmp/"stale.zip")
     assert not (tmp/"stale.zip").exists() and not warnings
 
-@pytest.mark.parametrize("prepared",["segmentation","mask-segmentation"],indirect=True)
+@pytest.mark.parametrize("prepared",["segmentation","mask-segmentation","iste-observations","iste-mask-observations","iste-plain"],indirect=True)
 def test_native_region_points_joint_revision(prepared,monkeypatch):
     from PySide6.QtWidgets import QApplication,QDialog,QCheckBox,QMessageBox
     from desktop.app import Canvas
@@ -1257,7 +1266,7 @@ def test_native_region_points_joint_revision(prepared,monkeypatch):
                 canvas=dialog.findChild(Canvas)
                 if mask:
                     canvas.brush_radius=1;canvas.paint_stroke([[5,1]])
-                else:canvas.move_vertex(1,[6,0])
+                else:canvas.move_vertex(1,[5,0] if before.get("isteAncestor") else [6,0])
                 dialog.findChild(QCheckBox,"keypoint_region_confirm").setChecked(True)
                 return QDialog.DialogCode.Accepted
             with monkeypatch.context() as patch:
@@ -1557,4 +1566,101 @@ def test_iste_observation_lineage_review_and_dataset(prepared,monkeypatch):
         assert coco["annotations"][0]["segmentation"] and coco["annotations"][0]["num_keypoints"]==3
         provenance=json_object(z.read("provenance/000001.json"))
         assert provenance["annotation"]["attributes"]==attrs
+        assert provenance["submissionMetadata"]["keypoints"]["isteLineage"]==lineage
+
+@pytest.mark.parametrize("prepared",["iste-observations","iste-mask-observations"],indirect=True)
+def test_native_iste_joint_revision(prepared,monkeypatch):
+    from backend.studio.cv2d_keypoint_storage import (read_keypoint_editor,save_keypoint_revision,
+        restore_keypoint_revision,read_keypoint_history,backup_keypoint_authority,restore_keypoint_authority)
+    from backend.studio.cv2d_keypoint_publication import publish_policy_snapshot,_build
+    from backend.studio.cv2d_keypoint_wire import validate
+    from backend.studio.cv2d_keypoint_storage import _selected_pair
+    from backend.studio.cv2d_submission import _read
+    tmp,root,session,identifier,head,p=prepared
+    args=(root,session,identifier,head["revision"],head["evidenceSha256"])
+    before=read_keypoint_editor(*args)
+    assert before["regionCorrection"]
+    objects=deepcopy(before["objects"])
+    if objects[0].get("geometryType")=="MASK":
+        import numpy as np
+        from backend.studio.geometry import mask_from_array
+        mask=np.zeros((3,7),dtype=np.uint8);mask[:,:5]=1;mask[2,0]=0
+        objects[0]["maskRle"]=mask_from_array(mask,7,3)
+    else:objects[0]["points"][1]=[7,0]
+    content=deepcopy(before["landmarks"]);content["instances"][0]["points"][0]["xy"]=[2.,1.]
+    attrs=deepcopy(before["attributes"]);attrs["instances"]["obj"]={"AU-demo":"PRESENT"}
+    with pytest.raises(ValueError,match="KEYPOINT_REGION_CORRECTION_FENCED"):
+        save_keypoint_revision(*args,content,region_objects=objects,attributes=attrs)
+    def fail(phase):
+        if phase=="BEFORE_COMMIT":raise RuntimeError("joint atomic fault")
+    with pytest.raises(RuntimeError,match="joint atomic fault"):
+        save_keypoint_revision(*args,content,region_objects=objects,attributes=attrs,region_confirmed=True,checkpoint=fail)
+    assert read_keypoint_editor(*args)==before
+    from backend.studio import cv2d_keypoint_wire
+    with monkeypatch.context() as patch:
+        patch.setattr(cv2d_keypoint_wire,"ISTE_LINEAGE_MAX_REVISIONS",3)
+        with pytest.raises(ValueError,match="KEYPOINT_WIRE_ISTE_HISTORY"):
+            save_keypoint_revision(*args,content,region_objects=objects,attributes=attrs,region_confirmed=True)
+    assert read_keypoint_editor(*args)==before
+    saved=save_keypoint_revision(*args,content,region_objects=objects,attributes=attrs,region_confirmed=True)
+    assert saved["revision"]==head["revision"]+1
+    current=(*args[:3],saved["revision"],saved["evidenceSha256"])
+    view=read_keypoint_editor(*current)
+    assert view["objects"]==objects and view["attributes"]==attrs
+    assert view["landmarks"]["instances"]==content["instances"]
+    assert view["isteAncestor"]["revision"]==saved["revision"]
+    assert view["isteAncestor"]["isteEvidenceSha256"]!=before["isteAncestor"]["isteEvidenceSha256"]
+    point_only=save_keypoint_revision(*current,view["landmarks"])
+    current=(*args[:3],point_only["revision"],point_only["evidenceSha256"])
+    assert point_only["isteAncestor"]==saved["isteAncestor"]
+    undone=restore_keypoint_revision(*current,target_revision=head["revision"],target_evidence_sha=head["evidenceSha256"])
+    current=(*args[:3],undone["revision"],undone["evidenceSha256"])
+    view=read_keypoint_editor(*current);assert view["objects"]==before["objects"] and view["attributes"]==before["attributes"]
+    assert len(read_keypoint_history(*current)["entries"])==4
+    same_revision=tmp/"joint-current-policy"
+    publish_policy_snapshot(root,same_revision,owner="qualification",offline=True,administrator="taxonomy-admin-plants",raw=p)
+    same_raw=_build(same_revision,session,identifier,current[3],current[4],digest(p))
+    with _selected_pair(same_revision,session) as (_,authority,_,_):
+        assert validate(same_raw,session,authority)["isteAncestor"]==view["isteAncestor"]
+    # An ordinary point-only save after a new operation retains that anchor.
+    suffix=save_keypoint_revision(*current,view["landmarks"],attributes=attrs)
+    current=(*args[:3],suffix["revision"],suffix["evidenceSha256"])
+    view=read_keypoint_editor(*current)
+    assert view["isteAncestor"]==undone["isteAncestor"]
+    pub=tmp/"joint-policy"
+    publish_policy_snapshot(root,pub,owner="qualification",offline=True,administrator="taxonomy-admin-plants",raw=p)
+    raw=_build(pub,session,identifier,current[3],current[4],digest(p))
+    with _selected_pair(pub,session) as (_,authority,_,_):
+        assert validate(raw,session,authority)["isteAncestor"]==view["isteAncestor"]
+    metadata=json_object(_read(raw)["metadata.json"])
+    lineage=metadata["keypoints"]["isteLineage"]
+    assert lineage["schemaVersion"]=="CV2D_KEYPOINT_ISTE_LINEAGE_2"
+    assert sum(x is not None for x in lineage["operations"])==4 and None in lineage["operations"]
+    from backend.studio.cv2d_submission import _pack,_manifest,checksums
+    with _selected_pair(pub,session) as (_,authority,_,_):
+        payload=_read(raw);m=json_object(payload.pop("manifest.json"))
+        broken=deepcopy(metadata)
+        ops=broken["keypoints"]["isteLineage"]["operations"]
+        index=next(i for i,x in enumerate(ops) if x and x["value"]["schemaVersion"]=="ISTE_OPERATION_CHAIN_KEYPOINT_JOINT_2")
+        ops[index]=None
+        payload["metadata.json"]=canonical(broken)
+        payload["manifest.json"]=canonical(_manifest(json_object(payload["annotation.json"]),m["createdAt"],payload,"3.2.0"))
+        payload["checksums.sha256"]=checksums(payload)
+        with pytest.raises(ValueError):validate(_pack(payload),session,authority)
+    from backend.studio.cv2d_keypoint_publication import submit_snapshot,review_snapshot
+    from backend.studio.cv2d_keypoint_dataset import publish_keypoint_dataset
+    import zipfile
+    common={"owner":"qualification","offline":True}
+    op=str(uuid.uuid4())
+    receipt=submit_snapshot(pub,tmp/"joint-submit",**common,session=session,identifier=identifier,
+        number=current[3],evidence_sha=current[4],policy_sha=digest(p),operation_id=op)["receipt"]
+    review=dict(session=session,operation_id=op,receipt_id=receipt["receiptId"],reviewer="reviewer-plants")
+    review_snapshot(tmp/"joint-submit",tmp/"joint-claim",**common,**review)
+    review_snapshot(tmp/"joint-claim",tmp/"joint-approved",**common,**review,decision="APPROVED")
+    dataset=publish_keypoint_dataset(tmp/"joint-approved",tmp/"joint-dataset",**common,reviewer="reviewer-plants",
+        dataset_id="iste-joint",expected_version=0,selections=[(session.user_id,op,receipt["receiptId"],"VAL")])
+    with zipfile.ZipFile(dataset["path"]) as z:
+        coco=json_object(z.read("VAL/instances.json"))
+        assert coco["annotations"][0]["segmentation"] and coco["annotations"][0]["num_keypoints"]==3
+        provenance=json_object(z.read("provenance/000001.json"))
         assert provenance["submissionMetadata"]["keypoints"]["isteLineage"]==lineage

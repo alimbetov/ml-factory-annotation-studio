@@ -276,11 +276,14 @@ def _compile_keypoint_evidence_set(descriptor,taxonomy_raw,revision,claims,conte
                                 if role=="TRUE_SEGMENTATION" else _rectangle(obj))
     if iste_ancestor is not None:
         require(role=="TRUE_SEGMENTATION" and type(iste_ancestor) is dict
-                and set(iste_ancestor)=={"revision","isteEvidenceSha256","taskEvidenceSha256","geometryIntentSha256"}
+                and (set(iste_ancestor)=={"revision","isteEvidenceSha256","taskEvidenceSha256","geometryIntentSha256"}
+                     or (set(iste_ancestor)=={"schemaVersion","revision","isteEvidenceSha256","baseTaskEvidenceSha256","geometryIntentSha256"}
+                         and iste_ancestor["schemaVersion"]=="CV2D_KEYPOINT_ISTE_JOINT_1"))
                 and type(iste_ancestor["revision"]) is int and iste_ancestor["revision"]>1
                 and revision["annotationRevision"]>=iste_ancestor["revision"]
                 and all(isinstance(iste_ancestor[k],str) and SHA.fullmatch(iste_ancestor[k])
-                        for k in ("isteEvidenceSha256","taskEvidenceSha256","geometryIntentSha256")),
+                        for k in ("isteEvidenceSha256","geometryIntentSha256",
+                                  "baseTaskEvidenceSha256" if "schemaVersion" in iste_ancestor else "taskEvidenceSha256")),
                 "KEYPOINT_ISTE_ANCESTOR")
     normalized,context,scope=_bind_content(policies,prepared,content,revision,role,bboxes)
     point_sha=digest(canonical(normalized))

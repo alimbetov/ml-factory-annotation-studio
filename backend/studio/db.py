@@ -174,7 +174,7 @@ def iste_revision_schema_statements():
 def _verify_keypoint_iste_successor(db,identifier,number):
     """Structural R9-only exception, not operation replay or training approval.
 
-    Gaps are legal only in a contiguous terminal point-only suffix.
+    Gaps are legal only for verified point-only successors of the preceding operation.
     Each successor pins the last actual operation. Full typed and historical operation replay is still required
     by the explicit snapshot consumer before publication/reopen.
     """
@@ -184,7 +184,7 @@ def _verify_keypoint_iste_successor(db,identifier,number):
     error="ISTE_REVISION_EVIDENCE_GAP"
     require(db.execute("PRAGMA user_version").fetchone()[0]==15,error)
     chain=db.execute("""SELECT revision,payload_sha FROM iste_revision_evidence
-        WHERE asset_id=? ORDER BY revision DESC LIMIT 1""",(identifier,)).fetchone()
+        WHERE asset_id=? AND revision<? ORDER BY revision DESC LIMIT 1""",(identifier,number)).fetchone()
     require(chain is not None and chain[0]<number,error)
     anchor=chain[0]
     revisions=db.execute("""SELECT status,objects_json FROM annotation_revisions
@@ -205,12 +205,17 @@ def _verify_keypoint_iste_successor(db,identifier,number):
         value=json_object(raw)
         require(canonical(value)==raw,error)
         return value,sha
-    _,old_task=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,anchor)
+    anchor_task,old_task=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,anchor)
     current,_=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,number)
     old_intent,old_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,anchor)
     new_intent,new_sha=evidence("geometry_intent_evidence","payload",MAX_BYTES,number)
     expected={"revision":anchor,"isteEvidenceSha256":chain[1],
               "taskEvidenceSha256":old_task,"geometryIntentSha256":old_sha}
+    if anchor_task.get("schemaVersion")==MASK_EVIDENCE_VERSION:
+        from .cv2d_revision_draft import joint_iste_anchor
+        _,base_sha=evidence("cv2d_revision_drafts","evidence",MAX_SET_BYTES,anchor-1)
+        expected=joint_iste_anchor(anchor,chain[1],base_sha,old_sha)
+        require(anchor_task.get("isteAncestor")==expected,error)
     require(current.get("schemaVersion")==MASK_EVIDENCE_VERSION
             and canonical(current.get("isteAncestor"))==canonical(expected)
             and current.get("geometryIntentSha256")==new_sha
@@ -236,7 +241,7 @@ def verify_iste_revision_schema(db):
     if not db.execute("SELECT 1 FROM iste_revision_evidence LIMIT 1").fetchone():
         raise ValueError("ISTE_REVISION_EVIDENCE_EMPTY")
     # Geometry-changing revisions must retain their actual operation rows.
-    # Only explicitly typed R9 point-only successors can form a terminal suffix.
+    # Only explicitly typed R9 point-only successors may bridge actual operation rows.
     for gap in db.execute("""SELECT r.asset_id,r.revision,r.status FROM annotation_revisions r
         JOIN (SELECT asset_id,MIN(revision) AS first_revision FROM iste_revision_evidence GROUP BY asset_id) f
         ON f.asset_id=r.asset_id AND r.revision>=f.first_revision

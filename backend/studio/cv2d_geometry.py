@@ -788,7 +788,7 @@ def iste_local_preview(before,after,width,height,categories,changes,*,checkpoint
     return {"before":rasters[0],"after":rasters[1],"previewBox":list(box)}
 
 
-def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,candidate,*,checkpoint=lambda:None):
+def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,candidate,*,checkpoint=lambda:None,joint=False):
     """Recompute a single explicit native mutation from its raw candidate.
 
     No generic replacement of the draft or inferred origin. Deletion is a
@@ -814,20 +814,23 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
         out=[recovered if o["id"]==candidate else copy.deepcopy(o) for o in objects]
         updated=copy.deepcopy(claims)
     else:
-        if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","TRANSFER"):
+        if tool not in ("DRAW","FREEHAND","BRUSH","ERASER","POLYGON_EDIT","TRANSFER") and not (joint and tool=="REGION_CORRECTION"):
             raise GeometryError("ISTE_MANUAL_TOOL")
         large=width*height>2_000_000
         checked=validate_objects([candidate],width,height,categories,decode_mask=not large)[0]
         identifier=checked["id"]
         existing=identifier in old
-        if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT")) or (
-                not existing and tool in ("ERASER","POLYGON_EDIT")):
+        if identifier in protected or (existing and tool not in ("BRUSH","ERASER","POLYGON_EDIT","REGION_CORRECTION")) or (
+                not existing and tool in ("ERASER","POLYGON_EDIT","REGION_CORRECTION")):
             raise GeometryError("ISTE_TARGET")
         # Validate the declared native route, not only the shape and final
         # semantic map. A polygon route cannot smuggle a raster sidecar and
         # a brush/eraser candidate must be an actual canonical mask.
         if tool in ("DRAW","TRANSFER","POLYGON_EDIT") and (not checked.get("points") or "maskRle" in checked):
             raise GeometryError("ISTE_MANUAL_POLYGON_REQUIRED")
+        if tool=="REGION_CORRECTION" and (old[identifier].get("geometryType")!="MASK" or
+                checked.get("geometryType")!="MASK" or old[identifier]["categoryId"]!=checked["categoryId"]):
+            raise GeometryError("ISTE_MANUAL_MASK_REQUIRED")
         if tool in ("BRUSH","ERASER"):
             if checked.get("geometryType")!="MASK":
                 raise GeometryError("ISTE_MANUAL_MASK_REQUIRED")
@@ -853,7 +856,7 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
         updated={o["id"]:copy.deepcopy(claims[o["id"]]) if old.get(o["id"])==o
                  else {"intent":"UNKNOWN","sourceTool":"UNKNOWN"} for o in out}
         if out!=objects:
-            updated[identifier]=copy.deepcopy(claims[identifier]) if tool=="POLYGON_EDIT" else {
+            updated[identifier]=copy.deepcopy(claims[identifier]) if tool in ("POLYGON_EDIT","REGION_CORRECTION") else {
                 "intent":"REGION_CONTOUR","sourceTool":"DRAW" if tool=="TRANSFER" else tool}
         candidate=checked
     binding={"operation":"manual","tool":tool,"candidate":copy.deepcopy(candidate),
@@ -862,12 +865,12 @@ def iste_manual_candidate(objects,width,height,categories,claims,protected,tool,
     return out,updated,binding
 
 
-def iste_replay_manual(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None):
+def iste_replay_manual(objects,width,height,categories,claims,protected,binding,*,checkpoint=lambda:None,joint=False):
     from .training_class_mapping import canonical
     if not isinstance(binding,dict):raise GeometryError("ISTE_MANUAL_EVIDENCE")
     try:
         out,updated,expected=iste_manual_candidate(objects,width,height,categories,claims,protected,
-                binding["tool"],binding["candidate"],checkpoint=checkpoint)
+                binding["tool"],binding["candidate"],checkpoint=checkpoint,joint=joint)
     except (KeyError,TypeError) as exc:raise GeometryError("ISTE_MANUAL_EVIDENCE") from exc
     if canonical(expected)!=canonical(binding):raise GeometryError("ISTE_MANUAL_EVIDENCE_MISMATCH")
     return out,updated

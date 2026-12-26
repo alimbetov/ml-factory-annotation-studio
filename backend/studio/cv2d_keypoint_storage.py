@@ -5,8 +5,8 @@ The staged pair is never published until both version fences and exact evidence
 have committed and been reopened. Normal Studio/MockCatalog paths still reject
 R9. Every restored scope receives its corresponding sticky fence. Explicit
 axis-aligned or contour intent can be carried with exact legacy policy facts.
-An ISTE point-only successor references the prior verified operation; it never
-claims a new geometry operation.
+An ISTE point-only successor references the prior verified operation.
+Confirmed joint contour edits append replayable operation evidence atomically.
 """
 from pathlib import Path
 import tempfile
@@ -289,7 +289,7 @@ def _verified_revision(db,session,authority,identifier,revision,provenance,descr
         with transaction(authority.db) as remote:
             authority.check_member(session,remote)
             legacy_pins=verify_pins(remote,session.project_id,descriptor.sha256,canonical(legacy),current=True)
-        ancestor=_keypoint_iste_ancestor(db,identifier,number-1,descriptor,taxonomy,revision,
+        ancestor=_keypoint_iste_ancestor(db,identifier,number,descriptor,taxonomy,revision,
             provenance,legacy_pins,intent,successor_evidence=row["evidence"])
     result,context=_verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],
         descriptor,taxonomy,revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
@@ -305,7 +305,7 @@ def _observation_context(descriptor,taxonomy,revision,verified):
     snapshot=parse_snapshot(descriptor,taxonomy)
     ids={row["instanceId"] for row in json_object(verified["evidence"])["landmarkContent"]["instances"]}
     if verified.get("isteAncestor") is not None and not snapshot["attributeDefinitions"]:
-        ids=set()  # historical geometry-only chain has no observations to edit
+        ids=set()  # no observed attributes; geometry scope is independent
     return {"snapshot":snapshot,"labels":revision["materialCategoryIds"],"objects":revision["objects"],
             "instance_ids":sorted(ids)}
 
@@ -354,13 +354,16 @@ def _support_correction_allowed(db,identifier,pins):
 
 
 def _region_correction_allowed(db,identifier,pins):
-    """Existing true-contour semantics only; never mutate a replay-bound chain."""
+    """Existing true-contour semantics; ISTE uses the explicit native manual replay."""
     asset=db.execute("SELECT kind FROM assets WHERE id=?",(identifier,)).fetchone()
     return (asset is not None and asset["kind"]=="CANONICAL_IMAGE"
             and has_geometry_intent(db,identifier)
             and any(json_object(raw)["taskProfile"] in SEGMENTATION_PROFILES for raw in pins.values())
             and (workspace_schema_family(db)!=9 or db.execute(
-                "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(identifier,)).fetchone() is None))
+                "SELECT 1 FROM iste_revision_evidence WHERE asset_id=? LIMIT 1",(identifier,)).fetchone() is None
+                or (len([v for v in pins.values() if json_object(v)["taskProfile"]!=PROFILE])==1
+                    and any(json_object(v)["taskProfile"]=="SEMANTIC_SEGMENTATION"
+                            and json_object(v).get("semanticPolicy")=="UNION_REJECT_IGNORE_V1" for v in pins.values()))))
 
 
 def _region_delta(before,after,ids,width,height):
@@ -382,6 +385,39 @@ def _region_delta(before,after,ids,width,height):
         _mask_bbox(b,width,height)
         changed.add(a["id"])
     return changed
+
+
+def _joint_iste_chain(descriptor,taxonomy,revision,objects,pins,intent,ids):
+    """Replay explicitly confirmed same-instance contour corrections, not generic replacement."""
+    from .cv2d_geometry import iste_manual_candidate
+    from .cv2d_revision_draft import build_iste_operation_chain
+    from .segmentation import ImageIdentity
+    legacy={sha:json_object(raw) for sha,raw in pins.items() if json_object(raw)["taskProfile"]!=PROFILE}
+    require(len(legacy)==1,"KEYPOINT_ISTE_POLICY")
+    sha,policy=next(iter(legacy.items()))
+    require(policy["taskProfile"]=="SEMANTIC_SEGMENTATION" and policy["semanticPolicy"]=="UNION_REJECT_IGNORE_V1",
+            "KEYPOINT_ISTE_POLICY")
+    categories={r["categoryId"]:r["name"] for r in json_object(taxonomy)["categories"]
+                if r["code"] in {x["category_code"] for x in policy["classes"]}}
+    before=revision["objects"]
+    changed=_region_delta(before,objects,set(ids),revision["width"],revision["height"])
+    protected={o["id"] for o in before}-changed
+    hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]} for k,v in json_object(intent[0])["objects"].items()}
+    current=before;claims=hints;operations=[]
+    width,height=revision["width"],revision["height"]
+    for candidate in objects:
+        if candidate["id"] not in changed:continue
+        tool="REGION_CORRECTION" if candidate.get("geometryType")=="MASK" else "POLYGON_EDIT"
+        after,new_claims,evidence=iste_manual_candidate(current,width,height,categories,claims,protected,
+                                                       tool,candidate,joint=True)
+        operations.append({"kind":"MANUAL","evidence":evidence})
+        current,claims=after,new_claims
+    require(current==objects,"KEYPOINT_ISTE_CONTOUR_REPLAY")
+    identity=ImageIdentity(revision["imageId"],revision["imageSha256"],revision["annotationRevision"],width,height)
+    raw,chain_sha,final,final_hints=build_iste_operation_chain(identity,descriptor.sha256,sha,categories,
+        before,hints,protected,operations,joint=True)
+    require(final==objects and final_hints==claims,"KEYPOINT_ISTE_CONTOUR_REPLAY")
+    return raw,chain_sha,claims,final
 
 
 def _support_delta(before,after,ids):
@@ -474,10 +510,10 @@ def _historical_revision(db,identifier,revision,number,observation_context):
             canonical([revision["materialCategoryIds"],revision["imageDisposition"]]),
             "KEYPOINT_HISTORY_CONTEXT_CHANGED")
     if objects!=revision["objects"]:
-        row=db.execute("SELECT policies FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
+        row=db.execute("SELECT policies,evidence FROM cv2d_revision_drafts WHERE asset_id=? AND revision=?",
                        (identifier,revision["annotationRevision"])).fetchone()
         pins={sha:canonical(value) for sha,value in json_object(row["policies"]).items()}
-        ids=set(observation_context["instance_ids"])
+        ids={r["instanceId"] for r in json_object(row["evidence"])["landmarkContent"]["instances"]}
         if _support_correction_allowed(db,identifier,pins):
             _support_delta(revision["objects"],objects,ids)
         elif _region_correction_allowed(db,identifier,pins):
@@ -580,6 +616,7 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                                                       descriptor,taxonomy,expected_evidence_sha)
                 observations=_observation_context(descriptor,taxonomy,revision,current)
                 value=json_object(current["evidence"])
+                point_ids={r["instanceId"] for r in value["landmarkContent"]["instances"]}
                 claims=[(raw,sha,value["entries"][sha]["evidence"]["facts"]) for sha,raw in pins.items()]
                 bundle,claims=_policy_bundle(claims,keypoint_candidate=True)
                 if import_request is not None:
@@ -613,11 +650,12 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                 require(not (support_boxes is not None and region_objects is not None),"KEYPOINT_REGION_MUTATION_CONFLICT")
                 if region_objects is not None:
                     require(target is None and import_request is None and region_confirmed is True
-                            and _region_correction_allowed(db,identifier,pins) and ancestor is None,
+                            and _region_correction_allowed(db,identifier,pins),
                             "KEYPOINT_REGION_CORRECTION_FENCED")
-                    require(bool(_region_delta(revision["objects"],region_objects,set(observations["instance_ids"]),
+                    require(bool(_region_delta(revision["objects"],region_objects,point_ids,
                                                revision["width"],revision["height"])),"KEYPOINT_REGION_UNCHANGED")
                     objects=region_objects
+                joint=None
                 if target is None:
                     # A draft's content pin must match the source revision. Geometry
                     # and landmark coordinates are then validated together against
@@ -628,11 +666,15 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                         require(import_request is None and _support_correction_allowed(db,identifier,pins),
                                 "KEYPOINT_SUPPORT_CORRECTION_FENCED")
                         objects=_correct_support_boxes(revision,content,support_boxes)
+                    if ancestor is not None and objects!=revision["objects"]:
+                        joint=_joint_iste_chain(descriptor,taxonomy,revision,objects,pins,intent,point_ids)
+                        objects=joint[3]
                     proposed=dict(revision,objects=objects)
                     proposed_intent=intent
                     if intent is not None and objects!=revision["objects"]:
                         hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
                                for k,v in json_object(intent[0])["objects"].items()}
+                        if joint is not None:hints=joint[2]
                         legacy_pins={k:v for k,v in pins.items() if json_object(v)["taskProfile"]!=PROFILE}
                         proof=build_geometry_intent(descriptor,taxonomy,proposed,legacy_pins,hints)
                         proposed_intent=(proof,digest(proof))
@@ -642,10 +684,14 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                     points=json_object(raw)["landmarkContent"]
                 elif support_boxes is not None:
                     raise ValueError("KEYPOINT_SUPPORT_CORRECTION_FENCED")
+                if target is not None and ancestor is not None and objects!=revision["objects"]:
+                    joint=_joint_iste_chain(descriptor,taxonomy,revision,objects,pins,intent,point_ids)
+                    objects=joint[3]
                 number=expected+1
                 studio._insert_revision(db,identifier,number,"DRAFT",objects,"local-annotator",
                      disposition=revision["imageDisposition"],attributes=attributes,
-                     intent_write=intent is not None,keypoint_iste_ancestor=ancestor)
+                     intent_write=intent is not None,iste_chain_write=joint is not None,
+                     keypoint_iste_ancestor=ancestor if joint is None else None)
                 _,new_revision,new_provenance=_context(studio,db,session,authority,identifier,number,descriptor,taxonomy)
                 require(new_provenance==provenance,"KEYPOINT_HISTORY_CONTEXT_CHANGED")
                 points["baseRevisionContentSha256"]=_revision(descriptor,taxonomy,new_revision)[3]
@@ -653,11 +699,17 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                 if intent is not None:
                     hints={k:{"intent":v["intent"],"sourceTool":v["sourceTool"]}
                            for k,v in json_object(intent[0])["objects"].items()}
+                    if joint is not None:hints=joint[2]
                     legacy_pins={k:v for k,v in pins.items() if json_object(v).get("taskProfile")!=PROFILE}
                     intent_raw=build_geometry_intent(descriptor,taxonomy,new_revision,legacy_pins,hints)
                     new_intent=(intent_raw,digest(intent_raw))
                     db.execute("INSERT INTO geometry_intent_evidence VALUES (?,?,?,?)",
                                (identifier,number,*new_intent))
+                if joint is not None:
+                    from .cv2d_revision_draft import joint_iste_anchor
+                    ancestor=joint_iste_anchor(number,joint[1],expected_evidence_sha,new_intent[1])
+                    db.execute("INSERT INTO iste_revision_evidence VALUES (?,?,?,?)",
+                               (identifier,number,joint[0],joint[1]))
                 raw,_=build_keypoint_evidence_set(descriptor,taxonomy,new_revision,claims,points,
                                                   geometry_intent=new_intent,iste_ancestor=ancestor)
                 _insert_task_evidence(db,identifier,number,raw,bundle,provenance)
@@ -666,6 +718,11 @@ def _append_keypoint_revision(root,session,identifier,expected,expected_evidence
                 _integrity(db)
                 result,_,_=_verified_revision(db,session,authority,identifier,new_revision,provenance,
                                                descriptor,taxonomy,digest(raw))
+                if joint is not None:
+                    # Do not commit a new contour revision that cannot be published
+                    # within the existing bounded wire proof.
+                    from .cv2d_keypoint_wire import _collect_iste_lineage
+                    _collect_iste_lineage(db,new_revision,provenance,ancestor,pins)
                 checkpoint("BEFORE_COMMIT")
                 return result
 

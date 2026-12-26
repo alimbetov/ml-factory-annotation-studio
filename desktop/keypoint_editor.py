@@ -455,7 +455,7 @@ class KeypointPanel(QWidget):
         self.dataset_export.setEnabled(idle and not self.canvas.keypoint_dirty())
         self.project_materials.setEnabled(self.managed_base is not None and idle and not self.canvas.keypoint_dirty())
         self.region_edit.setEnabled(editable and self.region_correction)
-        self.region_edit.setToolTip("Редактирование контура того же объекта; активная ISTE-цепочка защищена")
+        self.region_edit.setToolTip("Редактирование контура того же объекта; сохранение проверяет ISTE-историю и точки")
         self.support_edit.setEnabled(editable and self.support_correction)
         self.support_edit.setToolTip("Черновик: область, точки и атрибуты сохраняются штатной кнопкой Save"
             if self.support_correction else "Только BBOX_SUPPORT_ONLY исходного материала; Geometry Intent, ISTE и производные защищены")

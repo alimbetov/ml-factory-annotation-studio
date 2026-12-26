@@ -86,7 +86,7 @@ def _verify_cv2d_drafts(db,checkpoint,*,has_intent=False,keypoint=False):
                     if stored is not None:
                         intent=tuple(stored)
                 legacy={k:v for k,v in pins.items() if policies[k].get("taskProfile")!=PROFILE}
-                ancestor=_keypoint_iste_ancestor(db,identifier,number-1,descriptor,snapshot["payload"],
+                ancestor=_keypoint_iste_ancestor(db,identifier,number,descriptor,snapshot["payload"],
                     revision,row["provenance"],legacy,intent,successor_evidence=row["evidence"])
                 verify_keypoint_evidence_set(row["evidence"],row["evidence_sha"],descriptor,
                     snapshot["payload"],revision,pins,geometry_intent=intent,iste_ancestor=ancestor)
