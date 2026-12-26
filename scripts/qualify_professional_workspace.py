@@ -78,13 +78,35 @@ def capture(window, output, app):
                 pixmap=window.grab()
                 name=f"{width}x{height}-{theme}-{'focus' if focus else 'normal'}.png"
                 require(pixmap.save(str(output/name),"PNG"),"Screenshot write failed")
-                controls=[window.save_btn,window.finish,window.ai_accept,window.ai_run,window.focus_btn,window.category,window.ai_model,window.ai_smart_click,*window.tool_buttons.values()]
+                controls=[window.save_btn,window.finish,window.ai_accept,window.ai_run,
+                          window.ai_reject,window.undo_btn,window.redo_btn,window.focus_btn,
+                          window.category,window.ai_model,window.ai_smart_click,window.overlay,
+                          window.zoom_in_btn,window.zoom_out_btn,window.fit_view_btn,
+                          window.show_overlays,window.mask_strength,window.coco_preview_btn,
+                          window.status,*window.tool_buttons.values(),window.midpoints_btn,
+                          window.contour_ai_btn,window.contour_contrast_btn]
+                if not focus:
+                    controls.extend((window.materials_btn,window.inspector_btn,
+                                     window.keypoints_toggle,window.mock_augmentation_btn))
                 clipped=[]
+                rail=window.tool_rail_scroll
+                scroll_position=rail.verticalScrollBar().value() if rail is not None else None
                 for widget in controls:
+                    # A scrolling tool rail is intentional; each individual
+                    # control must fit inside the viewport when scrolled to it.
+                    in_rail=rail is not None and window.tool_rail.isAncestorOf(widget)
+                    if in_rail:
+                        rail.ensureWidgetVisible(widget,0,0)
+                        viewport=rail.viewport()
+                        if not (viewport.rect().contains(widget.mapTo(viewport,widget.rect().topLeft()))
+                                and viewport.rect().contains(widget.mapTo(viewport,widget.rect().bottomRight()))):
+                            clipped.append(widget.accessibleName() or widget.objectName())
                     top=widget.mapTo(window,widget.rect().topLeft())
                     bottom=widget.mapTo(window,widget.rect().bottomRight())
                     if not widget.isVisible() or not window.rect().contains(top) or not window.rect().contains(bottom):
-                        clipped.append(widget.currentText() if isinstance(widget,QComboBox) else widget.text())
+                        clipped.append(widget.accessibleName() or widget.objectName() or type(widget).__name__)
+                if rail is not None:
+                    rail.verticalScrollBar().setValue(scroll_position)
                 target=.90 if focus else .60
                 missing=[]
                 for widget in [w for kind in (QLabel,QAbstractButton,QComboBox) for w in window.findChildren(kind)]:

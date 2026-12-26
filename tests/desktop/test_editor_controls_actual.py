@@ -1264,9 +1264,13 @@ def test_context_inspector_tracks_selection_without_mutating_draft(editor):
 
 def test_workspace_splitter_rejects_hidden_panel_sizes(editor):
     window, errors = editor
+    window.focus_btn.setChecked(False)
+    window.inspector_btn.setChecked(True)
+    QApplication.processEvents()
     window.splitter.setSizes([180, 600, 240])
     window._remember_workspace_splitter()
     before = window._ui_settings.value("editor/workspace_splitter_sizes")
+    assert before is not None
     window.focus_btn.setChecked(True)
     window._remember_workspace_splitter()
     assert window._ui_settings.value("editor/workspace_splitter_sizes") == before

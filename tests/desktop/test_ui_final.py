@@ -6,7 +6,11 @@ from desktop.client_shell import ClientWindow,run_mock_workspaces,RETURN_TO_LOGI
 from desktop.connection_profile import ConnectionProfile
 
 @pytest.fixture
-def ui(tmp_path):
+def ui(tmp_path,monkeypatch):
+    from PySide6.QtCore import QSettings
+    from desktop import app as editor_module
+    monkeypatch.setattr(editor_module,"QSettings",
+        lambda *_:QSettings(str(tmp_path/"editor.ini"),QSettings.Format.IniFormat))
     app=QApplication.instance() or QApplication([])
     authority=MockCatalog(tmp_path);session=MockSession("annotator-a","plants")
     with DesktopStudio(workspace_for(tmp_path,session)) as studio:
@@ -165,3 +169,52 @@ def test_shell_worker_startup_failure_restores_navigation(ui, monkeypatch):
     assert errors == ["injected startup failure"]
     assert not any(button.isEnabled() for button in ui.outbox_actions.values())
     assert not ui.outgoing_stage.isEnabled()
+
+def test_professional_workspace_canvas_and_retained_actions(ui):
+    from PySide6.QtTest import QTest
+
+    ui.open_page(ui.editor_page)
+    ui.resize(1280,800)
+    ui.show()
+    QApplication.processEvents()
+    original=ui.studio.get_asset(ui.asset["id"])
+    assert ui.materials_btn.isChecked() and not ui.inspector_btn.isChecked()
+    # Both inspector and material actions remain user-accessible in normal mode.
+    ui.inspector_btn.click()
+    assert ui.right_panel.isVisible()
+    ui.focus_btn.click()
+    assert not ui.right_panel.isVisible()
+    assert ui.editor_actions_layout.parent() is ui.editor_common_layout
+    assert ui.editor_view_layout.parent() is ui.editor_common_layout
+    ui.focus_btn.click()
+    assert ui.right_panel.isVisible()
+    assert ui.editor_actions_layout.parent() is ui.editor_toolbar_layout
+    assert ui.editor_view_layout.parent() is ui.editor_toolbar_layout
+    assert ui.editor_status_layout.parent() is ui.editor_image_header_layout
+    ui.inspector_btn.click()
+    # Repeated theme/focus/resize transitions must not strand layouts or
+    # hide the common save/COCO/zoom controls. Same thresholds as the CI gate.
+    for width,height in ((1280,800),(1440,900),(1920,1080),(2560,1440)):
+        ui.resize(width,height)
+        for theme in ("dark","light"):
+            ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
+            for focus in (False,True):
+                ui.focus_btn.setChecked(focus)
+                QTest.qWait(30)
+                assert (ui.width(),ui.height())==(width,height)
+                ratio=ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())
+                assert ratio >= (.90 if focus else .60), (width,height,theme,focus,ratio)
+                for control in (ui.category,ui.ai_model,ui.focus_btn,ui.save_btn,
+                                ui.finish,ui.ai_accept,ui.ai_run,ui.coco_preview_btn,
+                                ui.overlay,ui.mask_strength,ui.status):
+                    assert control.isVisible()
+                    assert ui.rect().contains(control.mapTo(ui,control.rect().topLeft()))
+                    assert ui.rect().contains(control.mapTo(ui,control.rect().bottomRight()))
+                assert ui.mask_strength.width()>=56
+    ui.focus_btn.setChecked(False)
+    QTest.qWait(30)
+    assert ui.materials_btn.isChecked() and not ui.inspector_btn.isChecked()
+    assert ui.coco_preview_btn.isVisible() and ui.keypoints_toggle.isVisible()
+    assert ui.editor_toolbar.isVisible()
+    assert ui.studio.get_asset(ui.asset["id"])==original
+    assert not ui.dirty

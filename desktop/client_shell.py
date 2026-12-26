@@ -182,9 +182,6 @@ class ClientWindow(StudioWindow):
 
     def _build_ui(self):
         super()._build_ui()
-        # Keep native object properties and semantic conflict navigation visible.
-        # The header toggle and Focus Mode still allow explicit canvas-first editing.
-        self.inspector_btn.setChecked(True)
         self.family_editor_btn=QPushButton("На отправку · группа")
         self.family_editor_btn.setObjectName("source_family_editor")
         self.family_editor_btn.setToolTip("Оригинал, ROI и SARA: отметить ревизии и отправить группу")
@@ -193,7 +190,12 @@ class ClientWindow(StudioWindow):
         self.coco_preview_btn=QPushButton("Предпросмотр COCO")
         self.coco_preview_btn.setObjectName("coco_preview")
         self.coco_preview_btn.clicked.connect(self.open_coco_preview)
-        self.save_btn.parentWidget().layout().addWidget(self.coco_preview_btn)
+        icon_button(self.coco_preview_btn,"verify")
+        self.edit_actions.addWidget(self.coco_preview_btn)
+        # The normal MOCK editor starts with the material list and full
+        # drawing surface; the existing inspector toggle opens properties.
+        # Keypoints admission explicitly opens its own inspector.
+        self.inspector_btn.setChecked(False)
         self.editor_task_btn=QPushButton("Задачи · Task Evidence")
         self.editor_task_btn.setObjectName("editor_task_evidence")
         self.editor_task_btn.setToolTip("Шесть CV2D-профилей по опубликованным политикам проекта; сохранение точной ревизии")

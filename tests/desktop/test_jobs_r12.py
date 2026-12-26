@@ -63,12 +63,15 @@ def test_worker_failure_and_retry_keep_gui_alive(tmp_path, monkeypatch):
         window.start_job("test", fail, completed.append)
         assert entered.wait(2)
         assert not window.splitter.isEnabled()
+        assert not window.editor_toolbar.isEnabled()
+        assert not window.zoom_in_btn.isEnabled()
         window.close()
         assert window.isVisible()
         release.set()
         wait()
         assert errors == ["injected failure"]
         assert window.splitter.isEnabled()
+        assert window.editor_toolbar.isEnabled() and window.zoom_in_btn.isEnabled()
         window.start_job("retry", lambda control: 42, completed.append)
         wait()
         assert completed == [42]
@@ -108,6 +111,7 @@ def test_worker_startup_failure_recovers_gui_and_allows_retry(tmp_path, monkeypa
             window.start_job("startup failure", unexpected, completed.append)
         assert window._job is None and window._job_done is None
         assert window.splitter.isEnabled() and window.acceptDrops()
+        assert window.editor_toolbar.isEnabled()
         assert not window.job_progress.isVisible() and not window.job_cancel.isVisible()
         assert errors == ["injected startup failure"] and not completed
         QTest.mouseClick(window.zoom_in_btn, Qt.MouseButton.LeftButton)
@@ -120,6 +124,7 @@ def test_worker_startup_failure_recovers_gui_and_allows_retry(tmp_path, monkeypa
             QTest.qWait(10)
         assert window._job is None and completed == [42]
         assert window.splitter.isEnabled() and window.acceptDrops()
+        assert window.editor_toolbar.isEnabled()
     finally:
         if window._job:
             window._job.wait(5000)
@@ -148,6 +153,7 @@ def test_worker_cancel_button_restores_controls(tmp_path, monkeypatch):
         window.start_job("cancel test", operation, completed.append)
         assert entered.wait(2)
         assert window.job_cancel.isEnabled() and not window.splitter.isEnabled()
+        assert not window.editor_toolbar.isEnabled() and not window.zoom_in_btn.isEnabled()
         QTest.mouseClick(window.job_cancel, Qt.MouseButton.LeftButton)
         assert not window.job_cancel.isEnabled()
         release.set()
@@ -157,6 +163,7 @@ def test_worker_cancel_button_restores_controls(tmp_path, monkeypatch):
             QTest.qWait(10)
         assert window._job is None and not completed and not errors
         assert window.splitter.isEnabled() and window.acceptDrops()
+        assert window.editor_toolbar.isEnabled()
         assert not window.job_cancel.isVisible() and not window.job_progress.isVisible()
         assert "отменена" in window.status.text()
     finally:
