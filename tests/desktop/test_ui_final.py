@@ -332,11 +332,28 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=F
     # Do not reapply the default on later page/focus changes after an
     # intentional user adjustment with both panels visible.
     ui.inspector_btn.click()
+    QTest.qWait(30)
     ui.splitter.setSizes([275,600,240])
+    QTest.qWait(30)
     ui._remember_workspace_splitter()
     adjusted=ui.splitter.sizes()
     assert adjusted[0]>width
-    ui.open_page(ui.incoming)
-    ui.open_page(ui.editor_page)
-    QTest.qWait(30)
-    assert ui.splitter.sizes()[::2]==adjusted[::2]
+    setting="editor/workspace_splitter_sizes"
+    ui._ui_settings.sync()
+    assert list(map(int,ui._ui_settings.value(setting)))==adjusted
+    assert not ui._workspace_default_sizes_pending
+    # Native QSplitter can redistribute one logical pixel when shown again.
+    # The stored user choice must stay exact; the realized widths must not
+    # reset or drift, even over repeated round trips (compare to one baseline).
+    for _ in range(3):
+        ui.open_page(ui.incoming)
+        assert ui.pages.currentWidget() is ui.incoming
+        ui.open_page(ui.editor_page)
+        QTest.qWait(30)
+        assert ui.pages.currentWidget() is ui.editor_page
+        assert ui.left_panel.isVisible() and ui.right_panel.isVisible()
+        actual=ui.splitter.sizes()
+        assert actual[0]>width
+        assert all(abs(a-b)<=1 for a,b in zip(actual[::2],adjusted[::2])), (adjusted,actual,_canvas_layout_evidence(ui))
+        assert list(map(int,ui._ui_settings.value(setting)))==adjusted
+        assert not ui._workspace_default_sizes_pending
