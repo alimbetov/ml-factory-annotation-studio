@@ -5,6 +5,55 @@ from backend.studio.mock_catalog import MockCatalog,MockSession,workspace_for
 from desktop.client_shell import ClientWindow,run_mock_workspaces,RETURN_TO_LOGIN
 from desktop.connection_profile import ConnectionProfile
 
+# Measure the stress input on the actual widget after each font change.
+# QFont.setStretch is only a request to the font engine; the Windows runner
+# realized 104/156 px when the requested stretch should have yielded 260 px.
+# Absolute tracking preserves native glyphs and line height, and does not
+# depend on whether the installed font offers arbitrary horizontal stretch.
+_LONG_WORD_PROFILE=(
+    ("discard_derivative_btn","Убрать фото из списка",208),
+    ("family_editor_btn","На отправку · группа",262),
+    ("editor_task_btn","Задачи · Task Evidence",261),
+    ("iste_btn","ISTE · контур / AI Preview",226),
+    ("iste_protect_btn","ISTE · Protect",201),
+)
+
+
+def _native_advance(control,samples):
+    metrics=control.fontMetrics()
+    return max(metrics.horizontalAdvance(sample) for sample in samples)
+
+
+def _calibrate_native_advance(control,samples,minimum):
+    from PySide6.QtGui import QFont
+    samples=tuple(samples)
+    measured=_native_advance(control,samples)
+    if measured>=minimum:
+        return
+    font=control.font()
+    spacing=0.0
+    # Calibrate from the actual advance, not a platform-specific stretch
+    # estimate. Bounded, with a hard admission predicate (no reduced target).
+    for _ in range(8):
+        metrics=control.fontMetrics()
+        sample=max(samples,key=metrics.horizontalAdvance)
+        measured=metrics.horizontalAdvance(sample)
+        if measured>=minimum:
+            return
+        spacing+=max(1.0,(minimum+3-measured)/max(1,len(sample)))
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,spacing)
+        control.setFont(font)
+    measured=_native_advance(control,samples)
+    assert measured>=minimum, (control.objectName(),samples,minimum,measured,spacing)
+
+
+def _assert_long_word_profile(window):
+    for name,caption,target in _LONG_WORD_PROFILE:
+        control=getattr(window,name)
+        measured=_native_advance(control,caption.split())
+        assert measured>=target, (name,target,measured)
+
+
 @pytest.fixture
 def ui(tmp_path,monkeypatch,request):
     from PySide6.QtCore import QSettings
@@ -17,40 +66,30 @@ def ui(tmp_path,monkeypatch,request):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QPushButton
         original=editor_module.StudioWindow._compact_material_controls
+        targets={}
         def wide_font(window):
             if hasattr(window,"iste_btn"):
                 baseline=window.iste_btn.fontMetrics().horizontalAdvance("ISTE · контур / AI Preview")
-                if baseline<330:
+                if baseline<330 and not targets:
                     factor=338/max(baseline,1)
                     for control in window.left_panel.findChildren(QPushButton,options=Qt.FindChildOption.FindDirectChildrenOnly):
-                        if control.text():
-                            font=control.font()
-                            font.setStretch(ceil((font.stretch() or 100)*factor))
-                            control.setFont(font)
+                        caption=window._compact_action_caption(control)
+                        if caption:
+                            targets[control]=(caption,ceil(control.fontMetrics().horizontalAdvance(caption)*factor))
+                    targets[window.iste_btn]=("ISTE · контур / AI Preview",338)
+                for control,(caption,target) in targets.items():
+                    _calibrate_native_advance(control,(caption,),target)
             original(window)
         monkeypatch.setattr(editor_module.StudioWindow,"_compact_material_controls",wide_font)
     if getattr(request,"param",None)=="wide-native-long-words":
         # Match the macOS failure's independent long-token widths, not just
         # the total width of a different button's caption.
-        from math import ceil
         original=editor_module.StudioWindow._compact_material_controls
         def wide_words(window):
-            # Each target reflects the observed macOS minimum, minus
-            # native button padding. Stress the whole material strip at once.
-            for name,caption,target in (
-                ("discard_derivative_btn","Убрать фото из списка",208),
-                ("family_editor_btn","На отправку · группа",262),
-                ("editor_task_btn","Задачи · Task Evidence",261),
-                ("iste_btn","ISTE · контур / AI Preview",226),
-                ("iste_protect_btn","ISTE · Protect",201),
-            ):
+            for name,caption,target in _LONG_WORD_PROFILE:
                 control=getattr(window,name,None)
                 if control is not None:
-                    advance=max(control.fontMetrics().horizontalAdvance(word) for word in caption.split())
-                    if advance<target:
-                        font=control.font()
-                        font.setStretch(ceil((font.stretch() or 100)*(target+3)/max(advance,1)))
-                        control.setFont(font)
+                    _calibrate_native_advance(control,caption.split(),target)
             original(window)
         monkeypatch.setattr(editor_module.StudioWindow,"_compact_material_controls",wide_words)
     if getattr(request,"param",None)=="wide-native-hints":
@@ -261,7 +300,6 @@ def _assert_scroll_controls_reachable(window,scroll):
 
 @pytest.mark.parametrize("wide",[False,True])
 def test_inspector_tabs_full_reachability(ui,wide):
-    from math import ceil
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
     ui.open_page(ui.editor_page)
@@ -270,11 +308,7 @@ def test_inspector_tabs_full_reachability(ui,wide):
     original=ui.studio.get_asset(ui.asset["id"])
     if wide:
         for control,word in ((ui.augment_btn,"Augmentation"),(ui.sc_contrast,"Адаптивный")):
-            advance=control.fontMetrics().horizontalAdvance(word)
-            if advance<260:
-                font=control.font()
-                font.setStretch(ceil((font.stretch() or 100)*265/max(advance,1)))
-                control.setFont(font)
+            _calibrate_native_advance(control,(word,),260)
             assert control.fontMetrics().horizontalAdvance(word)>=260
     for theme in ("dark","light"):
         ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
@@ -320,7 +354,8 @@ def test_professional_workspace_wide_native_text(ui):
 
 @pytest.mark.parametrize("ui",["wide-native-long-words"],indirect=True)
 def test_professional_workspace_long_native_words(ui):
-    _assert_professional_workspace(ui)
+    _assert_long_word_profile(ui)
+    _assert_professional_workspace(ui,wide_native_long_words=True)
 
 
 def _assert_material_action_layout(ui):
@@ -341,7 +376,7 @@ def _assert_material_action_layout(ui):
         assert ui.left_panel.rect().contains(control.geometry())
 
 
-def _assert_professional_workspace(ui):
+def _assert_professional_workspace(ui,*,wide_native_long_words=False):
     from PySide6.QtTest import QTest
 
     ui.open_page(ui.editor_page)
@@ -383,6 +418,8 @@ def _assert_professional_workspace(ui):
                     assert ui.rect().contains(control.mapTo(ui,control.rect().bottomRight()))
                 assert ui.mask_strength.width()>=56
                 if not focus:
+                    if wide_native_long_words:
+                        _assert_long_word_profile(ui)
                     _assert_material_action_layout(ui)
     ui.focus_btn.setChecked(False)
     QTest.qWait(30)
@@ -411,10 +448,11 @@ def test_default_workspace_splitter_with_wide_native_text(ui):
 def test_default_workspace_splitter_long_native_words(ui):
     assert max(ui.family_editor_btn.fontMetrics().horizontalAdvance(word) for word in ("На","отправку","группа"))>=260
     assert max(ui.editor_task_btn.fontMetrics().horizontalAdvance(word) for word in ("Задачи","Task","Evidence"))>=260
-    _assert_default_workspace_splitter(ui,wide_native_hints=False)
+    _assert_long_word_profile(ui)
+    _assert_default_workspace_splitter(ui,wide_native_hints=False,wide_native_long_words=True)
 
 
-def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=False):
+def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=False,wide_native_long_words=False):
     """Early platform-dependent splitter geometry must not become the default."""
     from PySide6.QtTest import QTest
 
@@ -435,6 +473,8 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=F
     if wide_native_text:
         assert ui.iste_btn.fontMetrics().horizontalAdvance(ui._compact_action_caption(ui.iste_btn))>=300
     # Verify the actual controls, not merely the ratio or a capped panel.
+    if wide_native_long_words:
+        _assert_long_word_profile(ui)
     _assert_material_action_layout(ui)
     ui.inspector_btn.click()
     ui.focus_btn.click()
@@ -471,3 +511,6 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=F
         assert all(abs(a-b)<=1 for a,b in zip(actual[::2],adjusted[::2])), (adjusted,actual,_canvas_layout_evidence(ui))
         assert list(map(int,ui._ui_settings.value(setting)))==adjusted
         assert not ui._workspace_default_sizes_pending
+        if wide_native_long_words:
+            _assert_long_word_profile(ui)
+            _assert_material_action_layout(ui)
