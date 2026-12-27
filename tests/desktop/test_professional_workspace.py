@@ -195,7 +195,7 @@ def test_remove_uploaded_photo_from_workspace_preserves_history(editor,monkeypat
     revision=window.asset["revision"]
     source=window.studio.get_image(identifier)
     assert window.discard_derivative_btn.isEnabled()
-    assert window.discard_derivative_btn.text()=="Убрать фото из списка"
+    assert " ".join(window.discard_derivative_btn.text().split())=="Убрать фото из списка"
     assert window.discard_derivative_btn.accessibleName()=="Убрать выбранное фото из рабочего списка"
     questions=[]
     def confirm(*args):

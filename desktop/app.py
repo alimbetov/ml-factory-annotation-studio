@@ -3103,18 +3103,39 @@ class StudioWindow(QMainWindow):
         self._compact_material_controls()
         if persist: self._ui_settings.setValue("editor/theme",theme)
 
+    def _compact_material_action(self,control):
+        # Preserve the caption verbatim (apart from whitespace) and use
+        # native glyph metrics, including wider platform fallback fonts.
+        # Only these material actions wrap. Icons and all other toolbars
+        # retain their existing layout.
+        caption=" ".join(control.text().split())
+        metrics=control.fontMetrics()
+        lines=[]
+        for word in caption.split(" "):
+            if lines and metrics.horizontalAdvance(lines[-1]+" "+word)<=200:
+                lines[-1]+=" "+word
+            else:
+                lines.append(word)
+        wrapped="\n".join(lines)
+        if control.text()!=wrapped:
+            control.setText(wrapped)
+        policy=control.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        control.setSizePolicy(policy)
+        control.setMinimumWidth(max(metrics.horizontalAdvance(line) for line in lines)+16)
+        control.setMinimumHeight(metrics.lineSpacing()*len(lines)+10)
+
     def _compact_material_controls(self):
-        # Native style sizeHint/minimumSizeHint may reserve much more width
-        # than the rendered text needs. Do not let that enlarge the material
-        # list and displace Canvas. Keep fixed-size import/prepare icons, and
-        # retain vertical native sizing and the full action labels.
-        for control in self.left_panel.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
+        # Standalone R9 Keypoints has no material splitter at all; its
+        # normal theme application must remain available.
+        panel=getattr(self,"left_panel",None)
+        if panel is None:
+            return
+        for control in panel.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
             if isinstance(control,QPushButton) and control.text():
-                # QSS uses 4 px padding and 1 px border on each side;
-                # reserve a little extra for native font rounding.
-                width=control.fontMetrics().horizontalAdvance(control.text())+16
-            elif isinstance(control,QLineEdit):
-                # Material search is already horizontally scrollable.
+                self._compact_material_action(control)
+                continue
+            if isinstance(control,QLineEdit):
                 width=120
             elif isinstance(control,QLabel):
                 width=0 if control.wordWrap() else control.fontMetrics().horizontalAdvance(control.text())+12

@@ -626,16 +626,25 @@ def test_scoped_studio_auto_head_common_save(prepared,monkeypatch):
 
 
 @pytest.mark.parametrize("prepared",["multi"],indirect=True)
-def test_schema_selector_switches_exact_pinned_definitions(prepared):
+def test_schema_selector_switches_exact_pinned_definitions(prepared,monkeypatch):
     from PySide6.QtWidgets import QApplication
     from desktop.app import StudioWindow
-    _,root,session,identifier,head,_=prepared
+    tmp,root,session,identifier,head,_=prepared
+    from PySide6.QtCore import QSettings
+    from desktop import app as editor_module
+    monkeypatch.setattr(editor_module,"QSettings",lambda *_:QSettings(str(tmp/"isolated-theme.ini"),QSettings.Format.IniFormat))
     app=QApplication.instance() or QApplication([])
     window=StudioWindow(keypoint=(root,session,identifier,head["revision"],head["evidenceSha256"]))
     panel=window.keypoint_panel
     try:
         window.show();app.processEvents()
         original=deepcopy(panel.canvas.landmarks)
+        assert not hasattr(window,"left_panel")
+        for theme in ("light","dark"):
+            window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
+            app.processEvents()
+            assert window.keypoint_panel is panel and window.canvas is panel.canvas
+            assert panel.canvas.landmarks==original and not panel.canvas.keypoint_dirty()
         assert panel.schema_choice.count()==2
         assert panel.slot.count()==17
         panel.schema_choice.setCurrentIndex(1)

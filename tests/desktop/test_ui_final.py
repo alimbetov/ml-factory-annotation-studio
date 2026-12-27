@@ -9,6 +9,26 @@ from desktop.connection_profile import ConnectionProfile
 def ui(tmp_path,monkeypatch,request):
     from PySide6.QtCore import QSettings
     from desktop import app as editor_module
+    if getattr(request,"param",None)=="wide-native-text":
+        # Reproduce the Windows runner's measured 338 px caption using
+        # real Qt glyph metrics. On a runner already that wide, do not
+        # double the native width again.
+        from math import ceil
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QPushButton
+        original=editor_module.StudioWindow._compact_material_controls
+        def wide_font(window):
+            if hasattr(window,"iste_btn"):
+                baseline=window.iste_btn.fontMetrics().horizontalAdvance("ISTE · контур / AI Preview")
+                if baseline<330:
+                    factor=338/max(baseline,1)
+                    for control in window.left_panel.findChildren(QPushButton,options=Qt.FindChildOption.FindDirectChildrenOnly):
+                        if control.text():
+                            font=control.font()
+                            font.setStretch(ceil((font.stretch() or 100)*factor))
+                            control.setFont(font)
+            original(window)
+        monkeypatch.setattr(editor_module.StudioWindow,"_compact_material_controls",wide_font)
     if getattr(request,"param",None)=="wide-native-hints":
         # Reproduce a native style's overlarge minimum width without
         # substituting any action, content, widget signal or layout.
@@ -206,6 +226,11 @@ def test_professional_workspace_wide_native_hints(ui):
     _assert_professional_workspace(ui)
 
 
+@pytest.mark.parametrize("ui",["wide-native-text"],indirect=True)
+def test_professional_workspace_wide_native_text(ui):
+    _assert_professional_workspace(ui)
+
+
 def _assert_professional_workspace(ui):
     from PySide6.QtTest import QTest
 
@@ -265,7 +290,12 @@ def test_default_workspace_splitter_with_wide_native_hints(ui):
     _assert_default_workspace_splitter(ui,wide_native_hints=True)
 
 
-def _assert_default_workspace_splitter(ui,*,wide_native_hints):
+@pytest.mark.parametrize("ui",["wide-native-text"],indirect=True)
+def test_default_workspace_splitter_with_wide_native_text(ui):
+    _assert_default_workspace_splitter(ui,wide_native_hints=False,wide_native_text=True)
+
+
+def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=False):
     """Early platform-dependent splitter geometry must not become the default."""
     from PySide6.QtTest import QTest
 
@@ -283,10 +313,14 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints):
     assert ratio >= .60, _canvas_layout_evidence(ui)
     if wide_native_hints:
         assert ui.iste_btn.minimumSizeHint().width()>=348
+    if wide_native_text:
+        assert ui.iste_btn.fontMetrics().horizontalAdvance(ui.iste_btn.text().replace("\n"," "))>=300
     # Verify the actual controls, not merely the ratio or a capped panel.
     for control in (ui.discard_derivative_btn,ui.family_editor_btn,ui.editor_task_btn,ui.iste_btn,ui.iste_protect_btn):
         assert control.isVisible()
-        assert control.width()>=control.fontMetrics().horizontalAdvance(control.text())+10
+        lines=control.text().splitlines()
+        assert control.width()>=max(control.fontMetrics().horizontalAdvance(line) for line in lines)+10
+        assert control.height()>=control.fontMetrics().lineSpacing()*len(lines)+10
         assert ui.left_panel.rect().contains(control.geometry())
     ui.inspector_btn.click()
     ui.focus_btn.click()

@@ -68,8 +68,10 @@ jobs:
           python -m pytest -vv -s -rs
           tests/desktop/test_ui_final.py::test_professional_workspace_canvas_and_retained_actions
           tests/desktop/test_ui_final.py::test_professional_workspace_wide_native_hints
+          tests/desktop/test_ui_final.py::test_professional_workspace_wide_native_text
           tests/desktop/test_ui_final.py::test_default_workspace_splitter_uses_visible_editor_width
           tests/desktop/test_ui_final.py::test_default_workspace_splitter_with_wide_native_hints
+          tests/desktop/test_ui_final.py::test_default_workspace_splitter_with_wide_native_text
       - name: KP.INT regular StudioWindow and isolated R9 context (Qt actual)
         timeout-minutes: 5
         run: >-
@@ -77,6 +79,7 @@ jobs:
           tests/desktop/test_keypoint_studio_context.py
           tests/desktop/test_keypoint_studio_switch.py
       - name: ENG.R2 versioned lifecycle and independent fidelity exact-SHA
+        id: eng_r2
         timeout-minutes: 30
         run: >-
           python -m pytest -vv -s -rs --junitxml=eng-r2-junit.xml
@@ -87,7 +90,7 @@ jobs:
           tests/desktop/test_workspace_schema_fence.py
           tests/desktop/test_restore_provenance.py
       - name: ENG.R2 evidence identity and no skipped targeted cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.eng_r2.outcome == 'success' || steps.eng_r2.outcome == 'failure') }}
         run: python -c "import json,os,subprocess,xml.etree.ElementTree as E; from pathlib import Path; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); Path('eng-r2-provenance.json').write_text(json.dumps(dict(expected_sha=os.environ['GITHUB_SHA'],actual_sha=sha,run_id=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT']),indent=2)); assert sha==os.environ['GITHUB_SHA']; root=E.parse('eng-r2-junit.xml'); cases=root.findall('.//testcase'); assert cases and not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)"
       - name: ENG.RQ full geometry rail simulated HiDPI
         if: ${{ !cancelled() }}
