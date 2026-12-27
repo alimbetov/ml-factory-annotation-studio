@@ -69,9 +69,12 @@ jobs:
           tests/desktop/test_ui_final.py::test_professional_workspace_canvas_and_retained_actions
           tests/desktop/test_ui_final.py::test_professional_workspace_wide_native_hints
           tests/desktop/test_ui_final.py::test_professional_workspace_wide_native_text
+          tests/desktop/test_ui_final.py::test_professional_workspace_long_native_words
           tests/desktop/test_ui_final.py::test_default_workspace_splitter_uses_visible_editor_width
           tests/desktop/test_ui_final.py::test_default_workspace_splitter_with_wide_native_hints
           tests/desktop/test_ui_final.py::test_default_workspace_splitter_with_wide_native_text
+          tests/desktop/test_ui_final.py::test_default_workspace_splitter_long_native_words
+          tests/desktop/test_ui_final.py::test_inspector_tabs_full_reachability
       - name: KP.INT regular StudioWindow and isolated R9 context (Qt actual)
         timeout-minutes: 5
         run: >-

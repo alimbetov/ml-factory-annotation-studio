@@ -234,7 +234,8 @@ def test_compact_vector_icons_and_active_tool(editor):
         for button in (window.focus_btn,window.materials_btn,window.inspector_btn,window.save_btn,window.undo_btn,window.redo_btn):
             assert button.text()=="" and not button.icon().isNull() and button.accessibleName()
         assert window.ai_accept.text()=="" and window.ai_accept.accessibleName()
-        assert window.approve_btn.text()=="Подтвердить локально"
+        assert window._compact_action_caption(window.approve_btn)=="Подтвердить локально"
+        assert "".join(window.approve_btn.text().split())=="Подтвердитьлокально"
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])

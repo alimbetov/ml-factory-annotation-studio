@@ -545,6 +545,27 @@ def test_persisted_hflip_with_approved_parent(prepared,monkeypatch):
     assert not (tmp/"unapproved").exists()
 
 
+def _assert_keypoint_inspector_reachable(window):
+    from PySide6.QtTest import QTest
+    from test_ui_final import _assert_scroll_controls_reachable
+    panel=window.keypoint_panel
+    original=deepcopy(panel.canvas.landmarks)
+    size,theme=window.size(),window.theme_choice.currentData()
+    try:
+        for value in ("dark","light"):
+            window.theme_choice.setCurrentIndex(window.theme_choice.findData(value))
+            for dim in ((1280,800),(1440,900)):
+                window.resize(*dim);QTest.qWait(30)
+                assert window.size().toTuple()==dim
+                assert panel.canvas.isVisible()
+                _assert_scroll_controls_reachable(window,panel.inspector)
+        assert panel.canvas.landmarks==original and not panel.canvas.keypoint_dirty()
+    finally:
+        window.resize(size)
+        window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
+        QTest.qWait(30)
+
+
 def test_scoped_studio_auto_head_common_save(prepared,monkeypatch):
     """Normal toolbar, actual context discovery and versioned common save."""
     from PySide6.QtWidgets import QApplication,QMessageBox
@@ -587,6 +608,7 @@ def test_scoped_studio_auto_head_common_save(prepared,monkeypatch):
             window.keypoints_toggle.click()
             panel=window.keypoint_panel
             assert panel is not None and panel.canvas.isVisible()
+            _assert_keypoint_inspector_reachable(window)
             assert (panel.revision,panel.evidence_sha)==(head["revision"],head["evidenceSha256"])
             assert panel.schema_choice.count()==1
             assert panel.schema_choice.currentData()==panel.canvas.keypoint_rows()[0]["definitionSha256"]
@@ -640,6 +662,7 @@ def test_schema_selector_switches_exact_pinned_definitions(prepared,monkeypatch)
         window.show();app.processEvents()
         original=deepcopy(panel.canvas.landmarks)
         assert not hasattr(window,"left_panel")
+        _assert_keypoint_inspector_reachable(window)
         for theme in ("light","dark"):
             window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
             app.processEvents()
@@ -712,6 +735,8 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch,reques
             window.keypoints_toggle.click()
             panel=window.keypoint_panel
             assert panel is not None,warnings
+            if request.node.callspec.params["prepared"]=="bootstrap-local":
+                _assert_keypoint_inspector_reachable(window)
             assert panel.root==destination and destination.exists() and len(seen)==1
             assert studio.lock.is_locked
             assert panel.revision==draft["revision"]+1

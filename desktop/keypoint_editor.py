@@ -186,6 +186,7 @@ class KeypointPanel(QWidget):
             icon_button(button,code)
         body=QHBoxLayout(self);body.addWidget(self.canvas,1)
         panel=QWidget();side=QVBoxLayout(panel)
+        side.setContentsMargins(6,6,6,6);side.setSpacing(4)
         # Keep every action visible within the bounded inspector width.
         for widgets in ((self.add,self.move),(self.reset,self.save),(self.undo,self.redo)):
             tools=QHBoxLayout()
@@ -249,6 +250,12 @@ class KeypointPanel(QWidget):
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut);shortcut.activated.connect(handler)
             self._shortcuts.append(shortcut)
         self._load()
+        self.compact_inspector()
+
+    def compact_inspector(self):
+        # Reuse the normal StudioWindow scroll-width policy. The same
+        # inspector is embedded in the main window or shown standalone.
+        self.host._compact_scroll_inspector(self.inspector,290)
 
     def _load(self,selection=None,query=""):
         view=read_keypoint_editor(self.root,self.session,self.identifier,self.revision,self.evidence_sha)

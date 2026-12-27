@@ -578,9 +578,9 @@ class ClientWindow(StudioWindow):
             recover=can_recover(self)
             shared=can_shared(self)
             caption="ISTE · Shared / контур" if shared else "ISTE · Polygon" if recover and not self.can_accept_ai() else "ISTE · контур / AI Preview"
-            if " ".join(self.iste_btn.text().split())!=caption:
+            if self._compact_action_caption(self.iste_btn)!=caption:
                 self.iste_btn.setText(caption)
-                self._compact_material_action(self.iste_btn)
+                self._compact_text_action(self.iste_btn)
             self.iste_btn.setToolTip("Shared: открытая линия с двумя опорами; General Trace поддерживает диагональные сегменты. Не замыкайте контур" if shared else "Восстановить точный редактируемый Polygon без изменения пикселей" if recover and not self.can_accept_ai() else "Protect/Transfer для текущей Semantic Policy; AI подтверждение в активном Protect без ROI, иначе Preview")
             self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self._job is None
                 and not self.canvas.edit_block_reason

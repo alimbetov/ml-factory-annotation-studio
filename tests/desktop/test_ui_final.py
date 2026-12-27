@@ -29,6 +29,30 @@ def ui(tmp_path,monkeypatch,request):
                             control.setFont(font)
             original(window)
         monkeypatch.setattr(editor_module.StudioWindow,"_compact_material_controls",wide_font)
+    if getattr(request,"param",None)=="wide-native-long-words":
+        # Match the macOS failure's independent long-token widths, not just
+        # the total width of a different button's caption.
+        from math import ceil
+        original=editor_module.StudioWindow._compact_material_controls
+        def wide_words(window):
+            # Each target reflects the observed macOS minimum, minus
+            # native button padding. Stress the whole material strip at once.
+            for name,caption,target in (
+                ("discard_derivative_btn","Убрать фото из списка",208),
+                ("family_editor_btn","На отправку · группа",262),
+                ("editor_task_btn","Задачи · Task Evidence",261),
+                ("iste_btn","ISTE · контур / AI Preview",226),
+                ("iste_protect_btn","ISTE · Protect",201),
+            ):
+                control=getattr(window,name,None)
+                if control is not None:
+                    advance=max(control.fontMetrics().horizontalAdvance(word) for word in caption.split())
+                    if advance<target:
+                        font=control.font()
+                        font.setStretch(ceil((font.stretch() or 100)*(target+3)/max(advance,1)))
+                        control.setFont(font)
+            original(window)
+        monkeypatch.setattr(editor_module.StudioWindow,"_compact_material_controls",wide_words)
     if getattr(request,"param",None)=="wide-native-hints":
         # Reproduce a native style's overlarge minimum width without
         # substituting any action, content, widget signal or layout.
@@ -207,6 +231,69 @@ def test_shell_worker_startup_failure_restores_navigation(ui, monkeypatch):
     assert not any(button.isEnabled() for button in ui.outbox_actions.values())
     assert not ui.outgoing_stage.isEnabled()
 
+def _assert_scroll_controls_reachable(window,scroll):
+    """Every visible input/action fits the actual viewport, after vertical scrolling."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget,QPushButton,QCheckBox,QComboBox,QLineEdit,QAbstractSpinBox
+    content=scroll.widget()
+    viewport=scroll.viewport()
+    assert scroll.horizontalScrollBar().maximum()==0, (content.width(),viewport.width())
+    position=scroll.verticalScrollBar().value()
+    try:
+        for control in content.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if not control.isVisible() or not isinstance(control,(QPushButton,QCheckBox,QComboBox,QLineEdit,QAbstractSpinBox)):
+                continue
+            y=control.mapTo(content,control.rect().topLeft()).y()
+            scroll.verticalScrollBar().setValue(y)
+            QApplication.processEvents()
+            assert viewport.rect().contains(control.mapTo(viewport,control.rect().topLeft())), (control.accessibleName(),control.geometry(),viewport.size())
+            assert viewport.rect().contains(control.mapTo(viewport,control.rect().bottomRight())), (control.accessibleName(),control.geometry(),viewport.size())
+            if isinstance(control,(QPushButton,QCheckBox)) and control.text():
+                caption=window._compact_action_caption(control)
+                assert "".join(control.text().split())=="".join(caption.split())
+                assert control.accessibleName()
+                lines=control.text().splitlines()
+                assert control.width()>=max(control.fontMetrics().horizontalAdvance(line) for line in lines)+10
+                assert control.height()>=control.fontMetrics().lineSpacing()*len(lines)+10
+    finally:
+        scroll.verticalScrollBar().setValue(position)
+
+
+@pytest.mark.parametrize("wide",[False,True])
+def test_inspector_tabs_full_reachability(ui,wide):
+    from math import ceil
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+    ui.open_page(ui.editor_page)
+    ui.resize(1280,800);ui.show();ui.inspector_btn.setChecked(True)
+    QTest.qWait(30)
+    original=ui.studio.get_asset(ui.asset["id"])
+    if wide:
+        for control,word in ((ui.augment_btn,"Augmentation"),(ui.sc_contrast,"Адаптивный")):
+            advance=control.fontMetrics().horizontalAdvance(word)
+            if advance<260:
+                font=control.font()
+                font.setStretch(ceil((font.stretch() or 100)*265/max(advance,1)))
+                control.setFont(font)
+            assert control.fontMetrics().horizontalAdvance(word)>=260
+    for theme in ("dark","light"):
+        ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
+        ui.apply_theme(persist=False)
+        if wide:
+            assert ui.augment_btn.fontMetrics().horizontalAdvance("Augmentation")>=260
+            assert ui.sc_contrast.fontMetrics().horizontalAdvance("Адаптивный")>=260
+        for dim in ((1280,800),(1440,900)):
+            ui.resize(*dim)
+            for index in range(ui.inspector_tabs.count()):
+                ui.inspector_tabs.setCurrentIndex(index)
+                QTest.qWait(30)
+                assert ui.size().toTuple()==dim
+                scroll=ui.inspector_tabs.currentWidget()
+                assert isinstance(scroll,QScrollArea)
+                _assert_scroll_controls_reachable(ui,scroll)
+    assert ui.studio.get_asset(ui.asset["id"])==original and not ui.dirty
+
+
 def _canvas_layout_evidence(ui):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QWidget
@@ -229,6 +316,29 @@ def test_professional_workspace_wide_native_hints(ui):
 @pytest.mark.parametrize("ui",["wide-native-text"],indirect=True)
 def test_professional_workspace_wide_native_text(ui):
     _assert_professional_workspace(ui)
+
+
+@pytest.mark.parametrize("ui",["wide-native-long-words"],indirect=True)
+def test_professional_workspace_long_native_words(ui):
+    _assert_professional_workspace(ui)
+
+
+def _assert_material_action_layout(ui):
+    for control,caption in (
+        (ui.discard_derivative_btn,"Убрать фото из списка"),
+        (ui.family_editor_btn,"На отправку · группа"),
+        (ui.editor_task_btn,"Задачи · Task Evidence"),
+        (ui.iste_btn,"ISTE · контур / AI Preview"),
+        (ui.iste_protect_btn,"ISTE · Protect"),
+    ):
+        assert control.isVisible()
+        assert ui._compact_action_caption(control)==caption
+        assert "".join(control.text().split())=="".join(caption.split())
+        assert control.accessibleName()==("Убрать выбранное фото из рабочего списка" if control is ui.discard_derivative_btn else caption)
+        lines=control.text().splitlines()
+        assert control.width()>=max(control.fontMetrics().horizontalAdvance(line) for line in lines)+10
+        assert control.height()>=control.fontMetrics().lineSpacing()*len(lines)+10
+        assert ui.left_panel.rect().contains(control.geometry())
 
 
 def _assert_professional_workspace(ui):
@@ -272,6 +382,8 @@ def _assert_professional_workspace(ui):
                     assert ui.rect().contains(control.mapTo(ui,control.rect().topLeft()))
                     assert ui.rect().contains(control.mapTo(ui,control.rect().bottomRight()))
                 assert ui.mask_strength.width()>=56
+                if not focus:
+                    _assert_material_action_layout(ui)
     ui.focus_btn.setChecked(False)
     QTest.qWait(30)
     assert ui.materials_btn.isChecked() and not ui.inspector_btn.isChecked()
@@ -295,6 +407,13 @@ def test_default_workspace_splitter_with_wide_native_text(ui):
     _assert_default_workspace_splitter(ui,wide_native_hints=False,wide_native_text=True)
 
 
+@pytest.mark.parametrize("ui",["wide-native-long-words"],indirect=True)
+def test_default_workspace_splitter_long_native_words(ui):
+    assert max(ui.family_editor_btn.fontMetrics().horizontalAdvance(word) for word in ("На","отправку","группа"))>=260
+    assert max(ui.editor_task_btn.fontMetrics().horizontalAdvance(word) for word in ("Задачи","Task","Evidence"))>=260
+    _assert_default_workspace_splitter(ui,wide_native_hints=False)
+
+
 def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=False):
     """Early platform-dependent splitter geometry must not become the default."""
     from PySide6.QtTest import QTest
@@ -314,14 +433,9 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=F
     if wide_native_hints:
         assert ui.iste_btn.minimumSizeHint().width()>=348
     if wide_native_text:
-        assert ui.iste_btn.fontMetrics().horizontalAdvance(ui.iste_btn.text().replace("\n"," "))>=300
+        assert ui.iste_btn.fontMetrics().horizontalAdvance(ui._compact_action_caption(ui.iste_btn))>=300
     # Verify the actual controls, not merely the ratio or a capped panel.
-    for control in (ui.discard_derivative_btn,ui.family_editor_btn,ui.editor_task_btn,ui.iste_btn,ui.iste_protect_btn):
-        assert control.isVisible()
-        lines=control.text().splitlines()
-        assert control.width()>=max(control.fontMetrics().horizontalAdvance(line) for line in lines)+10
-        assert control.height()>=control.fontMetrics().lineSpacing()*len(lines)+10
-        assert ui.left_panel.rect().contains(control.geometry())
+    _assert_material_action_layout(ui)
     ui.inspector_btn.click()
     ui.focus_btn.click()
     ui.focus_btn.click()

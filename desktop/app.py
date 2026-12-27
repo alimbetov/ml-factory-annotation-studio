@@ -14,10 +14,10 @@ import numpy as np
 from pycocotools import mask as coco_mask
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal, QTimer, QSettings
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut, QTransform
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut, QTransform, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QLineEdit, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
+                               QScrollArea, QSizePolicy, QStyle, QAbstractSpinBox, QSplitter, QVBoxLayout, QWidget, QProgressBar, QSpinBox, QInputDialog, QTabWidget, QCheckBox, QSlider, QToolButton, QDialog, QDialogButtonBox, QButtonGroup, QMenu)
 
 from backend.studio.geometry import CATEGORIES, coco_stats, validate_objects, mask_from_array
 from backend.studio.service import DesktopStudio, Studio
@@ -2723,7 +2723,9 @@ class StudioWindow(QMainWindow):
         def inspector_page(title):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            # Keep an emergency scrollbar for pathological font metrics;
+            # the normal inspector must fit without horizontal scrolling.
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             content = QWidget()
             column = QVBoxLayout(content)
             scroll.setWidget(content)
@@ -3101,28 +3103,53 @@ class StudioWindow(QMainWindow):
         self.setStyleSheet(studio_style(theme))
         refresh_icons(self,theme)
         self._compact_material_controls()
+        self._compact_geometry_inspectors()
+        if self.keypoint_panel is not None:self.keypoint_panel.compact_inspector()
         if persist: self._ui_settings.setValue("editor/theme",theme)
 
-    def _compact_material_action(self,control):
-        # Preserve the caption verbatim (apart from whitespace) and use
-        # native glyph metrics, including wider platform fallback fonts.
-        # Only these material actions wrap. Icons and all other toolbars
-        # retain their existing layout.
-        caption=" ".join(control.text().split())
+    @staticmethod
+    def _compact_action_caption(control):
+        # Keep the actual label separate from visual line breaks. A caller
+        # setting a new button caption replaces it; repeated theme reflow
+        # must not insert spaces into a word split by the native line breaker.
+        if control.text()==control.property("compactActionRendered"):
+            return control.property("compactActionCaption")
+        return " ".join(control.text().split())
+
+    def _compact_text_action(self,control,line_budget=200,padding=16):
+        caption=self._compact_action_caption(control)
+        previous=control.property("compactActionCaption")
         metrics=control.fontMetrics()
+        # Qt's native line breaker prefers word boundaries but also fits
+        # unbroken tokens (e.g. a wide fallback-font word on macOS). Use
+        # the actual device/font and UTF-16 offsets returned by QTextLine.
+        layout=QTextLayout(caption,control.font(),control)
+        option=QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(option)
+        encoded=caption.encode("utf-16-le")
         lines=[]
-        for word in caption.split(" "):
-            if lines and metrics.horizontalAdvance(lines[-1]+" "+word)<=200:
-                lines[-1]+=" "+word
-            else:
-                lines.append(word)
+        layout.beginLayout()
+        while (line:=layout.createLine()).isValid():
+            line.setLineWidth(line_budget)
+            start=line.textStart()*2
+            end=start+line.textLength()*2
+            lines.append(encoded[start:end].decode("utf-16-le").rstrip())
+        layout.endLayout()
+        if not lines:lines=[""]
         wrapped="\n".join(lines)
+        control.setProperty("compactActionCaption",caption)
+        control.setProperty("compactActionRendered",wrapped)
+        # Preserve an explicit, more descriptive accessibility label.
+        # Otherwise expose the complete caption without intra-word breaks.
+        if not control.accessibleName() or control.accessibleName()==previous:
+            control.setAccessibleName(caption)
         if control.text()!=wrapped:
             control.setText(wrapped)
         policy=control.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         control.setSizePolicy(policy)
-        control.setMinimumWidth(max(metrics.horizontalAdvance(line) for line in lines)+16)
+        control.setMinimumWidth(max(metrics.horizontalAdvance(line) for line in lines)+padding)
         control.setMinimumHeight(metrics.lineSpacing()*len(lines)+10)
 
     def _compact_material_controls(self):
@@ -3133,7 +3160,7 @@ class StudioWindow(QMainWindow):
             return
         for control in panel.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
             if isinstance(control,QPushButton) and control.text():
-                self._compact_material_action(control)
+                self._compact_text_action(control)
                 continue
             if isinstance(control,QLineEdit):
                 width=120
@@ -3145,6 +3172,46 @@ class StudioWindow(QMainWindow):
             policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
             control.setSizePolicy(policy)
             control.setMinimumWidth(width)
+
+    def _compact_scroll_inspector(self,scroll,minimum_width):
+        # One width contract for the actual vertical scroll view. Native
+        # font sizes, widget hints and the scroll bar must not push controls
+        # outside its visible horizontal bounds.
+        scroll.setMinimumWidth(minimum_width)
+        content=scroll.widget()
+        content.layout().setContentsMargins(6,6,6,6)
+        content.layout().setSpacing(4)
+        margins=content.layout().contentsMargins()
+        scrollbar=scroll.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,None,scroll)
+        available=minimum_width-2*scroll.frameWidth()-scrollbar-margins.left()-margins.right()
+        for control in content.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if isinstance(control,QPushButton) and control.text():
+                self._compact_text_action(control,min(240,available-16))
+            elif isinstance(control,QCheckBox):
+                style=control.style()
+                padding=style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth,None,control)+style.pixelMetric(QStyle.PixelMetric.PM_CheckBoxLabelSpacing,None,control)+12
+                self._compact_text_action(control,min(240,available-padding),padding=padding)
+            elif isinstance(control,(QLabel,QComboBox,QLineEdit,QAbstractSpinBox)):
+                policy=control.sizePolicy()
+                policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+                control.setSizePolicy(policy)
+                if isinstance(control,QLabel):
+                    control.setWordWrap(True)
+                    control.setMinimumWidth(0)
+                else:
+                    control.setMinimumWidth(120)
+
+    def _compact_geometry_inspectors(self):
+        tabs=getattr(self,"inspector_tabs",None)
+        if tabs is None:return  # Standalone Keypoints owns only its scroll view.
+        keypoint_scroll=getattr(self.keypoint_panel,"inspector",None)
+        for index in range(tabs.count()):
+            scroll=tabs.widget(index)
+            if isinstance(scroll,QScrollArea) and scroll is not keypoint_scroll:
+                self._compact_scroll_inspector(scroll,220)
+        # These actions are outside the scroll tabs, on the same side pane.
+        for control in self.right_panel.findChildren(QPushButton,options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if control.text():self._compact_text_action(control)
 
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():

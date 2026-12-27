@@ -56,7 +56,8 @@ def test_single_user_action_real_source_roi_and_no_legacy_controls(tmp_path,monk
     window=StudioWindow(studio);window.show()
     try:
         window.load_asset(raw["id"])
-        assert window.augment_btn.text()=="Source-Aware ROI Augmentation"
+        assert window._compact_action_caption(window.augment_btn)=="Source-Aware ROI Augmentation"
+        assert "".join(window.augment_btn.text().split())=="Source-AwareROIAugmentation"
         assert not any(hasattr(window,n) for n in ("operation","batch_btn","extra_aug"))
         assert not window.augment_btn.isEnabled()
         window.load_asset(a["id"]);assert not window.augment_btn.isEnabled()

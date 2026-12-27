@@ -153,7 +153,8 @@ def test_qt_video_import_roi_sara_coco_backup_and_reopen(tmp_path, ffmpeg, qt_ap
         source_pixels = rgb(source_asset, window.studio).copy()
         assert np.max(np.abs(source_pixels.mean(axis=(0, 1)) - colors[0])) < 8
         assert not window.augment_btn.isEnabled()
-        assert window.augment_btn.text() == "Source-Aware ROI Augmentation"
+        assert window._compact_action_caption(window.augment_btn)=="Source-Aware ROI Augmentation"
+        assert "".join(window.augment_btn.text().split())=="Source-AwareROIAugmentation"
         assert not any(hasattr(window, name) for name in ("operation", "batch_btn", "extra_aug"))
         with sqlite3.connect(window.studio.db_path) as db:
             rows = db.execute("SELECT decoded_index,metadata_json FROM video_frames ORDER BY decoded_index").fetchall()
