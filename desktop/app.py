@@ -3100,7 +3100,30 @@ class StudioWindow(QMainWindow):
         theme=self.theme_choice.currentData()
         self.setStyleSheet(studio_style(theme))
         refresh_icons(self,theme)
+        self._compact_material_controls()
         if persist: self._ui_settings.setValue("editor/theme",theme)
+
+    def _compact_material_controls(self):
+        # Native style sizeHint/minimumSizeHint may reserve much more width
+        # than the rendered text needs. Do not let that enlarge the material
+        # list and displace Canvas. Keep fixed-size import/prepare icons, and
+        # retain vertical native sizing and the full action labels.
+        for control in self.left_panel.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if isinstance(control,QPushButton) and control.text():
+                # QSS uses 4 px padding and 1 px border on each side;
+                # reserve a little extra for native font rounding.
+                width=control.fontMetrics().horizontalAdvance(control.text())+16
+            elif isinstance(control,QLineEdit):
+                # Material search is already horizontally scrollable.
+                width=120
+            elif isinstance(control,QLabel):
+                width=0 if control.wordWrap() else control.fontMetrics().horizontalAdvance(control.text())+12
+            else:
+                continue
+            policy=control.sizePolicy()
+            policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+            control.setSizePolicy(policy)
+            control.setMinimumWidth(width)
 
     def select_tool(self,code):
         if self._job is None and self.tool.isEnabled() and not self.canvas.geometry_gesture_active():

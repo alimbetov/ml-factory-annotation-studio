@@ -6,9 +6,26 @@ from desktop.client_shell import ClientWindow,run_mock_workspaces,RETURN_TO_LOGI
 from desktop.connection_profile import ConnectionProfile
 
 @pytest.fixture
-def ui(tmp_path,monkeypatch):
+def ui(tmp_path,monkeypatch,request):
     from PySide6.QtCore import QSettings
     from desktop import app as editor_module
+    if getattr(request,"param",None)=="wide-native-hints":
+        # Reproduce a native style's overlarge minimum width without
+        # substituting any action, content, widget signal or layout.
+        from PySide6.QtWidgets import QPushButton
+        from desktop import client_shell
+
+        class WideHintButton(QPushButton):
+            def sizeHint(self):
+                hint=super().sizeHint()
+                if self.objectName()=="iste_region_candidate":
+                    hint.setWidth(max(hint.width(),348))
+                return hint
+
+            def minimumSizeHint(self):
+                return self.sizeHint()
+
+        monkeypatch.setattr(client_shell,"QPushButton",WideHintButton)
     monkeypatch.setattr(editor_module,"QSettings",
         lambda *_:QSettings(str(tmp_path/"editor.ini"),QSettings.Format.IniFormat))
     app=QApplication.instance() or QApplication([])
@@ -170,7 +187,26 @@ def test_shell_worker_startup_failure_restores_navigation(ui, monkeypatch):
     assert not any(button.isEnabled() for button in ui.outbox_actions.values())
     assert not ui.outgoing_stage.isEnabled()
 
+def _canvas_layout_evidence(ui):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+    return dict(canvas=ui.canvas.size().toTuple(),editor=ui.editor_page.size().toTuple(),
+                splitter=ui.splitter.sizes(),materials=ui.left_panel.size().toTuple(),
+                materialsMin=ui.left_panel.minimumSizeHint().toTuple(),
+                children=[(w.objectName() or type(w).__name__,w.size().toTuple(),w.minimumSizeHint().toTuple(),w.minimumSize().toTuple())
+                          for w in ui.left_panel.findChildren(QWidget,options=Qt.FindChildOption.FindDirectChildrenOnly)])
+
+
 def test_professional_workspace_canvas_and_retained_actions(ui):
+    _assert_professional_workspace(ui)
+
+
+@pytest.mark.parametrize("ui",["wide-native-hints"],indirect=True)
+def test_professional_workspace_wide_native_hints(ui):
+    _assert_professional_workspace(ui)
+
+
+def _assert_professional_workspace(ui):
     from PySide6.QtTest import QTest
 
     ui.open_page(ui.editor_page)
@@ -203,7 +239,7 @@ def test_professional_workspace_canvas_and_retained_actions(ui):
                 QTest.qWait(30)
                 assert (ui.width(),ui.height())==(width,height)
                 ratio=ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())
-                assert ratio >= (.90 if focus else .60), (width,height,theme,focus,ratio)
+                assert ratio >= (.90 if focus else .60), (width,height,theme,focus,ratio,_canvas_layout_evidence(ui))
                 for control in (ui.category,ui.ai_model,ui.focus_btn,ui.save_btn,
                                 ui.finish,ui.ai_accept,ui.ai_run,ui.coco_preview_btn,
                                 ui.overlay,ui.mask_strength,ui.status):
@@ -221,6 +257,15 @@ def test_professional_workspace_canvas_and_retained_actions(ui):
 
 
 def test_default_workspace_splitter_uses_visible_editor_width(ui):
+    _assert_default_workspace_splitter(ui,wide_native_hints=False)
+
+
+@pytest.mark.parametrize("ui",["wide-native-hints"],indirect=True)
+def test_default_workspace_splitter_with_wide_native_hints(ui):
+    _assert_default_workspace_splitter(ui,wide_native_hints=True)
+
+
+def _assert_default_workspace_splitter(ui,*,wide_native_hints):
     """Early platform-dependent splitter geometry must not become the default."""
     from PySide6.QtTest import QTest
 
@@ -233,16 +278,23 @@ def test_default_workspace_splitter_uses_visible_editor_width(ui):
     QTest.qWait(30)
     assert ui.materials_btn.isChecked() and not ui.inspector_btn.isChecked()
     width=ui.left_panel.width()
-    assert width <= max(160,ui.left_panel.minimumSizeHint().width()) + 1
+    assert width <= max(160,ui.left_panel.minimumSizeHint().width()) + 1, _canvas_layout_evidence(ui)
     ratio=ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())
-    assert ratio >= .60
+    assert ratio >= .60, _canvas_layout_evidence(ui)
+    if wide_native_hints:
+        assert ui.iste_btn.minimumSizeHint().width()>=348
+    # Verify the actual controls, not merely the ratio or a capped panel.
+    for control in (ui.discard_derivative_btn,ui.family_editor_btn,ui.editor_task_btn,ui.iste_btn,ui.iste_protect_btn):
+        assert control.isVisible()
+        assert control.width()>=control.fontMetrics().horizontalAdvance(control.text())+10
+        assert ui.left_panel.rect().contains(control.geometry())
     ui.inspector_btn.click()
     ui.focus_btn.click()
     ui.focus_btn.click()
     ui.inspector_btn.click()
     QTest.qWait(30)
     assert ui.left_panel.width()==width
-    assert ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height()) >= .60
+    assert ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height()) >= .60, _canvas_layout_evidence(ui)
     # Do not reapply the default on later page/focus changes after an
     # intentional user adjustment with both panels visible.
     ui.inspector_btn.click()

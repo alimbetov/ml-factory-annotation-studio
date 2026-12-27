@@ -62,6 +62,14 @@ jobs:
       - run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-opencv.txt
       - run: python -m pip check
       - run: python -c "import cv2; print(cv2.__version__)"
+      - name: Early native workspace visual regression (retained full suite cases)
+        timeout-minutes: 5
+        run: >-
+          python -m pytest -vv -s -rs
+          tests/desktop/test_ui_final.py::test_professional_workspace_canvas_and_retained_actions
+          tests/desktop/test_ui_final.py::test_professional_workspace_wide_native_hints
+          tests/desktop/test_ui_final.py::test_default_workspace_splitter_uses_visible_editor_width
+          tests/desktop/test_ui_final.py::test_default_workspace_splitter_with_wide_native_hints
       - name: KP.INT regular StudioWindow and isolated R9 context (Qt actual)
         timeout-minutes: 5
         run: >-
