@@ -650,7 +650,7 @@ def test_schema_selector_switches_exact_pinned_definitions(prepared):
         window.close();window.deleteLater();app.processEvents()
 
 @pytest.mark.parametrize("prepared",["bootstrap-multi","bootstrap-intent","bootstrap-segmentation","bootstrap-local","bootstrap-prepared","bootstrap-classification"],indirect=True)
-def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
+def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch,request):
     """First-use native MOCK route with exact source-defined candidate slots."""
     from PySide6.QtWidgets import QApplication,QMessageBox
     from PySide6.QtCore import QTimer
@@ -746,6 +746,11 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
             assert window.keypoint_panel is not None,warnings
             assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==latest
             assert len(seen)==1
+            if request.node.callspec.params["prepared"]=="bootstrap-local":
+                # The required ordinary material must exercise this path;
+                # button availability is a test predicate, not a reason to skip.
+                assert draft["operation"] is None and len(seen[0].choices)==1
+                assert window.keypoint_panel.support_edit.isEnabled()
             if draft["operation"] is None and window.keypoint_panel.support_edit.isEnabled() and len(seen[0].choices)==1:
                 # Use the existing native support editor, then the common
                 # Preview and Augmentation actions from the Geometry view.
@@ -807,6 +812,9 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch):
             with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
                 reopen_mock_keypoints(authority,session,identifier,draft["revision"]+1)
             assert studio.get_asset(identifier)==legacy and studio.lock.is_locked
+            if request.node.callspec.params["prepared"]=="bootstrap-local":
+                assert draft["operation"] is None and len(seen[0].choices)==1
+                assert not window.canvas.saved_intent_present
             if draft["operation"] is None and len(seen[0].choices)==1 and not window.canvas.saved_intent_present:
                 # A different, unmanaged material still supports ordinary
                 # Geometry; the fence must not leak across navigation.

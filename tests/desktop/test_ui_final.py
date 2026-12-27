@@ -218,3 +218,39 @@ def test_professional_workspace_canvas_and_retained_actions(ui):
     assert ui.editor_toolbar.isVisible()
     assert ui.studio.get_asset(ui.asset["id"])==original
     assert not ui.dirty
+
+
+def test_default_workspace_splitter_uses_visible_editor_width(ui):
+    """Early platform-dependent splitter geometry must not become the default."""
+    from PySide6.QtTest import QTest
+
+    ui.open_page(ui.editor_page)
+    ui.resize(1280,800)
+    # QSplitter may have allocated a wide material pane before the editor is
+    # polished/reparented. No user-adjusted settings exist in this fixture.
+    ui.splitter.setSizes([360,980,240])
+    ui.show()
+    QTest.qWait(30)
+    assert ui.materials_btn.isChecked() and not ui.inspector_btn.isChecked()
+    width=ui.left_panel.width()
+    assert width <= max(160,ui.left_panel.minimumSizeHint().width()) + 1
+    ratio=ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())
+    assert ratio >= .60
+    ui.inspector_btn.click()
+    ui.focus_btn.click()
+    ui.focus_btn.click()
+    ui.inspector_btn.click()
+    QTest.qWait(30)
+    assert ui.left_panel.width()==width
+    assert ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height()) >= .60
+    # Do not reapply the default on later page/focus changes after an
+    # intentional user adjustment with both panels visible.
+    ui.inspector_btn.click()
+    ui.splitter.setSizes([275,600,240])
+    ui._remember_workspace_splitter()
+    adjusted=ui.splitter.sizes()
+    assert adjusted[0]>width
+    ui.open_page(ui.incoming)
+    ui.open_page(ui.editor_page)
+    QTest.qWait(30)
+    assert ui.splitter.sizes()[::2]==adjusted[::2]

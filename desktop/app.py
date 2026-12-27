@@ -3045,14 +3045,17 @@ class StudioWindow(QMainWindow):
         splitter.setStretchFactor(0,0);splitter.setStretchFactor(1,1);splitter.setStretchFactor(2,0)
         splitter.setSizes([160, 980, 240])
         # Persist only user-adjusted, non-focus proportions; no hidden-panel zeros.
+        self._workspace_default_sizes_pending=True
         stored=self._ui_settings.value("editor/workspace_splitter_sizes")
         if isinstance(stored,(list,tuple)) and len(stored)==3:
             try:
                 sizes=[int(value) for value in stored]
                 if sizes[0]>=120 and sizes[1]>=300 and sizes[2]>=180:
                     splitter.setSizes(sizes)
+                    self._workspace_default_sizes_pending=False
             except (TypeError,ValueError):
                 pass
+        splitter.installEventFilter(self)
         splitter.splitterMoved.connect(self._remember_workspace_splitter)
         self.status = StatusLabel("Готово")
         self.status.setText("Готово")
@@ -3140,11 +3143,35 @@ class StudioWindow(QMainWindow):
                     if code=="OBB":tip+=" Поворот доступен до сохранения."
                 button.setToolTip(tip)
 
+    def eventFilter(self,watched,event):
+        if watched is getattr(self,"splitter",None) and event.type()==QEvent.Type.Show:
+            self._apply_default_workspace_splitter()
+        return super().eventFilter(watched,event)
+
+    def _apply_default_workspace_splitter(self):
+        # The splitter's construction geometry is platform/style-dependent,
+        # especially before the editor is reparented into the MOCK shell.
+        # Use the existing default side widths once at the visible layout;
+        # preserve the real minimum hints and all stored/user-adjusted sizes.
+        if not self._workspace_default_sizes_pending or self.focus_btn.isChecked():
+            return
+        self._workspace_default_sizes_pending=False
+        left=max(160,self.left_panel.minimumSizeHint().width())
+        right=max(240,self.right_panel.minimumSizeHint().width())
+        material=self.materials_btn.isChecked()
+        inspector=self.inspector_btn.isChecked()
+        handles=int(material)+int(inspector)
+        center=self.splitter.contentsRect().width()-handles*self.splitter.handleWidth()
+        center-=left if material else 0
+        center-=right if inspector else 0
+        self.splitter.setSizes([left,max(center,1),right])
+
     def _remember_workspace_splitter(self,*_):
         if self.focus_btn.isChecked() or not (self.left_panel.isVisible() and self.right_panel.isVisible()):
             return
         sizes=self.splitter.sizes()
         if len(sizes)==3 and sizes[0]>=120 and sizes[1]>=300 and sizes[2]>=180:
+            self._workspace_default_sizes_pending=False
             self._ui_settings.setValue("editor/workspace_splitter_sizes",sizes)
 
     def set_materials_visible(self,enabled):
@@ -3229,6 +3256,8 @@ class StudioWindow(QMainWindow):
         self.right_panel.setVisible(not enabled and self.inspector_btn.isChecked())
         if not enabled and hasattr(self,"_normal_sizes"):
             self.splitter.setSizes(self._normal_sizes)
+        if not enabled and self.splitter.isVisible():
+            self._apply_default_workspace_splitter()
         if self.canvas.isVisible(): self.canvas.setFocus()
 
     def cancel_editor_action(self):

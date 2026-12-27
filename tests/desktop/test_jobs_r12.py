@@ -186,12 +186,13 @@ def test_worker_polling_does_not_starve_python_thread(tmp_path, monkeypatch):
     window.show()
 
     def operation(control):
-        # Many short blocking steps model the repeated GIL reacquisition of
-        # SQLite I/O. No fake result, worker replacement, or changed timeout
-        # in any retained application scenario.
+        # Exercise repeated GIL release/reacquisition, not the runner's
+        # minimum nonzero sleep granularity. A zero-duration sleep releases
+        # the GIL without demanding 1000 individually timed OS wakeups.
+        # Same real worker, checkpoints, queued result and six-second guard.
         for _ in range(1000):
             control.checkpoint()
-            time.sleep(.001)
+            time.sleep(0)
         return 1000
 
     try:
