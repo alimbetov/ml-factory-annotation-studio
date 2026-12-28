@@ -126,9 +126,27 @@ class KeypointContextDialog(QDialog):
         super().accept()
 
 
+def legacy_support_issues(objects):
+    """Presentation precheck of the exact existing bbox requirement.
+
+    Only used without stored geometry intent; the backend independently
+    verifies the current revision and intent again on bootstrap.
+    """
+    from backend.studio.cv2d_keypoint_policy import _rectangle
+    failures={}
+    for index,obj in enumerate(objects,1):
+        try:
+            _rectangle(obj)
+        except ValueError as exc:
+            if str(exc)!="KEYPOINT_SUPPORT_RECTANGLE":
+                raise
+            failures.setdefault(obj["categoryId"],[]).append(index)
+    return failures
+
+
 class KeypointPresetDialog(QDialog):
     """Choose exact candidate definitions for existing material categories."""
-    def __init__(self,parent,*,registration_required=False):
+    def __init__(self,parent,*,registration_required=False,blocked_categories=None):
         super().__init__(parent)
         from backend.studio.cv2d_keypoint_bootstrap import PRESETS
         self.setWindowTitle("Keypoints · схема разметки")
@@ -141,10 +159,20 @@ class KeypointPresetDialog(QDialog):
         note.setWordWrap(True);layout.addWidget(note)
         form=QFormLayout();body=QWidget();body.setLayout(form)
         self.choices={}
+        blocked_categories=blocked_categories or {}
         for cid in sorted({obj["categoryId"] for obj in parent.asset["objects"]}):
             combo=QComboBox();combo.addItem("Без Keypoints",None)
             for key,label in PRESETS.items():combo.addItem(label,key)
             form.addRow(parent.canvas.categories.get(cid,cid),combo)
+            if cid in blocked_categories:
+                indices=", ".join(str(index) for index in blocked_categories[cid][:12])
+                if len(blocked_categories[cid])>12:indices+="…"
+                reason=QLabel(f"Объекты № {indices} не являются опорными прямоугольниками. "
+                              "Для этого класса сначала подготовьте допустимые области.")
+                reason.setWordWrap(True)
+                combo.setEnabled(False)
+                combo.setToolTip(reason.text())
+                form.addRow(reason)
             self.choices[cid]=combo
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(body);layout.addWidget(scroll,1)
         self.coverage=QCheckBox("Подтверждаю полноту объектов выбранных классов (иначе UNKNOWN)")
@@ -171,7 +199,8 @@ class KeypointPresetDialog(QDialog):
         self.offline.toggled.connect(self._sync);self.registration.toggled.connect(self._sync);self._sync()
 
     def selection(self):
-        return {cid:combo.currentData() for cid,combo in self.choices.items() if combo.currentData() is not None}
+        return {cid:combo.currentData() for cid,combo in self.choices.items()
+                if combo.isEnabled() and combo.currentData() is not None}
 
     def _sync(self,*_):
         self.ok.setEnabled(bool(self.selection()) and self.offline.isChecked()
@@ -197,9 +226,26 @@ def managed_context(parent,session,identifier):
                                  + str(exc)) from exc
             raise
     if expected<1 or not parent.asset["objects"]:
-        raise ValueError("Keypoints: сначала сохраните объекты с опорным прямоугольником или допущенным Geometry Intent.")
+        if parent.canvas.edit_block_reason or not parent.tool.isEnabled():
+            raise ValueError(parent.canvas.edit_block_reason or
+                "Сначала завершите текущую операцию и откройте материал для редактирования.")
+        context=parent.saved_modal_context()
+        dialog=QMessageBox(parent)
+        dialog.setWindowTitle("Подготовка Keypoints")
+        dialog.setText("Сначала обозначьте объект прямоугольником и сохраните черновик. "
+                       "Затем снова откройте Keypoints.")
+        action=dialog.addButton("Нарисовать прямоугольник",QMessageBox.ButtonRole.ActionRole)
+        dialog.addButton(QMessageBox.StandardButton.Cancel).setText("Отмена")
+        dialog.exec()
+        if dialog.clickedButton() is action and parent.saved_modal_current(context):
+            parent.select_tool("BOX")
+            parent.status.setText("Обведите объект прямоугольником, сохраните черновик и откройте Keypoints.")
+        return None
     registration=local_registration_required(parent.studio,session,parent.authority,identifier,expected)
-    dialog=KeypointPresetDialog(parent,registration_required=registration)
+    from backend.studio.db import has_geometry_intent,preview_readonly_scope
+    with preview_readonly_scope(),transaction(parent.studio.db_path) as db:
+        blocked={} if has_geometry_intent(db,identifier) else legacy_support_issues(parent.asset["objects"])
+    dialog=KeypointPresetDialog(parent,registration_required=registration,blocked_categories=blocked)
     if dialog.exec()!=QDialog.DialogCode.Accepted:return None
     selected,coverage=dialog.selection(),dialog.coverage.isChecked()
     from backend.studio.cv2d_keypoint_policy import TRANSFORM_OPERATIONS

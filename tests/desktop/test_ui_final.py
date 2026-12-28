@@ -514,3 +514,65 @@ def _assert_default_workspace_splitter(ui,*,wide_native_hints,wide_native_text=F
         if wide_native_long_words:
             _assert_long_word_profile(ui)
             _assert_material_action_layout(ui)
+
+
+def test_keypoints_empty_material_guides_to_existing_box_tool(ui,tmp_path,monkeypatch):
+    from PIL import Image
+    path=tmp_path/"keypoint-empty.png"
+    Image.new("RGB",(100,80),(80,100,120)).save(path)
+    before=ui.studio.import_file(path)
+    from backend.studio.project_taxonomy import TaxonomyAuthority
+    descriptor,data=TaxonomyAuthority(ui.authority).current(ui.session)
+    ui.taxonomy_cache.store(descriptor,data)
+    ui.studio.bind_project_taxonomy(ui.taxonomy_cache,descriptor,before["id"],["PL-LEAF"])
+    before=ui.studio.get_asset(before["id"])
+    ui.refresh_assets(before["id"])
+    ui.open_page(ui.editor_page)
+    ui.load_asset(before["id"])
+    assert ui.asset["revision"]==0 and not ui.canvas.objects
+    seen=[]
+    def select_box(dialog):
+        action=[b for b in dialog.buttons() if b.text()=="Нарисовать прямоугольник"]
+        assert len(action)==1
+        seen.append(dialog.text())
+        action[0].click()
+        return 0
+    monkeypatch.setattr(QMessageBox,"exec",select_box)
+    ui.keypoints_toggle.click()
+    assert seen and ui.keypoint_panel is None
+    assert ui.tool.currentData()=="BOX", ui.status.text()
+    assert "сохраните черновик" in ui.status.text()
+    assert ui.studio.get_asset(before["id"])==before
+
+
+def test_keypoints_incompatible_saved_contour_guides_before_registration(ui,tmp_path,monkeypatch):
+    from PIL import Image
+    from desktop.keypoint_studio import KeypointPresetDialog
+    from backend.studio.project_taxonomy import TaxonomyAuthority
+    from backend.studio.cv2d_keypoint_bootstrap import managed_root
+    from backend.studio.db import transaction
+    path=tmp_path/"keypoint-contour.png"
+    Image.new("RGB",(100,80),(80,100,120)).save(path)
+    asset=ui.studio.import_file(path)
+    descriptor,data=TaxonomyAuthority(ui.authority).current(ui.session)
+    ui.taxonomy_cache.store(descriptor,data)
+    ui.studio.bind_project_taxonomy(ui.taxonomy_cache,descriptor,asset["id"],["PL-LEAF"])
+    saved=ui.studio.save(asset["id"],0,[{"id":"contour","categoryId":"PL-DAMAGE",
+        "points":[[5,5],[45,7],[40,33],[5,30]]}])
+    ui.refresh_assets(saved["id"]);ui.open_page(ui.editor_page);ui.load_asset(saved["id"])
+    with transaction(ui.studio.db_path) as db:
+        before=tuple(db.iterdump())
+    destination=managed_root(ui.authority,ui.session,saved["id"])
+    seen=[]
+    def inspect_dialog(dialog):
+        combo=dialog.choices["PL-DAMAGE"]
+        assert not combo.isEnabled() and "№ 1" in combo.toolTip()
+        dialog.offline.setChecked(True);dialog.registration.setChecked(True)
+        assert not dialog.ok.isEnabled()
+        seen.append(True)
+        return 0
+    monkeypatch.setattr(KeypointPresetDialog,"exec",inspect_dialog)
+    ui.keypoints_toggle.click()
+    assert seen and ui.keypoint_panel is None and not destination.exists()
+    with transaction(ui.studio.db_path) as db:
+        assert tuple(db.iterdump())==before

@@ -359,3 +359,107 @@ def test_view_zoom_buttons_and_wheel_preserve_annotations(editor, focus):
     assert canvas.zoom==1 and canvas.pan==QPointF()
     assert canvas.objects==objects and window.asset==before and not window.dirty
     assert window.studio.get_image(before["id"])==source
+
+
+def test_gui_admission_error_retains_diagnostic_and_guides_user(editor,monkeypatch):
+    before=copy.deepcopy(editor.asset)
+    seen=[]
+    def inspect_dialog(dialog):
+        seen.append((dialog.text(),dialog.detailedText()))
+        return 0
+    monkeypatch.setattr(QMessageBox,"exec",inspect_dialog)
+    for code in ("KEYPOINT_SUPPORT_RECTANGLE","CV2D_CURRENT_DRAFT_REQUIRED","KEYPOINT_APPROVAL_REQUIRED"):
+        editor.show_error(ValueError(code))
+        assert code not in editor.status.text()
+        assert editor.status.text()==seen[-1][0] and seen[-1][1]==code
+    assert "прямоугольник" in seen[0][0]
+    assert "черновая" in seen[1][0]
+    assert "проверку" in seen[2][0]
+    assert editor.studio.get_asset(before["id"])==before
+
+
+def test_keypoint_preset_rejects_all_incompatible_objects_of_class(editor):
+    from desktop.keypoint_studio import KeypointPresetDialog,legacy_support_issues
+    # Real saved manual contour and box in the same category, another valid box.
+    objects=copy.deepcopy(editor.asset["objects"])
+    objects[0]["points"]=[[10,10],[40,11],[35,40],[10,40]]
+    objects.append({"id":"third","categoryId":"class-1",
+                    "points":[[45,5],[55,5],[55,15],[45,15]]})
+    saved=editor.studio.save(editor.asset["id"],editor.asset["revision"],objects)
+    editor.load_asset(saved["id"])
+    blocked=legacy_support_issues(editor.asset["objects"])
+    assert blocked=={"class-1":[1]}
+    dialog=KeypointPresetDialog(editor,blocked_categories=blocked)
+    try:
+        assert not dialog.choices["class-1"].isEnabled()
+        assert "№ 1" in dialog.choices["class-1"].toolTip()
+        assert dialog.choices["class-2"].isEnabled()
+        dialog.offline.setChecked(True)
+        dialog.choices["class-1"].setCurrentIndex(1)
+        assert not dialog.ok.isEnabled()
+        dialog.choices["class-2"].setCurrentIndex(1)
+        assert dialog.ok.isEnabled() and set(dialog.selection())=={"class-2"}
+        assert editor.studio.get_asset(saved["id"])==saved
+    finally:
+        dialog.deleteLater()
+
+
+def test_mask_history_empty_is_not_revision_history_and_inspector_newlines(editor,monkeypatch):
+    editor.object_list.setCurrentRow(0)
+    editor.update_object_actions()
+    assert "\n" in editor.object_context.text()
+    assert r"\n" not in editor.object_context.text()
+    before=copy.deepcopy(editor.asset)
+    def inspect_dialog(dialog):
+        assert dialog.windowTitle()=="История обработки масок"
+        assert f"Текущая ревизия: {before['revision']}" in dialog.text()
+        assert "операций обработки масок: 0" in dialog.text()
+        assert "сохранение ревизий" in dialog.informativeText()
+        assert dialog.detailedText()==""
+        return 0
+    monkeypatch.setattr(QMessageBox,"exec",inspect_dialog)
+    editor.mask_history_btn.click()
+    assert editor.studio.get_asset(before["id"])==before
+
+
+def test_aug_blocked_annotated_source_offers_nonmutating_navigation(editor,monkeypatch):
+    before=copy.deepcopy(editor.asset)
+    assert editor.augmentation_entry()[0]=="BLOCKED"
+    seen=[]
+    def select_source(dialog):
+        buttons=[b for b in dialog.buttons() if b.text()=="Выбрать другой материал"]
+        assert len(buttons)==1
+        seen.append(dialog.text())
+        buttons[0].click()
+        return 0
+    monkeypatch.setattr(QMessageBox,"exec",select_source)
+    editor.open_augmentation()
+    assert seen and "вырезку" in seen[0]
+    assert "Выберите исходное фото" in editor.status.text()
+    assert editor.asset==before and editor.studio.get_asset(before["id"])==before
+
+
+def test_mask_history_lists_verified_saved_operation(editor,monkeypatch):
+    from backend.studio.geometry import coco_stats,mask_from_array
+    from backend.studio.mask_postprocessing import propose
+    from pycocotools import mask as cm
+    import json
+    before=copy.deepcopy(editor.asset)
+    obj=before["objects"][0]
+    w,h=before["width"],before["height"]
+    mask,_=propose(cm.decode(coco_stats(obj,w,h)["rle"]),"DILATE",1)
+    changed={"id":obj["id"],"categoryId":obj["categoryId"],"geometryType":"MASK",
+             "maskRle":mask_from_array(mask,w,h)}
+    records=editor.studio.save(before["id"],before["revision"],[changed,*before["objects"][1:]],
+        mask_operation={"operation":"DILATE","parameters":{"value":1},"sourceId":obj["id"],"outputs":[changed]})
+    editor.load_asset(records["id"])
+    seen=[]
+    def inspect_dialog(dialog):
+        seen.append(json.loads(dialog.detailedText()))
+        assert "Расширение" in dialog.informativeText()
+        assert f"Ревизия {before['revision']} → {records['revision']}" in dialog.informativeText()
+        return 0
+    monkeypatch.setattr(QMessageBox,"exec",inspect_dialog)
+    editor.mask_history_btn.click()
+    assert len(seen)==1 and seen[0]==editor.studio.mask_operation_evidence(records["id"],records["revision"])
+    assert editor.studio.get_asset(records["id"])==records

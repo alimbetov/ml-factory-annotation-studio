@@ -835,12 +835,16 @@ def test_mock_keypoints_first_open_without_manual_r9(prepared,monkeypatch,reques
                 def augmentation():
                     dialog=app.activeModalWidget()
                     if isinstance(dialog,QDialog) and dialog.objectName()=="keypoint_augmentation_operations":
-                        operations.append(dialog.objectName());dialog.reject()
+                        from PySide6.QtWidgets import QPushButton
+                        choices=[button for button in dialog.findChildren(QPushButton)
+                                 if button.objectName().startswith("keypoint_augmentation_")]
+                        operations.append((dialog.objectName(),len(choices),any(button.isEnabled() for button in choices)))
+                        dialog.reject()
                 timer=QTimer();timer.timeout.connect(augmentation);timer.start(20)
                 watchdog.start(30000)
                 try:window.mock_augmentation_btn.click()
                 finally:timer.stop();watchdog.stop()
-                assert window.keypoint_panel is not None and operations==["keypoint_augmentation_operations"]
+                assert window.keypoint_panel is not None and operations==[("keypoint_augmentation_operations",6,False)]
                 assert (window.keypoint_panel.revision,window.keypoint_panel.evidence_sha)==latest
             assert window.leave_keypoints()
             with pytest.raises(ValueError,match="KEYPOINT_BOOTSTRAP_LEGACY_REVISION_CHANGED"):
@@ -996,8 +1000,12 @@ def test_joint_bbox_points_native_save_history_recovery(prepared,monkeypatch):
             assert panel is not None,errors
             assert panel.support_edit.isEnabled()
             # No approved receipt: neither native button should open a file dialog.
-            panel.approved_export.click();assert "KEYPOINT_APPROVAL_REQUIRED" in panel.status.text()
-            panel.augment.click();assert "KEYPOINT_APPROVAL_REQUIRED" in panel.status.text()
+            panel.approved_export.click()
+            assert "независимое подтверждение" in panel.status.text()
+            assert panel.status.toolTip()=="KEYPOINT_APPROVAL_REQUIRED"
+            panel.augment.click()
+            assert "независимое подтверждение" in panel.status.text()
+            assert panel.status.toolTip()=="KEYPOINT_APPROVAL_REQUIRED"
             instance,slot=panel.canvas.keypoint_selection
             panel.canvas.edit_keypoint(instance,slot,"VISIBLE",[2,1])
             changed=deepcopy(panel.canvas.landmarks)

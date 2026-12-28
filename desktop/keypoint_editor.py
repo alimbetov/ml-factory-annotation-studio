@@ -572,9 +572,22 @@ class KeypointPanel(QWidget):
     def open_augmentation_operations(self):
         """Select a specific operation from the pinned policy, then reverify approval."""
         if not self.augment.isEnabled():return
+        approval_error=None
+        try:
+            from backend.studio.cv2d_keypoint_publication import resolve_approved_keypoint_receipt
+            resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
+        except Exception as exc:
+            from desktop.app import operation_error_text
+            approval_error=operation_error_text(exc)
+            self.status.setText("Аугментация недоступна: "+approval_error)
+            self.status.setToolTip(str(exc))
+        else:
+            self.status.setToolTip("")
         dialog=QDialog(self.host);dialog.setWindowTitle("Keypoints · Аугментация")
         dialog.setObjectName("keypoint_augmentation_operations")
         layout=QVBoxLayout(dialog);selected=[]
+        if approval_error is not None:
+            note=QLabel(approval_error);note.setWordWrap(True);layout.addWidget(note)
         def choose(op):
             selected.append(op);dialog.accept()
         for key,title,op in (
@@ -586,14 +599,18 @@ class KeypointPanel(QWidget):
             ("Crop","Crop · Обрезка","CROP"),
         ):
             row=QPushButton(title);row.setObjectName("keypoint_augmentation_"+key)
-            enabled=op=="HFLIP" or op in self.transform_operations
-            row.setEnabled(enabled);reason=("Проверяется текущее родительское одобрение и точный результат."
-                if enabled else "Нет закреплённой политики разрешения этой операции.")
+            allowed=op=="HFLIP" or op in self.transform_operations
+            enabled=approval_error is None and allowed
+            row.setEnabled(enabled)
+            reason=("При запуске повторно проверяется подтверждение и результат." if enabled else
+                    ("Сначала получите подтверждение текущей ревизии." if approval_error else
+                     "Нет закреплённой политики разрешения этой операции."))
             row.setToolTip(reason);layout.addWidget(row)
             label=QLabel(reason);label.setWordWrap(True);layout.addWidget(label)
             row.clicked.connect(lambda checked=False,o=op:choose(o))
         close=QPushButton("Закрыть");close.clicked.connect(dialog.reject);layout.addWidget(close)
-        if dialog.exec()!=QDialog.DialogCode.Accepted or not selected or not self.augment.isEnabled():return
+        if (dialog.exec()!=QDialog.DialogCode.Accepted or not selected or approval_error is not None
+                or not self.augment.isEnabled()):return
         op=selected[0];crop=None
         if op=="CROP":
             from PySide6.QtWidgets import QFormLayout,QDialogButtonBox,QSpinBox
@@ -621,7 +638,11 @@ class KeypointPanel(QWidget):
             resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
             read_keypoint_hflip_preview(self.root,self.session,self.identifier,self.revision,self.evidence_sha,for_augmentation=True,transform=transform,crop=crop)
         except Exception as exc:
-            self.status.setText(f"Аугментация недоступна: {exc}");return
+            from desktop.app import operation_error_text
+            self.status.setText("Аугментация недоступна: "+operation_error_text(exc))
+            self.status.setToolTip(str(exc))
+            return
+        self.status.setToolTip("")
         base=self.managed_base
         if QMessageBox.question(self.host,"Keypoints · "+transform,
                 "Создать новый черновик с преобразованными пикселями, контурами и точками? "
@@ -780,7 +801,11 @@ class KeypointPanel(QWidget):
         try:
             pin=resolve_approved_keypoint_receipt(self.root,self.session,self.identifier,self.revision,self.evidence_sha)
         except Exception as exc:
-            self.status.setText(f"Экспорт недоступен: {exc}");return
+            from desktop.app import operation_error_text
+            self.status.setText("Экспорт недоступен: "+operation_error_text(exc))
+            self.status.setToolTip(str(exc))
+            return
+        self.status.setToolTip("")
         all_policies=False
         if len(pin["projectionPolicies"])>1:
             choices=["Все схемы · производная COCO-проекция","Точная COCO-проекция проверенного wire"]

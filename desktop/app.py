@@ -40,6 +40,35 @@ DERIVED_OVERLAYS=frozenset(("AABB","OBB","AABB_OBB","SEMANTIC_MAP"))
 POLYGON_SKIP_OVERLAYS=DERIVED_OVERLAYS | frozenset(("MASK","DIFF","ALL_MASKS"))
 VERSIONED_TOOLS=frozenset(("ELLIPSE","FREEHAND","OBB"))
 
+# Known admission failures: translate only their presentation; no change to
+# backend exception identities or policy decisions. Unknown errors stay visible.
+_OPERATION_HINTS = {
+    "KEYPOINT_SUPPORT_RECTANGLE": (
+        "Для точек нужен сохранённый опорный прямоугольник. "
+        "В выбранном классе есть несовместимый контур. "
+        "Проверьте все объекты этого класса или выберите другой класс."),
+    "KEYPOINT_REGION_PROOF_REQUIRED": (
+        "Для этой области не подтверждена совместимость с разметкой точек. "
+        "Выберите допустимый сохранённый объект; исходный контур не изменён."),
+    "CV2D_CURRENT_DRAFT_REQUIRED": (
+        "Для этой операции нужна текущая сохранённая черновая ревизия, "
+        "а не локально подтверждённая разметка. Выберите допустимый черновик."),
+    "KEYPOINT_APPROVAL_REQUIRED": (
+        "Для аугментации или публикации необходимо независимое подтверждение "
+        "именно этой ревизии Keypoints. Отправьте её на проверку в MOCK."),
+    "KEYPOINT_APPROVAL_STALE": (
+        "Подтверждение относится к другой ревизии. Отправьте текущую ревизию на проверку."),
+    "KEYPOINT_APPROVAL_REVOKED": (
+        "Подтверждение ревизии отозвано. Проверьте статус и отправьте допустимую ревизию повторно."),
+    "KEYPOINT_OUTSIDE_SUPPORT": (
+        "Точка находится вне опорной области. Исправьте положение точки или допустимую область."),
+}
+
+
+def operation_error_text(error):
+    return _OPERATION_HINTS.get(str(error), str(error))
+
+
 RADIAL_DIRECTIONS = (
     ("INWARD", "К центру (сжать)", "radial-inward"),
     ("OUTWARD", "От центра (расширить)", "radial-outward"),
@@ -3464,8 +3493,21 @@ class StudioWindow(QMainWindow):
         return heading
 
     def show_error(self, error):
-        self.status.setText(str(error))
-        QMessageBox.warning(self, "Не удалось выполнить операцию", str(error))
+        raw = str(error)
+        message = operation_error_text(error)
+        self.status.setText(message)
+        if message == raw:
+            QMessageBox.warning(self, "Не удалось выполнить операцию", raw)
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Не удалось выполнить операцию")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(message)
+        dialog.setDetailedText(raw)
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog.button(QMessageBox.StandardButton.Ok).setText("Закрыть")
+        dialog.exec()
 
     def confirm_discard(self):
         if self.canvas.pointer_capture_active():
@@ -4916,9 +4958,9 @@ class StudioWindow(QMainWindow):
         if obj["id"] in self.canvas.hidden_objects:flags.append("скрыт")
         if obj["id"] in self.canvas.locked_objects:flags.append("заблокирован")
         self.object_context.setText(
-            f"{category}\\n{geometry} · ID: {obj['id']}"+
+            f"{category}\n{geometry} · ID: {obj['id']}"+
             (" · "+", ".join(flags) if flags else "")+
-            ("\\nЧерновик изменён" if self.dirty else "")
+            ("\nЧерновик изменён" if self.dirty else "")
         )
 
     def update_object_actions(self):
@@ -5241,9 +5283,23 @@ class StudioWindow(QMainWindow):
         if self.asset is None or self._job is not None:return
         try:
             records=self.studio.mask_operation_evidence(self.asset["id"],self.asset["revision"])
-            dialog=QMessageBox(self);dialog.setWindowTitle("История сохранённых операций")
-            dialog.setText(f"Операций: {len(records)} · локальная история ревизий")
-            dialog.setDetailedText(json.dumps(records,ensure_ascii=False,indent=2));dialog.exec()
+            dialog=QMessageBox(self);dialog.setWindowTitle("История обработки масок")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText(f"Текущая ревизия: {self.asset['revision']} · операций обработки масок: {len(records)}")
+            if records:
+                names={"OPEN":"Морфологическое открытие","CLOSE":"Морфологическое закрытие",
+                       "ERODE":"Эрозия","DILATE":"Расширение","REMOVE_SMALL":"Удаление малых компонентов",
+                       "FILL_SMALL_HOLES":"Заполнение малых отверстий","SEPARATE":"Разделение экземпляров"}
+                dialog.setInformativeText("\n".join(
+                    f"Ревизия {row['inputRevision']} → {row['savedRevision']} · {names.get(row['operation'],row['operation'])}"
+                    for row in records[-8:]) + ("\nПоказаны последние 8 операций." if len(records)>8 else ""))
+                dialog.setDetailedText(json.dumps(records,ensure_ascii=False,indent=2))
+            else:
+                dialog.setInformativeText("Операций обработки или разделения масок нет. "
+                    "Ручное редактирование контуров и сохранение ревизий не являются операциями обработки масок.")
+            dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+            dialog.button(QMessageBox.StandardButton.Ok).setText("Закрыть")
+            dialog.exec()
         except Exception as exc:self.show_error(exc)
 
     def remove_object(self):
@@ -5609,7 +5665,7 @@ class StudioWindow(QMainWindow):
         if self.keypoint_panel is not None:
             panel=self.keypoint_panel
             if hasattr(panel,"augment") and panel.augment.isEnabled():
-                return "KEYPOINTS", "Создать отражение с точками по проверенной R9-ревизии."
+                return "KEYPOINTS", "Выберите допустимое преобразование точек и изображения."
             return "SAVE", "Сохраните изменения Keypoints перед аугментацией."
         if self.dirty or self.canvas.has_unfinished_geometry():
             return "SAVE", "Сначала завершите разметку и сохраните черновик."
@@ -5651,9 +5707,14 @@ class StudioWindow(QMainWindow):
         dialog.setIcon(QMessageBox.Icon.Information)
         dialog.setText(message)
         action=None
+        choose_source=(state=="BLOCKED" and self.asset is not None
+                       and self.asset["kind"]=="CANONICAL_IMAGE"
+                       and self.asset["operation"]!="PREPARE" and self.asset["revision"]>0)
         if state in actions:
             action=dialog.addButton(actions[state],QMessageBox.ButtonRole.ActionRole)
-        dialog.addButton(QMessageBox.StandardButton.Close)
+        elif choose_source:
+            action=dialog.addButton("Выбрать другой материал",QMessageBox.ButtonRole.ActionRole)
+        dialog.addButton(QMessageBox.StandardButton.Close).setText("Закрыть")
         context=self.saved_modal_context() if self.asset is not None else None
         dialog.exec()
         if action is None or dialog.clickedButton() is not action:
@@ -5661,6 +5722,11 @@ class StudioWindow(QMainWindow):
         # Recheck after the modal dialog, including the current saved revision.
         if self.augmentation_entry()[0]!=state:
             self.status.setText("Контекст аугментации изменился. Откройте режим повторно.")
+            return
+        if choose_source:
+            # Navigation only: never modify or discard the currently saved annotation.
+            self.asset_list.setFocus()
+            self.status.setText("Выберите исходное фото без разметки или подтверждённую вырезку в списке материалов.")
             return
         if context is not None and not self.saved_modal_current(context):
             return
