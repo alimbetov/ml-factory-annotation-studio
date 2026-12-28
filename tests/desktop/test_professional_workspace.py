@@ -463,3 +463,71 @@ def test_mask_history_lists_verified_saved_operation(editor,monkeypatch):
     editor.mask_history_btn.click()
     assert len(seen)==1 and seen[0]==editor.studio.mask_operation_evidence(records["id"],records["revision"])
     assert editor.studio.get_asset(records["id"])==records
+
+
+def test_disabled_action_feedback_is_window_scoped_and_lifecycle():
+    """A retired editor must not filter unrelated windows or Qt events."""
+    from PySide6.QtWidgets import QWidget, QPushButton, QVBoxLayout, QLabel
+    from shiboken6 import isValid
+    from desktop.studio_icons import DisabledActionFeedback
+
+    app=QApplication.instance() or QApplication([])
+    foreign=QWidget()
+    foreign.setLayout(QVBoxLayout())
+    foreign_button=QPushButton("other window",foreign)
+    foreign.layout().addWidget(foreign_button)
+    visits=[]
+
+    class Probe(DisabledActionFeedback):
+        def eventFilter(self,watched,event):
+            if watched is foreign or watched is foreign_button:
+                visits.append(event.type())
+            return super().eventFilter(watched,event)
+
+    roots=[]
+    try:
+        # Keep several closed editors alive, just as long full-suite runs
+        # and application-owned hidden windows can do.
+        for index in range(4):
+            root=QWidget()
+            root.setLayout(QVBoxLayout())
+            container=QWidget(root)
+            container.setLayout(QVBoxLayout())
+            button=QPushButton("Blocked",container)
+            button.setEnabled(False)
+            container.layout().addWidget(button)
+            root.layout().addWidget(container)
+            status=QLabel("Ready",root)
+            root.layout().addWidget(status)
+            feedback=Probe(root,lambda b,expected=button:"Blocked reason" if b is expected else None,status)
+            roots.append((root,feedback))
+            root.resize(360,160);root.show();app.processEvents()
+            if index<3:
+                root.close()
+                continue
+            calls=[]
+            button.clicked.connect(lambda:calls.append(True))
+            # Root and actual child-container delivery must both preserve
+            # synchronous guidance and never enable or invoke the action.
+            for target in (root,container):
+                status.setText("Ready")
+                QTest.mouseClick(target,Qt.MouseButton.LeftButton,
+                    pos=button.mapTo(target,button.rect().center()))
+                assert status.text()=="Blocked reason"
+                assert not calls and not button.isEnabled()
+            QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+            app.processEvents()
+        foreign.show();app.processEvents()
+        visits.clear()
+        QCoreApplication.sendEvent(foreign,QEvent(QEvent.Type.User))
+        QTest.mouseClick(foreign_button,Qt.MouseButton.LeftButton)
+        assert not visits,"A window-owned feedback handler received foreign events"
+        assert roots[-1][0].isVisible()
+    finally:
+        for root,feedback in roots:
+            if isValid(root):
+                root.close();root.deleteLater()
+        foreign.close();foreign.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        app.processEvents()
+    assert all(not isValid(feedback) for _,feedback in roots)

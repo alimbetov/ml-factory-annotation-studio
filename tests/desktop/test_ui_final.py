@@ -117,7 +117,12 @@ def ui(tmp_path,monkeypatch,request):
         w=ClientWindow(studio,session,authority)
         try:yield w
         finally:
-            w.dirty=False;w.canvas.cancel_pending();w.close()
+            from PySide6.QtCore import QCoreApplication,QEvent
+            w.dirty=False;w.canvas.cancel_pending()
+            assert w.close()
+            w.deleteLater()
+            QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+            app.processEvents()
 
 @pytest.mark.parametrize("state,enabled",[
  ("STAGED",{"preview_staged","send_staged","cancel_staged"}),
@@ -576,3 +581,27 @@ def test_keypoints_incompatible_saved_contour_guides_before_registration(ui,tmp_
     assert seen and ui.keypoint_panel is None and not destination.exists()
     with transaction(ui.studio.db_path) as db:
         assert tuple(db.iterdump())==before
+
+
+def test_shell_disabled_feedback_after_editor_reparent(ui):
+    """Late shell controls and their delivery parents retain guidance."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    ui.show()
+    ui.open_page(ui.outbox_page)
+    ui.outbox_items.clear()
+    ui.update_outbox_actions()
+    button=ui.outbox_actions["send_staged"]
+    assert not button.isEnabled()
+    calls=[]
+    button.clicked.connect(lambda:calls.append(True))
+    for theme in ("light","dark"):
+        ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
+        QApplication.processEvents()
+        assert button.isVisible()
+        parent=button.parentWidget()
+        ui.status.setText("Ready")
+        QTest.mouseClick(parent,Qt.MouseButton.LeftButton,
+                         pos=button.mapTo(parent,button.rect().center()))
+        assert ui.status.text()==button.property("exchangeBlockReason")
+        assert not calls and not button.isEnabled()

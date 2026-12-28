@@ -1,7 +1,7 @@
 """Original vector toolbar icons, drawn locally using Qt; no font or asset dependency."""
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractButton, QApplication, QToolTip, QWidget
+from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QAbstractButton, QToolTip, QWidget
 from shiboken6 import isValid
 
 BUTTON_SIZE = 36
@@ -134,12 +134,36 @@ class DisabledActionFeedback(QObject):
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._show_feedback)
-        QApplication.instance().installEventFilter(self)
+        self.watch_controls()
+
+    def watch_controls(self):
+        """Watch only this window's buttons and their mouse-delivery ancestors.
+
+        Disabled buttons may deliver the click to their enabled parent.
+        Re-register after the editor is embedded or its toolbar is moved.
+        Qt owns these local filter connections and removes them on destruction;
+        no QApplication-wide callback or Python collection of old widgets.
+        """
+        root=self.root
+        if not isValid(self) or not isValid(root):
+            return
+        surfaces={root}
+        for button in root.findChildren(QAbstractButton):
+            if not isValid(button) or button.window() is not root:
+                continue
+            widget=button
+            while widget is not None and widget not in surfaces:
+                surfaces.add(widget)
+                widget=widget.parentWidget()
+        for widget in surfaces:
+            if isValid(widget):
+                # Installing the same filter again is idempotent in Qt.
+                widget.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        # Application-wide filters receive teardown and worker-related events too.
-        # Do not inspect widget wrappers for unrelated events.
-        if self._handling or event.type() != QEvent.Type.MouseButtonPress:
+        # Do not ask PySide to convert a non-mouse event's enum during native
+        # style polish, layout changes or widget teardown.
+        if self._handling or not isinstance(event,QMouseEvent) or event.type()!=QEvent.Type.MouseButtonPress:
             return False
         if (not isinstance(watched, QWidget)
                 or not isValid(watched)

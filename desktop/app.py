@@ -3134,6 +3134,10 @@ class StudioWindow(QMainWindow):
         self._compact_material_controls()
         self._compact_geometry_inspectors()
         if self.keypoint_panel is not None:self.keypoint_panel.compact_inspector()
+        # The MOCK shell and focus mode reparent existing editor controls.
+        # Keep disabled-action guidance bound to the current window tree.
+        if hasattr(self,"_disabled_action_feedback"):
+            self._disabled_action_feedback.watch_controls()
         if persist: self._ui_settings.setValue("editor/theme",theme)
 
     @staticmethod
