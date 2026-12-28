@@ -18,6 +18,11 @@ MAX_EXPORT = 512 * 1024 * 1024
 
 
 def build(registry: MockDatasetRegistry, reviewer, dataset_id, version, *, output=None, package_id=None):
+    from .cv2d_dataset_recipe import SNAPSHOT
+    snapshot=registry.get(reviewer,dataset_id,version)
+    if snapshot["manifest"]["schemaVersion"]==SNAPSHOT:
+        from .cv2d_dataset_export import build_recipe
+        return build_recipe(registry,reviewer,snapshot,output=output,package_id=package_id)
     out=io.BytesIO() if output is None else output
     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as archive:
         _write_archive(archive,registry,reviewer,dataset_id,version,package_id=package_id)
@@ -169,10 +174,26 @@ def write(registry, reviewer, dataset_id, version, destination):
     temporary=Path(name)
     try:
         with os.fdopen(fd,"w+b") as stream:
-            build(registry,reviewer,dataset_id,version,output=stream)
-            stream.flush();os.fsync(stream.fileno())
-            size=stream.tell();stream.seek(0)
-            sha=hashlib.file_digest(stream,"sha256").hexdigest()
-        publish_new(temporary,external_destination(destination,roots=roots,suffix=".zip"))
+            from .cv2d_dataset_recipe import SNAPSHOT
+            snapshot=registry.get(reviewer,dataset_id,version)
+            if snapshot["manifest"]["schemaVersion"]==SNAPSHOT:
+                from .cv2d_dataset_export import build_recipe
+                def publish():
+                    nonlocal size,sha
+                    stream.flush();os.fsync(stream.fileno())
+                    size=stream.tell();stream.seek(0)
+                    sha=hashlib.file_digest(stream,"sha256").hexdigest()
+                    # Close explicitly before the no-overwrite link on Windows.
+                    stream.close()
+                    publish_new(temporary,external_destination(destination,roots=roots,suffix=".zip"))
+                size=sha=None
+                build_recipe(registry,reviewer,snapshot,output=stream,publish=publish)
+            else:
+                build(registry,reviewer,dataset_id,version,output=stream)
+                stream.flush();os.fsync(stream.fileno())
+                size=stream.tell();stream.seek(0)
+                sha=hashlib.file_digest(stream,"sha256").hexdigest()
+        if snapshot["manifest"]["schemaVersion"]!=SNAPSHOT:
+            publish_new(temporary,external_destination(destination,roots=roots,suffix=".zip"))
     finally:temporary.unlink(missing_ok=True)
     return {"path":str(destination),"sha256":sha,"sizeBytes":size}

@@ -328,3 +328,7 @@ Reviewed baseline `c4ae2f80abe719235cd2fac037ac8d7fd7163fb9`. Owner requested ba
 | ML.10 | FC.01 and existing IA/TR/MED: native Medical/Scientific outside current implementation scope | DEFERRED/HOLD |
 
 The previous ONNX technical 162/162 and SARA mechanical 35/35 are evidence at their measured SHA, not new-SHA results. Autonomous quality remains FAIL; human acceptance OPEN. No migration, training authorization, review override, new model, schema, branch or package. Foundation normative owner approval remains separate.
+
+#### RC.01 checkpoint — FC.09/10 physical CV2D recipe route
+
+The implementation brings the existing frozen six-profile recipe to an actual versioned physical ZIP and dual-file MOCK delivery, through the existing Dataset Manager. The former legacy refusal is preserved inside the legacy writer; new version dispatch, authority-backed current review/split checks, explicit adapter targets, actual independent ZIP/pixel reader and exact summary are described in [Dataset Recipe qualification](../qualification/universal2d-dataset-recipe-r1.md) and [exchange contract](../contracts/dataset-dual-file-exchange-r1.md). FC.10 physical route: IMPLEMENTED; FC.10 IN QUALIFICATION, not DONE; remaining applicability: exact-SHA CI, actual external ML-consumer/resource qualification, physical UAT and owner admission. No change of scope or training admission.

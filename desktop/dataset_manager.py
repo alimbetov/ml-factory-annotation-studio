@@ -124,7 +124,7 @@ class DatasetManagerDialog(QDialog):
                 control.progress("Проверка утверждённых пакетов…")
                 try:
                     if self.registry.review.package_is_cv2d(self.reviewer,row["userId"],row["operationId"]):
-                        result.append((row,None,"CV2D · используйте TRAIN Pool / Split Recipe; legacy export недоступен"))
+                        result.append((row,None,"CV2D · Split Recipe → Freeze → экспорт версии в ZIP (не legacy)"))
                         continue
                     receipt,raw = self.registry.review.preview(self.reviewer,row["userId"],row["operationId"])
                     with zipfile.ZipFile(io.BytesIO(raw)) as z:

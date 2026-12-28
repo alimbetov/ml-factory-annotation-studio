@@ -18,6 +18,16 @@ def validate_pair(archive,summary,project,package_id):
     """Read actual ZIP inventory and recompute summary from COCO and provenance."""
     require(isinstance(archive,bytes) and 0<len(archive)<=MAX_EXPORT and isinstance(summary,bytes) and 0<len(summary)<=MAX_SUMMARY,"Dual file size limit")
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        infos=z.infolist()
+        require(len(infos)<=512,"Invalid ZIP inventory")
+        manifests=[i for i in infos if i.filename=="manifest.json"]
+        require(len(manifests)==1 and manifests[0].file_size<=64*1024**2
+                and manifests[0].compress_type==zipfile.ZIP_STORED and not manifests[0].flag_bits&1
+                and not manifests[0].is_dir(),"Invalid manifest inventory")
+        from .cv2d_dataset_export import VERSION
+        if strict_json(z.read(manifests[0])).get("schemaVersion")==VERSION:
+            from .cv2d_dataset_reader import read
+            return read(z,summary_raw=summary,project=project,package_id=package_id)
         infos=z.infolist();names=[i.filename for i in infos]
         require(len(names)==len(set(names)) and len(names)<=211 and
             all(not i.is_dir() and i.compress_type==zipfile.ZIP_STORED and not i.flag_bits&1 and
@@ -64,6 +74,23 @@ def validate_pair(archive,summary,project,package_id):
                 annotations=[a for a in coco["annotations"] if a["image_id"] in ids]),"Split COCO mismatch")
         return expected
 
+def _assert_recipe_delivery_current(registry,reviewer,snapshot,archive,db):
+    from .cv2d_dataset_recipe import SNAPSHOT
+    if snapshot["manifest"]["schemaVersion"]!=SNAPSHOT:return
+    from .cv2d_dataset_export import assert_current
+    from .training_class_mapping import canonical
+    checked=[]
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        for idx,item in enumerate(snapshot["manifest"]["items"],1):
+            proof=strict_json(z.read(f"provenance/{idx:06d}.json"))
+            require(proof["datasetItem"]==item,"RECIPE_DELIVERY_ITEM_MISMATCH")
+            source=proof["submissionMetadata"]["source"]
+            info={"taskId":proof["submissionMetadata"]["taskId"],"taxonomySha256":snapshot["manifest"]["taxonomySha256"],
+                  "policyBundle":canonical(proof["taskPolicies"])}
+            checked.append((proof["receipt"],info,source))
+    assert_current(registry,reviewer,snapshot,db,checked)
+
+
 class MockDatasetDelivery:
     def __init__(self,registry,reviewer):
         self.registry=registry;self.reviewer=reviewer
@@ -104,6 +131,7 @@ class MockDatasetDelivery:
         validate_pair(archive,summary,self.project,package_id)
         sqlite_write_budget(self.registry.authority.root,len(archive),len(summary))
         with transaction(self.db,write=True) as db:
+            _assert_recipe_delivery_current(self.registry,self.reviewer,snap,archive,db)
             db.execute("""INSERT INTO mock_dataset_delivery VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(project,dataset_id,version) DO NOTHING""",
                 (package_id,self.project,dataset_id,version,snap["manifestSha256"],digest(archive),digest(summary),archive,summary,utc_now()))
@@ -135,7 +163,10 @@ class MockDatasetDelivery:
             status="MOCK_ACCEPTED",archiveSha256=row["archive_sha"],summarySha256=row["summary_sha"],
             receivedAt=utc_now(),trainingEligible=False)
         from .export import json_bytes
+        snap=self.registry.get(self.reviewer,row["dataset_id"],row["version"])
+        require(snap["manifestSha256"]==row["snapshot_sha"],"Frozen snapshot mismatch")
         with transaction(self.db,write=True) as db:
+            _assert_recipe_delivery_current(self.registry,self.reviewer,snap,row["archive"],db)
             db.execute("INSERT OR IGNORE INTO mock_dataset_delivery_receipt VALUES (?,?)",(package_id,json_bytes(receipt)))
             saved=strict_json(db.execute("SELECT receipt FROM mock_dataset_delivery_receipt WHERE package_id=?",(package_id,)).fetchone()[0])
         after_commit()

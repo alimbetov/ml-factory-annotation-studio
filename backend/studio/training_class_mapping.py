@@ -251,13 +251,19 @@ def build_cv2d_mapping(descriptor,taxonomy_raw,dataset_raw,dataset_sha256,
             and SHA.fullmatch(dataset_sha256) and digest(dataset_raw)==dataset_sha256,
             "Dataset manifest SHA-256 mismatch")
     ds=json_object(dataset_raw)
-    require(ds.get("schemaVersion")=="MOCK_DATASET_SNAPSHOT_1" and
+    from .cv2d_dataset_recipe import SNAPSHOT,validate_frozen
+    from .cv2d_dataset_contract import validate_snapshot_inventory
+    if ds.get("schemaVersion")==SNAPSHOT:
+        validate_frozen(ds)
+        require(ds["policySha256"]==policy_sha and ds["taskProfile"]==profile,
+                "CV2D_DATASET_POLICY_MISMATCH")
+    else:
+        validate_snapshot_inventory(ds)
+    require(ds.get("schemaVersion") in ("MOCK_DATASET_SNAPSHOT_1",SNAPSHOT) and
             ds.get("mode")=="MOCK" and ds.get("trainingEligible") is False and
             ds.get("projectId")==descriptor.project_id and ds.get("taxonomySha256")==descriptor.sha256
             and isinstance(ds.get("datasetId"),str) and bool(ds["datasetId"]) and
             type(ds.get("version")) is int and ds["version"]>0,"CV2D_DATASET_IDENTITY")
-    from .cv2d_dataset_contract import validate_snapshot_inventory
-    validate_snapshot_inventory(ds)
     snap=parse_snapshot(descriptor,taxonomy_raw)
     by_code={c["code"]:c for c in snap["categories"]}
     rows=[]
