@@ -37,14 +37,17 @@ class ManagedKeypointsDialog(QDialog):
         for widget in (self.claim,self.approve,self.reject_revision,self.revoke,self.preview,self.comment):widget.setVisible(not admin)
         self.queue.currentRowChanged.connect(self.inspect)
         self.policies.currentIndexChanged.connect(self.sync)
-        self.rows=[];self.reload()
+        self.rows=[];self.verified=None;self.reload()
 
     def selected(self):
         index=self.queue.currentRow()
         return self.rows[index] if 0<=index<len(self.rows) else None
 
     def reload(self):
+        self.verified=None
+        self.comment.clear()
         self.queue.clear();self.rows=[]
+        self.detail.clear()
         try:
             self.rows=[r for r in entries(self.authority,self.project) if self.admin or r["receipt"] is not None]
             for row in self.rows:
@@ -55,6 +58,8 @@ class ManagedKeypointsDialog(QDialog):
 
     def inspect(self,*_):
         row=self.selected()
+        self.verified=None
+        self.comment.clear()
         self.policies.clear();self.detail.clear()
         if row:
             for p in row["policies"]:
@@ -79,7 +84,10 @@ class ManagedKeypointsDialog(QDialog):
                         detail["isteLineage"]={"schemaVersion":lineage["schemaVersion"],
                             "operationCount":sum(op is not None for op in lineage["operations"]),"anchor":evidence["isteAncestor"]}
                     self.detail.setPlainText(json.dumps(detail,ensure_ascii=False,indent=2))
-                except Exception as exc:self.detail.setPlainText(str(exc))
+                    self.verified=row
+                except Exception as exc:
+                    self.detail.setPlainText("Не удалось проверить выбранную ревизию. "
+                        "Обновите очередь; действия проверки недоступны.\n"+str(exc))
         self.sync()
 
     def sync(self,*_):
@@ -90,15 +98,17 @@ class ManagedKeypointsDialog(QDialog):
             self.detail.setPlainText(json.dumps({"landmarkDefinitions":policy["definition"],
                 **({"transformPolicy":raw["transformPolicy"]} if "transformPolicy" in raw else {})},ensure_ascii=False,indent=2))
         self.publish.setEnabled(bool(self.admin and policy and policy["current"]!=policy["sha"]))
-        self.preview.setEnabled(bool(row and row["receipt"]))
-        self.claim.setEnabled(bool(row and row["state"]=="PENDING_REVIEW"))
-        claimed=bool(row and row["state"]=="IN_REVIEW" and row["reviewer"]==self.identity)
+        verified=bool(not self.admin and row is not None and self.verified is row)
+        self.preview.setEnabled(verified)
+        self.claim.setEnabled(bool(verified and row["state"]=="PENDING_REVIEW"))
+        claimed=bool(verified and row["state"]=="IN_REVIEW" and row["reviewer"]==self.identity)
         self.approve.setEnabled(claimed);self.reject_revision.setEnabled(claimed)
-        self.revoke.setEnabled(bool(not self.admin and row and row["state"]=="APPROVED"))
+        self.revoke.setEnabled(bool(verified and row["state"]=="APPROVED"))
+        self.comment.setEnabled(verified)
 
     def inspect_image(self):
         row=self.selected()
-        if not row:return
+        if row is None or self.verified is not row:return
         try:
             review_preview(row)
             from backend.studio.cv2d_keypoint_import import read_keypoint_coco_preview
@@ -107,7 +117,12 @@ class ManagedKeypointsDialog(QDialog):
                 row["revision"],row["evidenceSha256"],all_policies=True)
             dialog=KeypointsCocoPreviewDialog(self,preview)
             dialog.export_button.hide();dialog.exec()
-        except Exception as exc:QMessageBox.warning(self,"Keypoints",str(exc))
+        except Exception as exc:
+            self.verified=None
+            self.detail.setPlainText("Не удалось проверить выбранную ревизию. "
+                "Обновите очередь; действия проверки недоступны.\n"+str(exc))
+            self.sync()
+            QMessageBox.warning(self,"Keypoints",str(exc))
 
     def run_action(self,operation):
         dialog=KeypointAugmentationDialog(self,operation,title="Keypoints · MOCK",label="Keypoints publication")
@@ -124,7 +139,8 @@ class ManagedKeypointsDialog(QDialog):
 
     def review(self,decision):
         row=self.selected();comment=self.comment.text()
-        if not row:return
+        action={None:self.claim,"APPROVED":self.approve,"CHANGES_REQUESTED":self.reject_revision}.get(decision)
+        if self.admin or row is None or self.verified is not row or action is None or not action.isEnabled():return
         if decision=="CHANGES_REQUESTED" and not comment.strip():
             QMessageBox.warning(self,"Keypoints","Укажите причину возврата.");return
         if QMessageBox.question(self,"Keypoints","Подтвердить действие независимого MOCK reviewer? Другие MOCK-клиенты остановлены.")!=QMessageBox.StandardButton.Yes:return

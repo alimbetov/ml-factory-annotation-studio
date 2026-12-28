@@ -8,11 +8,17 @@ import zipfile
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QDialog,QLabel,QLineEdit,QSpinBox,QPushButton,QVBoxLayout,
     QHBoxLayout,QListWidget,QListWidgetItem,QComboBox,QPlainTextEdit,QFileDialog,QMessageBox,
-    QAbstractItemView,QDialogButtonBox,QFormLayout)
+    QAbstractItemView,QDialogButtonBox,QFormLayout,QGridLayout)
 from backend.studio.mock_dataset import MockDatasetRegistry, MAX_ITEMS, FORMATS
 from backend.studio.mock_dataset_export import write
 from backend.studio.mock_submission import strict_json
 from desktop.jobs import StudioJob
+
+
+def _group_caption(group):
+    # Keep the exact group identifier in the model and tooltip; long hashes
+    # must not displace the split selector from the visible list viewport.
+    return group if len(group)<=30 else group[:18]+"…"+group[-8:]
 
 
 class DatasetManagerDialog(QDialog):
@@ -55,8 +61,11 @@ class DatasetManagerDialog(QDialog):
         self.status = QLabel("")
         layout.addWidget(self.status)
         self.controls = [self.dataset_id,self.version,self.receipts,self.groups]
-        for title,action in (("Загрузить утверждённые пакеты",self.load_receipts),
-                ("Выбрать все утверждённые из группы текущей строки",self.select_source_group),
+        # The former one-column button stack exceeded the compact viewport
+        # under native font metrics. Preserve all actions in two columns.
+        actions=QGridLayout()
+        for index,(title,action) in enumerate((("Загрузить утверждённые пакеты",self.load_receipts),
+                ("Выбрать все из текущей группы",self.select_source_group),
                 ("Создать следующую версию",self.create_version),
                 ("Keypoints · датасеты проекта…",self.open_keypoints),
                 ("CV2D · TRAIN Pool / Split Recipe",self.configure_recipe),
@@ -65,11 +74,14 @@ class DatasetManagerDialog(QDialog):
                 ("Экспортировать версию в ZIP",self.export_version),
                 ("Подготовить / просмотреть два файла",self.preview_delivery),
                 ("Сохранить два файла",self.save_delivery),
-                ("Отправить два файла · MOCK",self.send_delivery)):
+                ("Отправить два файла · MOCK",self.send_delivery))):
             button = QPushButton(title)
             button.clicked.connect(action)
-            layout.addWidget(button)
+            if action==self.select_source_group:
+                button.setToolTip("Выбрать все утверждённые пакеты из группы текущей строки")
+            actions.addWidget(button,index//2,index%2)
             self.controls.append(button)
+        layout.addLayout(actions)
         self.receipts.itemSelectionChanged.connect(self.refresh_groups)
         self.load_receipts()
 
@@ -144,8 +156,11 @@ class DatasetManagerDialog(QDialog):
                     item = QListWidgetItem(f"BLOCKED | {receipt['receiptId']} | {error}")
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable & ~Qt.ItemFlag.ItemIsEnabled)
                 else:
-                    item = QListWidgetItem(f"{meta['sourceOrigin']} | {row['userId']} | rev {receipt['revision']} | {meta['groupId']}")
-                    item.setData(Qt.ItemDataRole.UserRole,(row["userId"],row["operationId"],meta["groupId"]))
+                    group=meta["groupId"]
+                    caption=f"{meta['sourceOrigin']} | {row['userId']} | rev {receipt['revision']} | "
+                    item = QListWidgetItem(caption+_group_caption(group))
+                    item.setToolTip(caption+group)
+                    item.setData(Qt.ItemDataRole.UserRole,(row["userId"],row["operationId"],group))
                 self.receipts.addItem(item)
             self.refresh_groups()
         self.run_task(operation,success)
@@ -174,7 +189,10 @@ class DatasetManagerDialog(QDialog):
             from PySide6.QtWidgets import QWidget
             widget = QWidget()
             row = QHBoxLayout(widget)
-            row.addWidget(QLabel(group))
+            label=QLabel(_group_caption(group))
+            label.setToolTip(group)
+            label.setAccessibleName(group)
+            row.addWidget(label,1)
             combo = QComboBox()
             combo.addItems(["UNASSIGNED","TRAIN","VAL","TEST"])
             combo.setCurrentText(previous.get(group,"UNASSIGNED"))

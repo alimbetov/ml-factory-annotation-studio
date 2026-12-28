@@ -1195,11 +1195,46 @@ def test_managed_keypoint_policy_and_review(prepared,monkeypatch):
     from backend.studio.mock_review import REVIEWERS
     reviewer=next(r for r,p in REVIEWERS.items() if p==session.project_id)
     review=ManagedKeypointsDialog(authority,reviewer)
+    from desktop import keypoint_managed_review as review_ui
+
+    def reject_stale_preview(expected_state):
+        current,=entries(authority,session.project_id)
+        assert current["state"]==expected_state
+        before=latest(base)
+        # Model a stale queue receipt; keep real archived evidence and real
+        # review_preview verification, not a successful mocked review.
+        stale={**current,"receipt":{**current["receipt"],"receiptId":"stale-receipt"}}
+        with pytest.raises(ValueError,match="KEYPOINT_REVIEW_STALE"):
+            review_preview(stale)
+        with monkeypatch.context() as patch:
+            patch.setattr(review_ui,"entries",lambda *_:[stale])
+            review.comment.setText("Comment from a previously selected revision")
+            review.reload()
+            assert "KEYPOINT_REVIEW_STALE" in review.detail.toPlainText()
+            assert not review.claim.isEnabled()
+            assert not review.approve.isEnabled()
+            assert not review.reject_revision.isEnabled()
+            assert not review.revoke.isEnabled()
+            assert not review.comment.text()
+            patch.setattr(review,"run_action",lambda *_:pytest.fail("Unverified review action dispatched"))
+            review.review(None)
+            review.review("APPROVED")
+            review.review("CHANGES_REQUESTED")
+            review.revoke_approval()
+            assert latest(base)==before
+        review.reload()
+
+    assert review.claim.isEnabled()
+    reject_stale_preview("PENDING_REVIEW")
     assert review.claim.isEnabled()
     review.claim.click()
     row,=entries(authority,session.project_id)
     assert row["state"]=="IN_REVIEW" and review.approve.isEnabled()
+    reject_stale_preview("IN_REVIEW")
+    assert review.approve.isEnabled()
     review.approve.click()
+    reject_stale_preview("APPROVED")
+    assert review.revoke.isEnabled()
     assert not warnings,warnings
     review.close();review.deleteLater();app.processEvents()
     row,=entries(authority,session.project_id)
