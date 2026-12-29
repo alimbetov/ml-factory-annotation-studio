@@ -373,7 +373,7 @@ def test_physical_recipe_profile_and_independent_reader(tmp_path,profile,monkeyp
             try:
                 wait();dialog.dataset_id.setText("physical")
                 def click(caption):
-                    next(b for b in dialog.findChildren(QPushButton) if b.text()==caption).click();wait()
+                    next(b for b in dialog.findChildren(QPushButton) if b.accessibleName()==caption).click();wait()
                 click("CV2D · TRAIN Pool / Split Recipe")
                 assert dialog.recipe_plan[-1]==plan
                 click("CV2D · Freeze проверенный рецепт")

@@ -18,7 +18,7 @@ from desktop.jobs import StudioJob
 def _group_caption(group):
     # Keep the exact group identifier in the model and tooltip; long hashes
     # must not displace the split selector from the visible list viewport.
-    return group if len(group)<=30 else group[:18]+"…"+group[-8:]
+    return group if len(group)<=24 else group[:12]+"…"+group[-8:]
 
 
 class DatasetManagerDialog(QDialog):
@@ -34,17 +34,25 @@ class DatasetManagerDialog(QDialog):
         self.setWindowTitle("Dataset Manager · MOCK")
         self.resize(920,680)
         layout = QVBoxLayout(self)
+        # Compact chrome, not smaller controls: retain native font and hit
+        # targets while reserving frame allowance on all three platforms.
+        layout.setContentsMargins(8,8,8,8)
+        layout.setSpacing(4)
         note = QLabel("Только независимо утверждённые ревизии. Split назначается целой группе. "
                       "PREPARATION_ONLY — обучение не разрешено. Исторические форматы исключены.")
         note.setWordWrap(True)
         layout.addWidget(note)
         row = QHBoxLayout()
+        row.setSpacing(4)
         self.dataset_id = QLineEdit("dataset")
         self.version = QSpinBox()
         self.version.setRange(0,1_000_000)
         row.addWidget(QLabel("Dataset ID"))
         row.addWidget(self.dataset_id)
-        row.addWidget(QLabel("Текущая / ожидаемая версия (0 — новая)"))
+        version_label=QLabel("Версия (0 — новая)")
+        version_label.setToolTip("Текущая / ожидаемая версия (0 — новая)")
+        self.version.setAccessibleName(version_label.toolTip())
+        row.addWidget(version_label)
         row.addWidget(self.version)
         layout.addLayout(row)
         self.receipts = QListWidget()
@@ -52,33 +60,50 @@ class DatasetManagerDialog(QDialog):
         layout.addWidget(QLabel("Выберите утверждённые пакеты"))
         layout.addWidget(self.receipts)
         self.groups = QListWidget()
-        layout.addWidget(QLabel("Назначьте TRAIN / VAL / TEST каждой выбранной группе"))
+        split_label=QLabel("TRAIN / VAL / TEST для каждой группы")
+        split_label.setToolTip("Назначьте TRAIN / VAL / TEST каждой выбранной группе")
+        split_label.setWordWrap(True)
+        layout.addWidget(split_label)
         layout.addWidget(self.groups)
         self.group_controls = {}
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         layout.addWidget(self.detail)
         self.status = QLabel("")
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.controls = [self.dataset_id,self.version,self.receipts,self.groups]
         # The former one-column button stack exceeded the compact viewport
         # under native font metrics. Preserve all actions in two columns.
         actions=QGridLayout()
-        for index,(title,action) in enumerate((("Загрузить утверждённые пакеты",self.load_receipts),
-                ("Выбрать все из текущей группы",self.select_source_group),
-                ("Создать следующую версию",self.create_version),
-                ("Keypoints · датасеты проекта…",self.open_keypoints),
-                ("CV2D · TRAIN Pool / Split Recipe",self.configure_recipe),
-                ("CV2D · Freeze проверенный рецепт",self.freeze_recipe),
-                ("Показать выбранную версию",self.load_version),
-                ("Экспортировать версию в ZIP",self.export_version),
-                ("Подготовить / просмотреть два файла",self.preview_delivery),
-                ("Сохранить два файла",self.save_delivery),
-                ("Отправить два файла · MOCK",self.send_delivery))):
+        actions.setHorizontalSpacing(6)
+        actions.setVerticalSpacing(4)
+        # Native font advances can make the full two-column captions exceed
+        # even 1280px. Select a concise, semantic caption using the actual
+        # polished native size hint; never shrink the font or cut off text.
+        # Keep the complete action name available to accessibility and hover.
+        for index,(title,compact,action) in enumerate((
+                ("Загрузить утверждённые пакеты","Загрузить пакеты",self.load_receipts),
+                ("Выбрать все из текущей группы","Вся группа",self.select_source_group),
+                ("Создать следующую версию","Новая версия",self.create_version),
+                ("Keypoints · датасеты проекта…","Keypoints · датасеты",self.open_keypoints),
+                ("CV2D · TRAIN Pool / Split Recipe","CV2D · Split Recipe",self.configure_recipe),
+                ("CV2D · Freeze проверенный рецепт","CV2D · Freeze",self.freeze_recipe),
+                ("Показать выбранную версию","Показать версию",self.load_version),
+                ("Экспортировать версию в ZIP","Экспортировать ZIP",self.export_version),
+                ("Подготовить / просмотреть два файла","Два файла · Preview",self.preview_delivery),
+                ("Сохранить два файла","Сохранить файлы",self.save_delivery),
+                ("Отправить два файла · MOCK","Отправить · MOCK",self.send_delivery))):
             button = QPushButton(title)
+            button.setAccessibleName(title)
+            button.setToolTip(title if action!=self.select_source_group else
+                              "Выбрать все утверждённые пакеты из группы текущей строки")
+            button.ensurePolished()
+            # 920px default content: two <=425px columns leave margins and
+            # native spacing. Keep the ordinary full caption whenever it fits.
+            if button.sizeHint().width()>425:
+                button.setText(compact)
             button.clicked.connect(action)
-            if action==self.select_source_group:
-                button.setToolTip("Выбрать все утверждённые пакеты из группы текущей строки")
             actions.addWidget(button,index//2,index%2)
             self.controls.append(button)
         layout.addLayout(actions)

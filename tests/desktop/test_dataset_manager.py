@@ -40,6 +40,7 @@ def test_manager_group_selector(tmp_path):
 def test_dataset_actions_fit_compact_native_font(tmp_path):
     """All existing actions fit the 1280x800 target with chrome allowance."""
     from PySide6.QtCore import QPoint, QRect, Qt
+    from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QLabel
     app = QApplication.instance() or QApplication([])
     original = app.font()
@@ -52,9 +53,28 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
         _,group=submit(studio,authority,session,path)
     assert len(group)>30
     try:
-        for pixels in (19,24):
-            font=app.font()
+        for pixels,wide in ((19,False),(24,False),(24,True)):
+            font=QFont(original)
             font.setPixelSize(pixels)  # logical pixels, independent of platform DPI
+            if wide:
+                # Windows measured a 1329px dialog from the uncompacted
+                # native widgets. Real font tracking reproduces at least
+                # that two-column minimum without mocking a sizeHint.
+                probes=[QPushButton(title) for title in (
+                    "Подготовить / просмотреть два файла",
+                    "CV2D · Freeze проверенный рецепт")]
+                try:
+                    spacing=0.0
+                    for _ in range(12):
+                        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,spacing)
+                        for probe in probes:probe.setFont(font)
+                        measured=sum(probe.sizeHint().width() for probe in probes)
+                        if measured>=1329:break
+                        spacing+=max(1.0,(1329-measured)/sum(len(p.text()) for p in probes))
+                    assert measured>=1329,(measured,spacing)
+                finally:
+                    for probe in probes:probe.deleteLater()
+                    QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
             app.setFont(font)
             dialog=DatasetManagerDialog(authority,REVIEWER)
             try:
@@ -73,13 +93,26 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 assert dialog.width()<=1200 and dialog.height()<=720
                 buttons=dialog.findChildren(QPushButton)
                 assert len(buttons)==11
+                assert {button.accessibleName() for button in buttons}=={
+                    "Загрузить утверждённые пакеты","Выбрать все из текущей группы",
+                    "Создать следующую версию","Keypoints · датасеты проекта…",
+                    "CV2D · TRAIN Pool / Split Recipe","CV2D · Freeze проверенный рецепт",
+                    "Показать выбранную версию","Экспортировать версию в ZIP",
+                    "Подготовить / просмотреть два файла","Сохранить два файла",
+                    "Отправить два файла · MOCK"}
                 for button in buttons:
+                    assert button.toolTip(),button.text()
                     rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
                     assert button.isVisible() and dialog.rect().contains(rect),button.text()
                     assert button.width()>=button.sizeHint().width(),button.text()
                 # Default dialog width, real long group ID and populated combo.
                 dialog.resize(920,720)
                 app.processEvents()
+                assert dialog.size().toTuple()==(920,720)
+                for button in buttons:
+                    rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
+                    assert button.isVisible() and dialog.rect().contains(rect),button.text()
+                    assert button.width()>=button.sizeHint().width(),button.text()
                 combo=dialog.group_controls[group]
                 viewport=dialog.groups.viewport()
                 rect=QRect(combo.mapTo(viewport,QPoint(0,0)),combo.size())
