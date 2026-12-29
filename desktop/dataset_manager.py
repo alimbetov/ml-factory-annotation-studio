@@ -18,7 +18,7 @@ from desktop.jobs import StudioJob
 def _group_caption(group):
     # Keep the exact group identifier in the model and tooltip; long hashes
     # must not displace the split selector from the visible list viewport.
-    return group if len(group)<=24 else group[:12]+"…"+group[-8:]
+    return group if len(group)<=16 else group[:8]+"…"+group[-6:]
 
 
 class DatasetManagerDialog(QDialog):
@@ -52,9 +52,14 @@ class DatasetManagerDialog(QDialog):
         version_label=QLabel("Версия (0 — новая)")
         version_label.setToolTip("Текущая / ожидаемая версия (0 — новая)")
         self.version.setAccessibleName(version_label.toolTip())
+        self.version.setToolTip(version_label.toolTip())
         row.addWidget(version_label)
         row.addWidget(self.version)
         layout.addLayout(row)
+        # The header has its own native width requirement independently of
+        # the button grid. Keep the full label if the measured row fits.
+        if row.minimumSize().width()>880:
+            version_label.setText("Версия")
         self.receipts = QListWidget()
         self.receipts.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         layout.addWidget(QLabel("Выберите утверждённые пакеты"))
@@ -82,29 +87,32 @@ class DatasetManagerDialog(QDialog):
         # even 1280px. Select a concise, semantic caption using the actual
         # polished native size hint; never shrink the font or cut off text.
         # Keep the complete action name available to accessibility and hover.
-        for index,(title,compact,action) in enumerate((
-                ("Загрузить утверждённые пакеты","Загрузить пакеты",self.load_receipts),
-                ("Выбрать все из текущей группы","Вся группа",self.select_source_group),
-                ("Создать следующую версию","Новая версия",self.create_version),
-                ("Keypoints · датасеты проекта…","Keypoints · датасеты",self.open_keypoints),
-                ("CV2D · TRAIN Pool / Split Recipe","CV2D · Split Recipe",self.configure_recipe),
-                ("CV2D · Freeze проверенный рецепт","CV2D · Freeze",self.freeze_recipe),
-                ("Показать выбранную версию","Показать версию",self.load_version),
-                ("Экспортировать версию в ZIP","Экспортировать ZIP",self.export_version),
-                ("Подготовить / просмотреть два файла","Два файла · Preview",self.preview_delivery),
-                ("Сохранить два файла","Сохранить файлы",self.save_delivery),
-                ("Отправить два файла · MOCK","Отправить · MOCK",self.send_delivery))):
-            button = QPushButton(title)
+        for index,(title,compact,short,action) in enumerate((
+                ("Загрузить утверждённые пакеты","Загрузить пакеты","Пакеты",self.load_receipts),
+                ("Выбрать все из текущей группы","Вся группа","Группа",self.select_source_group),
+                ("Создать следующую версию","Новая версия","Новая версия",self.create_version),
+                ("Keypoints · датасеты проекта…","Keypoints · датасеты","Keypoints",self.open_keypoints),
+                ("CV2D · TRAIN Pool / Split Recipe","CV2D · Split Recipe","CV2D · Split",self.configure_recipe),
+                ("CV2D · Freeze проверенный рецепт","CV2D · Freeze","CV2D · Freeze",self.freeze_recipe),
+                ("Показать выбранную версию","Показать версию","Просмотр",self.load_version),
+                ("Экспортировать версию в ZIP","Экспортировать ZIP","Экспорт ZIP",self.export_version),
+                ("Подготовить / просмотреть два файла","Два файла · Preview","Preview файлов",self.preview_delivery),
+                ("Сохранить два файла","Сохранить файлы","Сохранить",self.save_delivery),
+                ("Отправить два файла · MOCK","Отправить · MOCK","Отправить",self.send_delivery))):
+            button = QPushButton(title,self)
             button.setAccessibleName(title)
             button.setToolTip(title if action!=self.select_source_group else
                               "Выбрать все утверждённые пакеты из группы текущей строки")
             button.ensurePolished()
-            # 920px default content: two <=425px columns leave margins and
-            # native spacing. Keep the ordinary full caption whenever it fits.
-            if button.sizeHint().width()>425:
-                button.setText(compact)
-            button.clicked.connect(action)
             actions.addWidget(button,index//2,index%2)
+            # Evaluate *both* alternatives after parenting/polishing, not
+            # just the full caption. Native style margins and wide compact
+            # glyphs can otherwise inflate a column beyond its width budget.
+            for caption in (title,compact,short):
+                button.setText(caption)
+                if button.sizeHint().width()<=425:
+                    break
+            button.clicked.connect(action)
             self.controls.append(button)
         layout.addLayout(actions)
         self.receipts.itemSelectionChanged.connect(self.refresh_groups)

@@ -53,7 +53,8 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
         _,group=submit(studio,authority,session,path)
     assert len(group)>30
     try:
-        for pixels,wide in ((19,False),(24,False),(24,True)):
+        for pixels,wide,minimum_tracking in ((19,False,0.0),(24,False,0.0),
+                                             (24,True,0.0),(24,True,12.0)):
             font=QFont(original)
             font.setPixelSize(pixels)  # logical pixels, independent of platform DPI
             if wide:
@@ -64,7 +65,7 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                     "Подготовить / просмотреть два файла",
                     "CV2D · Freeze проверенный рецепт")]
                 try:
-                    spacing=0.0
+                    spacing=minimum_tracking
                     for _ in range(12):
                         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,spacing)
                         for probe in probes:probe.setFont(font)
@@ -108,11 +109,16 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 # Default dialog width, real long group ID and populated combo.
                 dialog.resize(920,720)
                 app.processEvents()
-                assert dialog.size().toTuple()==(920,720)
+                assert dialog.size().toTuple()==(920,720),(
+                    pixels,wide,minimum_tracking,dialog.minimumSizeHint().toTuple())
                 for button in buttons:
                     rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
                     assert button.isVisible() and dialog.rect().contains(rect),button.text()
                     assert button.width()>=button.sizeHint().width(),button.text()
+                for field in (dialog.dataset_id,dialog.version):
+                    rect=QRect(field.mapTo(dialog,QPoint(0,0)),field.size())
+                    assert field.isVisible() and dialog.rect().contains(rect)
+                    assert field.width()>=field.minimumSizeHint().width()
                 combo=dialog.group_controls[group]
                 viewport=dialog.groups.viewport()
                 rect=QRect(combo.mapTo(viewport,QPoint(0,0)),combo.size())

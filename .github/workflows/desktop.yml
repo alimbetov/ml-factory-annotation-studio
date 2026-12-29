@@ -109,7 +109,17 @@ jobs:
         run: python -c "import xml.etree.ElementTree as E; cases=E.parse('eng-rq-hidpi-junit.xml').findall('.//testcase'); assert len(cases)==5; assert not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)"
       - name: Mandatory actual project editor controls
         timeout-minutes: 30
-        run: python -m pytest -vv -s -rs --junitxml=editor-controls-junit.xml tests/desktop/test_polygon_controls_regression.py tests/desktop/test_editor_controls_actual.py tests/desktop/test_polygon_refinement.py tests/desktop/test_radial_refinement.py
+        run: >-
+          python -m pytest -vv -s -rs --junitxml=editor-controls-junit.xml
+          tests/desktop/test_polygon_controls_regression.py
+          tests/desktop/test_editor_controls_actual.py
+          tests/desktop/test_polygon_refinement.py
+          tests/desktop/test_radial_refinement.py
+          tests/desktop/test_dataset_manager.py
+          tests/desktop/test_professional_workspace.py::test_mask_history_empty_is_not_revision_history_and_inspector_newlines
+          tests/desktop/test_professional_workspace.py::test_mask_history_lists_verified_saved_operation
+          tests/desktop/test_professional_workspace.py::test_mask_history_read_error_is_reported_without_mutation
+          tests/desktop/test_professional_workspace.py::test_aug_blocked_annotated_source_offers_nonmutating_navigation
       - name: Mandatory professional polygon editor exact-SHA qualification
         timeout-minutes: 30
         run: python -m pytest -vv -s -rs -o junit_family=xunit1 --junitxml=polygon-editor-junit.xml tests/desktop/test_professional_polygon_editor.py tests/desktop/test_polygon_controls_regression.py
@@ -194,7 +204,7 @@ jobs:
         run: python -m pytest -q -rs tests/desktop/test_sara_qt_seal.py
       - name: Full Desktop regression
         timeout-minutes: 90
-        run: python -m pytest -q -s -rs --junitxml=desktop-regression-junit.xml tests/contracts tests/simulations tests/desktop
+        run: python -m pytest -vv -s -rs --junitxml=desktop-regression-junit.xml tests/contracts tests/simulations tests/desktop
       - name: Upload regression diagnostics
         if: always()
         uses: actions/upload-artifact@v4

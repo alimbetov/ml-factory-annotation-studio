@@ -404,21 +404,42 @@ def test_keypoint_preset_rejects_all_incompatible_objects_of_class(editor):
         dialog.deleteLater()
 
 
+def _read_mask_history(editor,monkeypatch):
+    """Capture the real dialog; assert outside Qt's signal/modal dispatch.
+
+    Unexpected errors must reach pytest, not open an unattended warning.
+    The macOS CI stack showed mask_history blocked in show_error.
+    An assertion inside a patched exec can trigger that same path.
+    Retain the original exception even if the error is before exec.
+    """
+    seen=[]
+    errors=[]
+    def capture(dialog):
+        seen.append((dialog.windowTitle(),dialog.text(),
+                     dialog.informativeText(),dialog.detailedText()))
+        return int(QMessageBox.StandardButton.Ok)
+    with monkeypatch.context() as capture_scope:
+        capture_scope.setattr(QMessageBox,"exec",capture)
+        capture_scope.setattr(editor,"show_error",errors.append)
+        editor.mask_history_btn.click()
+    if errors:
+        raise errors[0]
+    assert len(seen)==1,("Expected one history dialog",seen)
+    return seen[0]
+
+
 def test_mask_history_empty_is_not_revision_history_and_inspector_newlines(editor,monkeypatch):
     editor.object_list.setCurrentRow(0)
     editor.update_object_actions()
     assert "\n" in editor.object_context.text()
     assert r"\n" not in editor.object_context.text()
     before=copy.deepcopy(editor.asset)
-    def inspect_dialog(dialog):
-        assert dialog.windowTitle()=="История обработки масок"
-        assert f"Текущая ревизия: {before['revision']}" in dialog.text()
-        assert "операций обработки масок: 0" in dialog.text()
-        assert "сохранение ревизий" in dialog.informativeText()
-        assert dialog.detailedText()==""
-        return 0
-    monkeypatch.setattr(QMessageBox,"exec",inspect_dialog)
-    editor.mask_history_btn.click()
+    title,summary,info,details=_read_mask_history(editor,monkeypatch)
+    assert title=="История обработки масок"
+    assert f"Текущая ревизия: {before['revision']}" in summary
+    assert "операций обработки масок: 0" in summary
+    assert "сохранение ревизий" in info
+    assert details==""
     assert editor.studio.get_asset(before["id"])==before
 
 
@@ -426,14 +447,22 @@ def test_aug_blocked_annotated_source_offers_nonmutating_navigation(editor,monke
     before=copy.deepcopy(editor.asset)
     assert editor.augmentation_entry()[0]=="BLOCKED"
     seen=[]
+    counts=[]
+    errors=[]
     def select_source(dialog):
         buttons=[b for b in dialog.buttons() if b.text()=="Выбрать другой материал"]
-        assert len(buttons)==1
+        counts.append(len(buttons))
         seen.append(dialog.text())
-        buttons[0].click()
+        if len(buttons)==1:
+            buttons[0].click()
         return 0
-    monkeypatch.setattr(QMessageBox,"exec",select_source)
-    editor.open_augmentation()
+    with monkeypatch.context() as capture_scope:
+        capture_scope.setattr(QMessageBox,"exec",select_source)
+        capture_scope.setattr(editor,"show_error",errors.append)
+        editor.open_augmentation()
+    if errors:
+        raise errors[0]
+    assert counts==[1]
     assert seen and "вырезку" in seen[0]
     assert "Выберите исходное фото" in editor.status.text()
     assert editor.asset==before and editor.studio.get_asset(before["id"])==before
@@ -453,16 +482,35 @@ def test_mask_history_lists_verified_saved_operation(editor,monkeypatch):
     records=editor.studio.save(before["id"],before["revision"],[changed,*before["objects"][1:]],
         mask_operation={"operation":"DILATE","parameters":{"value":1},"sourceId":obj["id"],"outputs":[changed]})
     editor.load_asset(records["id"])
-    seen=[]
-    def inspect_dialog(dialog):
-        seen.append(json.loads(dialog.detailedText()))
-        assert "Расширение" in dialog.informativeText()
-        assert f"Ревизия {before['revision']} → {records['revision']}" in dialog.informativeText()
-        return 0
-    monkeypatch.setattr(QMessageBox,"exec",inspect_dialog)
-    editor.mask_history_btn.click()
-    assert len(seen)==1 and seen[0]==editor.studio.mask_operation_evidence(records["id"],records["revision"])
+    title,summary,info,details=_read_mask_history(editor,monkeypatch)
+    assert title=="История обработки масок"
+    assert f"Текущая ревизия: {records['revision']}" in summary
+    assert "Расширение" in info
+    assert f"Ревизия {before['revision']} → {records['revision']}" in info
+    assert json.loads(details)==editor.studio.mask_operation_evidence(records["id"],records["revision"])
     assert editor.studio.get_asset(records["id"])==records
+
+
+def test_mask_history_read_error_is_reported_without_mutation(editor,monkeypatch):
+    # Exercise actual error handling and ensure the capture helper cannot
+    # silently turn a failed history query into a passing GUI test.
+    before=copy.deepcopy(editor.studio.get_asset(editor.asset["id"]))
+    error=ValueError("history evidence read failed")
+    def fail(*_):
+        raise error
+    monkeypatch.setattr(editor.studio,"mask_operation_evidence",fail)
+    with pytest.raises(ValueError,match="history evidence read failed") as raised:
+        _read_mask_history(editor,monkeypatch)
+    assert raised.value is error
+    warnings=[]
+    def capture_warning(parent,title,message,*args,**kwargs):
+        warnings.append((parent,title,message))
+        return QMessageBox.StandardButton.Ok
+    monkeypatch.setattr(QMessageBox,"warning",capture_warning)
+    editor.mask_history_btn.click()
+    assert warnings==[(editor,"Не удалось выполнить операцию",str(error))]
+    assert editor.status.text()==str(error)
+    assert editor.studio.get_asset(before["id"])==before
 
 
 def test_disabled_action_feedback_is_window_scoped_and_lifecycle():
