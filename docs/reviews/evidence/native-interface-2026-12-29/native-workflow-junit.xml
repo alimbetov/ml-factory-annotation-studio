@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="10" time="46.329" timestamp="2026-12-29T21:04:49.897224+05:00" hostname="Ruslans-MacBook-Air.local"><testcase classname="tests.desktop.test_polygon_controls_regression" name="test_polygon_button_history_and_project_admission[False]" time="1.287" /><testcase classname="tests.desktop.test_polygon_controls_regression" name="test_polygon_button_history_and_project_admission[True]" time="0.814" /><testcase classname="tests.desktop.test_polygon_controls_regression" name="test_close_on_first_vertex_and_right_drag[False]" time="0.578" /><testcase classname="tests.desktop.test_polygon_controls_regression" name="test_close_on_first_vertex_and_right_drag[True]" time="0.665" /><testcase classname="tests.desktop.test_polygon_controls_regression" name="test_list_double_click_polygon_edit" time="0.465" /><testcase classname="tests.desktop.test_professional_workspace" name="test_remove_uploaded_photo_from_workspace_preserves_history" time="0.237" /><testcase classname="tests.desktop.test_professional_workspace" name="test_view_zoom_buttons_and_wheel_preserve_annotations[False]" time="0.192" /><testcase classname="tests.desktop.test_professional_workspace" name="test_view_zoom_buttons_and_wheel_preserve_annotations[True]" time="0.248" /><testcase classname="tests.desktop.test_two_role_review_smoke" name="test_two_role_review_smoke" time="1.241"><failure message="AssertionError: ['Unknown accepted submission']&#10;assert not ['Unknown accepted submission']">tmp_path = PosixPath('/private/var/folders/gc/pppv06qj3p905jsmnblh1_yc0000gn/T/pytest-of-ruslanalimbetov/pytest-59/test_two_role_review_smoke0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x11c35aed0&gt;
+
+    def test_two_role_review_smoke(tmp_path,monkeypatch):
+        app=QApplication.instance() or QApplication([])
+        authority=open_mock_catalog(tmp_path/"authority",{})
+        session=authority.session("annotator-a","plants")
+        workspace=workspace_for(authority.root,session)
+        lead=TeamLead(authority,"reviewer-plants")
+        path=tmp_path/"known-lesion.png"
+        photo=Image.new("RGB",(64,64),(32,95,170))
+        photo.paste((160,50,30),(15,15,23,22));photo.save(path)
+        source=lead.register(path)
+        lead.change(source.id,1,"READY",session.user_id)
+        authority.change_lease(session,source.task_id,0,"claim")
+        warnings=[]
+        monkeypatch.setattr(QMessageBox,"warning",lambda *a,**k:warnings.append(str(a[-1])))
+        monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        def review_received(job,receipt,preview,decision,comment):
+            # No access to the sender's workspace; use fresh authority and real Reviewer.
+            hidden=workspace.with_name(workspace.name+"-offline")
+            workspace.rename(hidden)
+            reviewer=None
+            try:
+                remote=open_mock_catalog(authority.root,{})
+                reviewer=ReviewDialog(remote)
+                reviewer.show();app.processEvents()
+                reviewer.identity.setCurrentText("reviewer-industrial")
+                assert reviewer.queue.count()==0
+                assert reviewer.review_category_title.text()=="—"
+                assert reviewer.review_category_code.text()=="—"
+                reviewer.identity.setCurrentText("reviewer-plants")
+                def select():
+                    for i in range(reviewer.queue.count()):
+                        item=reviewer.queue.item(i)
+                        row=item.data(Qt.ItemDataRole.UserRole)
+                        if row["operationId"]==job["id"]:
+                            reviewer.queue.setCurrentRow(i)
+                            app.processEvents()
+                            return row
+                    pytest.fail("Accepted package missing from reviewer queue")
+                row=select()
+                assert row["decision"]=="PENDING_REVIEW"
+                assert reviewer.verified==("reviewer-plants",session.user_id,job["id"],receipt["receiptId"])
+                assert reviewer.image.image==QImage.fromData(preview["image"],"PNG")
+                assert reviewer.review_objects.count()==1
+                assert "002002000 · Повреждение" in reviewer.review_objects.item(0).text()
+                assert reviewer.review_category_code.text()=="002002000"
+                assert reviewer.review_category_title.text()=="Повреждение"
+                assert reviewer.review_category_title.isVisible()
+                assert reviewer.review_category_code.isVisible()
+                reviewer.review_objects.setCurrentRow(-1)
+                assert reviewer.review_category_title.text()=="—"
+                assert reviewer.review_category_code.text()=="—"
+                reviewer.review_objects.setCurrentRow(0)
+                assert reviewer.review_category_title.text()=="Повреждение"
+                assert len(reviewer.image.objects)==1 and reviewer.image.objects[0]["id"]=="spot"
+                assert not reviewer.image.mask_preview.isNull()
+                displayed=json.loads(reviewer.detail.toPlainText())
+                assert displayed["annotation"]==preview["documents"]["annotation.json"]
+                assert displayed["metadata"]==preview["documents"]["metadata.json"]
+                assert displayed["receipt"]==receipt
+                reviewer.claim_button.click()
+                assert select()["decision"]=="IN_REVIEW"
+                reviewer.comment.setText(comment)
+                button=reviewer.buttons[0 if decision=="APPROVED" else 1]
+                assert button.isEnabled();button.click()
+                final=select()
+                assert final["decision"]==decision and final["comment"]==comment
+                assert not any(b.isEnabled() for b in reviewer.buttons)
+                actual,raw=MockReview(remote).preview("reviewer-plants",session.user_id,job["id"])
+                assert actual==receipt and digest(raw)==receipt["archiveSha256"]
+                with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                    assert z.read("images/canonical.png")==preview["image"]
+                    assert json.loads(z.read("instances.coco.json"))==preview["documents"]["instances.coco.json"]
+                assert not warnings,warnings
+                return raw
+            finally:
+                if reviewer is not None:reviewer.close()
+                hidden.rename(workspace)
+        def close(window):
+            if window._job is not None:
+                window._job.wait();app.processEvents()
+            window.dirty=False;window.close()
+        with DesktopStudio(workspace) as studio:
+            root=MockIntake(studio,session,authority).receive(source)[0]
+            descriptor,raw=TaxonomyAuthority(authority).current(session)
+            cache=TaxonomyCache(studio,session,authority);cache.store(descriptor,raw)
+            studio.bind_project_taxonomy(cache,descriptor,root["id"],["PL-LEAF"])
+            base=studio.prepare_image(root["id"],0,Recipe(crop=(8,8,48,32)))
+            studio.set_material_categories(cache,base["id"],0,["PL-LEAF"])
+            # Deliberately excessive polygon around the known synthetic lesion.
+            draft=studio.save(base["id"],0,[{"id":"spot","categoryId":"PL-DAMAGE",
+                "points":[[5,5],[17,5],[17,14],[5,14]]}])
+            base=studio.approve_mock(base["id"],draft["revision"])
+            key=work_id(session,base["id"])
+            window=ClientWindow(studio,session,authority)
+            try:
+                window.show();app.processEvents()
+                job,receipt,preview=submit(app,window,base["id"],warnings)
+                with pytest.raises(ValueError,match="PENDING_REVIEW"):
+                    studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+            finally:close(window)
+        old_raw=review_received(job,receipt,preview,"CHANGES_REQUESTED","Correct lesion boundary")
+        with DesktopStudio(workspace) as studio:
+            window=ClientWindow(studio,session,authority)
+            try:
+                with pytest.raises(ValueError,match="CHANGES_REQUESTED"):
+                    studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
+                window.show();app.processEvents();window.open_page(window.history)
+                window.history_refresh.click()
+                assert window.history_rows[0]["review"]=="CHANGES_REQUESTED"
+                window.receipt_list.setCurrentRow(0)
+                assert "Correct lesion boundary" in window.history_detail.toPlainText()
+                assert window.rework_action.isEnabled()
+                window.rework_action.click()
+                assert window.asset["id"]==base["id"] and window.asset["status"]=="DRAFT"
+                # Pixel-exact rectangle matching the lesion in the prepared ROI.
+                fixed=studio.save(base["id"],window.asset["revision"],[{"id":"spot","categoryId":"PL-DAMAGE",
+                    "points":[[7,7],[15,7],[15,14],[7,14]]}])
+                updated=studio.approve_mock(base["id"],fixed["revision"])
+                assert updated["revision"]&gt;base["revision"] and work_id(session,updated["id"])==key
+                window.load_asset(updated["id"])
+                next_job,next_receipt,next_preview=submit(app,window,updated["id"],warnings)
+                assert next_job["id"]!=job["id"] and next_receipt["receiptId"]!=receipt["receiptId"]
+                assert mask(next_preview).sum()&lt;mask(preview).sum()
+                with pytest.raises(ValueError,match="PENDING_REVIEW"):
+                    studio.inspect_rotation_profile(updated["id"],updated["revision"],"CUSTOM",step=180)
+            finally:close(window)
+&gt;       review_received(next_job,next_receipt,next_preview,"APPROVED","")
+
+tests/desktop/test_two_role_review_smoke.py:156:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+job = {'id': 'c9b8ea89-5c46-4b28-9597-34f637a57669', 'asset_id': '0320ce94-9ce1-4cdc-a456-9680a5f22c78', 'revision': 5, 'manifest_sha': '0ce05f8707ca60dc3187c5f62f6739189d1342f4da4b964034e15517066f3e8a', ...}
+receipt = {'receiptId': 'af3f285f-96fb-4d5d-9639-0ae0aecaf8aa', 'operationId': 'c9b8ea89-5c46-4b28-9597-34f637a57669', 'mode': 'MOCK', 'status': 'MOCK_ACCEPTED', ...}
+preview = {'documents': {'manifest.json': {'createdAt': '2026-12-29T16:04:56.129166Z', 'files': [{'assetId': 'payload-1', 'kind'...8a\x00\x00\x00\x00IEND\xaeB`\x82', 'archiveSha256': '74743165d676858c3f5e74fd82a6a6a9035343e8592c2a07b3b37b68eccd934f'}
+decision = 'APPROVED', comment = ''
+
+    def review_received(job,receipt,preview,decision,comment):
+        # No access to the sender's workspace; use fresh authority and real Reviewer.
+        hidden=workspace.with_name(workspace.name+"-offline")
+        workspace.rename(hidden)
+        reviewer=None
+        try:
+            remote=open_mock_catalog(authority.root,{})
+            reviewer=ReviewDialog(remote)
+            reviewer.show();app.processEvents()
+            reviewer.identity.setCurrentText("reviewer-industrial")
+            assert reviewer.queue.count()==0
+            assert reviewer.review_category_title.text()=="—"
+            assert reviewer.review_category_code.text()=="—"
+            reviewer.identity.setCurrentText("reviewer-plants")
+            def select():
+                for i in range(reviewer.queue.count()):
+                    item=reviewer.queue.item(i)
+                    row=item.data(Qt.ItemDataRole.UserRole)
+                    if row["operationId"]==job["id"]:
+                        reviewer.queue.setCurrentRow(i)
+                        app.processEvents()
+                        return row
+                pytest.fail("Accepted package missing from reviewer queue")
+            row=select()
+            assert row["decision"]=="PENDING_REVIEW"
+            assert reviewer.verified==("reviewer-plants",session.user_id,job["id"],receipt["receiptId"])
+            assert reviewer.image.image==QImage.fromData(preview["image"],"PNG")
+            assert reviewer.review_objects.count()==1
+            assert "002002000 · Повреждение" in reviewer.review_objects.item(0).text()
+            assert reviewer.review_category_code.text()=="002002000"
+            assert reviewer.review_category_title.text()=="Повреждение"
+            assert reviewer.review_category_title.isVisible()
+            assert reviewer.review_category_code.isVisible()
+            reviewer.review_objects.setCurrentRow(-1)
+            assert reviewer.review_category_title.text()=="—"
+            assert reviewer.review_category_code.text()=="—"
+            reviewer.review_objects.setCurrentRow(0)
+            assert reviewer.review_category_title.text()=="Повреждение"
+            assert len(reviewer.image.objects)==1 and reviewer.image.objects[0]["id"]=="spot"
+            assert not reviewer.image.mask_preview.isNull()
+            displayed=json.loads(reviewer.detail.toPlainText())
+            assert displayed["annotation"]==preview["documents"]["annotation.json"]
+            assert displayed["metadata"]==preview["documents"]["metadata.json"]
+            assert displayed["receipt"]==receipt
+            reviewer.claim_button.click()
+            assert select()["decision"]=="IN_REVIEW"
+            reviewer.comment.setText(comment)
+            button=reviewer.buttons[0 if decision=="APPROVED" else 1]
+            assert button.isEnabled();button.click()
+            final=select()
+            assert final["decision"]==decision and final["comment"]==comment
+            assert not any(b.isEnabled() for b in reviewer.buttons)
+            actual,raw=MockReview(remote).preview("reviewer-plants",session.user_id,job["id"])
+            assert actual==receipt and digest(raw)==receipt["archiveSha256"]
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                assert z.read("images/canonical.png")==preview["image"]
+                assert json.loads(z.read("instances.coco.json"))==preview["documents"]["instances.coco.json"]
+&gt;           assert not warnings,warnings
+E           AssertionError: ['Unknown accepted submission']
+E           assert not ['Unknown accepted submission']
+
+tests/desktop/test_two_role_review_smoke.py:102: AssertionError</failure></testcase><testcase classname="tests.desktop.test_local_video" name="test_qt_video_import_roi_sara_coco_backup_and_reopen" time="39.851" /></testsuite></testsuites>

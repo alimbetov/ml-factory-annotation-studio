@@ -1,0 +1,20 @@
+Tested source: e4ec9d4c2449bf317bae49364806d601fc3a0a32
+Platform: native macOS Qt cocoa, Python 3.12.7, PySide6 6.12.1
+Case: tests/desktop/test_two_role_review_smoke.py::test_two_role_review_smoke
+
+Captured QMessageBox.warning text:
+  Unknown accepted submission
+
+Diagnostic rerun replaced only QMessageBox.warning with a capture function.
+Call path at the warning:
+  review_received(..., "APPROVED", "")
+  reviewer.identity.setCurrentText("reviewer-industrial")
+  desktop/client_shell.py ReviewDialog.reload: self.queue.clear()
+  desktop/client_shell.py ReviewDialog.inspect: service.package_is_cv2d(...)
+  backend/studio/mock_review.py MockReview._verified: Unknown accepted submission
+
+The queue's currentItemChanged signal invoked inspect during clear, after the
+identity had changed but before the stale selected row was discarded.
+The unmodified retained test recorded the warning and failed at its final
+`assert not warnings` even though the approval and receipt assertions passed.
+See native-workflow-junit.xml for the original test failure.
