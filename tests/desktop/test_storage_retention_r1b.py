@@ -141,7 +141,7 @@ def test_role_summary_distinguishes_lineage_and_materialized_bytes(tmp_path):
         assert report["publishedObjectPurge"]==report["roleSummary"]["purge"]=="BLOCKED"
 
 
-@pytest.mark.parametrize("failure",["owner","online","unknown-scope","checksum","cancel-backup","cancel-restore","sidecar","foreign-destination"])
+@pytest.mark.parametrize("failure",["owner","online","unknown-scope","checksum","cancel-backup","cancel-restore","sidecar","shm-sidecar","foreign-destination"])
 def test_authority_backup_restore_fails_closed(tmp_path,failure):
     from backend.studio.authority_recovery import backup_authority,restore_authority
     from backend.studio.mock_catalog import workspace_for
@@ -184,8 +184,9 @@ def test_authority_backup_restore_fails_closed(tmp_path,failure):
                 if list(tmp_path.glob(".mock-restore-*")):cancel()
             with pytest.raises(InterruptedError,match="cancel recovery"):
                 restore_authority(bundle,dest,trusted,owner="owner",checkpoint=staged_cancel)
-        elif failure=="sidecar":
-            (bundle/"mock-authority.sqlite3-wal").write_bytes(b"uncovered wal")
+        elif failure in {"sidecar","shm-sidecar"}:
+            suffix="-wal" if failure=="sidecar" else "-shm"
+            (bundle/("mock-authority.sqlite3"+suffix)).write_bytes(b"uncovered sidecar")
             with pytest.raises(ValueError,match="inventory"):
                 restore_authority(bundle,dest,trusted,owner="owner")
         else:

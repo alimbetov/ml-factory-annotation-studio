@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QWidget, QStackedWidget, QComboBox, QLineEdit, QListWidgetItem, QAbstractItemView, QFileDialog, QSpinBox, QTreeWidget, QTreeWidgetItem, QTabWidget, QPlainTextEdit, QScrollArea, QInputDialog, QFormLayout,
 )
 
-from PySide6.QtCore import Qt, QSize, QStandardPaths
+from PySide6.QtCore import Qt, QSize, QSignalBlocker, QStandardPaths
 from PySide6.QtGui import QPixmap, QIcon, QImage, QColor
 from backend.studio.db import ARCHIVE_SCHEMA_FAMILIES, workspace_schema_family, PROJECT_ID, transaction
 from desktop.studio_icons import icon_button
@@ -539,7 +539,7 @@ class ClientWindow(StudioWindow):
                 widget.setEnabled(False)
                 widget.setToolTip(managed_reason)
             self.image_meta.setText(self.image_meta.text()+" · Geometry: просмотр")
-            self.image_meta.setToolTip(managed_reason)
+            self.image_meta.setToolTip(self.image_meta.text()+"\n"+managed_reason)
         else:
             self.ai_run.setToolTip("Предложить / уточнить AI-маску")
             self.negative_btn.setToolTip("Явное подтверждение отрицательного примера; требуется дополнительная проверка")
@@ -609,7 +609,7 @@ class ClientWindow(StudioWindow):
                            self.finish, self.prepare_btn, self.tiles_btn, self.postprocess_btn, self.separate_btn, self.coco_import_btn, self.augment_btn):
                 widget.setEnabled(False)
             self.image_meta.setText(self.image_meta.text() + " · Требуется классификация материала")
-            self.image_meta.setToolTip(reason)
+            self.image_meta.setToolTip(self.image_meta.text()+"\n"+reason)
         if hasattr(self,"team_review_status"):
             local=self.outbox.local_sara_generation
             self.team_review_status.setText(("Локальный MOCK: выберите подтверждённую ROI" if local else
@@ -3071,7 +3071,10 @@ class ReviewDialog(QDialog):
         self.claim_button.setEnabled(False)
 
     def reload(self, *_):
-        self.queue.clear()
+        # Clearing a selected row emits currentItemChanged. Do not inspect it
+        # under a newly selected reviewer identity while the queue reloads.
+        with QSignalBlocker(self.queue):
+            self.queue.clear()
         self.reset_preview()
         try:
             for row in self.service.queue(self.identity.currentText()):

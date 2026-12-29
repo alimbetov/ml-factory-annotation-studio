@@ -211,7 +211,20 @@ def _check_cross_scope(authority,scope,user,project):
 def _snapshot(source,target,checkpoint):
     with closing(_read_db(source)) as inp, closing(sqlite3.connect(target)) as out:
         inp.backup(out,pages=128,progress=lambda *_:checkpoint())
-        out.execute("PRAGMA journal_mode=DELETE")
+        out.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if out.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower()!="delete":
+            raise ValueError("Recovery snapshot did not leave WAL mode")
+    with closing(sqlite3.connect(target)) as db:
+        if db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="delete":
+            raise ValueError("Recovery snapshot did not remain in DELETE mode")
+    # macOS SQLite can leave an orphaned -shm file after a WAL backup has
+    # switched to DELETE mode. It contains no database pages. Remove only
+    # this snapshot's own regular sidecar after both connections are closed;
+    # the unchanged restore guard still rejects any WAL or journal sidecar.
+    shm=Path(str(target)+"-shm")
+    if shm.exists() and not os.path.lexists(str(target)+"-wal"):
+        file_stat(shm)
+        shm.unlink()
     _require_closed_backup(target)
     with target.open("r+b") as stream:os.fsync(stream.fileno())
 

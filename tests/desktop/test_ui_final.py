@@ -347,6 +347,38 @@ def test_professional_workspace_canvas_and_retained_actions(ui):
     _assert_professional_workspace(ui)
 
 
+def test_editor_metadata_and_focus_controls_fit_native_1280(ui):
+    from PySide6.QtCore import Qt
+
+    ui.open_page(ui.editor_page)
+    ui.resize(1280,800)
+    ui.show()
+    QApplication.processEvents()
+    assert "Требуется классификация материала" in ui.image_meta.text()
+    assert ui.image_meta.fontMetrics().horizontalAdvance(ui.image_meta.text()) > ui.image_meta.contentsRect().width()
+    assert ui.image_meta.height() >= 2*ui.image_meta.fontMetrics().lineSpacing()
+    assert ui.image_meta.text() in ui.image_meta.toolTip()
+    for theme in ("dark","light"):
+        ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
+        ui.focus_btn.setChecked(True)
+        QApplication.processEvents()
+        ratio=ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())
+        assert ratio>=.90, (theme,ratio,_canvas_layout_evidence(ui))
+        for control in (ui.focus_btn,ui.ai_run,ui.ai_accept,ui.finish,ui.save_btn,
+                        ui.coco_preview_btn,ui.zoom_out_btn,ui.zoom_in_btn,ui.fit_view_btn,ui.status):
+            assert ui.editor_common_bar.rect().contains(control.mapTo(ui.editor_common_bar,control.rect().topLeft()))
+            assert ui.editor_common_bar.rect().contains(control.mapTo(ui.editor_common_bar,control.rect().bottomRight()))
+        if ui.tool_rail_scroll is not None:
+            assert ui.tool_rail_scroll.width()==36
+            assert ui.tool_rail_scroll.verticalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        ui.focus_btn.setChecked(False)
+        QApplication.processEvents()
+        assert ui.image_meta.height() >= 2*ui.image_meta.fontMetrics().lineSpacing()
+        assert ui.image_meta.text() in ui.image_meta.toolTip()
+        if ui.tool_rail_scroll is not None:
+            assert ui.tool_rail_scroll.verticalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAlwaysOn
+
+
 @pytest.mark.parametrize("ui",["wide-native-hints"],indirect=True)
 def test_professional_workspace_wide_native_hints(ui):
     _assert_professional_workspace(ui)

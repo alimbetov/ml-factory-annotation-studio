@@ -52,7 +52,10 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             reviewer=ReviewDialog(remote)
             reviewer.show();app.processEvents()
             reviewer.identity.setCurrentText("reviewer-industrial")
+            assert not warnings
             assert reviewer.queue.count()==0
+            assert reviewer.verified is None and not reviewer.detail.toPlainText()
+            assert not any(b.isEnabled() for b in (*reviewer.buttons,reviewer.claim_button))
             assert reviewer.review_category_title.text()=="—"
             assert reviewer.review_category_code.text()=="—"
             reviewer.identity.setCurrentText("reviewer-plants")

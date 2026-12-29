@@ -2617,6 +2617,7 @@ class StudioWindow(QMainWindow):
         image_header.addWidget(self.image_title,1)
         self.image_meta = QLabel()
         self.image_meta.setObjectName("muted")
+        self.image_meta.setWordWrap(True)
         image_header.addWidget(self.image_meta,2)
         self.image_meta.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.editor_image_header_layout=image_header
@@ -2741,12 +2742,15 @@ class StudioWindow(QMainWindow):
         controls.setContentsMargins(5,5,5,5);controls.setSpacing(4)
         self.inspector_tabs = QTabWidget()
         self.inspector_tabs.setObjectName("inspector_tabs")
-        common=QHBoxLayout()
+        self.editor_common_bar=QWidget()
+        self._normal_common_max_height=self.editor_common_bar.maximumHeight()
+        common=QHBoxLayout(self.editor_common_bar)
         self.editor_common_layout=common
+        common.setContentsMargins(0,0,0,0)
         common.setSpacing(4)
         # Keep task-critical selectors outside the collapsible inspector.
         # The splitter owns worker enable/disable; no action bypasses that guard.
-        center_l.insertLayout(0,common)
+        center_l.insertWidget(0,self.editor_common_bar)
         controls.addWidget(self.inspector_tabs, 1)
 
         def inspector_page(title):
@@ -3348,14 +3352,18 @@ class StudioWindow(QMainWindow):
             self.editor_common_layout.setSpacing(2)
             # Use a single compact vertical rail rather than a second full-width row.
             self.tool_rail.setFixedWidth(BUTTON_SIZE)
+            if self.tool_rail_scroll is not None:
+                self.tool_rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                self.tool_rail_scroll.setFixedWidth(BUTTON_SIZE)
             self.editor_canvas_row.setSpacing(0)
             self.editor_view_layout.setSpacing(2)
             self.editor_root_widget.setProperty("compactFocus",True)
             self.apply_theme(persist=False)
-            self.editor_root_layout.setContentsMargins(1,1,1,1)
-            self.editor_root_layout.setSpacing(1)
+            self.editor_root_layout.setContentsMargins(0,0,0,0)
+            self.editor_root_layout.setSpacing(0)
             self.editor_center_layout.setContentsMargins(0,0,0,0)
-            self.editor_center_layout.setSpacing(1)
+            self.editor_center_layout.setSpacing(0)
+            self.editor_common_bar.setFixedHeight(48)
             self.focus_btn.show()
             if hasattr(self,"nav_toggle"):
                 self._normal_nav_visible=self.nav_toggle.isChecked()
@@ -3378,7 +3386,12 @@ class StudioWindow(QMainWindow):
             self.ai_model.setMinimumContentsLength(14)
             self.overlay.setMinimumContentsLength(12)
             self.editor_common_layout.setSpacing(4)
+            self.editor_common_bar.setMinimumHeight(0)
+            self.editor_common_bar.setMaximumHeight(self._normal_common_max_height)
             self.tool_rail.setFixedWidth(BUTTON_SIZE)
+            if self.tool_rail_scroll is not None:
+                self.tool_rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+                self.tool_rail_scroll.setFixedWidth(BUTTON_SIZE+self.tool_rail_scroll.verticalScrollBar().sizeHint().width())
             self.editor_canvas_row.setSpacing(4)
             self.editor_view_layout.setSpacing(-1)
             self.editor_root_widget.setProperty("compactFocus",False)
