@@ -1,0 +1,6172 @@
+{
+  "baseSha": "2743e319ee298d8ad60cb160632814563e9d3075",
+  "scope": "STATIC_SOURCE_INVENTORY_NOT_EXECUTION_PROOF",
+  "classes": [
+    {
+      "file": "desktop/app.py",
+      "class": "RadialDirectionDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 94,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QToolButton(self)"
+        },
+        {
+          "line": 108,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 109,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 110,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.rejected.connect(self.reject)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/app.py",
+      "class": "Canvas",
+      "bases": [
+        "KeypointCanvasMixin",
+        "QWidget"
+      ],
+      "elements": [
+        {
+          "line": 229,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._lasso_timer.timeout.connect(self._lasso_expired)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/app.py",
+      "class": "StudioWindow",
+      "bases": [
+        "QMainWindow"
+      ],
+      "elements": [
+        {
+          "line": 2420,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2424,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.theme_choice.currentIndexChanged.connect(self.apply_theme)"
+        },
+        {
+          "line": 2438,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._asset_selection_timer.timeout.connect(self._apply_asset_selection)"
+        },
+        {
+          "line": 2444,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._derived_timer.timeout.connect(self._refresh_derived_overlay)"
+        },
+        {
+          "line": 2447,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._derived_authority_timer.timeout.connect(self._check_derived_authority)"
+        },
+        {
+          "line": 2456,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._ai_timer.timeout.connect(self.run_smart_click)"
+        },
+        {
+          "line": 2499,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2504,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.theme_choice.currentIndexChanged.connect(self.apply_theme)"
+        },
+        {
+          "line": 2506,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Keypoints…')"
+        },
+        {
+          "line": 2509,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.keypoints_toggle.clicked.connect(self.toggle_keypoints)"
+        },
+        {
+          "line": 2511,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Аугментация · MOCK')"
+        },
+        {
+          "line": 2513,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.mock_augmentation_btn.clicked.connect(self.open_augmentation)"
+        },
+        {
+          "line": 2515,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Материалы')"
+        },
+        {
+          "line": 2519,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.materials_btn.toggled.connect(self.set_materials_visible)"
+        },
+        {
+          "line": 2522,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Инспектор')"
+        },
+        {
+          "line": 2526,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.inspector_btn.toggled.connect(self.set_inspector_visible)"
+        },
+        {
+          "line": 2529,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Фокус')"
+        },
+        {
+          "line": 2532,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.focus_btn.toggled.connect(self.set_focus_mode)"
+        },
+        {
+          "line": 2536,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QSplitter()"
+        },
+        {
+          "line": 2546,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('+ Фото')"
+        },
+        {
+          "line": 2548,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "upload.clicked.connect(self.import_dialog)"
+        },
+        {
+          "line": 2554,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('+ Видео')"
+        },
+        {
+          "line": 2556,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.video_btn.clicked.connect(self.video_dialog)"
+        },
+        {
+          "line": 2559,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Подготовить фото')"
+        },
+        {
+          "line": 2560,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.prepare_btn.clicked.connect(self.prepare_dialog)"
+        },
+        {
+          "line": 2566,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Tiling…')"
+        },
+        {
+          "line": 2568,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.tiles_btn.clicked.connect(self.tiles_dialog)"
+        },
+        {
+          "line": 2571,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Импорт COCO…')"
+        },
+        {
+          "line": 2572,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.coco_import_btn.clicked.connect(self.coco_import_dialog)"
+        },
+        {
+          "line": 2580,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 2587,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 2592,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.asset_list.currentItemChanged.connect(self.asset_selected)"
+        },
+        {
+          "line": 2594,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.asset_search.textChanged.connect(self.filter_materials)"
+        },
+        {
+          "line": 2595,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Убрать фото из списка')"
+        },
+        {
+          "line": 2597,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.discard_derivative_btn.setEnabled(False)"
+        },
+        {
+          "line": 2599,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.discard_derivative_btn.clicked.connect(self.discard_derivative_photo)"
+        },
+        {
+          "line": 2626,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.changed.connect(self.on_canvas_changed)"
+        },
+        {
+          "line": 2627,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.ellipseRequested.connect(self._create_ellipse)"
+        },
+        {
+          "line": 2628,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.freehandRequested.connect(self._create_freehand)"
+        },
+        {
+          "line": 2630,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.pendingChanged.connect(self.update_state)"
+        },
+        {
+          "line": 2631,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.pendingChanged.connect(self._queue_derived_overlay)"
+        },
+        {
+          "line": 2632,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.promptChanged.connect(self.ai_prompt_changed)"
+        },
+        {
+          "line": 2633,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.polygonFinished.connect(self.on_polygon_finished)"
+        },
+        {
+          "line": 2647,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 2665,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2680,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.overlay.currentIndexChanged.connect(self.refresh_overlay)"
+        },
+        {
+          "line": 2682,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Уменьшить')"
+        },
+        {
+          "line": 2684,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.zoom_out_btn.clicked.connect(lambda: self.canvas.zoom_by(1 / 1.2))"
+        },
+        {
+          "line": 2686,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Увеличить')"
+        },
+        {
+          "line": 2688,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.zoom_in_btn.clicked.connect(lambda: self.canvas.zoom_by(1.2))"
+        },
+        {
+          "line": 2690,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Вписать')"
+        },
+        {
+          "line": 2692,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.fit_view_btn.clicked.connect(self.canvas.reset_view)"
+        },
+        {
+          "line": 2695,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('XY')"
+        },
+        {
+          "line": 2697,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "coordinates.toggled.connect(lambda checked: (setattr(self.canvas, 'show_coordinates', checked), self.canvas.update()))"
+        },
+        {
+          "line": 2701,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QCheckBox('Разметка')"
+        },
+        {
+          "line": 2703,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.show_overlays.toggled.connect(self.set_annotation_visibility)"
+        },
+        {
+          "line": 2708,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QSlider(Qt.Orientation.Horizontal)"
+        },
+        {
+          "line": 2713,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.mask_strength.valueChanged.connect(lambda v: (setattr(self.canvas, 'overlay_strength', v), self.canvas.update()))"
+        },
+        {
+          "line": 2743,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QTabWidget()"
+        },
+        {
+          "line": 2757,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 2772,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2778,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.category.currentIndexChanged.connect(self.category_changed)"
+        },
+        {
+          "line": 2780,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Найти класс в классификаторе')"
+        },
+        {
+          "line": 2781,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.project_category_picker.clicked.connect(self.choose_project_category)"
+        },
+        {
+          "line": 2782,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.project_category_picker.setEnabled(self.asset is not None and self._pinned_taxonomy is not None)"
+        },
+        {
+          "line": 2784,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Добавить класс')"
+        },
+        {
+          "line": 2785,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "add_category.clicked.connect(self.add_category)"
+        },
+        {
+          "line": 2787,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2800,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.tool.currentIndexChanged.connect(self.change_tool)"
+        },
+        {
+          "line": 2803,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.tool.hide()"
+        },
+        {
+          "line": 2811,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QToolButton(self.tool_rail)"
+        },
+        {
+          "line": 2820,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, c=code: self.select_tool(c))"
+        },
+        {
+          "line": 2823,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut(key, lambda c=code: self.select_tool(c))"
+        },
+        {
+          "line": 2824,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QToolButton(self.tool_rail)"
+        },
+        {
+          "line": 2829,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.midpoints_btn.setEnabled(False)"
+        },
+        {
+          "line": 2830,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.midpoints_btn.clicked.connect(self.insert_all_midpoints)"
+        },
+        {
+          "line": 2832,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QToolButton(self.tool_rail)"
+        },
+        {
+          "line": 2836,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.contour_ai_btn.setEnabled(False)"
+        },
+        {
+          "line": 2837,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.contour_ai_btn.clicked.connect(self.refine_polygon_ai)"
+        },
+        {
+          "line": 2839,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QToolButton(self.tool_rail)"
+        },
+        {
+          "line": 2843,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.contour_contrast_btn.setEnabled(False)"
+        },
+        {
+          "line": 2844,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.contour_contrast_btn.clicked.connect(self.refine_polygon_contrast)"
+        },
+        {
+          "line": 2851,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 2855,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.brush_size.valueChanged.connect(self.brush_size_changed)"
+        },
+        {
+          "line": 2857,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Завершить полигон')"
+        },
+        {
+          "line": 2859,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.finish.clicked.connect(self.finish_polygon)"
+        },
+        {
+          "line": 2870,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.object_list.currentRowChanged.connect(self.refresh_overlay)"
+        },
+        {
+          "line": 2871,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.object_list.itemPressed.connect(self.select_list_polygon)"
+        },
+        {
+          "line": 2873,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.object_list.customContextMenuRequested.connect(self.object_menu)"
+        },
+        {
+          "line": 2875,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.object_list.itemDoubleClicked.connect(self.edit_list_polygon)"
+        },
+        {
+          "line": 2876,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.objectSelected.connect(self.object_list.setCurrentRow)"
+        },
+        {
+          "line": 2887,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.box_info.setVisible(False)"
+        },
+        {
+          "line": 2893,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.obb_info.setVisible(False)"
+        },
+        {
+          "line": 2895,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Semantic Map · классы / конфликт…')"
+        },
+        {
+          "line": 2897,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.derived_details.clicked.connect(self._show_derived_details)"
+        },
+        {
+          "line": 2898,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.derived_details.hide()"
+        },
+        {
+          "line": 2901,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Undo')"
+        },
+        {
+          "line": 2902,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Redo')"
+        },
+        {
+          "line": 2905,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.undo_btn.clicked.connect(lambda: self.history_action(self.canvas.undo))"
+        },
+        {
+          "line": 2906,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.redo_btn.clicked.connect(lambda: self.history_action(self.canvas.redo))"
+        },
+        {
+          "line": 2912,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Удалить выбранный объект')"
+        },
+        {
+          "line": 2913,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.remove_btn.clicked.connect(self.remove_object)"
+        },
+        {
+          "line": 2918,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Постобработка маски…')"
+        },
+        {
+          "line": 2920,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.postprocess_btn.clicked.connect(self.postprocess_mask)"
+        },
+        {
+          "line": 2923,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Разделить экземпляры…')"
+        },
+        {
+          "line": 2924,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.separate_btn.clicked.connect(self.separate_instances)"
+        },
+        {
+          "line": 2927,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('История операций маски…')"
+        },
+        {
+          "line": 2928,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.mask_history_btn.clicked.connect(self.mask_history)"
+        },
+        {
+          "line": 2931,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Изменить класс объекта')"
+        },
+        {
+          "line": 2932,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.reclassify_btn.clicked.connect(self.reclassify_object)"
+        },
+        {
+          "line": 2937,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить черновик')"
+        },
+        {
+          "line": 2939,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.save_btn.clicked.connect(self.save)"
+        },
+        {
+          "line": 2943,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Нет целевых объектов')"
+        },
+        {
+          "line": 2945,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.negative_btn.clicked.connect(self.mark_negative)"
+        },
+        {
+          "line": 2947,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Подтвердить локально')"
+        },
+        {
+          "line": 2949,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.approve_btn.clicked.connect(self.approve)"
+        },
+        {
+          "line": 2951,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Новые области SARA')"
+        },
+        {
+          "line": 2954,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.sara_review_btn.toggled.connect(self.toggle_sara_area)"
+        },
+        {
+          "line": 2955,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.sara_review_btn.hide()"
+        },
+        {
+          "line": 2960,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2980,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_model.currentIndexChanged.connect(self.clear_ai)"
+        },
+        {
+          "line": 2982,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QCheckBox('Smart Click · автоматически предложить маску')"
+        },
+        {
+          "line": 2985,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_smart_click.toggled.connect(self.smart_click_toggled)"
+        },
+        {
+          "line": 2986,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QCheckBox('Локальный ROI по AI box')"
+        },
+        {
+          "line": 2988,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_roi.toggled.connect(self.clear_ai)"
+        },
+        {
+          "line": 2993,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Проверить локальные веса')"
+        },
+        {
+          "line": 2994,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_weights.clicked.connect(self.check_ai_weights)"
+        },
+        {
+          "line": 3000,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Скачать проверенные веса…')"
+        },
+        {
+          "line": 3001,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_install.clicked.connect(self.install_ai_weights)"
+        },
+        {
+          "line": 3004,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Импортировать локальные веса…')"
+        },
+        {
+          "line": 3005,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_import.clicked.connect(lambda: self.install_ai_weights(local=True))"
+        },
+        {
+          "line": 3008,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Удалить проверенные веса…')"
+        },
+        {
+          "line": 3009,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_remove.clicked.connect(self.remove_ai_weights)"
+        },
+        {
+          "line": 3014,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Предложить / уточнить маску')"
+        },
+        {
+          "line": 3018,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_run.clicked.connect(self.run_ai)"
+        },
+        {
+          "line": 3019,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Принять AI-маску в черновик')"
+        },
+        {
+          "line": 3024,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_accept.clicked.connect(self.accept_ai)"
+        },
+        {
+          "line": 3025,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Сбросить AI-предложение и точки')"
+        },
+        {
+          "line": 3029,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.ai_reject.clicked.connect(self.clear_ai)"
+        },
+        {
+          "line": 3040,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Source-Aware ROI Augmentation')"
+        },
+        {
+          "line": 3042,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.augment_btn.clicked.connect(self.open_augmentation)"
+        },
+        {
+          "line": 3056,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Экспортировать COCO')"
+        },
+        {
+          "line": 3058,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.export_btn.clicked.connect(self.export)"
+        },
+        {
+          "line": 3060,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Имитировать отправку')"
+        },
+        {
+          "line": 3062,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.submit_btn.clicked.connect(self.submit)"
+        },
+        {
+          "line": 3064,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Качество изображения…')"
+        },
+        {
+          "line": 3065,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.image_quality_btn.clicked.connect(self.image_quality_report)"
+        },
+        {
+          "line": 3066,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Статистика локальных данных…')"
+        },
+        {
+          "line": 3067,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.dataset_stats_btn.clicked.connect(self.local_dataset_statistics)"
+        },
+        {
+          "line": 3068,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Резервная копия workspace')"
+        },
+        {
+          "line": 3069,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "backup.clicked.connect(self.backup)"
+        },
+        {
+          "line": 3071,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Проверить / восстановить копии объектов')"
+        },
+        {
+          "line": 3072,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "mirror.clicked.connect(self.mirror_workspace)"
+        },
+        {
+          "line": 3094,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "splitter.splitterMoved.connect(self._remember_workspace_splitter)"
+        },
+        {
+          "line": 3099,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.canvas.editBlocked.connect(self.status.setText)"
+        },
+        {
+          "line": 3108,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.job_progress.hide()"
+        },
+        {
+          "line": 3109,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Отменить операцию')"
+        },
+        {
+          "line": 3110,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.job_cancel.hide()"
+        },
+        {
+          "line": 3111,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.job_cancel.clicked.connect(self.cancel_job)"
+        },
+        {
+          "line": 3115,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('Escape', self.cancel_editor_action)"
+        },
+        {
+          "line": 3116,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('Return', self.confirm_editor_action)"
+        },
+        {
+          "line": 3117,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('Enter', self.confirm_editor_action)"
+        },
+        {
+          "line": 3118,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut(QKeySequence.StandardKey.Undo, lambda: self.undo_btn.click() if self.undo_btn.isEnabled() else None)"
+        },
+        {
+          "line": 3119,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut(QKeySequence.StandardKey.Redo, lambda: self.redo_btn.click() if self.redo_btn.isEnabled() else None)"
+        },
+        {
+          "line": 3120,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut(QKeySequence.StandardKey.Save, lambda: self.save_btn.click() if self.save_btn.isEnabled() else None)"
+        },
+        {
+          "line": 3121,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('F', self.canvas.reset_view)"
+        },
+        {
+          "line": 3122,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('Left', lambda: self.step_asset(-1))"
+        },
+        {
+          "line": 3123,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('Right', lambda: self.step_asset(1))"
+        },
+        {
+          "line": 3124,
+          "method": "_build_ui",
+          "kind": "shortcut",
+          "source": "self.editor_shortcut('F11', self.focus_btn.click)"
+        },
+        {
+          "line": 3129,
+          "method": "editor_shortcut",
+          "kind": "construction",
+          "source": "QShortcut(QKeySequence(key), self.canvas)"
+        },
+        {
+          "line": 3132,
+          "method": "editor_shortcut",
+          "kind": "handler",
+          "source": "shortcut.activated.connect(lambda: action() if self._job is None and self.canvas.isEnabled() and self.canvas.isVisible() else None)"
+        },
+        {
+          "line": 3289,
+          "method": "sync_tools",
+          "kind": "availability",
+          "source": "button.setEnabled(self.tool.isEnabled() and self._job is None and allowed)"
+        },
+        {
+          "line": 3333,
+          "method": "set_materials_visible",
+          "kind": "availability",
+          "source": "self.left_panel.setVisible(enabled)"
+        },
+        {
+          "line": 3337,
+          "method": "set_inspector_visible",
+          "kind": "availability",
+          "source": "self.right_panel.setVisible(enabled)"
+        },
+        {
+          "line": 3353,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.editor_toolbar.hide()"
+        },
+        {
+          "line": 3354,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.category_label.hide()"
+        },
+        {
+          "line": 3355,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.fill_label.hide()"
+        },
+        {
+          "line": 3373,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.focus_btn.show()"
+        },
+        {
+          "line": 3388,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.editor_toolbar.show()"
+        },
+        {
+          "line": 3389,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.category_label.show()"
+        },
+        {
+          "line": 3390,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.fill_label.show()"
+        },
+        {
+          "line": 3410,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.focus_btn.show()"
+        },
+        {
+          "line": 3413,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.editor_header.setVisible(not enabled)"
+        },
+        {
+          "line": 3414,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.image_title.setVisible(not enabled)"
+        },
+        {
+          "line": 3415,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.image_meta.setVisible(not enabled)"
+        },
+        {
+          "line": 3416,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.materials_btn.setEnabled(not enabled)"
+        },
+        {
+          "line": 3417,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.left_panel.setVisible(not enabled and self.materials_btn.isChecked())"
+        },
+        {
+          "line": 3418,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.inspector_btn.setEnabled(not enabled)"
+        },
+        {
+          "line": 3419,
+          "method": "set_focus_mode",
+          "kind": "availability",
+          "source": "self.right_panel.setVisible(not enabled and self.inspector_btn.isChecked())"
+        },
+        {
+          "line": 3454,
+          "method": "start_job",
+          "kind": "handler",
+          "source": "job.progress.connect(self.status.setText)"
+        },
+        {
+          "line": 3455,
+          "method": "start_job",
+          "kind": "handler",
+          "source": "job.finished.connect(self.finish_job)"
+        },
+        {
+          "line": 3457,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.splitter.setEnabled(False)"
+        },
+        {
+          "line": 3458,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.editor_toolbar.setEnabled(False)"
+        },
+        {
+          "line": 3461,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.job_progress.show()"
+        },
+        {
+          "line": 3462,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.job_cancel.setEnabled(cancellable)"
+        },
+        {
+          "line": 3463,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.job_cancel.show()"
+        },
+        {
+          "line": 3469,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.job_progress.hide()"
+        },
+        {
+          "line": 3470,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.job_cancel.hide()"
+        },
+        {
+          "line": 3471,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.splitter.setEnabled(True)"
+        },
+        {
+          "line": 3472,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.editor_toolbar.setEnabled(True)"
+        },
+        {
+          "line": 3482,
+          "method": "cancel_job",
+          "kind": "availability",
+          "source": "self.job_cancel.setEnabled(False)"
+        },
+        {
+          "line": 3490,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.job_progress.hide()"
+        },
+        {
+          "line": 3491,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.job_cancel.hide()"
+        },
+        {
+          "line": 3492,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.splitter.setEnabled(True)"
+        },
+        {
+          "line": 3493,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.editor_toolbar.setEnabled(True)"
+        },
+        {
+          "line": 3685,
+          "method": "load_asset",
+          "kind": "availability",
+          "source": "self.canvas.setEnabled(True)"
+        },
+        {
+          "line": 3692,
+          "method": "load_asset",
+          "kind": "availability",
+          "source": "self.sara_review_btn.setVisible(sara_visible)"
+        },
+        {
+          "line": 3969,
+          "method": "_apply_category_state",
+          "kind": "availability",
+          "source": "self.project_category_picker.setEnabled(self._pinned_taxonomy is not None)"
+        },
+        {
+          "line": 4093,
+          "method": "toggle_keypoints",
+          "kind": "availability",
+          "source": "self.canvas.hide()"
+        },
+        {
+          "line": 4094,
+          "method": "toggle_keypoints",
+          "kind": "availability",
+          "source": "panel.canvas.show()"
+        },
+        {
+          "line": 4097,
+          "method": "toggle_keypoints",
+          "kind": "availability",
+          "source": "self.inspector_tabs.tabBar().setEnabled(False)"
+        },
+        {
+          "line": 4129,
+          "method": "_set_keypoint_geometry_controls_enabled",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 4142,
+          "method": "_set_keypoint_geometry_controls_enabled",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 4145,
+          "method": "_set_keypoint_geometry_controls_enabled",
+          "kind": "availability",
+          "source": "widget.setEnabled(was_enabled)"
+        },
+        {
+          "line": 4148,
+          "method": "_set_keypoint_geometry_controls_enabled",
+          "kind": "availability",
+          "source": "widget.setEnabled(was_enabled)"
+        },
+        {
+          "line": 4164,
+          "method": "leave_keypoints",
+          "kind": "availability",
+          "source": "panel.canvas.hide()"
+        },
+        {
+          "line": 4166,
+          "method": "leave_keypoints",
+          "kind": "availability",
+          "source": "self.inspector_tabs.tabBar().setEnabled(True)"
+        },
+        {
+          "line": 4172,
+          "method": "leave_keypoints",
+          "kind": "availability",
+          "source": "self.canvas.show()"
+        },
+        {
+          "line": 4233,
+          "method": "object_menu",
+          "kind": "construction",
+          "source": "QMenu(self)"
+        },
+        {
+          "line": 4249,
+          "method": "object_menu",
+          "kind": "availability",
+          "source": "action.setEnabled(can_identity(self, name))"
+        },
+        {
+          "line": 4889,
+          "method": "_update_derived_details",
+          "kind": "availability",
+          "source": "self.derived_details.setVisible(visible)"
+        },
+        {
+          "line": 4907,
+          "method": "_show_derived_details",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 4919,
+          "method": "_show_derived_details",
+          "kind": "construction",
+          "source": "QPushButton('Выбрать объект')"
+        },
+        {
+          "line": 4920,
+          "method": "_show_derived_details",
+          "kind": "handler",
+          "source": "action.clicked.connect(dialog.accept)"
+        },
+        {
+          "line": 4927,
+          "method": "_show_derived_details",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть')"
+        },
+        {
+          "line": 4928,
+          "method": "_show_derived_details",
+          "kind": "handler",
+          "source": "close.clicked.connect(dialog.reject)"
+        },
+        {
+          "line": 4998,
+          "method": "update_object_actions",
+          "kind": "availability",
+          "source": "self.box_info.setVisible(bounds is not None)"
+        },
+        {
+          "line": 5005,
+          "method": "update_object_actions",
+          "kind": "availability",
+          "source": "self.obb_info.setVisible(frame is not None)"
+        },
+        {
+          "line": 5019,
+          "method": "update_object_actions",
+          "kind": "availability",
+          "source": "self.remove_btn.setEnabled(allowed)"
+        },
+        {
+          "line": 5021,
+          "method": "update_object_actions",
+          "kind": "availability",
+          "source": "self.reclassify_btn.setEnabled(allowed and self.category.currentData() in self.canvas.categories and (self.canvas.objects[index]['categoryId'] != self.category.currentData()))"
+        },
+        {
+          "line": 5026,
+          "method": "update_object_actions",
+          "kind": "availability",
+          "source": "button.setEnabled(allowed and (not self.dirty))"
+        },
+        {
+          "line": 5030,
+          "method": "update_midpoints_action",
+          "kind": "availability",
+          "source": "self.midpoints_btn.setEnabled(self.asset is not None and self._job is None and self.canvas.can_insert_midpoints(all_edges=True))"
+        },
+        {
+          "line": 5033,
+          "method": "update_midpoints_action",
+          "kind": "availability",
+          "source": "self.contour_ai_btn.setEnabled(self.can_refine_polygon_ai())"
+        },
+        {
+          "line": 5035,
+          "method": "update_midpoints_action",
+          "kind": "availability",
+          "source": "self.contour_contrast_btn.setEnabled(self.can_refine_polygon())"
+        },
+        {
+          "line": 5426,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.ai_run.setEnabled(active and self._job is None and self._ai_draft_eligible() and (not pending) and (not self.canvas.saved_intent_present or self._versioned_semantic_available()) and (self.category.currentData() is not None) and (self.canvas.ai_corner is None) and self.ai_prompt_ready())"
+        },
+        {
+          "line": 5436,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 5440,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.ai_install.setEnabled(target is not None and (not is_model_pack(spec)))"
+        },
+        {
+          "line": 5441,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.ai_import.setEnabled(target is not None)"
+        },
+        {
+          "line": 5442,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.ai_remove.setEnabled(weights_present(spec, target))"
+        },
+        {
+          "line": 5443,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.ai_accept.setEnabled(self.can_accept_ai())"
+        },
+        {
+          "line": 5447,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.mask_history_btn.setEnabled(active and self._job is None)"
+        },
+        {
+          "line": 5460,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.discard_derivative_btn.setEnabled(can_discard)"
+        },
+        {
+          "line": 5462,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.prepare_btn.setEnabled(active and self.asset['revision'] == 0 and (not self.dirty) and (not pending))"
+        },
+        {
+          "line": 5463,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.tiles_btn.setEnabled(self.prepare_btn.isEnabled() and self._job is None)"
+        },
+        {
+          "line": 5464,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.coco_import_btn.setEnabled(active and self.asset['revision'] == 0 and (self._job is None) and (not self.dirty) and (not pending) and (not self.canvas.ai_points) and (not self.canvas.ai_box) and (self.ai_proposal is None))"
+        },
+        {
+          "line": 5468,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.finish.setEnabled(editable and self.canvas.category in self.canvas.categories and (self.canvas.tool_mode == 'DRAW') and (len(self.canvas.pending) >= 3))"
+        },
+        {
+          "line": 5470,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.category.setEnabled(not pending and self._job is None)"
+        },
+        {
+          "line": 5471,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.project_category_picker.setEnabled(editable and (not pending) and (self._pinned_taxonomy is not None))"
+        },
+        {
+          "line": 5472,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.tool.setEnabled(editable and (not pending))"
+        },
+        {
+          "line": 5473,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.object_list.setEnabled(not pending and self._job is None)"
+        },
+        {
+          "line": 5474,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.overlay.setEnabled(not self.canvas.geometry_gesture_active() and self._job is None)"
+        },
+        {
+          "line": 5476,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.undo_btn.setEnabled(editable and self.canvas.can_undo())"
+        },
+        {
+          "line": 5477,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.redo_btn.setEnabled(editable and self.canvas.can_redo())"
+        },
+        {
+          "line": 5480,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.save_btn.setEnabled(editable and self.dirty and (not pending))"
+        },
+        {
+          "line": 5483,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.negative_btn.setVisible(bound is not None)"
+        },
+        {
+          "line": 5484,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.negative_btn.setEnabled(bool(bound) and (not self.canvas.saved_intent_present or self._versioned_semantic_available()) and (not self.dirty) and (not pending) and (not self.canvas.objects) and (not negative))"
+        },
+        {
+          "line": 5486,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.approve_btn.setEnabled(self.can_approve_current())"
+        },
+        {
+          "line": 5488,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.approve_btn.setEnabled(False)"
+        },
+        {
+          "line": 5490,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.augment_btn.setEnabled(augmentation_enabled and self.augmentation_entry()[0] == 'READY')"
+        },
+        {
+          "line": 5491,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.mock_augmentation_btn.setEnabled(augmentation_enabled)"
+        },
+        {
+          "line": 5496,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.export_btn.setEnabled(approved > 0 and (not self.dirty) and (not pending))"
+        },
+        {
+          "line": 5497,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.submit_btn.setEnabled(approved > 0 and (not self.dirty) and (not pending))"
+        },
+        {
+          "line": 5509,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 5520,
+          "method": "reset_material_context",
+          "kind": "availability",
+          "source": "self.canvas.setEnabled(False)"
+        },
+        {
+          "line": 5534,
+          "method": "reset_material_context",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 5551,
+          "method": "reset_material_context",
+          "kind": "availability",
+          "source": "self.sara_review_btn.setVisible(False)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/client_shell.py",
+      "class": "DemoEntry",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 77,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Настройки подключения')"
+        },
+        {
+          "line": 78,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "settings.clicked.connect(self.open_connection_settings)"
+        },
+        {
+          "line": 81,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 85,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 87,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.user.currentTextChanged.connect(self.refresh_projects)"
+        },
+        {
+          "line": 89,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Войти в MOCK и открыть проект')"
+        },
+        {
+          "line": 90,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.enter.clicked.connect(self.enter_mock)"
+        },
+        {
+          "line": 92,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('MOCK · Team Lead / Reviewer')"
+        },
+        {
+          "line": 93,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.review_button.clicked.connect(self.enter_review)"
+        },
+        {
+          "line": 95,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('MOCK · отдельный вход администратора классификатора')"
+        },
+        {
+          "line": 96,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.admin_button.clicked.connect(self.enter_taxonomy_admin)"
+        },
+        {
+          "line": 98,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('LIVE — проверка API (авторизация ещё не реализована)')"
+        },
+        {
+          "line": 99,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.live_button.clicked.connect(self.open_live_probe)"
+        },
+        {
+          "line": 101,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('LOCAL — отдельный режим (не реализовано)')"
+        },
+        {
+          "line": 102,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "local.setEnabled(False)"
+        },
+        {
+          "line": 104,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Выход')"
+        },
+        {
+          "line": 105,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(self.reject)"
+        },
+        {
+          "line": 114,
+          "method": "update_connection_mode",
+          "kind": "availability",
+          "source": "widget.setEnabled(mock)"
+        },
+        {
+          "line": 115,
+          "method": "update_connection_mode",
+          "kind": "availability",
+          "source": "self.enter.setEnabled(mock and self.project.count() > 0)"
+        },
+        {
+          "line": 116,
+          "method": "update_connection_mode",
+          "kind": "availability",
+          "source": "self.live_button.setEnabled(not mock)"
+        },
+        {
+          "line": 148,
+          "method": "refresh_projects",
+          "kind": "availability",
+          "source": "self.enter.setEnabled(self.profile.mode == 'MOCK' and self.project.count() > 0)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/client_shell.py",
+      "class": "ClientWindow",
+      "bases": [
+        "StudioWindow"
+      ],
+      "elements": [
+        {
+          "line": 185,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('На отправку · группа')"
+        },
+        {
+          "line": 188,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.family_editor_btn.clicked.connect(self.open_editor_family)"
+        },
+        {
+          "line": 190,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Предпросмотр COCO')"
+        },
+        {
+          "line": 192,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.coco_preview_btn.clicked.connect(self.open_coco_preview)"
+        },
+        {
+          "line": 199,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Задачи · Task Evidence')"
+        },
+        {
+          "line": 202,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.editor_task_btn.clicked.connect(self.open_editor_task)"
+        },
+        {
+          "line": 204,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('ISTE · контур / AI Preview')"
+        },
+        {
+          "line": 207,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.iste_btn.clicked.connect(self.open_iste_candidate)"
+        },
+        {
+          "line": 209,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('ISTE · Protect')"
+        },
+        {
+          "line": 213,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.iste_protect_btn.clicked.connect(self.toggle_iste_protect)"
+        },
+        {
+          "line": 216,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Video AI · Preview (candidate)')"
+        },
+        {
+          "line": 218,
+          "method": "_build_ui",
+          "kind": "availability",
+          "source": "self.video_preview_btn.setVisible(video_preview_ui.enabled())"
+        },
+        {
+          "line": 219,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.video_preview_btn.clicked.connect(lambda: video_preview_ui.run(self))"
+        },
+        {
+          "line": 231,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Разделы')"
+        },
+        {
+          "line": 247,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 252,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.project_selector.activated.connect(self.request_project_switch)"
+        },
+        {
+          "line": 276,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton(label)"
+        },
+        {
+          "line": 280,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, p=page: self.select_navigation(p))"
+        },
+        {
+          "line": 283,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Настройки подключения')"
+        },
+        {
+          "line": 284,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "settings.clicked.connect(lambda: ConnectionDialog(self.connection_profile, None, self, editable=False).exec())"
+        },
+        {
+          "line": 287,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Хранилище · Retention')"
+        },
+        {
+          "line": 289,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "storage.clicked.connect(self.storage_report)"
+        },
+        {
+          "line": 292,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Выйти из учётной записи')"
+        },
+        {
+          "line": 294,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "logout.clicked.connect(self.request_logout)"
+        },
+        {
+          "line": 316,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QPushButton('Обновить статус тимлида')"
+        },
+        {
+          "line": 317,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "refresh_review.clicked.connect(self.update_state)"
+        },
+        {
+          "line": 319,
+          "method": "_build_ui",
+          "kind": "construction",
+          "source": "QCheckBox('Локальный SARA · без тимлида')"
+        },
+        {
+          "line": 322,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.local_sara_toggle.toggled.connect(self.set_local_sara_generation)"
+        },
+        {
+          "line": 324,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.nav_toggle.toggled.connect(self.navigation.setVisible)"
+        },
+        {
+          "line": 325,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.pages.currentChanged.connect(lambda _: self.nav_toggle.setChecked(self.pages.currentWidget() is not self.editor_page))"
+        },
+        {
+          "line": 326,
+          "method": "_build_ui",
+          "kind": "handler",
+          "source": "self.pages.currentChanged.connect(self.sync_navigation)"
+        },
+        {
+          "line": 441,
+          "method": "storage_report",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 446,
+          "method": "storage_report",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить политику')"
+        },
+        {
+          "line": 446,
+          "method": "storage_report",
+          "kind": "handler",
+          "source": "save.clicked.connect(dialog.accept)"
+        },
+        {
+          "line": 447,
+          "method": "storage_report",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть без изменений')"
+        },
+        {
+          "line": 447,
+          "method": "storage_report",
+          "kind": "handler",
+          "source": "close.clicked.connect(dialog.reject)"
+        },
+        {
+          "line": 450,
+          "method": "storage_report",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 462,
+          "method": "storage_report",
+          "kind": "construction",
+          "source": "QPushButton('Выполнить выбранную операцию')"
+        },
+        {
+          "line": 464,
+          "method": "storage_report",
+          "kind": "availability",
+          "source": "apply.setEnabled(choices.count() > 0)"
+        },
+        {
+          "line": 470,
+          "method": "storage_report",
+          "kind": "handler",
+          "source": "apply.clicked.connect(choose)"
+        },
+        {
+          "line": 539,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 548,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.editor_task_btn.setEnabled(bool(self.asset and self.asset['status'] == 'DRAFT' and (self.asset['revision'] > 0) and (self.asset['kind'] == 'CANONICAL_IMAGE') and (not unbound) and (not managed_reason) and (self._job is None) and (not self.dirty) and (not self.canvas.has_unfinished_geometry())))"
+        },
+        {
+          "line": 558,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.iste_protect_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and self.canvas.saved_intent_present and (self._job is None) and (not self.canvas.edit_block_reason or (self.canvas.iste_chain_required and self.canvas.edit_block_reason == 'ISTE: включите Protect для редактирования v9')) and (active or (not self.dirty and (not self.canvas.has_unfinished_geometry()) and (not self.canvas._undo) and (not self.canvas._redo) and (self.asset['width'] * self.asset['height'] <= 60000000)))))"
+        },
+        {
+          "line": 585,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.iste_btn.setEnabled(bool(self.asset and self.canvas.intent_enabled and (self._job is None) and (not self.canvas.edit_block_reason) and (self.canvas.tool_mode == 'DRAW' and len(self.canvas.pending) >= 3 and (not self.canvas.pointer_capture_active()) and (self.asset['width'] * self.asset['height'] <= 2000000 or active) or ((self.asset['width'] * self.asset['height'] <= 2000000 or active) and (self.can_accept_ai() or shared)) or recover)))"
+        },
+        {
+          "line": 604,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.video_preview_btn.setEnabled(video_preview_ui.enabled() and video_preview_ui.idle(self))"
+        },
+        {
+          "line": 605,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.export_btn.setEnabled(False)"
+        },
+        {
+          "line": 606,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.submit_btn.setEnabled(False)"
+        },
+        {
+          "line": 610,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 627,
+          "method": "update_state",
+          "kind": "availability",
+          "source": "self.augment_btn.setEnabled(False)"
+        },
+        {
+          "line": 635,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QPushButton('Обновить материалы')"
+        },
+        {
+          "line": 636,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "refresh_catalog.clicked.connect(self.refresh_catalog)"
+        },
+        {
+          "line": 638,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 641,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 645,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 648,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "self.query.textChanged.connect(self.refresh_catalog)"
+        },
+        {
+          "line": 649,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "self.media.currentIndexChanged.connect(self.refresh_catalog)"
+        },
+        {
+          "line": 653,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "self.catalog.currentItemChanged.connect(self.refresh_lease)"
+        },
+        {
+          "line": 655,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QPushButton(label)"
+        },
+        {
+          "line": 656,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, a=action: self.change_lease(a))"
+        },
+        {
+          "line": 658,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 664,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QPushButton('Получить выбранные MOCK-файлы')"
+        },
+        {
+          "line": 665,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "button.clicked.connect(self.import_fixture)"
+        },
+        {
+          "line": 667,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QPushButton('Импортировать локальные фото / видео (пакет)')"
+        },
+        {
+          "line": 668,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "local.clicked.connect(self.import_local_batch)"
+        },
+        {
+          "line": 670,
+          "method": "_build_incoming",
+          "kind": "construction",
+          "source": "QPushButton('Импортировать локальное видео / извлечь кадры')"
+        },
+        {
+          "line": 671,
+          "method": "_build_incoming",
+          "kind": "handler",
+          "source": "video.clicked.connect(lambda: self._local_intake(self.video_dialog))"
+        },
+        {
+          "line": 745,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 750,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 752,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('На отправку · оригинал и производные')"
+        },
+        {
+          "line": 754,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "family.clicked.connect(self.open_outgoing_family)"
+        },
+        {
+          "line": 756,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('Экспортировать COCO ZIP')"
+        },
+        {
+          "line": 757,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.export_action.clicked.connect(self.export_from_page)"
+        },
+        {
+          "line": 759,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('Сформировать и зарегистрировать MOCK receipt')"
+        },
+        {
+          "line": 760,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.send_action.clicked.connect(self.send_from_page)"
+        },
+        {
+          "line": 762,
+          "method": "_build_outgoing",
+          "kind": "availability",
+          "source": "self.export_action.hide()"
+        },
+        {
+          "line": 763,
+          "method": "_build_outgoing",
+          "kind": "availability",
+          "source": "self.send_action.hide()"
+        },
+        {
+          "line": 764,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('COCO + метаданные выбранной проектной ревизии (локально)')"
+        },
+        {
+          "line": 765,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.semantic_export_action.clicked.connect(self.export_semantic_from_page)"
+        },
+        {
+          "line": 767,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('Зарегистрировать оригинал LOCAL_IMAGE и взять MOCK-задание')"
+        },
+        {
+          "line": 768,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "register.clicked.connect(lambda: self.register_local_from_page())"
+        },
+        {
+          "line": 770,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('Зарегистрировать оригинал LOCAL_VIDEO и взять MOCK-задание')"
+        },
+        {
+          "line": 771,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "register_video.clicked.connect(lambda: self.register_local_from_page(video=True))"
+        },
+        {
+          "line": 773,
+          "method": "_build_outgoing",
+          "kind": "construction",
+          "source": "QPushButton('Подготовить пакет v2 · MOCK Image / Video')"
+        },
+        {
+          "line": 775,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.outgoing_stage.clicked.connect(self.stage_submission)"
+        },
+        {
+          "line": 780,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.outgoing_mode.currentIndexChanged.connect(self.refresh_outgoing)"
+        },
+        {
+          "line": 781,
+          "method": "_build_outgoing",
+          "kind": "handler",
+          "source": "self.outgoing_items.currentItemChanged.connect(self.update_outgoing_actions)"
+        },
+        {
+          "line": 788,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 796,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton(title + ' —')"
+        },
+        {
+          "line": 800,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, c=code: self.select_history_status(c, checked))"
+        },
+        {
+          "line": 804,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 810,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 816,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 822,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 830,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 834,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Назад')"
+        },
+        {
+          "line": 835,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Далее')"
+        },
+        {
+          "line": 839,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 842,
+          "method": "_build_history",
+          "kind": "availability",
+          "source": "self.history_prev.setEnabled(False)"
+        },
+        {
+          "line": 843,
+          "method": "_build_history",
+          "kind": "availability",
+          "source": "self.history_next.setEnabled(False)"
+        },
+        {
+          "line": 855,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Обновить статусы')"
+        },
+        {
+          "line": 856,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_refresh.clicked.connect(self.refresh_receipts)"
+        },
+        {
+          "line": 858,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Состояние по Work ID')"
+        },
+        {
+          "line": 859,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.work_lookup_action.clicked.connect(self.lookup_work)"
+        },
+        {
+          "line": 861,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Сбросить фильтры')"
+        },
+        {
+          "line": 862,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_reset.clicked.connect(self.reset_history_filters)"
+        },
+        {
+          "line": 864,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Сверить квитанцию')"
+        },
+        {
+          "line": 865,
+          "method": "_build_history",
+          "kind": "availability",
+          "source": "self.history_reconcile.setEnabled(False)"
+        },
+        {
+          "line": 866,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_reconcile.clicked.connect(self.reconcile_history_receipt)"
+        },
+        {
+          "line": 874,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Открыть возвращённую ревизию на доработку')"
+        },
+        {
+          "line": 875,
+          "method": "_build_history",
+          "kind": "availability",
+          "source": "self.rework_action.setEnabled(False)"
+        },
+        {
+          "line": 876,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.rework_action.clicked.connect(self.open_rework)"
+        },
+        {
+          "line": 879,
+          "method": "_build_history",
+          "kind": "construction",
+          "source": "QPushButton('Открыть утверждённую ROI')"
+        },
+        {
+          "line": 880,
+          "method": "_build_history",
+          "kind": "availability",
+          "source": "self.history_open_approved.setEnabled(False)"
+        },
+        {
+          "line": 881,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_open_approved.clicked.connect(self.open_approved_roi)"
+        },
+        {
+          "line": 884,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.receipt_list.currentItemChanged.connect(self.update_history_actions)"
+        },
+        {
+          "line": 885,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.work_search.textChanged.connect(self.filter_work_history)"
+        },
+        {
+          "line": 887,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "control.currentIndexChanged.connect(self.filter_work_history)"
+        },
+        {
+          "line": 888,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_prev.clicked.connect(lambda: self.step_history(-1))"
+        },
+        {
+          "line": 889,
+          "method": "_build_history",
+          "kind": "handler",
+          "source": "self.history_next.clicked.connect(lambda: self.step_history(1))"
+        },
+        {
+          "line": 930,
+          "method": "render_history_page",
+          "kind": "availability",
+          "source": "self.history_prev.setEnabled(page.page > 1)"
+        },
+        {
+          "line": 931,
+          "method": "render_history_page",
+          "kind": "availability",
+          "source": "self.history_next.setEnabled(page.page < page.pages)"
+        },
+        {
+          "line": 1061,
+          "method": "refresh_outgoing",
+          "kind": "availability",
+          "source": "self.send_action.setEnabled(False)"
+        },
+        {
+          "line": 1062,
+          "method": "refresh_outgoing",
+          "kind": "availability",
+          "source": "self.export_action.setEnabled(False)"
+        },
+        {
+          "line": 1070,
+          "method": "update_outgoing_actions",
+          "kind": "availability",
+          "source": "self.outgoing_stage.setEnabled(bool(idle and item is not None and (not cv2d or item.data(Qt.ItemDataRole.UserRole + 1))))"
+        },
+        {
+          "line": 1071,
+          "method": "update_outgoing_actions",
+          "kind": "availability",
+          "source": "self.outgoing_family.setEnabled(not cv2d and idle)"
+        },
+        {
+          "line": 1072,
+          "method": "update_outgoing_actions",
+          "kind": "availability",
+          "source": "self.semantic_export_action.setEnabled(not cv2d and idle and (self.outgoing_items.count() > 0))"
+        },
+        {
+          "line": 1073,
+          "method": "update_outgoing_actions",
+          "kind": "availability",
+          "source": "self.outgoing_register_image.setEnabled(idle and item is not None)"
+        },
+        {
+          "line": 1074,
+          "method": "update_outgoing_actions",
+          "kind": "availability",
+          "source": "self.outgoing_register_video.setEnabled(idle and item is not None)"
+        },
+        {
+          "line": 1078,
+          "method": "refresh_receipts",
+          "kind": "availability",
+          "source": "self.rework_action.setEnabled(False)"
+        },
+        {
+          "line": 1079,
+          "method": "refresh_receipts",
+          "kind": "availability",
+          "source": "self.history_open_approved.setEnabled(False)"
+        },
+        {
+          "line": 1080,
+          "method": "refresh_receipts",
+          "kind": "availability",
+          "source": "self.history_reconcile.setEnabled(False)"
+        },
+        {
+          "line": 1091,
+          "method": "refresh_receipts",
+          "kind": "availability",
+          "source": "self.history_prev.setEnabled(False)"
+        },
+        {
+          "line": 1092,
+          "method": "refresh_receipts",
+          "kind": "availability",
+          "source": "self.history_next.setEnabled(False)"
+        },
+        {
+          "line": 1104,
+          "method": "set_exchange_action_state",
+          "kind": "availability",
+          "source": "button.setEnabled(enabled)"
+        },
+        {
+          "line": 1260,
+          "method": "_build_taxonomy",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 1263,
+          "method": "_build_taxonomy",
+          "kind": "construction",
+          "source": "QTreeWidget()"
+        },
+        {
+          "line": 1269,
+          "method": "_build_taxonomy",
+          "kind": "handler",
+          "source": "self.taxonomy_tree.currentItemChanged.connect(self.show_taxonomy_detail)"
+        },
+        {
+          "line": 1270,
+          "method": "_build_taxonomy",
+          "kind": "handler",
+          "source": "self.taxonomy_search.textChanged.connect(self.refresh_taxonomy_view)"
+        },
+        {
+          "line": 1271,
+          "method": "_build_taxonomy",
+          "kind": "construction",
+          "source": "QPushButton('Получить и проверить классификатор MOCK')"
+        },
+        {
+          "line": 1272,
+          "method": "_build_taxonomy",
+          "kind": "handler",
+          "source": "button.clicked.connect(self.download_taxonomy)"
+        },
+        {
+          "line": 1274,
+          "method": "_build_taxonomy",
+          "kind": "construction",
+          "source": "QPushButton('Открыть проверенный локальный снимок')"
+        },
+        {
+          "line": 1275,
+          "method": "_build_taxonomy",
+          "kind": "handler",
+          "source": "cached.clicked.connect(self.open_cached_taxonomy)"
+        },
+        {
+          "line": 1277,
+          "method": "_build_taxonomy",
+          "kind": "construction",
+          "source": "QPushButton('Просмотреть старый categories.json (без активации)')"
+        },
+        {
+          "line": 1278,
+          "method": "_build_taxonomy",
+          "kind": "handler",
+          "source": "legacy.clicked.connect(self.preview_donor_taxonomy)"
+        },
+        {
+          "line": 1375,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 1378,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 1383,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 1386,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "self.workspace_items.itemDoubleClicked.connect(self.open_workspace_item)"
+        },
+        {
+          "line": 1388,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Открыть выбранную ревизию в редакторе')"
+        },
+        {
+          "line": 1389,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda: self.open_workspace_item(self.workspace_items.currentItem()))"
+        },
+        {
+          "line": 1391,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Привязать классификатор / изменить метки материала')"
+        },
+        {
+          "line": 1392,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "bind.clicked.connect(self.bind_workspace_material)"
+        },
+        {
+          "line": 1394,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Атрибуты материала / объектов · сохранённая ревизия')"
+        },
+        {
+          "line": 1395,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "attributes.clicked.connect(self.workspace_attributes)"
+        },
+        {
+          "line": 1397,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Оценить качество выбранного изображения')"
+        },
+        {
+          "line": 1398,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "quality.clicked.connect(self.workspace_quality)"
+        },
+        {
+          "line": 1400,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Оценить кандидатов кадров выбранного видео')"
+        },
+        {
+          "line": 1401,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "frames.clicked.connect(self.workspace_video_curation)"
+        },
+        {
+          "line": 1404,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Назад')"
+        },
+        {
+          "line": 1405,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "previous.clicked.connect(lambda: self.workspace_move(-1))"
+        },
+        {
+          "line": 1406,
+          "method": "_build_workspace",
+          "kind": "construction",
+          "source": "QPushButton('Далее')"
+        },
+        {
+          "line": 1407,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "following.clicked.connect(lambda: self.workspace_move(1))"
+        },
+        {
+          "line": 1414,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "self.workspace_query.textChanged.connect(self.workspace_reset)"
+        },
+        {
+          "line": 1415,
+          "method": "_build_workspace",
+          "kind": "handler",
+          "source": "self.workspace_filter.currentIndexChanged.connect(self.workspace_reset)"
+        },
+        {
+          "line": 1488,
+          "method": "workspace_attributes",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 1498,
+          "method": "workspace_attributes",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 1505,
+          "method": "workspace_attributes",
+          "kind": "construction",
+          "source": "QLineEdit('' if old is None else str(old))"
+        },
+        {
+          "line": 1513,
+          "method": "workspace_attributes",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить новую ревизию')"
+        },
+        {
+          "line": 1514,
+          "method": "workspace_attributes",
+          "kind": "handler",
+          "source": "save.clicked.connect(dialog.accept)"
+        },
+        {
+          "line": 1516,
+          "method": "workspace_attributes",
+          "kind": "construction",
+          "source": "QPushButton('Отмена')"
+        },
+        {
+          "line": 1517,
+          "method": "workspace_attributes",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(dialog.reject)"
+        },
+        {
+          "line": 1684,
+          "method": "bind_workspace_material",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 1687,
+          "method": "bind_workspace_material",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 1700,
+          "method": "bind_workspace_material",
+          "kind": "handler",
+          "source": "search.textChanged.connect(filter_choices)"
+        },
+        {
+          "line": 1708,
+          "method": "bind_workspace_material",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 1715,
+          "method": "bind_workspace_material",
+          "kind": "construction",
+          "source": "QPushButton('Подтвердить (пустой выбор = не классифицирован)')"
+        },
+        {
+          "line": 1716,
+          "method": "bind_workspace_material",
+          "kind": "handler",
+          "source": "apply.clicked.connect(dialog.accept)"
+        },
+        {
+          "line": 1718,
+          "method": "bind_workspace_material",
+          "kind": "construction",
+          "source": "QPushButton('Отмена')"
+        },
+        {
+          "line": 1719,
+          "method": "bind_workspace_material",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(dialog.reject)"
+        },
+        {
+          "line": 1778,
+          "method": "_build_qc",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 1780,
+          "method": "_build_qc",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 1782,
+          "method": "_build_qc",
+          "kind": "construction",
+          "source": "QPushButton('Проверить выбранную сохранённую ревизию')"
+        },
+        {
+          "line": 1783,
+          "method": "_build_qc",
+          "kind": "handler",
+          "source": "button.clicked.connect(self.run_qc)"
+        },
+        {
+          "line": 1785,
+          "method": "_build_qc",
+          "kind": "construction",
+          "source": "QPushButton('Universal2D · задача и Preview')"
+        },
+        {
+          "line": 1787,
+          "method": "_build_qc",
+          "kind": "handler",
+          "source": "task.clicked.connect(self.open_cv2d_task)"
+        },
+        {
+          "line": 1789,
+          "method": "_build_qc",
+          "kind": "handler",
+          "source": "self.qc_items.currentItemChanged.connect(lambda *_: self.qc_checks.clear())"
+        },
+        {
+          "line": 1869,
+          "method": "_versioned_saved_mutation",
+          "kind": "availability",
+          "source": "dialog.geometry_intent_option.hide()"
+        },
+        {
+          "line": 1959,
+          "method": "save",
+          "kind": "availability",
+          "source": "dialog.geometry_intent_option.hide()"
+        },
+        {
+          "line": 2036,
+          "method": "_open_coco_preview_readonly",
+          "kind": "handler",
+          "source": "sqlite3.connect(path.absolute().as_uri() + '?mode=ro', uri=True, timeout=10, isolation_level=None)"
+        },
+        {
+          "line": 2204,
+          "method": "_open_coco_preview_readonly",
+          "kind": "availability",
+          "source": "facts_dialog.geometry_intent_option.hide()"
+        },
+        {
+          "line": 2329,
+          "method": "_open_coco_preview_readonly",
+          "kind": "construction",
+          "source": "QPushButton('Копировать JSON')"
+        },
+        {
+          "line": 2330,
+          "method": "_open_coco_preview_readonly",
+          "kind": "handler",
+          "source": "copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(result['json']))"
+        },
+        {
+          "line": 2332,
+          "method": "_open_coco_preview_readonly",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть')"
+        },
+        {
+          "line": 2333,
+          "method": "_open_coco_preview_readonly",
+          "kind": "handler",
+          "source": "close_btn.clicked.connect(dialog.accept)"
+        },
+        {
+          "line": 2364,
+          "method": "open_task_evidence",
+          "kind": "availability",
+          "source": "option.setVisible(version == 7)"
+        },
+        {
+          "line": 2379,
+          "method": "open_task_evidence",
+          "kind": "construction",
+          "source": "QTabWidget()"
+        },
+        {
+          "line": 2399,
+          "method": "open_task_evidence",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить новый черновик Task Evidence')"
+        },
+        {
+          "line": 2400,
+          "method": "open_task_evidence",
+          "kind": "handler",
+          "source": "save.clicked.connect(preview.accept)"
+        },
+        {
+          "line": 2401,
+          "method": "open_task_evidence",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть без сохранения')"
+        },
+        {
+          "line": 2402,
+          "method": "open_task_evidence",
+          "kind": "handler",
+          "source": "close.clicked.connect(preview.reject)"
+        },
+        {
+          "line": 2466,
+          "method": "_build_transfers",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 2468,
+          "method": "_build_transfers",
+          "kind": "construction",
+          "source": "QPushButton('Повторить выбранную неудачную / прерванную загрузку')"
+        },
+        {
+          "line": 2469,
+          "method": "_build_transfers",
+          "kind": "handler",
+          "source": "retry.clicked.connect(self.retry_intake)"
+        },
+        {
+          "line": 2596,
+          "method": "_build_outbox",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 2608,
+          "method": "_build_outbox",
+          "kind": "construction",
+          "source": "QPushButton(name)"
+        },
+        {
+          "line": 2609,
+          "method": "_build_outbox",
+          "kind": "handler",
+          "source": "button.clicked.connect(action)"
+        },
+        {
+          "line": 2610,
+          "method": "_build_outbox",
+          "kind": "availability",
+          "source": "button.setEnabled(False)"
+        },
+        {
+          "line": 2613,
+          "method": "_build_outbox",
+          "kind": "handler",
+          "source": "self.outbox_items.currentItemChanged.connect(self.update_outbox_actions)"
+        },
+        {
+          "line": 2698,
+          "method": "preview_staged",
+          "kind": "construction",
+          "source": "QTabWidget()"
+        },
+        {
+          "line": 2706,
+          "method": "preview_staged",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 2813,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.navigation.setEnabled(False)"
+        },
+        {
+          "line": 2814,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.project_selector.setEnabled(False)"
+        },
+        {
+          "line": 2819,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.navigation.setEnabled(self._job is None)"
+        },
+        {
+          "line": 2820,
+          "method": "start_job",
+          "kind": "availability",
+          "source": "self.project_selector.setEnabled(self._job is None)"
+        },
+        {
+          "line": 2829,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.navigation.setEnabled(self._job is None)"
+        },
+        {
+          "line": 2830,
+          "method": "finish_job",
+          "kind": "availability",
+          "source": "self.project_selector.setEnabled(self._job is None)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/client_shell.py",
+      "class": "TaxonomyAdminDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 2845,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2856,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 2857,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(callback)"
+        },
+        {
+          "line": 2859,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Активировать новую версию')"
+        },
+        {
+          "line": 2860,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.activate.clicked.connect(self.commit)"
+        },
+        {
+          "line": 2862,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Настройки ML Task Policy…')"
+        },
+        {
+          "line": 2863,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.policy_settings.clicked.connect(self.configure_task_policy)"
+        },
+        {
+          "line": 2865,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Схемы Keypoints…')"
+        },
+        {
+          "line": 2866,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "keypoints.clicked.connect(self.configure_keypoints)"
+        },
+        {
+          "line": 2868,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.identity.currentTextChanged.connect(self.refresh)"
+        },
+        {
+          "line": 2885,
+          "method": "refresh",
+          "kind": "availability",
+          "source": "self.activate.setEnabled(False)"
+        },
+        {
+          "line": 2898,
+          "method": "import_candidate",
+          "kind": "availability",
+          "source": "self.activate.setEnabled(False)"
+        },
+        {
+          "line": 2914,
+          "method": "import_candidate",
+          "kind": "availability",
+          "source": "self.activate.setEnabled(True)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/client_shell.py",
+      "class": "ReviewDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 2967,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 2972,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 2998,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 3001,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 3005,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.review_overlay.currentIndexChanged.connect(self.update_overlay)"
+        },
+        {
+          "line": 3006,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.review_objects.currentRowChanged.connect(self.update_overlay)"
+        },
+        {
+          "line": 3008,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 3018,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Принять к проверке')"
+        },
+        {
+          "line": 3019,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.claim_button.clicked.connect(self.claim_review)"
+        },
+        {
+          "line": 3022,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 3023,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, d=decision: self.decide(d))"
+        },
+        {
+          "line": 3028,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Проверка Keypoints…')"
+        },
+        {
+          "line": 3029,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "keypoints.clicked.connect(self.open_keypoints_review)"
+        },
+        {
+          "line": 3031,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Обновить очередь')"
+        },
+        {
+          "line": 3032,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "refresh.clicked.connect(self.reload)"
+        },
+        {
+          "line": 3034,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Dataset Manager · MOCK')"
+        },
+        {
+          "line": 3035,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "dataset.clicked.connect(self.open_dataset_manager)"
+        },
+        {
+          "line": 3037,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Управление проектом')"
+        },
+        {
+          "line": 3038,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "lead.clicked.connect(self.open_team_lead)"
+        },
+        {
+          "line": 3041,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.identity.currentTextChanged.connect(self.reload)"
+        },
+        {
+          "line": 3042,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.queue.currentItemChanged.connect(self.inspect)"
+        },
+        {
+          "line": 3072,
+          "method": "reset_preview",
+          "kind": "availability",
+          "source": "b.setEnabled(False)"
+        },
+        {
+          "line": 3073,
+          "method": "reset_preview",
+          "kind": "availability",
+          "source": "self.claim_button.setEnabled(False)"
+        },
+        {
+          "line": 3138,
+          "method": "inspect",
+          "kind": "availability",
+          "source": "b.setEnabled(row['decision'] == 'IN_REVIEW' and row['reviewer'] == identity if cv2d else row['decision'] in ('PENDING_REVIEW', 'IN_REVIEW'))"
+        },
+        {
+          "line": 3139,
+          "method": "inspect",
+          "kind": "availability",
+          "source": "self.claim_button.setEnabled(row['decision'] == 'PENDING_REVIEW')"
+        }
+      ]
+    },
+    {
+      "file": "desktop/connection_dialog.py",
+      "class": "ConnectionDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 18,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.timer.timeout.connect(self.timeout)"
+        },
+        {
+          "line": 26,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Включить MOCK (без сети)')"
+        },
+        {
+          "line": 28,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit(profile.server_origin)"
+        },
+        {
+          "line": 42,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Проверить HTTPS /v1/session')"
+        },
+        {
+          "line": 43,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.test_button.clicked.connect(self.probe)"
+        },
+        {
+          "line": 46,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить настройки')"
+        },
+        {
+          "line": 47,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.apply_button.clicked.connect(self.apply)"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть' if not editable else 'Отмена')"
+        },
+        {
+          "line": 50,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(self.reject)"
+        },
+        {
+          "line": 53,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.mock.toggled.connect(self.changed)"
+        },
+        {
+          "line": 54,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.origin.textChanged.connect(self.changed)"
+        },
+        {
+          "line": 55,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.mock.setEnabled(editable)"
+        },
+        {
+          "line": 57,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.apply_button.setVisible(editable)"
+        },
+        {
+          "line": 71,
+          "method": "changed",
+          "kind": "availability",
+          "source": "self.apply_button.setEnabled(self.editable)"
+        },
+        {
+          "line": 72,
+          "method": "changed",
+          "kind": "availability",
+          "source": "self.test_button.setEnabled(profile.mode == 'LIVE')"
+        },
+        {
+          "line": 75,
+          "method": "changed",
+          "kind": "availability",
+          "source": "self.apply_button.setEnabled(False)"
+        },
+        {
+          "line": 76,
+          "method": "changed",
+          "kind": "availability",
+          "source": "self.test_button.setEnabled(False)"
+        },
+        {
+          "line": 107,
+          "method": "probe",
+          "kind": "handler",
+          "source": "reply.sslErrors.connect(lambda errors: self.tls_failed(reply))"
+        },
+        {
+          "line": 108,
+          "method": "probe",
+          "kind": "handler",
+          "source": "reply.metaDataChanged.connect(lambda: self.read_status(reply))"
+        },
+        {
+          "line": 109,
+          "method": "probe",
+          "kind": "handler",
+          "source": "reply.finished.connect(lambda: self.finished(reply))"
+        },
+        {
+          "line": 111,
+          "method": "probe",
+          "kind": "availability",
+          "source": "self.test_button.setEnabled(False)"
+        },
+        {
+          "line": 149,
+          "method": "complete",
+          "kind": "availability",
+          "source": "self.test_button.setEnabled(self.candidate().mode == 'LIVE')"
+        },
+        {
+          "line": 151,
+          "method": "complete",
+          "kind": "availability",
+          "source": "self.test_button.setEnabled(False)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/cv2d_task_dialog.py",
+      "class": "TaskFactsDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 16,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Geometry Intent · явно перейти на SQLite v8 (локальный черновик)')"
+        },
+        {
+          "line": 19,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.geometry_intent_option.hide()"
+        },
+        {
+          "line": 24,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 27,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Включить текущую политику в набор Evidence')"
+        },
+        {
+          "line": 32,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 33,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 37,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.selector.currentIndexChanged.connect(self.rebuild)"
+        },
+        {
+          "line": 38,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.include.toggled.connect(self.toggle_policy)"
+        },
+        {
+          "line": 48,
+          "method": "rebuild",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 51,
+          "method": "rebuild",
+          "kind": "construction",
+          "source": "QCheckBox()"
+        },
+        {
+          "line": 55,
+          "method": "rebuild",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 102,
+          "method": "update_selection",
+          "kind": "availability",
+          "source": "self.ok.setEnabled(1 <= len(names) <= MAX_POLICIES)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/cv2d_task_dialog.py",
+      "class": "TaskPolicyAdminDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 132,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 139,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 141,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit('default')"
+        },
+        {
+          "line": 142,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 143,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 147,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 148,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 149,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit('1')"
+        },
+        {
+          "line": 153,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Проверить / Preview')"
+        },
+        {
+          "line": 153,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.preview_button.clicked.connect(self.prepare)"
+        },
+        {
+          "line": 154,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Опубликовать проверенную политику')"
+        },
+        {
+          "line": 155,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.publish_button.setEnabled(False)"
+        },
+        {
+          "line": 155,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.publish_button.clicked.connect(self.commit)"
+        },
+        {
+          "line": 157,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.existing.currentIndexChanged.connect(self.load_existing)"
+        },
+        {
+          "line": 159,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "field.currentIndexChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 160,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "field.textChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 165,
+          "method": "invalidate",
+          "kind": "availability",
+          "source": "self.mode.setEnabled(classification)"
+        },
+        {
+          "line": 165,
+          "method": "invalidate",
+          "kind": "availability",
+          "source": "self.projection.setEnabled(classification)"
+        },
+        {
+          "line": 166,
+          "method": "invalidate",
+          "kind": "availability",
+          "source": "self.root.setEnabled(self.scope.currentText() in ('EXACT', 'SUBTREE'))"
+        },
+        {
+          "line": 167,
+          "method": "invalidate",
+          "kind": "availability",
+          "source": "self.publish_button.setEnabled(False)"
+        },
+        {
+          "line": 203,
+          "method": "prepare",
+          "kind": "availability",
+          "source": "self.publish_button.setEnabled(True)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/dataset_manager.py",
+      "class": "DatasetManagerDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 47,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit('dataset')"
+        },
+        {
+          "line": 48,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 63,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 67,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 102,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(title, self)"
+        },
+        {
+          "line": 115,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(action)"
+        },
+        {
+          "line": 118,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.receipts.itemSelectionChanged.connect(self.refresh_groups)"
+        },
+        {
+          "line": 131,
+          "method": "run_task",
+          "kind": "availability",
+          "source": "control.setEnabled(False)"
+        },
+        {
+          "line": 136,
+          "method": "run_task",
+          "kind": "handler",
+          "source": "job.progress.connect(self.status.setText, Qt.ConnectionType.QueuedConnection)"
+        },
+        {
+          "line": 137,
+          "method": "run_task",
+          "kind": "handler",
+          "source": "job.finished.connect(self._finish_task, Qt.ConnectionType.QueuedConnection)"
+        },
+        {
+          "line": 151,
+          "method": "_finish_task",
+          "kind": "availability",
+          "source": "control.setEnabled(True)"
+        },
+        {
+          "line": 229,
+          "method": "refresh_groups",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 263,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 266,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 267,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 267,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 268,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 272,
+          "method": "configure_recipe",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 273,
+          "method": "configure_recipe",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(dialog.accept)"
+        },
+        {
+          "line": 273,
+          "method": "configure_recipe",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(dialog.reject)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/instance_separation_dialog.py",
+      "class": "InstanceSeparationDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 51,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Удалить последнюю точку')"
+        },
+        {
+          "line": 51,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "undo.clicked.connect(self.canvas.undo_seed)"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Предпросмотр')"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "preview.clicked.connect(self.preview)"
+        },
+        {
+          "line": 55,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Проверил границы и распределение всех пикселей; атрибуты проверю заново')"
+        },
+        {
+          "line": 57,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 58,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 58,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 59,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.changed.connect(self.invalidate)"
+        },
+        {
+          "line": 59,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.confirm.toggled.connect(self.update_accept)"
+        },
+        {
+          "line": 61,
+          "method": "update_accept",
+          "kind": "availability",
+          "source": "self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(self.result is not None and self.confirm.isChecked())"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_augmentation.py",
+      "class": "KeypointAugmentationDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 15,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Отменить')"
+        },
+        {
+          "line": 17,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.job.progress.connect(self.message.setText)"
+        },
+        {
+          "line": 18,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.job.finished.connect(self.accept)"
+        },
+        {
+          "line": 19,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.cancel.clicked.connect(self.reject)"
+        },
+        {
+          "line": 32,
+          "method": "reject",
+          "kind": "availability",
+          "source": "self.cancel.setEnabled(False)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_coco_import.py",
+      "class": "KeypointsImportDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 42,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 42,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Выбрать…')"
+        },
+        {
+          "line": 48,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "browse.clicked.connect(choose)"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "field.textChanged.connect(self._invalidate)"
+        },
+        {
+          "line": 55,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Проверить и открыть JSON')"
+        },
+        {
+          "line": 56,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Создать черновик')"
+        },
+        {
+          "line": 57,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.commit.setEnabled(False)"
+        },
+        {
+          "line": 58,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Отмена')"
+        },
+        {
+          "line": 61,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.preview.clicked.connect(self._preview)"
+        },
+        {
+          "line": 62,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.commit.clicked.connect(self._commit)"
+        },
+        {
+          "line": 63,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(self.reject)"
+        },
+        {
+          "line": 67,
+          "method": "_invalidate",
+          "kind": "availability",
+          "source": "self.commit.setEnabled(False)"
+        },
+        {
+          "line": 89,
+          "method": "_preview",
+          "kind": "availability",
+          "source": "self.commit.setEnabled(True)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_coco_preview.py",
+      "class": "KeypointsCocoPreviewDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 50,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Имена точек')"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить COCO и изображение…')"
+        },
+        {
+          "line": 54,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.export_button.clicked.connect(self._export)"
+        },
+        {
+          "line": 78,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "label.setVisible(False)"
+        },
+        {
+          "line": 79,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.labels.toggled.connect(lambda visible: [item.setVisible(visible) for item in self.label_items])"
+        },
+        {
+          "line": 79,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "item.setVisible(visible)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_dataset_manager.py",
+      "class": "KeypointDatasetManagerDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 23,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 27,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.reviewer.setEnabled(False)"
+        },
+        {
+          "line": 29,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit('keypoints-dataset')"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 33,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Обновить материалы')"
+        },
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Зафиксировать следующую версию')"
+        },
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить dataset.zip…')"
+        },
+        {
+          "line": 38,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(callback)"
+        },
+        {
+          "line": 39,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.reviewer.currentTextChanged.connect(self.reload)"
+        },
+        {
+          "line": 40,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.dataset_id.editingFinished.connect(self.refresh_version)"
+        },
+        {
+          "line": 53,
+          "method": "refresh_version",
+          "kind": "availability",
+          "source": "self.create.setEnabled(False)"
+        },
+        {
+          "line": 53,
+          "method": "refresh_version",
+          "kind": "availability",
+          "source": "self.export.setEnabled(False)"
+        },
+        {
+          "line": 60,
+          "method": "refresh_version",
+          "kind": "availability",
+          "source": "self.create.setEnabled(bool(self.rows))"
+        },
+        {
+          "line": 61,
+          "method": "refresh_version",
+          "kind": "availability",
+          "source": "self.export.setEnabled(bool(self.expected))"
+        },
+        {
+          "line": 73,
+          "method": "reload",
+          "kind": "construction",
+          "source": "QComboBox()"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_editor.py",
+      "class": "KeypointHistoryDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 38,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 39,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.observations.hide()"
+        },
+        {
+          "line": 41,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Назад')"
+        },
+        {
+          "line": 41,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Далее')"
+        },
+        {
+          "line": 44,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Восстановить выбранную…')"
+        },
+        {
+          "line": 45,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть')"
+        },
+        {
+          "line": 47,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.previous.clicked.connect(self._previous)"
+        },
+        {
+          "line": 48,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.next.clicked.connect(self._next)"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.rows.currentItemChanged.connect(self._selection_changed)"
+        },
+        {
+          "line": 50,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.restore.clicked.connect(self._accept_target)"
+        },
+        {
+          "line": 51,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.close_button.clicked.connect(self.reject)"
+        },
+        {
+          "line": 57,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.restore.setEnabled(False)"
+        },
+        {
+          "line": 57,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.previous.setEnabled(False)"
+        },
+        {
+          "line": 57,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.next.setEnabled(False)"
+        },
+        {
+          "line": 62,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.previous.setEnabled(len(self.cursors) > 1)"
+        },
+        {
+          "line": 75,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.previous.setEnabled(len(self.cursors) > 1)"
+        },
+        {
+          "line": 76,
+          "method": "_page",
+          "kind": "availability",
+          "source": "self.next.setEnabled(self.next_cursor is not None)"
+        },
+        {
+          "line": 82,
+          "method": "_selection_changed",
+          "kind": "availability",
+          "source": "self.observations.hide()"
+        },
+        {
+          "line": 95,
+          "method": "_selection_changed",
+          "kind": "availability",
+          "source": "self.observations.setVisible(self.observations.count() > 0)"
+        },
+        {
+          "line": 99,
+          "method": "_selection_changed",
+          "kind": "availability",
+          "source": "self.restore.setEnabled(self.target is not None)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_editor.py",
+      "class": "KeypointPanel",
+      "bases": [
+        "QWidget"
+      ],
+      "elements": [
+        {
+          "line": 131,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 131,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 131,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 132,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 136,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 140,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 140,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 141,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Точки')"
+        },
+        {
+          "line": 141,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Связи')"
+        },
+        {
+          "line": 141,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Метки')"
+        },
+        {
+          "line": 143,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(t)"
+        },
+        {
+          "line": 144,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(t)"
+        },
+        {
+          "line": 145,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(t)"
+        },
+        {
+          "line": 146,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('История ревизий…')"
+        },
+        {
+          "line": 148,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Проверить точки')"
+        },
+        {
+          "line": 149,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Просмотр COCO…')"
+        },
+        {
+          "line": 150,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Редактировать область Polygon/RLE…')"
+        },
+        {
+          "line": 151,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Изменить опорный прямоугольник…')"
+        },
+        {
+          "line": 153,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Экспорт проверенной COCO-ревизии…')"
+        },
+        {
+          "line": 155,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Отправить Keypoints на проверку…')"
+        },
+        {
+          "line": 157,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Экспорт датасета COCO…')"
+        },
+        {
+          "line": 159,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Импорт COCO…')"
+        },
+        {
+          "line": 160,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Предпросмотр отражения…')"
+        },
+        {
+          "line": 162,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Аугментация · Отражение…')"
+        },
+        {
+          "line": 163,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Операции аугментации…')"
+        },
+        {
+          "line": 165,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Материалы проекта…')"
+        },
+        {
+          "line": 166,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Исходное / производные…')"
+        },
+        {
+          "line": 168,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 172,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 172,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 179,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Применить атрибут')"
+        },
+        {
+          "line": 180,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Редактор Facial Expression / AU…')"
+        },
+        {
+          "line": 205,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 208,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.schema_choice.currentIndexChanged.connect(self._schema_changed)"
+        },
+        {
+          "line": 209,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.instance.currentIndexChanged.connect(self._instance_changed)"
+        },
+        {
+          "line": 210,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.slot.currentIndexChanged.connect(self._slot_changed)"
+        },
+        {
+          "line": 211,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.filter.textChanged.connect(self._filter_changed)"
+        },
+        {
+          "line": 212,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.add.clicked.connect(lambda: self._tool_changed('KP_ADD'))"
+        },
+        {
+          "line": 213,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.move.clicked.connect(lambda: self._tool_changed('KP_MOVE'))"
+        },
+        {
+          "line": 214,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.reset.clicked.connect(self._reset_slot)"
+        },
+        {
+          "line": 215,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.previous_missing.clicked.connect(lambda: self._navigate_missing(-1))"
+        },
+        {
+          "line": 216,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.next_missing.clicked.connect(lambda: self._navigate_missing(1))"
+        },
+        {
+          "line": 217,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.validate.clicked.connect(self._validate)"
+        },
+        {
+          "line": 218,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.coco_preview.clicked.connect(self._open_coco_preview)"
+        },
+        {
+          "line": 219,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.approved_export.clicked.connect(self._export_approved)"
+        },
+        {
+          "line": 220,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.submit_revision.clicked.connect(self._submit_managed)"
+        },
+        {
+          "line": 221,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.dataset_export.clicked.connect(self._export_dataset)"
+        },
+        {
+          "line": 222,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.support_edit.clicked.connect(self._edit_support)"
+        },
+        {
+          "line": 223,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.region_edit.clicked.connect(self._edit_region)"
+        },
+        {
+          "line": 224,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.coco_import.clicked.connect(self._open_coco_import)"
+        },
+        {
+          "line": 225,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.hflip_preview.clicked.connect(self._open_hflip_preview)"
+        },
+        {
+          "line": 226,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.augment.clicked.connect(lambda: self._augment())"
+        },
+        {
+          "line": 227,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.transform_menu.clicked.connect(self.open_augmentation_operations)"
+        },
+        {
+          "line": 228,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.family.clicked.connect(self._open_family)"
+        },
+        {
+          "line": 229,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.project_materials.clicked.connect(self._open_project_material)"
+        },
+        {
+          "line": 230,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.project_materials.setVisible(self.managed_base is not None)"
+        },
+        {
+          "line": 231,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.issues.activated.connect(self._jump_issue)"
+        },
+        {
+          "line": 232,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.apply.clicked.connect(self._apply)"
+        },
+        {
+          "line": 233,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.observation_field.currentIndexChanged.connect(self._observation_selected)"
+        },
+        {
+          "line": 234,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.observation_apply.clicked.connect(self._apply_observation)"
+        },
+        {
+          "line": 235,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.observation_editor.clicked.connect(self._edit_observations)"
+        },
+        {
+          "line": 236,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.undo.clicked.connect(lambda: host.history_action(self.canvas.undo))"
+        },
+        {
+          "line": 237,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.redo.clicked.connect(lambda: host.history_action(self.canvas.redo))"
+        },
+        {
+          "line": 238,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.save.clicked.connect(self._save)"
+        },
+        {
+          "line": 239,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.history.clicked.connect(self._open_history)"
+        },
+        {
+          "line": 240,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "toggle.toggled.connect(self._overlay_changed)"
+        },
+        {
+          "line": 241,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.keypointSelected.connect(self._selected)"
+        },
+        {
+          "line": 242,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.keypointResetRequested.connect(self._reset_slot)"
+        },
+        {
+          "line": 243,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.changed.connect(self._changed)"
+        },
+        {
+          "line": 243,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.pendingChanged.connect(self._sync)"
+        },
+        {
+          "line": 244,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.canvas.editBlocked.connect(self.status.setText)"
+        },
+        {
+          "line": 249,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QShortcut(QKeySequence(key), self.canvas)"
+        },
+        {
+          "line": 250,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "shortcut.activated.connect(handler)"
+        },
+        {
+          "line": 367,
+          "method": "_refresh",
+          "kind": "availability",
+          "source": "self.visibility.model().item(self.visibility.findData('NOT_APPLICABLE')).setEnabled(allow_na)"
+        },
+        {
+          "line": 423,
+          "method": "_edit_observations",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 429,
+          "method": "_edit_observations",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 430,
+          "method": "_edit_observations",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 431,
+          "method": "_edit_observations",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(dialog.accept)"
+        },
+        {
+          "line": 431,
+          "method": "_edit_observations",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(dialog.reject)"
+        },
+        {
+          "line": 450,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "widget.setEnabled(bool(selection and idle))"
+        },
+        {
+          "line": 451,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "widget.setEnabled(editable)"
+        },
+        {
+          "line": 453,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.issues.setEnabled(idle and self.issues.count() > 0)"
+        },
+        {
+          "line": 454,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.undo.setEnabled(self.canvas.can_undo())"
+        },
+        {
+          "line": 454,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.redo.setEnabled(self.canvas.can_redo())"
+        },
+        {
+          "line": 456,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "widget.setEnabled(editable and self.observation_field.count() > 0)"
+        },
+        {
+          "line": 457,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.save.setEnabled(idle and self.canvas.keypoint_dirty())"
+        },
+        {
+          "line": 458,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.history.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 459,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.coco_preview.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 460,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.approved_export.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 461,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.submit_revision.setEnabled(self.managed_base is not None and idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 462,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.dataset_export.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 463,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.project_materials.setEnabled(self.managed_base is not None and idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 464,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.region_edit.setEnabled(editable and self.region_correction)"
+        },
+        {
+          "line": 466,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.support_edit.setEnabled(editable and self.support_correction)"
+        },
+        {
+          "line": 469,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.coco_import.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 470,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.hflip_preview.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 471,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.augment.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 472,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.transform_menu.setEnabled(self.augment.isEnabled())"
+        },
+        {
+          "line": 473,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.family.setEnabled(idle and (not self.canvas.keypoint_dirty()))"
+        },
+        {
+          "line": 475,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.host.save_btn.setEnabled(self.save.isEnabled() and self.host._job is None)"
+        },
+        {
+          "line": 484,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.host.coco_preview_btn.setEnabled(self.coco_preview.isEnabled() and self.host._job is None)"
+        },
+        {
+          "line": 486,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.host.mock_augmentation_btn.setEnabled(self.augment.isEnabled())"
+        },
+        {
+          "line": 601,
+          "method": "open_augmentation_operations",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 604,
+          "method": "open_augmentation_operations",
+          "kind": "availability",
+          "source": "row.setEnabled(enabled)"
+        },
+        {
+          "line": 610,
+          "method": "open_augmentation_operations",
+          "kind": "handler",
+          "source": "row.clicked.connect(lambda checked=False, o=op: choose(o))"
+        },
+        {
+          "line": 611,
+          "method": "open_augmentation_operations",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть')"
+        },
+        {
+          "line": 611,
+          "method": "open_augmentation_operations",
+          "kind": "handler",
+          "source": "close.clicked.connect(dialog.reject)"
+        },
+        {
+          "line": 623,
+          "method": "open_augmentation_operations",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 624,
+          "method": "open_augmentation_operations",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 625,
+          "method": "open_augmentation_operations",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(form.accept)"
+        },
+        {
+          "line": 625,
+          "method": "open_augmentation_operations",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(form.reject)"
+        },
+        {
+          "line": 702,
+          "method": "_edit_region",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 702,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "button.clicked.connect(lambda checked=False, m=mode: editor.set_tool(m))"
+        },
+        {
+          "line": 705,
+          "method": "_edit_region",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 706,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "radius.valueChanged.connect(lambda value: setattr(editor, 'brush_radius', value))"
+        },
+        {
+          "line": 709,
+          "method": "_edit_region",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 709,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "button.clicked.connect(action)"
+        },
+        {
+          "line": 711,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "editor.editBlocked.connect(note.setText)"
+        },
+        {
+          "line": 712,
+          "method": "_edit_region",
+          "kind": "construction",
+          "source": "QCheckBox('Контур того же объекта; тип и назначение не изменились')"
+        },
+        {
+          "line": 714,
+          "method": "_edit_region",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 715,
+          "method": "_edit_region",
+          "kind": "availability",
+          "source": "ok.setEnabled(False)"
+        },
+        {
+          "line": 716,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "confirm.toggled.connect(ok.setEnabled)"
+        },
+        {
+          "line": 716,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(dialog.accept)"
+        },
+        {
+          "line": 716,
+          "method": "_edit_region",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(dialog.reject)"
+        },
+        {
+          "line": 746,
+          "method": "_edit_support",
+          "kind": "construction",
+          "source": "QLineEdit(str(value))"
+        },
+        {
+          "line": 748,
+          "method": "_edit_support",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 749,
+          "method": "_edit_support",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(dialog.accept)"
+        },
+        {
+          "line": 749,
+          "method": "_edit_support",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(dialog.reject)"
+        },
+        {
+          "line": 857,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 860,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QLineEdit('keypoints-dataset')"
+        },
+        {
+          "line": 862,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 864,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 867,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 871,
+          "method": "_export_dataset",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 872,
+          "method": "_export_dataset",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(dialog.accept)"
+        },
+        {
+          "line": 872,
+          "method": "_export_dataset",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(dialog.reject)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_managed_review.py",
+      "class": "ManagedKeypointsDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 20,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 21,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 23,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 25,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Просмотреть изображение и точки')"
+        },
+        {
+          "line": 26,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.preview.clicked.connect(self.inspect_image)"
+        },
+        {
+          "line": 28,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Утвердить схему MOCK')"
+        },
+        {
+          "line": 28,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Принять к проверке')"
+        },
+        {
+          "line": 29,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Утвердить MOCK')"
+        },
+        {
+          "line": 29,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Вернуть на доработку')"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Отозвать одобрение')"
+        },
+        {
+          "line": 33,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(callback)"
+        },
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Обновить')"
+        },
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "refresh.clicked.connect(self.reload)"
+        },
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.publish.setVisible(admin)"
+        },
+        {
+          "line": 36,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.policies.setVisible(admin)"
+        },
+        {
+          "line": 37,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "widget.setVisible(not admin)"
+        },
+        {
+          "line": 38,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.queue.currentRowChanged.connect(self.inspect)"
+        },
+        {
+          "line": 39,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.policies.currentIndexChanged.connect(self.sync)"
+        },
+        {
+          "line": 100,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.publish.setEnabled(bool(self.admin and policy and (policy['current'] != policy['sha'])))"
+        },
+        {
+          "line": 102,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.preview.setEnabled(verified)"
+        },
+        {
+          "line": 103,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.claim.setEnabled(bool(verified and row['state'] == 'PENDING_REVIEW'))"
+        },
+        {
+          "line": 105,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.approve.setEnabled(claimed)"
+        },
+        {
+          "line": 105,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.reject_revision.setEnabled(claimed)"
+        },
+        {
+          "line": 106,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.revoke.setEnabled(bool(verified and row['state'] == 'APPROVED'))"
+        },
+        {
+          "line": 107,
+          "method": "sync",
+          "kind": "availability",
+          "source": "self.comment.setEnabled(verified)"
+        },
+        {
+          "line": 119,
+          "method": "inspect_image",
+          "kind": "availability",
+          "source": "dialog.export_button.hide()"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_studio.py",
+      "class": "KeypointContextDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 56,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit(str(remembered.get(key, os.environ.get('MLF_KEYPOINT_ROOT', ''))))"
+        },
+        {
+          "line": 58,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Выбрать…')"
+        },
+        {
+          "line": 59,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "browse.clicked.connect(self._browse)"
+        },
+        {
+          "line": 63,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit(os.environ.get('MLF_KEYPOINT_USER', ''))"
+        },
+        {
+          "line": 64,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit(os.environ.get('MLF_KEYPOINT_PROJECT', ''))"
+        },
+        {
+          "line": 67,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit(identifier)"
+        },
+        {
+          "line": 71,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 75,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 89,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 91,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 92,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(self.reject)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/keypoint_studio.py",
+      "class": "KeypointPresetDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 164,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 173,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "combo.setEnabled(False)"
+        },
+        {
+          "line": 177,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QScrollArea()"
+        },
+        {
+          "line": 178,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Подтверждаю полноту объектов выбранных классов (иначе UNKNOWN)')"
+        },
+        {
+          "line": 182,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Предложить VFLIP / Rotation / Crop для утверждения администратором')"
+        },
+        {
+          "line": 186,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Зарегистрировать фото локально в MOCK (сохраняется при отмене)')"
+        },
+        {
+          "line": 189,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.registration.setVisible(registration_required)"
+        },
+        {
+          "line": 192,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Другие MOCK-клиенты остановлены; создать изолированную копию')"
+        },
+        {
+          "line": 194,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 197,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 197,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 198,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "combo.currentIndexChanged.connect(self._sync)"
+        },
+        {
+          "line": 199,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.offline.toggled.connect(self._sync)"
+        },
+        {
+          "line": 199,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.registration.toggled.connect(self._sync)"
+        },
+        {
+          "line": 206,
+          "method": "_sync",
+          "kind": "availability",
+          "source": "self.ok.setEnabled(bool(self.selection()) and self.offline.isChecked() and (not self.registration_required or self.registration.isChecked()))"
+        }
+      ]
+    },
+    {
+      "file": "desktop/mask_postprocess_dialog.py",
+      "class": "MaskPostprocessDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 16,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 20,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 28,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Проверил изменения; не удалены значимые мелкие объекты')"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Предпросмотр')"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(self.preview)"
+        },
+        {
+          "line": 31,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 32,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 32,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 33,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.operation.currentIndexChanged.connect(self.operation_changed)"
+        },
+        {
+          "line": 34,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.value.valueChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.confirm.toggled.connect(self.update_accept)"
+        },
+        {
+          "line": 54,
+          "method": "update_accept",
+          "kind": "availability",
+          "source": "self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(self.result is not None and self.confirm.isChecked())"
+        }
+      ]
+    },
+    {
+      "file": "desktop/preparation_dialog.py",
+      "class": "PreparationDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 115,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSpinBox()"
+        },
+        {
+          "line": 116,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "widget.valueChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 120,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "widget.valueChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 123,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Применить crop после поворота')"
+        },
+        {
+          "line": 124,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.crop.toggled.connect(self.invalidate)"
+        },
+        {
+          "line": 128,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 129,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.preset.currentTextChanged.connect(self.apply_preset)"
+        },
+        {
+          "line": 131,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Изменить размер')"
+        },
+        {
+          "line": 131,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.resize_enabled.toggled.connect(self.invalidate)"
+        },
+        {
+          "line": 133,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 133,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.fit.currentIndexChanged.connect(self.invalidate)"
+        },
+        {
+          "line": 134,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 135,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.output_profile.currentTextChanged.connect(self.apply_output_profile)"
+        },
+        {
+          "line": 137,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.crop_canvas.selected.connect(self.commit_selection)"
+        },
+        {
+          "line": 138,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Обновить исходник / поворот для Crop')"
+        },
+        {
+          "line": 138,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "refresh_crop.clicked.connect(self.refresh_crop)"
+        },
+        {
+          "line": 139,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.rotation.valueChanged.connect(self.clear_crop_view)"
+        },
+        {
+          "line": 142,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Предпросмотр')"
+        },
+        {
+          "line": 142,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(self.render_preview)"
+        },
+        {
+          "line": 143,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 144,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 144,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 147,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.crop.setEnabled(False)"
+        },
+        {
+          "line": 149,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "widget.setEnabled(False)"
+        },
+        {
+          "line": 150,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "widget.hide()"
+        },
+        {
+          "line": 152,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "label.hide()"
+        },
+        {
+          "line": 153,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "refresh_crop.hide()"
+        },
+        {
+          "line": 156,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "row.labelItem.widget().hide()"
+        },
+        {
+          "line": 194,
+          "method": "sync_crop",
+          "kind": "availability",
+          "source": "self.w.setEnabled(custom)"
+        },
+        {
+          "line": 194,
+          "method": "sync_crop",
+          "kind": "availability",
+          "source": "self.h.setEnabled(custom)"
+        },
+        {
+          "line": 210,
+          "method": "invalidate",
+          "kind": "availability",
+          "source": "self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)"
+        },
+        {
+          "line": 265,
+          "method": "render_preview",
+          "kind": "availability",
+          "source": "self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/rotation_preview_dialog.py",
+      "class": "RotationPreviewDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 40,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 41,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 41,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "buttons.rejected.connect(self.reject)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/source_family_dialog.py",
+      "class": "SourceFamilyDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 19,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QTreeWidget()"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton(title)"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "button.clicked.connect(action)"
+        },
+        {
+          "line": 50,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.tree.itemChanged.connect(self.refresh_count)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/studio_icons.py",
+      "class": "DisabledActionFeedback",
+      "bases": [
+        "QObject"
+      ],
+      "elements": [
+        {
+          "line": 136,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self._feedback_timer.timeout.connect(self._show_feedback)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/taxonomy_picker.py",
+      "class": "CategoryPicker",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 46,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QTreeWidget()"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)"
+        },
+        {
+          "line": 55,
+          "method": "__init__",
+          "kind": "availability",
+          "source": "self.ok.setEnabled(False)"
+        },
+        {
+          "line": 56,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.accepted.connect(self.accept)"
+        },
+        {
+          "line": 57,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.buttons.rejected.connect(self.reject)"
+        },
+        {
+          "line": 58,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.tree.currentItemChanged.connect(self._selection)"
+        },
+        {
+          "line": 59,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.search.textChanged.connect(lambda _: self.rebuild())"
+        },
+        {
+          "line": 65,
+          "method": "rebuild",
+          "kind": "availability",
+          "source": "self.ok.setEnabled(False)"
+        },
+        {
+          "line": 89,
+          "method": "_selection",
+          "kind": "availability",
+          "source": "self.ok.setEnabled(self.selected_id is not None)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/team_lead_dialog.py",
+      "class": "TeamLeadDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 13,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QTabWidget()"
+        },
+        {
+          "line": 16,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Загрузить фото / видео')"
+        },
+        {
+          "line": 16,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.upload.clicked.connect(self.register)"
+        },
+        {
+          "line": 17,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Обновить')"
+        },
+        {
+          "line": 17,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "refresh.clicked.connect(self.reload)"
+        },
+        {
+          "line": 18,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QLineEdit()"
+        },
+        {
+          "line": 19,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 20,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 23,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 24,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 25,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Применить допуск / назначение')"
+        },
+        {
+          "line": 25,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.apply.clicked.connect(self.change)"
+        },
+        {
+          "line": 27,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QListWidget()"
+        },
+        {
+          "line": 28,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QCheckBox('Доступ к проекту')"
+        },
+        {
+          "line": 29,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить членство')"
+        },
+        {
+          "line": 29,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.member_apply.clicked.connect(self.change_member)"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.members.currentItemChanged.connect(self.select_member)"
+        },
+        {
+          "line": 30,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.rows.currentItemChanged.connect(self.select_source)"
+        },
+        {
+          "line": 31,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.query.textChanged.connect(self.render)"
+        },
+        {
+          "line": 31,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.status_filter.currentTextChanged.connect(self.render)"
+        },
+        {
+          "line": 55,
+          "method": "select_source",
+          "kind": "availability",
+          "source": "self.apply.setEnabled(item is not None)"
+        },
+        {
+          "line": 61,
+          "method": "select_member",
+          "kind": "availability",
+          "source": "self.member_apply.setEnabled(item is not None)"
+        }
+      ]
+    },
+    {
+      "file": "desktop/video_preview_ui.py",
+      "class": "ReviewDialog",
+      "bases": [
+        "QDialog"
+      ],
+      "elements": [
+        {
+          "line": 35,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QComboBox()"
+        },
+        {
+          "line": 40,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('←')"
+        },
+        {
+          "line": 41,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('→')"
+        },
+        {
+          "line": 42,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QSlider(Qt.Orientation.Horizontal)"
+        },
+        {
+          "line": 47,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.previous_btn.clicked.connect(lambda: self.frames.setCurrentIndex(max(0, self.frames.currentIndex() - 1)))"
+        },
+        {
+          "line": 48,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.next_btn.clicked.connect(lambda: self.frames.setCurrentIndex(min(self.frames.count() - 1, self.frames.currentIndex() + 1)))"
+        },
+        {
+          "line": 49,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.timeline.valueChanged.connect(self.frames.setCurrentIndex)"
+        },
+        {
+          "line": 50,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Сохранить выбранную маску как DRAFT')"
+        },
+        {
+          "line": 51,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.accept_btn.clicked.connect(self.accept)"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "construction",
+          "source": "QPushButton('Закрыть без изменений')"
+        },
+        {
+          "line": 52,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "cancel.clicked.connect(self.reject)"
+        },
+        {
+          "line": 53,
+          "method": "__init__",
+          "kind": "handler",
+          "source": "self.frames.currentIndexChanged.connect(self.refresh)"
+        },
+        {
+          "line": 63,
+          "method": "refresh",
+          "kind": "availability",
+          "source": "self.previous_btn.setEnabled(i > 0)"
+        },
+        {
+          "line": 63,
+          "method": "refresh",
+          "kind": "availability",
+          "source": "self.next_btn.setEnabled(i + 1 < self.frames.count())"
+        },
+        {
+          "line": 68,
+          "method": "refresh",
+          "kind": "availability",
+          "source": "self.accept_btn.setEnabled(False)"
+        },
+        {
+          "line": 78,
+          "method": "refresh",
+          "kind": "availability",
+          "source": "self.accept_btn.setEnabled(proposal is not None)"
+        }
+      ]
+    }
+  ]
+}

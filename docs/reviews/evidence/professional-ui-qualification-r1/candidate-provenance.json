@@ -1,0 +1,27 @@
+{
+  "baseSha": "2743e319ee298d8ad60cb160632814563e9d3075",
+  "testedState": "uncommitted correction candidate; report sha fields identify base, NOT clean exact-SHA evidence",
+  "scope": "native cocoa Qt events and offscreen regressions; not physical human UAT",
+  "sourceSha256": {
+    "desktop/app.py": "789d7bfca20afd5a48b448d58e1793a5e08de3a8a2f5d42b51dd390226f07aa5",
+    "desktop/client_shell.py": "2ec0a0d11e5959068fd367df257c3c5775c28dda985d82cb88360aa547ce60f0",
+    "desktop/dataset_manager.py": "ceca86a7f30aa67bcc27027e2a116fe8ef5d85b31ca3bddae882797e25d222dc",
+    "scripts/qualify_ui_final.py": "95225ae5d414c862d8538780e1b307f6d36543b1ec2e1812afedffb930d3762a",
+    "tests/desktop/test_professional_workspace.py": "5c20cb48cdd8f8c34fc965bd4a4d25704c54c73cc36474e654a0081418a71d92",
+    "tests/desktop/test_ui_final.py": "aae8b1ef0a56a1a5b6a4e71570645643f2ed3bac2cde67befec2ace41f0cc370"
+  },
+  "evidenceSha256": {
+    "ai-small.json": "9d215e3a3a2182ce2024c4ef6a30193862770fb80d02204495b3645578cd06c6",
+    "ai-tiny.json": "0156d470a01e8437fdf5ad89ccb15cd688837b3ee1151438e452b9988b588123",
+    "editor-controls-after.xml": "30ed7a0767ae96b937792a7ef0997ebe8fb4d4be2d1cc757be10df2590e15203",
+    "geometry-resources-before.json": "820b172fe3785d59cc01c138c938dadd7fb5b35ee2c3f0e7985312532a148ef3",
+    "keypoints-edges.json": "ec1f4713cae05735aac0052f6fb16143a3ea5eb700a0d45afd621fef55934fb2",
+    "keypoints-slots.json": "b83749dbc52166cfcbc157c078366073d7e7bcc7baecc826cb82c7e9670e2599",
+    "native-layout-after.json": "6a2ae3fb8c7ff81543dbda5eda373169860e99af16c637ee8c5e6f8c0f8f5d6b",
+    "native-layout-before.json": "199a56043f07a0b4cd9e6981803703df27c7d19b4a75817fd3709659b8d1b5c1",
+    "native-selected.xml": "4409d50c0210ef2ae756476a09ac1c4919bd556e0084d1514234379e7fefe4e3",
+    "reviewer-after.png": "5a5ae7f184d74a245b8d05a25c7166e4b3c77a93e296adccb5ed8c6cdb84865d",
+    "reviewer-before.png": "09ba71644457a8ea131ebfb47901d49ebbe37c20d78835ae4adb3d2d5f8b78eb",
+    "ui-source-inventory.json": "519ef719f6f6477a7ed5167e7016921c911cb73bc28beb6e988e43afb92273a0"
+  }
+}

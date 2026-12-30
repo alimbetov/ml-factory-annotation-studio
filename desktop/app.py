@@ -2615,7 +2615,7 @@ class StudioWindow(QMainWindow):
         image_header.setSpacing(6)
         self.image_title.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         image_header.addWidget(self.image_title,1)
-        self.image_meta = QLabel()
+        self.image_meta = StatusLabel()
         self.image_meta.setObjectName("muted")
         self.image_meta.setWordWrap(True)
         image_header.addWidget(self.image_meta,2)
@@ -3134,6 +3134,12 @@ class StudioWindow(QMainWindow):
     def apply_theme(self,*_,persist=True):
         theme=self.theme_choice.currentData()
         self.setStyleSheet(studio_style(theme))
+        if hasattr(self,"image_meta"):
+            # Dirty/saved/revision text must never resize the drawing viewport
+            # mid-gesture. Reserve two native text lines; full text remains
+            # available through the tooltip and accessible description.
+            self.image_meta.ensurePolished()
+            self.image_meta.setFixedHeight(2*self.image_meta.fontMetrics().lineSpacing())
         refresh_icons(self,theme)
         self._compact_material_controls()
         self._compact_geometry_inspectors()
@@ -5302,7 +5308,9 @@ class StudioWindow(QMainWindow):
             records=self.studio.mask_operation_evidence(self.asset["id"],self.asset["revision"])
             dialog=QMessageBox(self);dialog.setWindowTitle("История обработки масок")
             dialog.setTextFormat(Qt.TextFormat.PlainText)
-            dialog.setText(f"Текущая ревизия: {self.asset['revision']} · операций обработки масок: {len(records)}")
+            # macOS does not display a QMessageBox window title. Keep the
+            # history scope visible in the content on every platform.
+            dialog.setText(f"История обработки масок\nТекущая ревизия: {self.asset['revision']} · операций обработки масок: {len(records)}")
             if records:
                 names={"OPEN":"Морфологическое открытие","CLOSE":"Морфологическое закрытие",
                        "ERODE":"Эрозия","DILATE":"Расширение","REMOVE_SMALL":"Удаление малых компонентов",

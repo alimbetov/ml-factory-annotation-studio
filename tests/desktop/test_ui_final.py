@@ -199,7 +199,7 @@ def test_save_success_allows_transition(ui,monkeypatch):
     assert ui.resolve_workspace_edits() and not ui.dirty
 
 
-def _assert_reviewer_compact_layout(tmp_path,theme,*,wide_actions=False):
+def _assert_reviewer_compact_layout(tmp_path,theme,*,wide_actions=False,size=(1280,800)):
     from desktop.client_shell import ReviewDialog
     from desktop.studio_theme import studio_style
     from PySide6.QtWidgets import QPushButton
@@ -218,8 +218,8 @@ def _assert_reviewer_compact_layout(tmp_path,theme,*,wide_actions=False):
             # cannot fit 1280 pixels even on a different font/platform.
             for button in actions:
                 button.setMinimumWidth(260)
-        reviewer.resize(1280,800);reviewer.show();app.processEvents();QTest.qWait(30)
-        assert (reviewer.width(),reviewer.height())==(1280,800)
+        reviewer.resize(*size);reviewer.show();app.processEvents();QTest.qWait(30)
+        assert (reviewer.width(),reviewer.height())==size
         for control in (reviewer.identity,reviewer.queue,reviewer.detail,reviewer.image,
                         reviewer.review_objects,reviewer.review_overlay,reviewer.comment,*actions):
             assert control.isVisibleTo(reviewer)
@@ -232,13 +232,15 @@ def _assert_reviewer_compact_layout(tmp_path,theme,*,wide_actions=False):
 
 
 @pytest.mark.parametrize("theme",["dark","light"])
-def test_reviewer_compact_layout(tmp_path,theme):
-    _assert_reviewer_compact_layout(tmp_path,theme)
+@pytest.mark.parametrize("size",[(1280,800),(1366,768)])
+def test_reviewer_compact_layout(tmp_path,theme,size):
+    _assert_reviewer_compact_layout(tmp_path,theme,size=size)
 
 
 @pytest.mark.parametrize("theme",["dark","light"])
-def test_reviewer_compact_layout_wide_actions(tmp_path,theme):
-    _assert_reviewer_compact_layout(tmp_path,theme,wide_actions=True)
+@pytest.mark.parametrize("size",[(1280,800),(1366,768)])
+def test_reviewer_compact_layout_wide_actions(tmp_path,theme,size):
+    _assert_reviewer_compact_layout(tmp_path,theme,wide_actions=True,size=size)
 
 
 def test_empty_incoming_actions_explain_refusal(ui,monkeypatch):
@@ -358,6 +360,16 @@ def test_editor_metadata_and_focus_controls_fit_native_1280(ui):
     assert ui.image_meta.fontMetrics().horizontalAdvance(ui.image_meta.text()) > ui.image_meta.contentsRect().width()
     assert ui.image_meta.height() >= 2*ui.image_meta.fontMetrics().lineSpacing()
     assert ui.image_meta.text() in ui.image_meta.toolTip()
+    # State messages must not move the image under the user's pointer.
+    view=ui.canvas.image_rect()
+    header_height=ui.image_meta.height()
+    for dirty in (True,False):
+        ui.dirty=dirty
+        ui.update_state()
+        QApplication.processEvents()
+        assert ui.image_meta.height()==header_height
+        assert ui.canvas.image_rect()==view
+        assert ui.image_meta.accessibleDescription()==ui.image_meta.text()
     for theme in ("dark","light"):
         ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
         ui.focus_btn.setChecked(True)

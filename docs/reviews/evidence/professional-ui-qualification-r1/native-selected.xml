@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="18" time="25.420" timestamp="2026-12-30T19:41:05.248722+05:00" hostname="Ruslans-MacBook-Air.local"><testcase classname="tests.desktop.test_ui_final" name="test_editor_metadata_and_focus_controls_fit_native_1280" time="1.409" /><testcase classname="tests.desktop.test_editor_controls_actual" name="test_move_insert_delete_via_visible_tools[normal]" time="0.580" /><testcase classname="tests.desktop.test_dataset_manager" name="test_manager_group_selector" time="0.259" /><testcase classname="tests.desktop.test_dataset_manager" name="test_dataset_actions_fit_compact_native_font" time="0.590" /><testcase classname="tests.desktop.test_professional_workspace" name="test_mask_history_empty_is_not_revision_history_and_inspector_newlines" time="0.155" /><testcase classname="tests.desktop.test_professional_workspace" name="test_mask_history_lists_verified_saved_operation" time="0.341" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_schema_selector_switches_exact_pinned_definitions[multi]" time="0.489"><failure message="assert (1440, 824) == (1440, 900)&#10;  &#10;  At index 1 diff: 824 != 900&#10;  Use -v to get more diff">prepared = (PosixPath('/private/var/folders/gc/pppv06qj3p905jsmnblh1_yc0000gn/T/pytest-of-ruslanalimbetov/pytest-78/test_schema_s...onomy","taxonomySha256":"13df324575f901096ace5ffe5ff12cefedfcbe3581973750121ad81f1e6ddf79","taxonomyVersion":"1.0.0"}')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x11a22cf20&gt;
+
+    @pytest.mark.parametrize("prepared",["multi"],indirect=True)
+    def test_schema_selector_switches_exact_pinned_definitions(prepared,monkeypatch):
+        from PySide6.QtWidgets import QApplication
+        from desktop.app import StudioWindow
+        tmp,root,session,identifier,head,_=prepared
+        from PySide6.QtCore import QSettings
+        from desktop import app as editor_module
+        monkeypatch.setattr(editor_module,"QSettings",lambda *_:QSettings(str(tmp/"isolated-theme.ini"),QSettings.Format.IniFormat))
+        app=QApplication.instance() or QApplication([])
+        window=StudioWindow(keypoint=(root,session,identifier,head["revision"],head["evidenceSha256"]))
+        panel=window.keypoint_panel
+        try:
+            window.show();app.processEvents()
+            original=deepcopy(panel.canvas.landmarks)
+            assert not hasattr(window,"left_panel")
+&gt;           _assert_keypoint_inspector_reachable(window)
+
+tests/desktop/test_keypoint_publication.py:665: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+window = &lt;desktop.app.StudioWindow(0x12fdcf300) at 0x11a07e940&gt;
+
+    def _assert_keypoint_inspector_reachable(window):
+        from PySide6.QtTest import QTest
+        from test_ui_final import _assert_scroll_controls_reachable
+        panel=window.keypoint_panel
+        original=deepcopy(panel.canvas.landmarks)
+        size,theme=window.size(),window.theme_choice.currentData()
+        try:
+            for value in ("dark","light"):
+                window.theme_choice.setCurrentIndex(window.theme_choice.findData(value))
+                for dim in ((1280,800),(1440,900)):
+                    window.resize(*dim);QTest.qWait(30)
+&gt;                   assert window.size().toTuple()==dim
+E                   assert (1440, 824) == (1440, 900)
+E                     
+E                     At index 1 diff: 824 != 900
+E                     Use -v to get more diff
+
+tests/desktop/test_keypoint_publication.py:559: AssertionError</failure></testcase><testcase classname="tests.desktop.test_keypoint_publication" name="test_joint_bbox_points_native_save_history_recovery[bbox]" time="1.238" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_joint_bbox_points_native_save_history_recovery[intent]" time="0.374" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_joint_bbox_points_native_save_history_recovery[segmentation]" time="0.367" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_managed_keypoint_policy_and_review[bootstrap-multi]" time="5.081" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[CLASSIFICATION]" time="2.836" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[OBJECT_DETECTION]" time="1.831" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[INSTANCE_SEGMENTATION]" time="1.813" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[SEMANTIC_SEGMENTATION]" time="1.816" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[ANOMALY_DETECTION]" time="1.791" /><testcase classname="tests.desktop.test_cv2d_dataset_recipe" name="test_physical_recipe_profile_and_independent_reader[ORIENTED_BOUNDING_BOX]" time="1.885" /><testcase classname="tests.desktop.test_two_role_review_smoke" name="test_two_role_review_smoke" time="1.528" /></testsuite></testsuites>

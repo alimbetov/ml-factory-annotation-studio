@@ -63,12 +63,21 @@ def capture(widget,screen,size,theme,output):
     name=f"{screen}-{size[0]}x{size[1]}-{theme}.png"
     if not pix.save(str(output/name),"PNG"):raise RuntimeError("Screenshot failed")
     actual=[widget.width(),widget.height()]
-    return dict(screen=screen,requested=list(size),actual=actual,theme=theme,dpr=pix.devicePixelRatio(),
+    return dict(screen=screen,requested=list(size),actual=actual,theme=theme,dpr=pix.devicePixelRatio(),widgetDpr=widget.devicePixelRatioF(),
                 clippedControls=clipped,missingGlyphs=sorted(set(glyphs)),screenshot=name,
                 passCriteria=actual==list(size) and not clipped and not glyphs)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("output",type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("output",type=Path)
+    p.add_argument("--sizes",nargs="+",default=[f"{w}x{h}" for w,h in SIZES],
+                   help="Exact requested logical sizes; physical window clamping remains a failure")
+    a=p.parse_args()
+    try:
+        sizes=tuple(tuple(int(v) for v in size.lower().split("x")) for size in a.sizes)
+        if len(set(sizes))!=len(sizes) or any(len(size)!=2 or min(size)<320 or max(size)>7680 for size in sizes):
+            raise ValueError
+    except ValueError:
+        p.error("sizes must be unique WIDTHxHEIGHT values between 320 and 7680")
     output=a.output.resolve();output.mkdir(parents=True,exist_ok=False)
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(output/"settings"))
@@ -78,7 +87,9 @@ def main():
             path=Path(os.environ.get("WINDIR",r"C:\Windows"))/"Fonts"/name
             if path.is_file():QFontDatabase.addApplicationFont(str(path))
     report=dict(sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
-                scope="QT_MAIN_AND_CV2D_SCREENS_NOT_PHYSICAL_UAT",status="FAIL",expected=88,rows=[])
+                scope="QT_MAIN_AND_CV2D_SCREENS_NOT_PHYSICAL_UAT",qtPlatform=app.platformName(),
+                configuredScaleFactor=os.environ.get("QT_SCALE_FACTOR","1"),
+                status="FAIL",expected=22*len(sizes)*len(THEMES),rows=[])
     authority=MockCatalog(output/"fixture")
     session=MockSession("annotator-a","plants")
     studio=DesktopStudio(workspace_for(authority.root,session));window=None;dialogs=[];video_parent=None
@@ -121,7 +132,7 @@ def main():
         dialogs.append(("video-preview",VideoReviewDialog(video_parent,results)))
         for theme in THEMES:
             window.theme_choice.setCurrentIndex(window.theme_choice.findData(theme))
-            for size in SIZES:
+            for size in sizes:
                 for name,page in pages:
                     window.open_page(page)
                     if window.pages.currentWidget() is not page:raise RuntimeError("Navigation failed "+name)
@@ -133,12 +144,13 @@ def main():
             window.hide()
             for name,dialog in dialogs:
                 dialog.setStyleSheet(studio_style(theme))
-                for size in SIZES:report["rows"].append(capture(dialog,name,size,theme,output))
+                for size in sizes:report["rows"].append(capture(dialog,name,size,theme,output))
                 dialog.hide()
         keys={(r["screen"],tuple(r["requested"]),r["theme"]) for r in report["rows"]}
-        expected={(name,size,theme) for name,_ in pages+dialogs+[("outgoing-cv2d",None)] for size in SIZES for theme in THEMES}
+        expected={(name,size,theme) for name,_ in pages+dialogs+[("outgoing-cv2d",None)] for size in sizes for theme in THEMES}
         dpr=float(os.environ.get("QT_SCALE_FACTOR","1"))
-        report["passed"]=sum(r["passCriteria"] and r["dpr"]==dpr for r in report["rows"])
+        report["passed"]=sum(r["passCriteria"] and
+            r["dpr"]==(dpr if app.platformName()=="offscreen" else r["widgetDpr"]) for r in report["rows"])
         report["status"]="PASS" if keys==expected and len(report["rows"])==report["expected"]==report["passed"] else "FAIL"
     finally:
         for _,dialog in dialogs:dialog.close()

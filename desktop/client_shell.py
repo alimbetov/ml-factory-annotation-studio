@@ -2959,6 +2959,8 @@ class ReviewDialog(QDialog):
         self.setWindowTitle("MOCK Reviewer — независимый демонстрационный сеанс")
         self.resize(1050, 720)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8,6,8,6)
+        layout.setSpacing(4)
         note=QLabel("Выберите отдельную демонстрационную роль. Это не реальная аутентификация.")
         note.setWordWrap(True)
         layout.addWidget(note)

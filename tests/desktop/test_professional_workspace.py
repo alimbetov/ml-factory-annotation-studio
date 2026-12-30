@@ -415,7 +415,7 @@ def _read_mask_history(editor,monkeypatch):
     seen=[]
     errors=[]
     def capture(dialog):
-        seen.append((dialog.windowTitle(),dialog.text(),
+        seen.append((dialog.text().splitlines()[0],dialog.text(),
                      dialog.informativeText(),dialog.detailedText()))
         return int(QMessageBox.StandardButton.Ok)
     with monkeypatch.context() as capture_scope:

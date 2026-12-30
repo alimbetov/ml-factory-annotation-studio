@@ -36,8 +36,8 @@ class DatasetManagerDialog(QDialog):
         layout = QVBoxLayout(self)
         # Compact chrome, not smaller controls: retain native font and hit
         # targets while reserving frame allowance on all three platforms.
-        layout.setContentsMargins(8,8,8,8)
-        layout.setSpacing(4)
+        layout.setContentsMargins(8,6,8,6)
+        layout.setSpacing(3)
         note = QLabel("Только независимо утверждённые ревизии. Split назначается целой группе. "
                       "PREPARATION_ONLY — обучение не разрешено. Исторические форматы исключены.")
         note.setWordWrap(True)
@@ -82,7 +82,7 @@ class DatasetManagerDialog(QDialog):
         # under native font metrics. Preserve all actions in two columns.
         actions=QGridLayout()
         actions.setHorizontalSpacing(6)
-        actions.setVerticalSpacing(4)
+        actions.setVerticalSpacing(3)
         # Native font advances can make the full two-column captions exceed
         # even 1280px. Select a concise, semantic caption using the actual
         # polished native size hint; never shrink the font or cut off text.
