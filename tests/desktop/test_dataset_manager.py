@@ -73,7 +73,8 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
     assert len(group)>30
     try:
         for pixels,wide,minimum_tracking in ((19,False,0.0),(24,False,0.0),
-                                             (24,True,0.0),(24,True,12.0),(24,True,20.0)):
+                                             (24,True,0.0),(24,True,12.0),(24,True,20.0),
+                                             (24,True,28.0),(24,True,36.0)):
             font=QFont(original)
             font.setPixelSize(pixels)  # logical pixels, independent of platform DPI
             if wide:
@@ -134,6 +135,10 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                     rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
                     assert button.isVisible() and dialog.rect().contains(rect),button.text()
                     assert button.width()>=button.sizeHint().width(),button.text()
+                warning=next(label for label in dialog.findChildren(QLabel)
+                             if label.accessibleName().startswith("Только независимо утверждённые"))
+                assert warning.toolTip()==warning.accessibleName()
+                assert warning.height()>=warning.heightForWidth(warning.width())
                 for field in (dialog.dataset_id,dialog.version):
                     rect=QRect(field.mapTo(dialog,QPoint(0,0)),field.size())
                     assert field.isVisible() and dialog.rect().contains(rect)
@@ -144,6 +149,8 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 assert viewport.rect().contains(rect),(group,rect,viewport.rect())
                 label=dialog.groups.itemWidget(dialog.groups.item(0)).findChild(QLabel)
                 assert label.toolTip()==group and label.accessibleName()==group
+                assert label.text() and label.fontMetrics().horizontalAdvance(label.text())<=label.contentsRect().width()
+                assert viewport.rect().contains(QRect(label.mapTo(viewport,QPoint(0,0)),label.size()))
                 combo.setCurrentText("TRAIN")
                 assert dialog.group_controls[group].currentText()=="TRAIN"
             finally:

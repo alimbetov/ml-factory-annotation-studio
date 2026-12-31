@@ -8,7 +8,7 @@ import zipfile
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QDialog,QLabel,QLineEdit,QSpinBox,QPushButton,QVBoxLayout,
     QHBoxLayout,QListWidget,QListWidgetItem,QComboBox,QPlainTextEdit,QFileDialog,QMessageBox,
-    QAbstractItemView,QDialogButtonBox,QFormLayout,QGridLayout)
+    QAbstractItemView,QDialogButtonBox,QFormLayout,QGridLayout,QSizePolicy)
 from backend.studio.mock_dataset import MockDatasetRegistry, MAX_ITEMS, FORMATS
 from backend.studio.mock_dataset_export import write
 from backend.studio.mock_submission import strict_json
@@ -19,6 +19,36 @@ def _group_caption(group):
     # Keep the exact group identifier in the model and tooltip; long hashes
     # must not displace the split selector from the visible list viewport.
     return group if len(group)<=16 else group[:8]+"…"+group[-6:]
+
+
+class _GroupLabel(QLabel):
+    """Display a compact group ID without imposing a list-row width."""
+    def __init__(self,group):
+        super().__init__()
+        self.caption=_group_caption(group)
+        self.setToolTip(group)
+        self.setAccessibleName(group)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+        self.setText(self.caption)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        metrics=self.fontMetrics()
+        width=self.contentsRect().width()
+        # Qt's elidedText can exceed the requested width when absolute
+        # tracking is in use. Verify the final text against the same metrics.
+        caption=self.caption
+        if metrics.horizontalAdvance(caption)>width:
+            raw=self.toolTip()
+            for count in range(min(14,len(raw)-1),-1,-1):
+                left=(count+1)//2
+                right=count//2
+                caption=raw[:left]+"…"+(raw[-right:] if right else "")
+                if metrics.horizontalAdvance(caption)<=width:
+                    break
+            else:
+                caption=""
+        self.setText(caption)
 
 
 class DatasetManagerDialog(QDialog):
@@ -41,16 +71,32 @@ class DatasetManagerDialog(QDialog):
         note = QLabel("Только независимо утверждённые ревизии. Split назначается целой группе. "
                       "PREPARATION_ONLY — обучение не разрешено. Исторические форматы исключены.")
         note.setWordWrap(True)
+        note.setToolTip(note.text())
+        note.setAccessibleName(note.text())
         layout.addWidget(note)
+        note.ensurePolished()
+        # Wrapped text also consumes vertical space; keep the entire warning
+        # readable in the compact dialog and preserve the full explanation.
+        for caption in (note.text(),
+                        "Только утверждённые ревизии. Split по группам. Без обучения и legacy.",
+                        "Ревью OK. Split группой. Без обучения. Без legacy."):
+            note.setText(caption)
+            if note.heightForWidth(904)<=100:
+                break
         row = QHBoxLayout()
         row.setSpacing(4)
         self.dataset_id = QLineEdit("dataset")
         self.version = QSpinBox()
         self.version.setRange(0,1_000_000)
-        row.addWidget(QLabel("Dataset ID"))
+        id_label=QLabel("Dataset ID")
+        id_label.setToolTip(id_label.text())
+        id_label.setAccessibleName(id_label.text())
+        self.dataset_id.setAccessibleName(id_label.text())
+        row.addWidget(id_label)
         row.addWidget(self.dataset_id)
         version_label=QLabel("Версия (0 — новая)")
         version_label.setToolTip("Текущая / ожидаемая версия (0 — новая)")
+        version_label.setAccessibleName(version_label.toolTip())
         self.version.setAccessibleName(version_label.toolTip())
         self.version.setToolTip(version_label.toolTip())
         row.addWidget(version_label)
@@ -58,8 +104,19 @@ class DatasetManagerDialog(QDialog):
         layout.addLayout(row)
         # The header has its own native width requirement independently of
         # the button grid. Keep the full label if the measured row fits.
+        # Polish every header widget before measuring; invalidate the
+        # layout after changing a caption so its cached minimum cannot win.
+        for field in (id_label,self.dataset_id,version_label,self.version):
+            field.ensurePolished()
         if row.minimumSize().width()>880:
             version_label.setText("Версия")
+            row.invalidate()
+        if row.minimumSize().width()>880:
+            id_label.setText("ID")
+            row.invalidate()
+        if row.minimumSize().width()>880:
+            version_label.setText("Вер.")
+            row.invalidate()
         self.receipts = QListWidget()
         self.receipts.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         receipts_label=QLabel("Выберите утверждённые пакеты")
@@ -89,28 +146,28 @@ class DatasetManagerDialog(QDialog):
         # even 1280px. Select a concise, semantic caption using the actual
         # polished native size hint; never shrink the font or cut off text.
         # Keep the complete action name available to accessibility and hover.
-        for index,(title,compact,short,action) in enumerate((
-                ("Загрузить утверждённые пакеты","Загрузить пакеты","Пакеты",self.load_receipts),
-                ("Выбрать все из текущей группы","Вся группа","Группа",self.select_source_group),
-                ("Создать следующую версию","Новая версия","Новая версия",self.create_version),
-                ("Keypoints · датасеты проекта…","Keypoints · датасеты","Keypoints",self.open_keypoints),
-                ("CV2D · TRAIN Pool / Split Recipe","CV2D · Split Recipe","CV2D · Split",self.configure_recipe),
-                ("CV2D · Freeze проверенный рецепт","CV2D · Freeze","CV2D · Freeze",self.freeze_recipe),
-                ("Показать выбранную версию","Показать версию","Просмотр",self.load_version),
-                ("Экспортировать версию в ZIP","Экспортировать ZIP","Экспорт ZIP",self.export_version),
-                ("Подготовить / просмотреть два файла","Два файла · Preview","Preview файлов",self.preview_delivery),
-                ("Сохранить два файла","Сохранить файлы","Сохранить",self.save_delivery),
-                ("Отправить два файла · MOCK","Отправить · MOCK","Отправить",self.send_delivery))):
+        for index,(captions,action) in enumerate((
+                (("Загрузить утверждённые пакеты","Загрузить пакеты","Пакеты"),self.load_receipts),
+                (("Выбрать все из текущей группы","Вся группа","Группа"),self.select_source_group),
+                (("Создать следующую версию","Новая версия","Создать"),self.create_version),
+                (("Keypoints · датасеты проекта…","Keypoints · датасеты","Keypoints","Точки"),self.open_keypoints),
+                (("CV2D · TRAIN Pool / Split Recipe","CV2D · Split Recipe","CV2D · Split","Split"),self.configure_recipe),
+                (("CV2D · Freeze проверенный рецепт","CV2D · Freeze","Freeze"),self.freeze_recipe),
+                (("Показать выбранную версию","Показать версию","Просмотр","Версии"),self.load_version),
+                (("Экспортировать версию в ZIP","Экспортировать ZIP","Экспорт ZIP","ZIP"),self.export_version),
+                (("Подготовить / просмотреть два файла","Два файла · Preview","Preview файлов","Preview"),self.preview_delivery),
+                (("Сохранить два файла","Сохранить файлы","Сохранить","Запись"),self.save_delivery),
+                (("Отправить два файла · MOCK","Отправить · MOCK","Отправить","Послать"),self.send_delivery))):
+            title=captions[0]
             button = QPushButton(title,self)
             button.setAccessibleName(title)
             button.setToolTip(title if action!=self.select_source_group else
                               "Выбрать все утверждённые пакеты из группы текущей строки")
             button.ensurePolished()
             actions.addWidget(button,index//2,index%2)
-            # Evaluate *both* alternatives after parenting/polishing, not
-            # just the full caption. Native style margins and wide compact
-            # glyphs can otherwise inflate a column beyond its width budget.
-            for caption in (title,compact,short):
+            # Evaluate every semantic caption after parenting/polishing.
+            # Even the old "short" captions can exceed the column budget.
+            for caption in captions:
                 button.setText(caption)
                 if button.sizeHint().width()<=425:
                     break
@@ -224,9 +281,7 @@ class DatasetManagerDialog(QDialog):
             from PySide6.QtWidgets import QWidget
             widget = QWidget()
             row = QHBoxLayout(widget)
-            label=QLabel(_group_caption(group))
-            label.setToolTip(group)
-            label.setAccessibleName(group)
+            label=_GroupLabel(group)
             row.addWidget(label,1)
             combo = QComboBox()
             combo.addItems(["UNASSIGNED","TRAIN","VAL","TEST"])
