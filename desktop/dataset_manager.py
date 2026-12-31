@@ -99,13 +99,14 @@ class DatasetManagerDialog(QDialog):
         # readable in the compact dialog and preserve the full explanation.
         for caption in (note.text(),
                         "Только утверждённые ревизии. Split по группам. Без обучения и legacy.",
-                        "Ревью OK. Split группой. Без обучения. Без legacy."):
+                        "Ревью OK. Split группой. Без обучения. Без legacy.",
+                        "Только подготовка. Без обучения."):
             note.setText(caption)
             if note.heightForWidth(compact_width)<=100:
                 break
         # A word-wrapped QLabel's minimumSizeHint is only one line on some
         # native styles. Reserve its actual wrapped height at the target
-        # width, even when the shortest semantic warning needs >100 px.
+        # width, including the final compact caption.
         note.setMinimumHeight(note.heightForWidth(compact_width))
         row = QGridLayout()
         row.setSpacing(4)
@@ -219,15 +220,20 @@ class DatasetManagerDialog(QDialog):
             button.clicked.connect(action)
             self.controls.append(button)
         layout.addLayout(actions)
-        # Scrollable details need not reserve a native multi-line editor's
-        # default minimum when the warning and controls consume the height.
-        # Retain at least one full native text line and frame; keep the split
-        # list and all buttons at their original minimum sizes.
-        if layout.minimumSize().height()>690:
-            self.detail.ensurePolished()
-            self.detail.setMinimumHeight(self.detail.fontMetrics().lineSpacing()
-                                         +2*self.detail.frameWidth()+8)
-            layout.invalidate()
+        # Share a row under vertical pressure. Keep the split controls at
+        # full width and preserve native minima for both scrolling views.
+        # Include the status line before the worker populates its label.
+        self.status.setMinimumHeight(self.status.fontMetrics().height())
+        if layout.minimumSize().height()+self.status.fontMetrics().lineSpacing()>720:
+            index=layout.indexOf(self.receipts)
+            layout.removeWidget(self.receipts)
+            layout.removeWidget(self.detail)
+            views=QHBoxLayout()
+            views.setSpacing(layout.spacing())
+            views.addWidget(self.receipts,3)
+            views.addWidget(self.detail,2)
+            layout.insertLayout(index,views)
+        self.detail.setAccessibleName("Сведения о датасете")
         self.receipts.itemSelectionChanged.connect(self.refresh_groups)
         self.load_receipts()
 

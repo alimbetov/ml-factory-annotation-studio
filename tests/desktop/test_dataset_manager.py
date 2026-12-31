@@ -112,7 +112,10 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 item.setSelected(True)
                 assert item.data(Qt.ItemDataRole.UserRole)[2]==group
                 assert group in item.toolTip()
-                assert dialog.width()<=1200 and dialog.height()<=720
+                assert dialog.width()<=1200 and dialog.height()<=720,(
+                    pixels,wide,minimum_tracking,dialog.minimumSizeHint().toTuple(),
+                    [dialog.layout().itemAt(i).minimumSize().toTuple()
+                     for i in range(dialog.layout().count())])
                 buttons=dialog.findChildren(QPushButton)
                 assert len(buttons)==11
                 assert all(button.text() for button in buttons)
@@ -164,6 +167,20 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 assert viewport.rect().contains(QRect(label.mapTo(viewport,QPoint(0,0)),label.size()))
                 combo.setCurrentText("TRAIN")
                 assert dialog.group_controls[group].currentText()=="TRAIN"
+                if minimum_tracking==36.0:
+                    # Simulate the extra vertical cost of taller native controls
+                    # after all unchanged native assertions have passed.
+                    for button in buttons:
+                        button.setMinimumHeight(max(44,button.minimumSizeHint().height()))
+                    dialog.resize(920,720)
+                    app.processEvents()
+                    assert dialog.size().toTuple()==(920,720)
+                    assert warning.height()>=warning.heightForWidth(warning.width())
+                    assert dialog.detail.isVisible() and dialog.detail.viewport().height()>=dialog.detail.fontMetrics().height()
+                    assert not dialog.receipts.geometry().intersects(dialog.detail.geometry())
+                    assert viewport.rect().contains(QRect(combo.mapTo(viewport,QPoint(0,0)),combo.size()))
+                    assert all(dialog.rect().contains(QRect(b.mapTo(dialog,QPoint(0,0)),b.size()))
+                               for b in buttons)
             finally:
                 dialog.close()
                 dialog.deleteLater()
