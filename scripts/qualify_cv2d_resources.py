@@ -102,11 +102,11 @@ def measure_editor(output):
             observed[0]=max(observed[0],process.memory_info().rss)
     sampler=threading.Thread(target=sample,daemon=True)
     sampler.start()
-    report={"scope":"actual offscreen Canvas; geometry-only; no AI engine",
+    report={"scope":"actual Qt Canvas; geometry-only; no AI engine","qtPlatform":app.platformName(),
             "sha":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
             "platform":platform.platform(),"cpu":platform.processor() or platform.machine(),
             "logicalCpu":os.cpu_count(),"hostRamBytes":psutil.virtual_memory().total,
-            "viewport":[1440,900],"devicePixelRatio":canvas.devicePixelRatioF(),
+            "requestedViewport":[1440,900],"viewport":[canvas.width(),canvas.height()],"devicePixelRatio":canvas.devicePixelRatioF(),
             "width":w,"height":h,"objects":200,"maxPolygonVertices":5000,
             "historyTarget":50,"baselineRssBytes":baseline,"sampleIntervalMs":5}
     errors=[]
@@ -222,7 +222,7 @@ def measure_editor(output):
         report["qtReleaseSamples"]=len(release_ms)
         report["qtPreviewToPaintP95Ms"]=p95(preview_ms)
         report["qtReleaseToPaintP95Ms"]=p95(release_ms)
-        report["qtTimingScope"]="QTest event dispatch through offscreen Canvas to completed paint; not physical display"
+        report["qtTimingScope"]="QTest event dispatch through Qt Canvas to completed paint; not physical display"
         if report["qtPreviewToPaintP95Ms"]>100:errors.append("QT_PREVIEW_P95")
         if report["qtReleaseToPaintP95Ms"]>100:errors.append("QT_RELEASE_P95")
         paint_phase('qt_vertex_drag',start_paint)

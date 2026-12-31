@@ -1,0 +1,36 @@
+F
+=================================== FAILURES ===================================
+_____ test_dense_vertex_cache_fits_retina_budget_and_matches_direct[pan0] ______
+
+canvas = <desktop.app.Canvas(0x10ef75a80, name="canvas") at 0x10e68a880>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10e698dd0>
+pan = (0.0, 0.0)
+
+    @pytest.mark.parametrize("pan",[(0.,0.),(13.25,-9.75),(-650.,0.)])
+    def test_dense_vertex_cache_fits_retina_budget_and_matches_direct(canvas,monkeypatch,pan):
+        import math
+    
+        canvas.resize(1440,900)
+        canvas.image=QImage(6000,4000,QImage.Format.Format_RGB32)
+        canvas.image.fill(0xff305070)
+        points=[[3000+600*math.cos(i*2*math.pi/5000),2000+600*math.sin(i*2*math.pi/5000)]
+                for i in range(5000)]
+        canvas.objects=[{"id":"complex","categoryId":"class-1","points":points}]
+        canvas.set_overlay("POLYGON",0)
+        canvas.set_tool("MOVE")
+        canvas.pan=QPointF(*pan)
+        canvas.show()
+        QApplication.instance().processEvents()
+        before=copy.deepcopy(canvas.objects)
+        for selected in (-1,0,4999):
+            canvas.vertex_index=selected
+            actual=canvas.grab().toImage()
+>           raster=canvas._paint_cache["vertices"][1]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'vertices'
+
+tests/desktop/test_professional_polygon_editor.py:564: KeyError
+=========================== short test summary info ============================
+FAILED tests/desktop/test_professional_polygon_editor.py::test_dense_vertex_cache_fits_retina_budget_and_matches_direct[pan0]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 91 deselected in 1.13s

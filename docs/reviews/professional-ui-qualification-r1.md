@@ -1,6 +1,6 @@
 # Universal2D professional UI qualification R1
 
-Status: **IN QUALIFICATION; Release Candidate admission OPEN**. Source: `2743e319ee298d8ad60cb160632814563e9d3075`, main. Corrections below belong to the introducing commit. This report records actual execution, not complete physical UAT.
+Status: **IN QUALIFICATION; Release Candidate admission OPEN**. Source: `2743e319ee298d8ad60cb160632814563e9d3075`, main. Initial UI correction: `b4d9c12dafa267b16b6917d36e1542887e3b520a` (pushed). This report records actual execution, not complete physical UAT.
 
 ## Corrections
 
@@ -52,8 +52,27 @@ Earlier material-header and Focus evidence remains in [the native interface audi
 | U7 image/video/scientific | Scientific TIFF/DICOM native admission remains HOLD under current contracts; no importer enabled. Remaining actual video/large-image routes must be recorded. |
 | U8–U9 workflow/export | Native MOCK two-role and all six retained recipe profiles pass; production authentication and independent human review remain open. |
 | U10 platforms | Native cocoa 1280×800 and 1366×768/DPR2 completed. Other sizes/scales and Windows/Linux physical qualification not claimed. `qualify_ui_final --sizes` adds explicit requested-size coverage; native DPR compared to actual widget DPR, offscreen scale gate unchanged. |
-| U11 resources | Keypoints thresholds observed; geometry stress reproduces complex-polygon paint p95 84.793 ms >33 ms (AS-DEF-109). Input, history and RSS within limits. This prevents RC admission. Long-duration soak not completed. |
+| U11 resources | Keypoints thresholds observed; initial geometry stress reproduced complex-polygon paint p95 84.793 ms >33 ms (AS-DEF-109). Corrected candidate results below; long-duration soak and physical reference-host matrix remain open. |
 
 SLA retained from existing Geometry/Keypoints contracts: paint ≤33 ms, input ≤100 ms, history ≤256 MiB, overlay ≤512 MiB, incremental RSS ≤768 MiB. No threshold relaxed.
 
 Baseline CI: [Desktop run 52564334887](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/52564334887), exact source SHA above; Windows/Linux editor failures reproduced locally. Cancelled macOS execution is incomplete evidence. No candidate CI PASS is implied before an exact-SHA run finishes.
+
+## Dense polygon correction — AS-DEF-109
+
+Base: `b4d9c12dafa267b16b6917d36e1542887e3b520a`; fix: introducing commit. [Source/evidence provenance](evidence/professional-ui-qualification-r1/cache-candidate-provenance.json). Initial correction CI is [Desktop 52796042988](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/52796042988); three jobs were queued when inspected, not qualified.
+
+Confirmed root cause: source and vertex full-viewport rasters together exceed the existing 32 MiB display-cache subdivision on Retina. The fallback redraws 5000 handles every frame. Cache the visible handle bounding rectangle at exact physical-pixel alignment; coordinate labels retain their existing path. Shared32 MiB/512 MiB limits, all vertices, hit targets, authoritative geometry, Undo/Redo and output bytes remain unchanged. No sampling or simplification.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Complex polygon paint p95 | 84.793 ms | **15.320 ms** |
+| Overall paint p95 | 84.793 ms | **14.101 ms** |
+| Direct mutation→paint p95 | 46.742 ms | 46.788 ms |
+| Qt vertex release→paint p95 | 52.925 ms | 53.166 ms |
+| Retained history | 58,235,365 bytes | 58,235,365 bytes |
+| Incremental native peak RSS | 174.031 MiB | 204.563 MiB |
+
+[Before JSON](evidence/professional-ui-qualification-r1/geometry-resources-before.json), [after JSON](evidence/professional-ui-qualification-r1/geometry-resources-after.json). Both are isolated native cocoa DPR2 runs on the same 16 GiB Mac. The old runner incorrectly called native execution offscreen and recorded requested viewport as actual; the updated runner records actual platform and viewport1440×822 separately from requested1440×900. Before actual viewport was not recorded; no full-resolution physical qualification is inferred. After all existing resource predicates passed; synchronous completed-paint timing is not physical event-to-display latency.
+
+Regression evidence: new bounded-cache test fails before at DPR2 (`KeyError: vertices`, allocation rejected), passes after. Full professional polygon suite: [94 PASS at100%](evidence/professional-ui-qualification-r1/polygon-100.xml), [94 PASS at200%](evidence/professional-ui-qualification-r1/polygon-retina.xml). [11 native cache/Keypoints sibling cases PASS](evidence/professional-ui-qualification-r1/cache-native.xml). Pixel equality checks compare bounded raster with the retained full-viewport raster at neutral/fractional/clipped pan and first/last selected handles; zero additional changed pixels. Existing premultiplied-raster versus direct RGB32 rounding (maximum4 channel units in diagnostic) is not caused by this correction. Retained mutation, Undo, content invalidation and budget-fallback checks pass. All results in this paragraph are candidate-tree evidence, not clean exact-SHA CI or independent admission.

@@ -1,0 +1,16 @@
+{
+  "baseSha": "b4d9c12dafa267b16b6917d36e1542887e3b520a",
+  "testedState": "uncommitted cache correction candidate; base SHA is not clean candidate evidence",
+  "sourceSha256": {
+    "desktop/app.py": "cb80fc0ac6b5d848806da387008cb542cc2c3e9057a2485d32476dce5614084f",
+    "scripts/qualify_cv2d_resources.py": "7670e6a9ab60c27c96dc9787146eccaa25c90adf2e3b1bdc101078f1cb4828d4",
+    "tests/desktop/test_professional_polygon_editor.py": "db8754716a0d8bb20b4bc69f3d81579e944a89901342745271496bffa35eadee"
+  },
+  "evidenceSha256": {
+    "geometry-resources-after.json": "274f24dfa8f3e6d18365ee72bff0d48046092865ffb56c9a5ea2441ba1e5a081",
+    "polygon-100.xml": "a5895a8ed6cb32ee10c552de67ebc7e7348a765b1ae8371f723e5bc085b05b07",
+    "polygon-retina.xml": "76f92aee7a7ec8aed226a7add41b25535133103cbf20dffd205a179b2800c499",
+    "cache-native.xml": "6b4d7bab97ad27fadbc0afff5507400080b42011e04c4eceaa3f1e8dd1de1e88",
+    "dense-cache-before.log": "fae377534fec5fc5a0b9b36daf326ddd709c6cb569b60afddedbc4bef537ab94"
+  }
+}

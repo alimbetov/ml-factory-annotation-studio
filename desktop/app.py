@@ -1502,7 +1502,7 @@ class Canvas(KeypointCanvasMixin, QWidget):
         # instance. This is a subdivision of the existing overlay budget.
         return self.PAINT_CACHE_BYTES * (2 if self.keypoint_context is not None else 1)
 
-    def _draw_cached_layer(self,painter,slot,content_key,draw,*,opaque_rect=None):
+    def _draw_cached_layer(self,painter,slot,content_key,draw,*,opaque_rect=None,bounds=None):
         """Reuse a bounded viewport raster, never an authoritative image/mask.
 
         Same logical viewport, DPR, source content and paint properties only.
@@ -1517,6 +1517,17 @@ class Canvas(KeypointCanvasMixin, QWidget):
             # margins or alpha blending on this opaque source-only cache.
             origin=opaque_rect.topLeft()
             w,h=round(opaque_rect.width()*dpr),round(opaque_rect.height()*dpr)
+        elif bounds is not None:
+            # Sparse handles need only their visible bounds, not another full
+            # Retina viewport. Keep physical-pixel alignment and the existing
+            # shared byte limit; never reduce points or their hit targets.
+            visible=bounds.intersected(QRectF(self.rect()))
+            if visible.isEmpty():
+                self._paint_cache.pop(slot,None)
+                return
+            x,y=math.floor(visible.left()*dpr),math.floor(visible.top()*dpr)
+            origin=QPointF(x/dpr,y/dpr)
+            w,h=math.ceil(visible.right()*dpr)-x,math.ceil(visible.bottom()*dpr)-y
         key=(w,h,dpr,content_key,painter.opacity(),painter.renderHints(),painter.font(),
              origin.x(),origin.y(),opaque_rect is not None)
         cached=self._paint_cache.get(slot)
@@ -1713,7 +1724,10 @@ class Canvas(KeypointCanvasMixin, QWidget):
                 if len(points)>128:
                     key=(tuple(tuple(p) for p in points),left,top,scale_x,scale_y,
                          self.vertex_index,self.show_coordinates,pen)
-                    self._draw_cached_layer(painter,"vertices",key,draw_vertices)
+                    # Radius 4.5 + half the 3.5-px pen + antialiasing. Labels
+                    # can extend beyond handles, so retain their original path.
+                    bounds=None if self.show_coordinates else mapped_points.boundingRect().adjusted(-8,-8,8,8)
+                    self._draw_cached_layer(painter,"vertices",key,draw_vertices,bounds=bounds)
                     # Preserve original painter state for subsequent overlays.
                     painter.setBrush(QColor("#ff5555") if self.vertex_index==len(points)-1 else QColor("#ffffff"))
                 else:

@@ -542,6 +542,61 @@ def test_display_cache_preserves_source_pixels_and_invalidates_view(canvas,monke
     assert not canvas._paint_cache
 
 
+@pytest.mark.parametrize("pan",[(0.,0.),(13.25,-9.75),(-650.,0.)])
+def test_dense_vertex_cache_fits_retina_budget_and_matches_direct(canvas,monkeypatch,pan):
+    import math
+
+    canvas.resize(1440,900)
+    canvas.image=QImage(6000,4000,QImage.Format.Format_RGB32)
+    canvas.image.fill(0xff305070)
+    points=[[3000+600*math.cos(i*2*math.pi/5000),2000+600*math.sin(i*2*math.pi/5000)]
+            for i in range(5000)]
+    canvas.objects=[{"id":"complex","categoryId":"class-1","points":points}]
+    canvas.set_overlay("POLYGON",0)
+    canvas.set_tool("MOVE")
+    canvas.pan=QPointF(*pan)
+    canvas.show()
+    QApplication.instance().processEvents()
+    before=copy.deepcopy(canvas.objects)
+    original=canvas._draw_cached_layer
+    def full_viewport(*args,**kwargs):
+        kwargs.pop("bounds",None)
+        return original(*args,**kwargs)
+    def assert_original_raster(actual):
+        # Compare exact pixels with the retained full-viewport Qt raster.
+        # Premultiplied handle raster vs direct RGB32 has existing <=4-channel
+        # rounding differences. Cropping must add no further pixel change.
+        with monkeypatch.context() as reference:
+            reference.setattr(canvas,"_draw_cached_layer",full_viewport)
+            # Reference-only allowance materializes the old full viewport at
+            # DPR2. Production above must still fit the unchanged 32 MiB.
+            reference.setattr(canvas,"PAINT_CACHE_BYTES",64*1024*1024)
+            canvas._paint_cache.clear()
+            assert canvas.grab().toImage()==actual
+        canvas._paint_cache.clear()
+    for selected in (-1,0,4999):
+        canvas.vertex_index=selected
+        actual=canvas.grab().toImage()
+        raster=canvas._paint_cache["vertices"][1]
+        assert raster.width()<canvas.width()*canvas.devicePixelRatioF()/2
+        assert raster.height()<canvas.height()*canvas.devicePixelRatioF()/2
+        assert canvas._display_cache_bytes()<=canvas.PAINT_CACHE_BYTES
+        canvas.grab()
+        assert canvas._paint_cache["vertices"][1] is raster
+        assert_original_raster(actual)
+        assert canvas.objects==before and not canvas._undo
+    # Coordinate labels keep the original unbounded raster/direct fallback;
+    # only handle-only layers use the bounded allocation.
+    canvas.show_coordinates=True
+    calls=[]
+    def capture(*args,**kwargs):
+        if args[1]=="vertices":calls.append(kwargs.get("bounds"))
+        return original(*args,**kwargs)
+    monkeypatch.setattr(canvas,"_draw_cached_layer",capture)
+    canvas.grab()
+    assert calls and all(bounds is None for bounds in calls)
+
+
 def test_display_cache_vertex_mutation_and_overlay_budget(canvas,monkeypatch):
     import math
     points=[[300+90*math.cos(i*2*math.pi/256),200+90*math.sin(i*2*math.pi/256)]

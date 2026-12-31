@@ -1,0 +1,110 @@
+{
+  "scope": "actual Qt Canvas; geometry-only; no AI engine",
+  "qtPlatform": "cocoa",
+  "sha": "b4d9c12dafa267b16b6917d36e1542887e3b520a",
+  "platform": "macOS-15.6-arm64-arm-64bit",
+  "cpu": "arm",
+  "logicalCpu": 8,
+  "hostRamBytes": 17179869184,
+  "requestedViewport": [
+    1440,
+    900
+  ],
+  "viewport": [
+    1440,
+    822
+  ],
+  "devicePixelRatio": 2.0,
+  "width": 10000,
+  "height": 6000,
+  "objects": 200,
+  "maxPolygonVertices": 5000,
+  "historyTarget": 50,
+  "baselineRssBytes": 460013568,
+  "sampleIntervalMs": 5,
+  "denseRleEncodedBytes": 950000,
+  "paintPhases": {
+    "direct_mutation": {
+      "samples": 50,
+      "p95Ms": 13.622749946080148
+    },
+    "qt_vertex_drag": {
+      "samples": 150,
+      "p95Ms": 13.573417090810835
+    },
+    "qt_box_move": {
+      "samples": 60,
+      "p95Ms": 12.995874974876642
+    },
+    "qt_obb_move": {
+      "samples": 60,
+      "p95Ms": 13.678499963134527
+    },
+    "complex_polygon": {
+      "samples": 20,
+      "p95Ms": 15.319917001761496
+    },
+    "dense_mask": {
+      "samples": 20,
+      "p95Ms": 7.313207956030965
+    }
+  },
+  "historyEntries": 50,
+  "historySerializedBytes": 58233200,
+  "qtPressSamples": 50,
+  "qtPressToPaintP95Ms": 15.469082980416715,
+  "qtPreviewSamples": 50,
+  "qtReleaseSamples": 50,
+  "qtPreviewToPaintP95Ms": 15.925791929475963,
+  "qtReleaseToPaintP95Ms": 53.166457917541265,
+  "qtTimingScope": "QTest event dispatch through Qt Canvas to completed paint; not physical display",
+  "historyEntriesAfterQt": 50,
+  "historySerializedBytesAfterQt": 58234401,
+  "shapeGesturePhases": {
+    "BOX": {
+      "pressSamples": 20,
+      "previewSamples": 20,
+      "releaseSamples": 20,
+      "pressP95Ms": 15.271458076313138,
+      "previewP95Ms": 14.99754108954221,
+      "releaseP95Ms": 52.15937504544854
+    },
+    "OBB": {
+      "pressSamples": 20,
+      "previewSamples": 20,
+      "releaseSamples": 20,
+      "pressP95Ms": 15.811166958883405,
+      "previewP95Ms": 15.337416087277234,
+      "releaseP95Ms": 53.56304196175188
+    }
+  },
+  "historyEntriesAfterShapes": 50,
+  "historyBytesAfterShapes": 58235365,
+  "oversizedAllMasksRejected": true,
+  "mutationProfile": {
+    "historySize": {
+      "samples": 292,
+      "p95Ms": 7.183957961387932
+    },
+    "historySnapshot": {
+      "samples": 151,
+      "p95Ms": 16.327916993759573
+    },
+    "commitDraft": {
+      "samples": 141,
+      "p95Ms": 38.37379196193069
+    }
+  },
+  "paintSamples": 363,
+  "paintP95Ms": 14.100957894697785,
+  "inputMutationSamples": 50,
+  "inputMutationToPaintP95Ms": 46.78766697179526,
+  "inputTimingScope": "direct actual Canvas mutation + synchronous repaint, not physical event-to-display",
+  "sampledPeakRssBytes": 674136064,
+  "nativePeakRssBytes": 674512896,
+  "incrementalNativePeakBytes": 214499328,
+  "violations": [],
+  "referenceRamMet": true,
+  "status": "OBSERVATION_WITHIN_LIMITS",
+  "qualificationStatus": "OPEN"
+}
