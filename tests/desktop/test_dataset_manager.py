@@ -74,7 +74,8 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
     try:
         for pixels,wide,minimum_tracking in ((19,False,0.0),(24,False,0.0),
                                              (24,True,0.0),(24,True,12.0),(24,True,20.0),
-                                             (24,True,28.0),(24,True,36.0)):
+                                             (24,True,28.0),(24,True,36.0),
+                                             (24,True,44.0),(24,True,52.0)):
             font=QFont(original)
             font.setPixelSize(pixels)  # logical pixels, independent of platform DPI
             if wide:
@@ -114,6 +115,8 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                 assert dialog.width()<=1200 and dialog.height()<=720
                 buttons=dialog.findChildren(QPushButton)
                 assert len(buttons)==11
+                assert all(button.text() for button in buttons)
+                assert len({button.text() for button in buttons})==11
                 assert {button.accessibleName() for button in buttons}=={
                     "Загрузить утверждённые пакеты","Выбрать все из текущей группы",
                     "Создать следующую версию","Keypoints · датасеты проекта…",
@@ -126,6 +129,7 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                     rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
                     assert button.isVisible() and dialog.rect().contains(rect),button.text()
                     assert button.width()>=button.sizeHint().width(),button.text()
+                    assert button.height()>=button.sizeHint().height(),button.text()
                 # Default dialog width, real long group ID and populated combo.
                 dialog.resize(920,720)
                 app.processEvents()
@@ -135,10 +139,17 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
                     rect=QRect(button.mapTo(dialog,QPoint(0,0)),button.size())
                     assert button.isVisible() and dialog.rect().contains(rect),button.text()
                     assert button.width()>=button.sizeHint().width(),button.text()
+                    assert button.height()>=button.sizeHint().height(),button.text()
                 warning=next(label for label in dialog.findChildren(QLabel)
                              if label.accessibleName().startswith("Только независимо утверждённые"))
                 assert warning.toolTip()==warning.accessibleName()
                 assert warning.height()>=warning.heightForWidth(warning.width())
+                for heading_name in ("Выберите утверждённые пакеты",
+                                     "Назначьте TRAIN / VAL / TEST каждой выбранной группе"):
+                    heading=next(label for label in dialog.findChildren(QLabel)
+                                 if label.accessibleName()==heading_name)
+                    assert heading.toolTip()==heading_name
+                    assert heading.height()>=heading.heightForWidth(heading.width())
                 for field in (dialog.dataset_id,dialog.version):
                     rect=QRect(field.mapTo(dialog,QPoint(0,0)),field.size())
                     assert field.isVisible() and dialog.rect().contains(rect)

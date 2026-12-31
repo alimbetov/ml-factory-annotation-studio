@@ -15,6 +15,24 @@ from backend.studio.mock_submission import strict_json
 from desktop.jobs import StudioJob
 
 
+_COMPACT_WIDTH=920
+
+
+def _fit_action_caption(button,captions,budget):
+    """Keep the longest semantic caption that fits the actual native button."""
+    for caption in captions:
+        button.setText(caption)
+        if max(button.sizeHint().width(),button.minimumSizeHint().width())<=budget:
+            return
+    # Last-resort explicit ellipsis, not clipped painting: verify the actual
+    # native button hint, including style chrome and absolute letter tracking.
+    # The complete original operation remains the tooltip and accessible name.
+    for length in range(len(captions[-1])-1,0,-1):
+        button.setText(captions[-1][:length]+"…")
+        if max(button.sizeHint().width(),button.minimumSizeHint().width())<=budget:
+            return
+
+
 def _group_caption(group):
     # Keep the exact group identifier in the model and tooltip; long hashes
     # must not displace the split selector from the visible list viewport.
@@ -62,12 +80,14 @@ class DatasetManagerDialog(QDialog):
         self._success = None
         self.recipe_plan=None
         self.setWindowTitle("Dataset Manager · MOCK")
-        self.resize(920,680)
+        self.resize(_COMPACT_WIDTH,680)
         layout = QVBoxLayout(self)
         # Compact chrome, not smaller controls: retain native font and hit
         # targets while reserving frame allowance on all three platforms.
         layout.setContentsMargins(8,6,8,6)
         layout.setSpacing(3)
+        margins=layout.contentsMargins()
+        compact_width=_COMPACT_WIDTH-margins.left()-margins.right()
         note = QLabel("Только независимо утверждённые ревизии. Split назначается целой группе. "
                       "PREPARATION_ONLY — обучение не разрешено. Исторические форматы исключены.")
         note.setWordWrap(True)
@@ -81,9 +101,13 @@ class DatasetManagerDialog(QDialog):
                         "Только утверждённые ревизии. Split по группам. Без обучения и legacy.",
                         "Ревью OK. Split группой. Без обучения. Без legacy."):
             note.setText(caption)
-            if note.heightForWidth(904)<=100:
+            if note.heightForWidth(compact_width)<=100:
                 break
-        row = QHBoxLayout()
+        # A word-wrapped QLabel's minimumSizeHint is only one line on some
+        # native styles. Reserve its actual wrapped height at the target
+        # width, even when the shortest semantic warning needs >100 px.
+        note.setMinimumHeight(note.heightForWidth(compact_width))
+        row = QGridLayout()
         row.setSpacing(4)
         self.dataset_id = QLineEdit("dataset")
         self.version = QSpinBox()
@@ -92,15 +116,16 @@ class DatasetManagerDialog(QDialog):
         id_label.setToolTip(id_label.text())
         id_label.setAccessibleName(id_label.text())
         self.dataset_id.setAccessibleName(id_label.text())
-        row.addWidget(id_label)
-        row.addWidget(self.dataset_id)
+        row.addWidget(id_label,0,0)
+        row.addWidget(self.dataset_id,0,1)
+        row.setColumnStretch(1,1)
         version_label=QLabel("Версия (0 — новая)")
         version_label.setToolTip("Текущая / ожидаемая версия (0 — новая)")
         version_label.setAccessibleName(version_label.toolTip())
         self.version.setAccessibleName(version_label.toolTip())
         self.version.setToolTip(version_label.toolTip())
-        row.addWidget(version_label)
-        row.addWidget(self.version)
+        row.addWidget(version_label,0,2)
+        row.addWidget(self.version,0,3)
         layout.addLayout(row)
         # The header has its own native width requirement independently of
         # the button grid. Keep the full label if the measured row fits.
@@ -108,26 +133,46 @@ class DatasetManagerDialog(QDialog):
         # layout after changing a caption so its cached minimum cannot win.
         for field in (id_label,self.dataset_id,version_label,self.version):
             field.ensurePolished()
-        if row.minimumSize().width()>880:
+        if row.minimumSize().width()>compact_width:
             version_label.setText("Версия")
             row.invalidate()
-        if row.minimumSize().width()>880:
+        if row.minimumSize().width()>compact_width:
             id_label.setText("ID")
             row.invalidate()
-        if row.minimumSize().width()>880:
+        if row.minimumSize().width()>compact_width:
             version_label.setText("Вер.")
+            row.invalidate()
+        if row.minimumSize().width()>compact_width:
+            version_label.setText("v.")
+            row.invalidate()
+        # A wide native spinbox and the two labels can still exceed one row.
+        # Reflow the same fields; do not force or clip their native size hints.
+        if row.minimumSize().width()>compact_width:
+            row.removeWidget(version_label)
+            row.removeWidget(self.version)
+            row.addWidget(version_label,1,0)
+            row.addWidget(self.version,1,1)
             row.invalidate()
         self.receipts = QListWidget()
         self.receipts.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         receipts_label=QLabel("Выберите утверждённые пакеты")
         receipts_label.setWordWrap(True)
+        receipts_label.setAccessibleName(receipts_label.text())
+        receipts_label.setToolTip(receipts_label.text())
         layout.addWidget(receipts_label)
+        receipts_label.ensurePolished()
+        if receipts_label.fontMetrics().horizontalAdvance(receipts_label.text())>compact_width:
+            receipts_label.setText("Пакеты")
         layout.addWidget(self.receipts)
         self.groups = QListWidget()
         split_label=QLabel("TRAIN / VAL / TEST для каждой группы")
         split_label.setToolTip("Назначьте TRAIN / VAL / TEST каждой выбранной группе")
+        split_label.setAccessibleName(split_label.toolTip())
         split_label.setWordWrap(True)
         layout.addWidget(split_label)
+        split_label.ensurePolished()
+        if split_label.fontMetrics().horizontalAdvance(split_label.text())>compact_width:
+            split_label.setText("Split")
         layout.addWidget(self.groups)
         self.group_controls = {}
         self.detail = QPlainTextEdit()
@@ -142,6 +187,9 @@ class DatasetManagerDialog(QDialog):
         actions=QGridLayout()
         actions.setHorizontalSpacing(6)
         actions.setVerticalSpacing(3)
+        button_budget=(compact_width-actions.horizontalSpacing())//2
+        actions.setColumnStretch(0,1)
+        actions.setColumnStretch(1,1)
         # Native font advances can make the full two-column captions exceed
         # even 1280px. Select a concise, semantic caption using the actual
         # polished native size hint; never shrink the font or cut off text.
@@ -167,13 +215,19 @@ class DatasetManagerDialog(QDialog):
             actions.addWidget(button,index//2,index%2)
             # Evaluate every semantic caption after parenting/polishing.
             # Even the old "short" captions can exceed the column budget.
-            for caption in captions:
-                button.setText(caption)
-                if button.sizeHint().width()<=425:
-                    break
+            _fit_action_caption(button,captions,button_budget)
             button.clicked.connect(action)
             self.controls.append(button)
         layout.addLayout(actions)
+        # Scrollable details need not reserve a native multi-line editor's
+        # default minimum when the warning and controls consume the height.
+        # Retain at least one full native text line and frame; keep the split
+        # list and all buttons at their original minimum sizes.
+        if layout.minimumSize().height()>690:
+            self.detail.ensurePolished()
+            self.detail.setMinimumHeight(self.detail.fontMetrics().lineSpacing()
+                                         +2*self.detail.frameWidth()+8)
+            layout.invalidate()
         self.receipts.itemSelectionChanged.connect(self.refresh_groups)
         self.load_receipts()
 
