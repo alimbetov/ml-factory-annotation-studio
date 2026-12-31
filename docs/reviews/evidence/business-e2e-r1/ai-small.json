@@ -1,0 +1,73 @@
+{
+  "scope": "ACTUAL_CPU_QT_LEGACY_EDITOR_NOT_PHYSICAL_UAT_OR_ACCURACY",
+  "sha": "a1519edb14fbf94f96277f196592fb18bb7e3e4b",
+  "model": "sam21-small-onnx-fp32",
+  "checkpointSha256": "64f2f669267e6f60c8be0879eba0f30f87d7583b13fbd8ba499185e333862302",
+  "qtPlatform": "cocoa",
+  "status": "PASS",
+  "controls": {
+    "AI-E2E-01": {
+      "status": "PASS",
+      "source": "coffee.png",
+      "asset": "0101f57c-a14e-4a8c-816e-6a3089cb1160"
+    },
+    "AI-E2E-02": {
+      "status": "PASS",
+      "checkpointSha256": "64f2f669267e6f60c8be0879eba0f30f87d7583b13fbd8ba499185e333862302"
+    },
+    "AI-E2E-03": {
+      "status": "PASS",
+      "elapsedMs": 7642.9207500768825,
+      "proposalId": "f0d21e11-9961-411c-8c2c-4f3f471f45eb"
+    },
+    "AI-E2E-04": {
+      "status": "PASS",
+      "elapsedMs": 3372.3911669803783,
+      "changedMask": true
+    },
+    "AI-E2E-05": {
+      "status": "PASS",
+      "revision": 1
+    },
+    "AI-E2E-06": {
+      "status": "PASS",
+      "changedPixels": 113
+    },
+    "AI-E2E-07": {
+      "status": "PASS"
+    },
+    "AI-E2E-08": {
+      "status": "PASS",
+      "revision": 2
+    },
+    "AI-E2E-09": {
+      "status": "PASS"
+    },
+    "AI-E2E-10": {
+      "status": "PASS",
+      "reopenedRevision": 3
+    },
+    "AI-E2E-11": {
+      "status": "PASS",
+      "exportPixelEquality": true
+    },
+    "AI-E2E-12": {
+      "status": "PASS",
+      "proposalId": "f122bebe-a14c-4ffa-a4d2-a4b29ecc39d2",
+      "acceptedRevision": 1
+    },
+    "AI-E2E-13": {
+      "status": "PASS",
+      "scope": "actual worker cancellation; no claim forward pass interrupted"
+    },
+    "AI-E2E-14": {
+      "status": "PASS",
+      "manualRevision": 1
+    },
+    "AI-E2E-15": {
+      "status": "PASS"
+    }
+  },
+  "passedControls": 15,
+  "failedControls": 0
+}

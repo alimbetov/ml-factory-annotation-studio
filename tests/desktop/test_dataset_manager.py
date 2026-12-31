@@ -37,6 +37,25 @@ def test_manager_group_selector(tmp_path):
     app.processEvents()
 
 
+def test_dataset_receipt_heading_wraps_without_expanding_dialog(tmp_path):
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QLabel
+    app=QApplication.instance() or QApplication([])
+    dialog=DatasetManagerDialog(MockCatalog(tmp_path/"authority"),REVIEWER)
+    try:
+        label=next(w for w in dialog.findChildren(QLabel) if w.text()=="Выберите утверждённые пакеты")
+        font=QFont(label.font());font.setPixelSize(24)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,28)
+        label.setFont(font)
+        assert label.fontMetrics().horizontalAdvance(label.text())>920
+        dialog.resize(920,720);dialog.show();app.processEvents()
+        assert label.wordWrap() and dialog.width()==920
+        assert label.height()>=label.heightForWidth(label.width())
+    finally:
+        if dialog.job:dialog.job.wait();app.processEvents()
+        dialog.close();dialog.deleteLater()
+
+
 def test_dataset_actions_fit_compact_native_font(tmp_path):
     """All existing actions fit the 1280x800 target with chrome allowance."""
     from PySide6.QtCore import QPoint, QRect, Qt
@@ -54,7 +73,7 @@ def test_dataset_actions_fit_compact_native_font(tmp_path):
     assert len(group)>30
     try:
         for pixels,wide,minimum_tracking in ((19,False,0.0),(24,False,0.0),
-                                             (24,True,0.0),(24,True,12.0)):
+                                             (24,True,0.0),(24,True,12.0),(24,True,20.0)):
             font=QFont(original)
             font.setPixelSize(pixels)  # logical pixels, independent of platform DPI
             if wide:

@@ -1,0 +1,1595 @@
+{
+  "sha": "a1519edb14fbf94f96277f196592fb18bb7e3e4b",
+  "scope": "QT_MAIN_AND_CV2D_SCREENS_NOT_PHYSICAL_UAT",
+  "qtPlatform": "cocoa",
+  "configuredScaleFactor": "1",
+  "status": "PASS",
+  "expected": 88,
+  "rows": [
+    {
+      "screen": "incoming",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "incoming-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "workspace",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "workspace-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "editor",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "editor-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "transfers",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "transfers-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "qc",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "qc-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outbox",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outbox-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "history",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "history-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing-cv2d",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-cv2d-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "incoming",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "incoming-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "workspace",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "workspace-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "editor",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "editor-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "transfers",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "transfers-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "qc",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "qc-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outbox",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outbox-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "history",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "history-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing-cv2d",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-cv2d-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "login",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "login-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "login",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "login-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "connection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "connection-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "connection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "connection-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "reviewer",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "reviewer-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "reviewer",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "reviewer-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy-admin",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-admin-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy-admin",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-admin-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "dataset",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "dataset-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "dataset",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "dataset-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-classification",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-classification-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-classification",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-classification-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-object_detection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-object_detection-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-object_detection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-object_detection-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-instance_segmentation",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-instance_segmentation-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-instance_segmentation",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-instance_segmentation-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-semantic_segmentation",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-semantic_segmentation-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-semantic_segmentation",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-semantic_segmentation-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-anomaly_detection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-anomaly_detection-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-anomaly_detection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-anomaly_detection-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-oriented_bounding_box",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-oriented_bounding_box-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-oriented_bounding_box",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-oriented_bounding_box-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "video-preview",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "video-preview-1280x800-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "video-preview",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "dark",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "video-preview-1366x768-dark.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "incoming",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "incoming-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "workspace",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "workspace-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "editor",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "editor-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "transfers",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "transfers-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "qc",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "qc-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outbox",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outbox-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "history",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "history-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing-cv2d",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-cv2d-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "incoming",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "incoming-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "workspace",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "workspace-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "editor",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "editor-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "transfers",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "transfers-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "qc",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "qc-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outbox",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outbox-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "history",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "history-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "outgoing-cv2d",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "outgoing-cv2d-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "login",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "login-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "login",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "login-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "connection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "connection-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "connection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "connection-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "reviewer",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "reviewer-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "reviewer",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "reviewer-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy-admin",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-admin-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "taxonomy-admin",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "taxonomy-admin-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "dataset",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "dataset-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "dataset",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "dataset-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-classification",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-classification-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-classification",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-classification-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-object_detection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-object_detection-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-object_detection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-object_detection-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-instance_segmentation",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-instance_segmentation-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-instance_segmentation",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-instance_segmentation-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-semantic_segmentation",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-semantic_segmentation-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-semantic_segmentation",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-semantic_segmentation-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-anomaly_detection",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-anomaly_detection-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-anomaly_detection",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-anomaly_detection-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-oriented_bounding_box",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-oriented_bounding_box-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "task-oriented_bounding_box",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "task-oriented_bounding_box-1366x768-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "video-preview",
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "video-preview-1280x800-light.png",
+      "passCriteria": true
+    },
+    {
+      "screen": "video-preview",
+      "requested": [
+        1366,
+        768
+      ],
+      "actual": [
+        1366,
+        768
+      ],
+      "theme": "light",
+      "dpr": 2.0,
+      "widgetDpr": 2.0,
+      "clippedControls": [],
+      "missingGlyphs": [],
+      "screenshot": "video-preview-1366x768-light.png",
+      "passCriteria": true
+    }
+  ],
+  "passed": 88
+}

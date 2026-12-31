@@ -1,0 +1,18 @@
+{
+  "baseSha": "a1519edb14fbf94f96277f196592fb18bb7e3e4b",
+  "scope": "Evidence at clean base SHA except dataset-final.xml, which includes the uncommitted heading fix. Native geometry mixed run interrupted; see report.",
+  "sha256": {
+    "ai-small.json": "f8e7ffe1bbd045ae02cec6386c9d4c04221bfcb97560ebab0068d534c80cd982",
+    "ai-tiny.json": "a35ccdd2ec1132d773ebe6598111e0d3a7a11dbadc298c38dc9afe5ba357fc14",
+    "contracts.xml": "5838b8d089397c96d9c756212058d16f019f79c7bbae206d180dfee33065d5e1",
+    "dataset-1280x800-light.png": "0b0a3e8d7ebef43a6727172a65c9f65e6270861e1591a1ec724f9b940670c3fc",
+    "dataset-final.xml": "c0255d73f303e0bd777806601001ebe23c2a21bc42e61351975627ba23c65e28",
+    "editor-1280x800-dark.png": "b2fcc981326c8c77e78da22eac52d82bd35d7693493444b58dfe91b261c8d1a4",
+    "native-layout.json": "b51c2bc0bbf8251bb5d9a4cbaf07bbc7dde154771395f6c73a809e4ab27d056d",
+    "native.xml": "b7e001c2edc2951e66a712d1b40a8191d141a69fffda905c98536e2e6d0da2e3",
+    "polygon-repro.xml": "a6c9b8ed76bf1d63b4df1e827a87ec357062e330ff560f4b22a0e631f2280974",
+    "reviewer-1366x768-light.png": "e2bbdfb670fb825f79330cd10f325b6000f3fd44f1435cc4c88d3a58f4197cbb",
+    "shell.xml": "90cd50189e49406e8c66996b56035b2e0949f4df467cb1ef6804ef1a3679f368",
+    "workspace-1280x800-dark.png": "a600146922f1ed747f50b966ec16c758bfc0cebf5675f7e75a06e3a384b55ada"
+  }
+}
