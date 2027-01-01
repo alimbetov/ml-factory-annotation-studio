@@ -1,0 +1,25 @@
+{
+  "baseSha": "63f06560ffb33cfb32a4f655bfb07e3af446c365",
+  "scope": "uncommitted correction candidate; native Qt events and deterministic confirmation responses",
+  "sourceSha256": {
+    "desktop/app.py": "978f3d898ad1655b0d5e2c6fe7c5b567f7b63b8712f39bf6a153e7c0f2a34fbc",
+    "tests/desktop/test_two_role_review_smoke.py": "9ff6cb83e7677e01267bb81397d3f5068b2c5a1169abea408bc25c1867c09ab0",
+    "tests/desktop/test_ui_final.py": "ab4d5a10f0f5acf0cdd60f5c5da10cf132a42f5dd59839ff5b9ae0a9becf277d"
+  },
+  "evidenceSha256": {
+    "changes_requested-received.png": "e42e18746e983bd4eaa0d60dcea1baca12d9955ae18ed1ebd04275adbc6ed0c6",
+    "initial-draft.png": "079425300a71408884f11515ac4f97c00e7c207251c1b95d8b2c33c40a88ed55",
+    "rework-saved.png": "9cedbe8e3f45271d0307fe8ba6f1f6829625226c97cf83dd7bd26164187583d8",
+    "native.xml": "0070afd3c61590f369f7348b9c332646f7f66858cf522091dbb30576664b0630",
+    "changes_requested-decision.png": "d1bb90ff3b49768cf1a1868a37c292c6feb51eb86911715adce0765baa2821f1",
+    "focus-native.xml": "e40837c769e52396ea5aa7b49c4a99b09d32f4395778a992ba603a215d9f8e83",
+    "approved-decision.png": "89617d6baf01eeb05d4da0c0a97c88b80d35d146f72abcdd8f73a51a7ae4e841",
+    "button-actions.json": "d64c677915b13a46142399f4e495d084baa14cdcff4fd0c256af11e450ed63cd",
+    "dataset-native.xml": "e5fc69110c27d8f9c157d5eae444fd8ea6455d0c03875265d517841ceab7d702",
+    "ui-offscreen.xml": "f8c1363b9d7ea6974b780e956d78ceadd1c707589307c298194139812fd2fd66",
+    "rework-draft.png": "02b13d1a53d3b5520d16c9b82be18f04d94c58e70af62d9e521bcf3b1707b420",
+    "initial-saved.png": "b40261b41d81e8aa506a8dcec2fed50e9e1dba42c3acc8225d421972f418804e",
+    "approved-received.png": "63c308d14d8dbdf350813ff5cb9aff232b2a860fa9a8830630e60b6e2886f059",
+    "related-offscreen.xml": "a0240c72497dc83c07a048f893ba06633a715ace573dbc632ddf84df2417ba7a"
+  }
+}

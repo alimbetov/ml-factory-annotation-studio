@@ -6,12 +6,15 @@ The annotator workspace is temporarily unavailable during both review sessions.
 import json
 import io
 import zipfile
+import os
+from pathlib import Path
 
 import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication,QMessageBox
+from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton
 from backend.studio.db import transaction
 from backend.studio.images import digest
 from backend.studio.mock_catalog import open_mock_catalog,workspace_for
@@ -39,6 +42,48 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
     lead.change(source.id,1,"READY",session.user_id)
     authority.change_lease(session,source.task_id,0,"claim")
     warnings=[]
+    evidence=os.environ.get("MLF_GUI_EVIDENCE")
+    actions=[]
+    def capture(widget,name):
+        if evidence:
+            destination=Path(evidence);destination.mkdir(parents=True,exist_ok=True)
+            assert widget.grab().save(str(destination/(name+".png")))
+    def click_button(button):
+        assert button.isVisible() and button.isEnabled(),button.accessibleName() or button.text()
+        QTest.mouseClick(button,Qt.MouseButton.LeftButton)
+        app.processEvents()
+        actions.append(button.accessibleName() or button.text() or button.objectName())
+        if evidence:
+            destination=Path(evidence);destination.mkdir(parents=True,exist_ok=True)
+            (destination/"button-actions.json").write_text(json.dumps(actions,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    def click_named(page,label):
+        buttons=[b for b in page.findChildren(QPushButton) if b.text()==label]
+        assert len(buttons)==1,label
+        click_button(buttons[0])
+    # Retain the real package/worker route while sending pointer events to
+    # its visible controls instead of invoking clicked signals directly.
+    import test_sara_qt_seal
+    monkeypatch.setattr(test_sara_qt_seal,"click",click_named)
+    def annotate(window,points,name):
+        if window.pages.currentWidget() is not window.editor_page:
+            if not window.nav_buttons[window.editor_page].isVisible():click_button(window.nav_toggle)
+            click_button(window.nav_buttons[window.editor_page])
+        window.category.setFocus()
+        QTest.keyClick(window.category,Qt.Key.Key_Home)
+        for _ in range(window.category.findData("PL-DAMAGE")):
+            QTest.keyClick(window.category,Qt.Key.Key_Down)
+        assert window.category.currentData()=="PL-DAMAGE"
+        click_button(window.tool_buttons["DRAW"])
+        for point in points:
+            QTest.mouseClick(window.canvas,Qt.MouseButton.LeftButton,pos=window.canvas.map_point(point).toPoint())
+        click_button(window.finish)
+        assert window.dirty and len(window.canvas.objects)==1
+        capture(window,name+"-draft")
+        click_button(window.save_btn)
+        assert not window.dirty
+        if not window.approve_btn.isVisible():click_button(window.inspector_btn)
+        click_button(window.approve_btn)
+        capture(window,name+"-saved")
     monkeypatch.setattr(QMessageBox,"warning",lambda *a,**k:warnings.append(str(a[-1])))
     monkeypatch.setattr(QMessageBox,"information",lambda *a,**k:QMessageBox.StandardButton.Ok)
     monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
@@ -83,20 +128,22 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             assert reviewer.review_category_code.text()=="—"
             reviewer.review_objects.setCurrentRow(0)
             assert reviewer.review_category_title.text()=="Повреждение"
-            assert len(reviewer.image.objects)==1 and reviewer.image.objects[0]["id"]=="spot"
+            assert len(reviewer.image.objects)==1 and reviewer.image.objects[0]["id"]==object_id
             assert not reviewer.image.mask_preview.isNull()
             displayed=json.loads(reviewer.detail.toPlainText())
             assert displayed["annotation"]==preview["documents"]["annotation.json"]
             assert displayed["metadata"]==preview["documents"]["metadata.json"]
             assert displayed["receipt"]==receipt
-            reviewer.claim_button.click()
+            capture(reviewer,decision.lower()+"-received")
+            click_button(reviewer.claim_button)
             assert select()["decision"]=="IN_REVIEW"
             reviewer.comment.setText(comment)
             button=reviewer.buttons[0 if decision=="APPROVED" else 1]
-            assert button.isEnabled();button.click()
+            assert button.isEnabled();click_button(button)
             final=select()
             assert final["decision"]==decision and final["comment"]==comment
             assert not any(b.isEnabled() for b in reviewer.buttons)
+            capture(reviewer,decision.lower()+"-decision")
             actual,raw=MockReview(remote).preview("reviewer-plants",session.user_id,job["id"])
             assert actual==receipt and digest(raw)==receipt["archiveSha256"]
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -119,13 +166,15 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
         base=studio.prepare_image(root["id"],0,Recipe(crop=(8,8,48,32)))
         studio.set_material_categories(cache,base["id"],0,["PL-LEAF"])
         # Deliberately excessive polygon around the known synthetic lesion.
-        draft=studio.save(base["id"],0,[{"id":"spot","categoryId":"PL-DAMAGE",
-            "points":[[5,5],[17,5],[17,14],[5,14]]}])
-        base=studio.approve_mock(base["id"],draft["revision"])
         key=work_id(session,base["id"])
         window=ClientWindow(studio,session,authority)
         try:
-            window.show();app.processEvents()
+            window.show();window.activateWindow();app.processEvents()
+            window.load_asset(base["id"])
+            annotate(window,[[5,5],[17,5],[17,14],[5,14]],"initial")
+            base=studio.get_asset(base["id"])
+            # Object identity is generated by the actual drawing route.
+            object_id=base["objects"][0]["id"]
             job,receipt,preview=submit(app,window,base["id"],warnings)
             with pytest.raises(ValueError,match="PENDING_REVIEW"):
                 studio.inspect_rotation_profile(base["id"],base["revision"],"CUSTOM",step=180)
@@ -142,12 +191,18 @@ def test_two_role_review_smoke(tmp_path,monkeypatch):
             window.receipt_list.setCurrentRow(0)
             assert "Correct lesion boundary" in window.history_detail.toPlainText()
             assert window.rework_action.isEnabled()
-            window.rework_action.click()
+            click_button(window.rework_action)
             assert window.asset["id"]==base["id"] and window.asset["status"]=="DRAFT"
-            # Pixel-exact rectangle matching the lesion in the prepared ROI.
-            fixed=studio.save(base["id"],window.asset["revision"],[{"id":"spot","categoryId":"PL-DAMAGE",
-                "points":[[7,7],[15,7],[15,14],[7,14]]}])
-            updated=studio.approve_mock(base["id"],fixed["revision"])
+            # Redraw a tighter rectangle through the native pointer route.
+            assert window.pages.currentWidget() is window.editor_page
+            # Delete through the existing guarded object action, then redraw.
+            if not window.remove_btn.isVisible():click_button(window.inspector_btn)
+            point=window.object_list.visualItemRect(window.object_list.item(0)).center()
+            QTest.mouseClick(window.object_list.viewport(),Qt.MouseButton.LeftButton,pos=point)
+            click_button(window.remove_btn)
+            annotate(window,[[7,7],[15,7],[15,14],[7,14]],"rework")
+            updated=studio.get_asset(base["id"])
+            object_id=updated["objects"][0]["id"]
             assert updated["revision"]>base["revision"] and work_id(session,updated["id"])==key
             window.load_asset(updated["id"])
             next_job,next_receipt,next_preview=submit(app,window,updated["id"],warnings)

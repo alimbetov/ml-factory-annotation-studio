@@ -391,6 +391,29 @@ def test_editor_metadata_and_focus_controls_fit_native_1280(ui):
             assert ui.tool_rail_scroll.verticalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAlwaysOn
 
 
+def test_focus_status_with_wide_native_selectors(ui):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    ui.open_page(ui.editor_page)
+    ui.resize(1280,800);ui.show();QApplication.processEvents()
+    for combo in (ui.category,ui.ai_model,ui.overlay):
+        combo.setStyleSheet("font-size: 22px;")
+    for theme in ("dark","light"):
+        ui.theme_choice.setCurrentIndex(ui.theme_choice.findData(theme))
+        QTest.mouseClick(ui.focus_btn,Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        assert ui.focus_btn.isChecked()
+        assert ui.size().toTuple()==(1280,800)
+        assert ui.status.width()>=96
+        assert ui.editor_common_bar.rect().contains(ui.status.mapTo(ui.editor_common_bar,ui.status.rect().bottomRight()))
+        for combo in (ui.category,ui.ai_model,ui.overlay):
+            assert combo.width()>=80
+        assert ui.canvas.width()*ui.canvas.height()/(ui.editor_page.width()*ui.editor_page.height())>=.90
+        QTest.mouseClick(ui.focus_btn,Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        assert not ui.focus_btn.isChecked()
+
+
 @pytest.mark.parametrize("ui",["wide-native-hints"],indirect=True)
 def test_professional_workspace_wide_native_hints(ui):
     _assert_professional_workspace(ui)

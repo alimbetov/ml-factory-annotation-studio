@@ -3367,8 +3367,15 @@ class StudioWindow(QMainWindow):
             self.editor_toolbar.hide()
             self.category_label.hide()
             self.fill_label.hide()
+            self._normal_selector_sizes={combo:(combo.minimumWidth(),QSizePolicy(combo.sizePolicy()))
+                                         for combo in (self.category,self.ai_model,self.overlay)}
             for combo in (self.category,self.ai_model,self.overlay):
                 combo.setMinimumContentsLength(6)
+                # Long native font hints must share the compact row with
+                # status feedback. The popup retains the complete choices.
+                combo.setMinimumWidth(80)
+                combo.setSizePolicy(QSizePolicy.Policy.Ignored,combo.sizePolicy().verticalPolicy())
+            self.status.setMinimumWidth(96)
             self.editor_common_layout.setSpacing(2)
             # Use a single compact vertical rail rather than a second full-width row.
             self.tool_rail.setFixedWidth(BUTTON_SIZE)
@@ -3405,6 +3412,10 @@ class StudioWindow(QMainWindow):
             self.category.setMinimumContentsLength(14)
             self.ai_model.setMinimumContentsLength(14)
             self.overlay.setMinimumContentsLength(12)
+            for combo,(minimum,policy) in self._normal_selector_sizes.items():
+                combo.setMinimumWidth(minimum)
+                combo.setSizePolicy(policy)
+            self.status.setMinimumWidth(0)
             self.editor_common_layout.setSpacing(4)
             self.editor_common_bar.setMinimumHeight(0)
             self.editor_common_bar.setMaximumHeight(self._normal_common_max_height)
