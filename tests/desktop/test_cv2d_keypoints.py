@@ -1334,12 +1334,13 @@ persist_keypoint_snapshot(p["backup"],p["destination"],p["anchor"],owner="qualif
     # sibling with only old-format rows as a normal legacy workspace.
     from backend.studio.workspace_restore import restore_workspace
     from backend.studio.cv2d_submission import require_submission_schema
+    from backend.studio.authority_recovery import _snapshot
     sibling=destination/"scopes"/workspaces[other].name/"studio.sqlite3"
     standalone=tmp_path/"retained.sqlite3"
+    # Reuse the qualified standalone-snapshot path (AS-DEF-107). A raw
+    # sqlite backup can retain a macOS SHM sidecar and test the wrong guard.
+    _snapshot(sibling,standalone,lambda:None)
     with closing(sqlite3.connect(sibling.absolute().as_uri()+"?mode=ro",uri=True)) as db:
-        with closing(sqlite3.connect(standalone)) as copy:
-            db.backup(copy)
-            copy.execute("PRAGMA journal_mode=DELETE")
         with pytest.raises(ValueError,match="KEYPOINT_SUBMISSION_NOT_ADMITTED"):
             require_submission_schema(db)
     legacy_dest=tmp_path/"legacy-restored"
@@ -1522,15 +1523,16 @@ def test_keypoint_true_segmentation_coco_support_and_boundary(kind,monkeypatch):
     with pytest.raises(ValueError,match="KEYPOINT_MASK_AREA"):
         build_keypoint_evidence_set(d,t,revision,claims,content,geometry_intent=proof)
 
-def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch):
-    from PySide6.QtCore import Qt
+@pytest.mark.parametrize("viewport",[(830,830),(800,600),(853,619)])
+def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch,viewport):
+    from PySide6.QtCore import Qt,QPointF
     from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
     from desktop.app import Canvas
     app=QApplication.instance() or QApplication([])
     canvas=Canvas()
-    canvas.resize(830,830)
+    canvas.resize(*viewport)
     canvas.image=QImage(100,100,QImage.Format.Format_RGB32)
     canvas.image.fill(0)
     value,context=example(instances=2,dims=(100,100))
@@ -1540,15 +1542,29 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeyp
         row["points"][2].update(state="UNKNOWN",xy=None)
     canvas.objects=[{"id":row["instanceId"],"categoryId":"class-1",
                      "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
-    canvas.show();canvas.setFocus();app.processEvents()
+    canvas.show();canvas.activateWindow();canvas.setFocus();app.processEvents()
     try:
         canvas.install_keypoints(value,context)
         canvas.select_keypoint("object-1","left")
-        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([0.,0.]))==pytest.approx([0.,0.])
-        assert canvas._keypoint_coordinate(canvas.keypoint_map_point([99.,99.]))==pytest.approx([99.,99.])
+        for corner in ([0.,0.],[0.,99.],[99.,0.],[99.,99.]):
+            assert canvas._keypoint_coordinate(canvas.keypoint_map_point(corner))==pytest.approx(corner)
+        for outside in ([-1e-6,0.],[0.,-1e-6],[99.+1e-6,99.],[99.,99.+1e-6]):
+            with pytest.raises(ValueError,match="KEYPOINT_COORDINATE_DOMAIN"):
+                canvas._keypoint_coordinate(canvas.keypoint_map_point(outside))
+        assert canvas.landmarks==value and not canvas._undo
         assert canvas._keypoint_coordinate(canvas.keypoint_map_point([3.25,4.75]))==pytest.approx([3.25,4.75])
-        source=canvas.keypoint_map_point([20.,20.]).toPoint()
-        end=canvas.keypoint_map_point([30.,30.]).toPoint()
+        def pointer(xy):
+            # QTest sends integer logical pixels, including when cocoa clamps
+            # the requested window height. Derive the exact resulting image
+            # coordinate independently, retaining subpixel precision assertions.
+            rect=canvas.image_rect()
+            point=QPointF(rect.left()+(xy[0]+.5)*rect.width()/100,
+                          rect.top()+(xy[1]+.5)*rect.height()/100).toPoint()
+            expected=[(point.x()-rect.left())*100/rect.width()-.5,
+                      (point.y()-rect.top())*100/rect.height()-.5]
+            return point,expected
+        source,_=pointer([20.,20.])
+        end,end_xy=pointer([30.,30.])
         QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
         QTest.mouseMove(canvas,end,20)
         assert canvas._keypoint_gesture is not None and not canvas._undo
@@ -1565,7 +1581,6 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeyp
         canvas._keypoint_preview=original_preview
         assert canvas._keypoint_preview_row(row) is not second
         # Repeated pointer positions must not schedule redundant paint work.
-        from PySide6.QtCore import QPointF
         with monkeypatch.context() as patch:
             updates=[]
             patch.setattr(canvas,"update",lambda:updates.append(True))
@@ -1586,7 +1601,7 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeyp
         QTest.mouseMove(canvas,end,20)
         QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
         assert len(canvas._undo)==1
-        assert canvas._keypoint_slot("object-1","left")["xy"]==pytest.approx([30.,30.])
+        assert canvas._keypoint_slot("object-1","left")["xy"]==pytest.approx(end_xy)
         assert canvas.keypoint_rows()[1]==value["instances"][1]
         after=deepcopy(canvas.landmarks)
         # The transient dense snapshot is immutable canonical bytes. Restore
@@ -1614,13 +1629,14 @@ def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeyp
         canvas.locked_objects.clear()
         canvas.undo();assert canvas.landmarks==value
         canvas.redo();assert canvas.landmarks==after
-        assert not canvas.edit_keypoint("object-1","left","VISIBLE",[30.,30.])
+        assert not canvas.edit_keypoint("object-1","left","VISIBLE",end_xy)
         with pytest.raises(ValueError):canvas.edit_keypoint("object-1","left","NOT_APPLICABLE",None)
         with pytest.raises(ValueError):canvas.set_tool("DRAW")
         with pytest.raises(ValueError):canvas._commit_draft([])
         canvas.select_keypoint("object-1","center");canvas.set_tool("KP_ADD")
-        QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=canvas.keypoint_map_point([40.,40.]).toPoint())
-        assert canvas._keypoint_slot("object-1","center")["xy"]==pytest.approx([40.,40.])
+        added,added_xy=pointer([40.,40.])
+        QTest.mouseClick(canvas,Qt.MouseButton.LeftButton,pos=added)
+        assert canvas._keypoint_slot("object-1","center")["xy"]==pytest.approx(added_xy)
         assert len(canvas._undo)==2
         assert not canvas.grab().isNull()
         before=deepcopy(canvas.landmarks)

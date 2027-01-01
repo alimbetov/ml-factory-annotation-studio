@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="5" time="6.779" timestamp="2027-01-02T00:19:04.911286+05:00" hostname="Ruslans-MacBook-Air.local"><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_canvas_keypoint_gestures_share_history_and_guard_context" time="0.602"><failure message="assert [30.055555555...5555555555557] == approx([30.0 ....0 ± 3.0e-05])&#10;  &#10;  comparison failed. Mismatched elements: 2 / 2:&#10;  Max absolute difference: 0.055555555555557135&#10;  Max relative difference: 0.001848428835489886&#10;  Index | Obtained           | Expected      &#10;  0     | 30.055555555555557 | 30.0 ± 3.0e-05&#10;  1     | 30.055555555555557 | 30.0 ± 3.0e-05">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x104aee5d0&gt;
+
+    def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from desktop.app import Canvas
+        app=QApplication.instance() or QApplication([])
+        canvas=Canvas()
+        canvas.resize(830,830)
+        canvas.image=QImage(100,100,QImage.Format.Format_RGB32)
+        canvas.image.fill(0)
+        value,context=example(instances=2,dims=(100,100))
+        for row in value["instances"]:
+            row["points"][0]["xy"]=[20.,20.]
+            row["points"][1]["xy"]=[60.,60.]
+            row["points"][2].update(state="UNKNOWN",xy=None)
+        canvas.objects=[{"id":row["instanceId"],"categoryId":"class-1",
+                         "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
+        canvas.show();canvas.setFocus();app.processEvents()
+        try:
+            canvas.install_keypoints(value,context)
+            canvas.select_keypoint("object-1","left")
+            assert canvas._keypoint_coordinate(canvas.keypoint_map_point([0.,0.]))==pytest.approx([0.,0.])
+            assert canvas._keypoint_coordinate(canvas.keypoint_map_point([99.,99.]))==pytest.approx([99.,99.])
+            assert canvas._keypoint_coordinate(canvas.keypoint_map_point([3.25,4.75]))==pytest.approx([3.25,4.75])
+            source=canvas.keypoint_map_point([20.,20.]).toPoint()
+            end=canvas.keypoint_map_point([30.,30.]).toPoint()
+            QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
+            QTest.mouseMove(canvas,end,20)
+            assert canvas._keypoint_gesture is not None and not canvas._undo
+            # Identical preview frames reuse the transient vector row.
+            canvas.grab()
+            row=canvas._keypoint_row("object-1")
+            first=canvas._keypoint_preview_row(row)
+            assert canvas._keypoint_preview_row(row) is first
+            original_preview=canvas._keypoint_preview
+            canvas._keypoint_preview=[31.,31.]
+            second=canvas._keypoint_preview_row(row)
+            assert second is not first
+            assert second[0]["left"][0].x()==31.
+            canvas._keypoint_preview=original_preview
+            assert canvas._keypoint_preview_row(row) is not second
+            # Repeated pointer positions must not schedule redundant paint work.
+            from PySide6.QtCore import QPointF
+            with monkeypatch.context() as patch:
+                updates=[]
+                patch.setattr(canvas,"update",lambda:updates.append(True))
+                canvas._move_keypoint_preview(QPointF(end))
+                updates.clear()
+                canvas._move_keypoint_preview(QPointF(end))
+                assert not updates
+                canvas._move_keypoint_preview(QPointF(-100,-100))
+                assert updates==[True] and canvas._keypoint_preview is None
+                canvas._move_keypoint_preview(QPointF(-100,-100))
+                assert updates==[True]
+                canvas._move_keypoint_preview(QPointF(end))
+                assert updates==[True,True]
+            QTest.keyClick(canvas,Qt.Key.Key_Escape)
+            QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+            assert canvas.landmarks==value and not canvas._undo
+            QTest.mousePress(canvas,Qt.MouseButton.LeftButton,pos=source)
+            QTest.mouseMove(canvas,end,20)
+            QTest.mouseRelease(canvas,Qt.MouseButton.LeftButton,pos=end)
+            assert len(canvas._undo)==1
+&gt;           assert canvas._keypoint_slot("object-1","left")["xy"]==pytest.approx([30.,30.])
+E           assert [30.055555555...5555555555557] == approx([30.0 ....0 ± 3.0e-05])
+E             
+E             comparison failed. Mismatched elements: 2 / 2:
+E             Max absolute difference: 0.055555555555557135
+E             Max relative difference: 0.001848428835489886
+E             Index | Obtained           | Expected      
+E             0     | 30.055555555555557 | 30.0 ± 3.0e-05
+E             1     | 30.055555555555557 | 30.0 ± 3.0e-05
+
+tests/desktop/test_cv2d_keypoints.py:1589: AssertionError</failure></testcase><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_observation_points_atomic_revision_history_restore[7]" time="2.455" /><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_observation_points_atomic_revision_history_restore[8]" time="1.443" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_joint_bbox_points_native_save_history_recovery[bbox]" time="1.272" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_all_schemas_coco_union_native_export[multi]" time="0.717" /></testsuite></testsuites>

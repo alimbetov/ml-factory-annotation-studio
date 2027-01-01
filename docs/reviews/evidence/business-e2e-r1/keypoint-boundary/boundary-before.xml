@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="7" time="6.949" timestamp="2027-01-02T00:20:37.109089+05:00" hostname="Ruslans-MacBook-Air.local"><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_canvas_keypoint_gestures_share_history_and_guard_context[viewport0]" time="0.600" /><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_canvas_keypoint_gestures_share_history_and_guard_context[viewport1]" time="0.031"><failure message="ValueError: KEYPOINT_COORDINATE_DOMAIN">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1030c1280&gt;
+viewport = (800, 600)
+
+    @pytest.mark.parametrize("viewport",[(830,830),(800,600),(853,619)])
+    def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch,viewport):
+        from PySide6.QtCore import Qt,QPointF
+        from PySide6.QtGui import QImage
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from desktop.app import Canvas
+        app=QApplication.instance() or QApplication([])
+        canvas=Canvas()
+        canvas.resize(*viewport)
+        canvas.image=QImage(100,100,QImage.Format.Format_RGB32)
+        canvas.image.fill(0)
+        value,context=example(instances=2,dims=(100,100))
+        for row in value["instances"]:
+            row["points"][0]["xy"]=[20.,20.]
+            row["points"][1]["xy"]=[60.,60.]
+            row["points"][2].update(state="UNKNOWN",xy=None)
+        canvas.objects=[{"id":row["instanceId"],"categoryId":"class-1",
+                         "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
+        canvas.show();canvas.activateWindow();canvas.setFocus();app.processEvents()
+        try:
+            canvas.install_keypoints(value,context)
+            canvas.select_keypoint("object-1","left")
+&gt;           assert canvas._keypoint_coordinate(canvas.keypoint_map_point([0.,0.]))==pytest.approx([0.,0.])
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/desktop/test_cv2d_keypoints.py:1548: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;desktop.app.Canvas(0x1316f1b80, name="canvas") at 0x103ebbc00&gt;
+position = PySide6.QtCore.QPointF(117.850000, 17.850000)
+
+    def _keypoint_coordinate(self, position):
+        xy=[v-0.5 for v in self.raw_image_point(position)]
+        if not (0&lt;=xy[0]&lt;=self.image.width()-1 and 0&lt;=xy[1]&lt;=self.image.height()-1):
+&gt;           raise ValueError("KEYPOINT_COORDINATE_DOMAIN")
+E           ValueError: KEYPOINT_COORDINATE_DOMAIN
+
+desktop/keypoint_canvas.py:184: ValueError</failure></testcase><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_canvas_keypoint_gestures_share_history_and_guard_context[viewport2]" time="0.030"><failure message="ValueError: KEYPOINT_COORDINATE_DOMAIN">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1046113a0&gt;
+viewport = (853, 619)
+
+    @pytest.mark.parametrize("viewport",[(830,830),(800,600),(853,619)])
+    def test_native_canvas_keypoint_gestures_share_history_and_guard_context(monkeypatch,viewport):
+        from PySide6.QtCore import Qt,QPointF
+        from PySide6.QtGui import QImage
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from desktop.app import Canvas
+        app=QApplication.instance() or QApplication([])
+        canvas=Canvas()
+        canvas.resize(*viewport)
+        canvas.image=QImage(100,100,QImage.Format.Format_RGB32)
+        canvas.image.fill(0)
+        value,context=example(instances=2,dims=(100,100))
+        for row in value["instances"]:
+            row["points"][0]["xy"]=[20.,20.]
+            row["points"][1]["xy"]=[60.,60.]
+            row["points"][2].update(state="UNKNOWN",xy=None)
+        canvas.objects=[{"id":row["instanceId"],"categoryId":"class-1",
+                         "points":[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]} for row in value["instances"]]
+        canvas.show();canvas.activateWindow();canvas.setFocus();app.processEvents()
+        try:
+            canvas.install_keypoints(value,context)
+            canvas.select_keypoint("object-1","left")
+&gt;           assert canvas._keypoint_coordinate(canvas.keypoint_map_point([0.,0.]))==pytest.approx([0.,0.])
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/desktop/test_cv2d_keypoints.py:1548: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;desktop.app.Canvas(0x117757f10, name="canvas") at 0x1045f7400&gt;
+position = PySide6.QtCore.QPointF(134.945000, 17.945000)
+
+    def _keypoint_coordinate(self, position):
+        xy=[v-0.5 for v in self.raw_image_point(position)]
+        if not (0&lt;=xy[0]&lt;=self.image.width()-1 and 0&lt;=xy[1]&lt;=self.image.height()-1):
+&gt;           raise ValueError("KEYPOINT_COORDINATE_DOMAIN")
+E           ValueError: KEYPOINT_COORDINATE_DOMAIN
+
+desktop/keypoint_canvas.py:184: ValueError</failure></testcase><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_observation_points_atomic_revision_history_restore[7]" time="2.376" /><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_native_observation_points_atomic_revision_history_restore[8]" time="1.418" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_joint_bbox_points_native_save_history_recovery[bbox]" time="1.267" /><testcase classname="tests.desktop.test_keypoint_publication" name="test_all_schemas_coco_union_native_export[multi]" time="0.675" /></testsuite></testsuites>

@@ -1,6 +1,6 @@
 # Universal2D business E2E qualification R1
 
-Business readiness **BLOCKED**. Latest measured runtime: `0d4807980df814ecef52d7f7ddd5eb706fe2c6fc`; see the engineering continuation below. The earlier sections retain historical observations on `a1519edb14fbf94f96277f196592fb18bb7e3e4b`, not current PASS evidence. Full business acceptance and physical cross-platform UAT remain open.
+Business readiness **BLOCKED**. Latest clean base: `a3433569b27da7b5fed349d81e265459cfaf57fb`; the keypoint correction below records candidate evidence separately. Earlier sections retain historical observations, not current PASS evidence. Full business acceptance and physical cross-platform UAT remain open.
 
 ## Test environment and data
 
@@ -89,3 +89,18 @@ Native Retina1280×800 Dark/Light normal/Focus geometry passed all four measured
 All six profiles now use visible Qt pointer controls and the real modal recipe form; previously only Classification used the GUI path and five profiles called Freeze directly. Approved-source creation and reviewer decisions remain fixture setup. Confirmation answers and the output path remain scripted. Each GUI ZIP equals the independently read archive byte for byte; retained checks cover masks, coordinates, classification, split counts, provenance, checksums, stale-policy rejection and `trainingEligible=false`. An initial candidate run stalled after replacing the original worker wait with `QTest.qWait`; restoring the original event-processing/Python-sleep wait yielded the completed6/6 run. The interrupted test attempt is not a PASS or an established product regression.
 
 This continuation adds two actual CPU-engine routes and six GUI export routes, not six complete end-to-end enterprise processes. The earlier complete annotation/rework/approval cycle remains one cycle. No additional product defect was established beyond AS-DEF-110 (P1, corrected in0d48079). Remaining release conditions: exact-SHA CI, requested full enterprise inventory, complete tool/business matrix, large physical displays and scaling, remaining current-SHA model runs, complete soak/reopen and resource SLA probes, and independent human/platform admission. Feature and training gates remain unchanged.
+
+## Keypoint boundary correction — AS-DEF-111
+
+Base `a3433569b27da7b5fed349d81e265459cfaf57fb` remained current remotely with a clean local tree. Its [Desktop CI](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53147361446) passed Windows and Ubuntu; macOS was cancelled and its log endpoint returned404. Cancellation is not a product failure or qualification PASS.
+
+The initial native gesture test incorrectly assumed integer Qt pointer events could land at exactly30 image pixels at every fitted viewport; Cocoa produced30.05556. It now independently derives the expected coordinate from the actual integer pointer and measured image rectangle, retaining the precision assertions. Three viewport sizes then exposed a genuine product defect: inverse floating-point arithmetic rejected valid image-border points. The fix strictly checks the displayed pixel-center domain before bounding inverse roundoff. Points outside the domain remain rejected.
+
+| ID | Business process / scenario | Expected result | Actual result | Status | Defect | Commit | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| BP.09 | Native drag/add, Escape, Undo/Redo, locked context and four borders; save/reopen/backup/COCO | Exact pointer-derived positions, valid corners, unchanged state on outside points | Before:2 failures/5 passes; after:7/7 PASS in6.96s | PASS for candidate scenarios | AS-DEF-111 | Introducing commit | [Before](evidence/business-e2e-r1/keypoint-boundary/boundary-before.xml), [after](evidence/business-e2e-r1/keypoint-boundary/native-after.xml) |
+| BP.09/BP.15 | Retained Keypoints suite, including mixed-scope restore denial | Preserve schema fences, coordinates, history, ISTE and restore guards | Final offscreen129/129 PASS in21.07s | PASS for candidate suite | AS-DEF-107 fixture follow-up | Introducing commit | [JUnit](evidence/business-e2e-r1/keypoint-boundary/regression-after.xml) |
+
+The first full regression had128 passes and one reproducible fixture failure: a raw SQLite copy retained a macOS SHM sidecar, reaching the closed-backup guard before the expected schema fence. The fixture now uses the existing `_snapshot` routine; production restore guards and expected rejection are unchanged. [Isolated reproduction](evidence/business-e2e-r1/keypoint-boundary/restore-repro.xml). The seven native test functions and corrected runtime were unchanged by this subsequent fixture-only edit. [Source/evidence hashes](evidence/business-e2e-r1/keypoint-boundary/provenance.json) distinguish the runs.
+
+One new P2 product defect corrected; no new P0/P1 established. Anatomical preset acceptance, physical human UAT, resource SLA and complete business qualification remain open. No long soak started. AS-DEF-111 remains IMPLEMENTED_PENDING_RQ pending exact-SHA CI and applicable independent acceptance.

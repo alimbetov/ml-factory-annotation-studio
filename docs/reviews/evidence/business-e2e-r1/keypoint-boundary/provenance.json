@@ -1,0 +1,19 @@
+{
+  "baseSha": "a3433569b27da7b5fed349d81e265459cfaf57fb",
+  "baseTree": "4e858e053c01d39aa7dc7f93c46ca0b84ce35337",
+  "platform": "macOS-15.6-arm64-arm-64bit-Mach-O",
+  "scope": "AUTOMATED_QT_COCOA_AND_OFFSCREEN_NOT_PHYSICAL_UAT",
+  "candidateFiles": {
+    "desktop/keypoint_canvas.py": "bae3516f60b980947c9c75e1c06cad6e35ec7c77d7a8585bea5ac99283090b42",
+    "tests/desktop/test_cv2d_keypoints.py": "c0a0e0a6165c6c813ff9434db561def5dda7533055a3d4009d870aaa3401479e"
+  },
+  "evidence": {
+    "regression-before-fixture.xml": "b7e73e095201bd9af4b90f22f86afd43e88bc4c78d8e9cb6a306ab0dfb26f7fa",
+    "native-after.xml": "5eddc778e2312d20c8d2285f6460be03b8850a337a1bbd6e86337d6971936b46",
+    "regression-after.xml": "a7613d90c01c8469d3102627c7df23e4f874e5b3d663858bf37d724a1a50f1a7",
+    "initial-native.xml": "d8933b37a7faee08caf2485a8742a6eb487d3b766247f0a9b911c23769547fdf",
+    "boundary-before.xml": "0dabcf87d339510ef41de3cb25ba854fc13767c07631f653d77f3923252bc8d2",
+    "restore-repro.xml": "dcae610a4885821bb31cfc9bc0131bc43749a126c6a72cc50ecc5c2c7119d61e"
+  },
+  "nativeAfterScope": "7 native tests on corrected runtime. Subsequent test-only change reuses the closed snapshot helper in a different test function; none of the seven native test functions or runtime changed. Final 129-case offscreen suite includes that fixture correction."
+}

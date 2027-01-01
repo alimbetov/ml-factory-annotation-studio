@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="2.512" timestamp="2027-01-02T00:23:20.394597+05:00" hostname="Ruslans-MacBook-Air.local"><testcase classname="tests.desktop.test_cv2d_keypoints" name="test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste[8-7-False]" time="2.224"><failure message="AssertionError: Regex pattern did not match.&#10;  Expected regex: 'KEYPOINT_RESTORE_NOT_ADMITTED'&#10;  Actual message: 'Restore requires a closed standalone SQLite backup without sidecars'">tmp_path = PosixPath('/private/var/folders/gc/pppv06qj3p905jsmnblh1_yc0000gn/T/pytest-of-ruslanalimbetov/pytest-107/test_keypoint_snapshot_mixed_s0')
+target_family = 8, retained_family = 7, with_observations = False
+
+    @pytest.mark.parametrize("target_family,retained_family,with_observations",[(7,9,False),(8,7,False),(9,8,False),(9,8,True)])
+    def test_keypoint_snapshot_mixed_scope_preserves_actual_intent_and_iste(tmp_path,target_family,retained_family,with_observations):
+        import sqlite3
+        from contextlib import closing
+        import numpy as np
+        from PIL import Image
+        from backend.studio.db import connect,transaction,preview_readonly_scope,migrate_mock_archive_digest
+        from backend.studio.mock_catalog import MockCatalog,workspace_for
+        from backend.studio.mock_intake import MockIntake
+        from backend.studio.project_taxonomy import TaxonomyAuthority,TaxonomyCache
+        from backend.studio.service import Studio
+        from backend.studio.source_local import register
+        from backend.studio.cv2d_revision_draft import (_context,save_runtime_geometry_draft,
+            build_iste_operation_chain,read_runtime_iste_chain)
+        from backend.studio.cv2d_policy_authority import publish
+        from backend.studio.segmentation import Proposal,Prompts
+        from backend.studio.ai_provenance import prepare_iste,iste_intent_claims
+        from backend.studio.cv2d_geometry import iste_region_candidate
+        from backend.studio.authority_recovery import backup_authority
+        from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot,read_keypoint_snapshot
+    
+        authority=MockCatalog(tmp_path/"authority",mlh915=True)
+        if with_observations:
+            from backend.studio.project_taxonomy import snapshot_bytes
+            from backend.studio.typed_attributes import OBSERVATION_STATES
+            registry=TaxonomyAuthority(authority)
+            row,(_,raw)=registry.admin_current("taxonomy-admin-plants")
+            value=json_object(raw);value["taxonomyVersion"]="2.0.0"
+            value["attributeDefinitions"]=[dict(attributeId="AU-demo",name="AU-demo",scope="INSTANCE",
+                categoryIds=["PL-DAMAGE"],type="ENUM",required=False,
+                constraints={"options":list(OBSERVATION_STATES)},augmentationPolicy="REVIEW")]
+            registry.activate("taxonomy-admin-plants",row["generation"],snapshot_bytes(value))
+        session=MockSession("annotator-a","plants")
+        other=MockSession("annotator-b","plants")
+        workspaces={member:workspace_for(authority.root,member) for member in (session,other)}
+        snapshots={}
+        legacy_assets={}
+        tables=("annotation_revisions","cv2d_revision_drafts","geometry_intent_evidence","iste_revision_evidence")
+    
+        def rows(db,table):
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                return set()
+            return {tuple(r) for r in db.execute("SELECT * FROM "+table)}
+    
+        def add_asset(studio,member,cache,d,filename,color):
+            path=tmp_path/filename
+            Image.new("RGB",(64,48),color).save(path)
+            aid=studio.import_file(path)["id"]
+            studio.bind_project_taxonomy(cache,d,aid,["PL-LEAF"])
+            register(studio,member,authority,aid,confirmed=True)
+            return aid
+    
+        for i,(member,family) in enumerate(((session,target_family),(other,retained_family))):
+            with Studio(workspaces[member]) as studio:
+                MockIntake(studio,member,authority)
+                d,t=TaxonomyAuthority(authority).current(member)
+                cache=TaxonomyCache(studio,member,authority);cache.store(d,t)
+                aid=add_asset(studio,member,cache,d,f"point-{i}.png",(10+i,20,30))
+                draft=studio.save(aid,0,[{"id":"obj","categoryId":"PL-DAMAGE",
+                                         "points":[[0,0],[64,0],[64,48],[0,48]]}])
+                if member==session:
+                    identifier,expected=aid,draft["revision"]
+                    policy=kp_policy(d,t)
+                    with preview_readonly_scope(),transaction(studio.db_path) as db:
+                        _,revision,_=_context(studio,db,member,authority,aid,expected,d,t)
+                    content=revision_content(d,t,revision,policy)
+                if family&gt;=8:
+                    legacy=add_asset(studio,member,cache,d,f"legacy-{i}.png",(42+i,20,30))
+                    base=studio.save(legacy,0,[])
+                    if family==8:
+                        raw=build_policy(d,t,"OBJECT_DETECTION",domain="r9-retained-intent",
+                            guideline_version="1",guideline_text="Confirm bounding region.")
+                        sha=publish(authority,"taxonomy-admin-plants",raw)
+                        facts=[(raw,sha,{"objectCoverage":"COMPLETE","negativeConfirmed":False})]
+                        obj={"id":"legacy","categoryId":"PL-DAMAGE","points":[[0,0],[20,0],[20,20],[0,20]]}
+                        hints={"legacy":{"intent":"AXIS_ALIGNED_BOUND","sourceTool":"BOX"}}
+                        saved=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                            [obj],facts,hints,migrate=True)["asset"]
+                    else:
+                        raw=build_policy(d,t,"SEMANTIC_SEGMENTATION",domain="r9-retained-iste",
+                            guideline_version="1",guideline_text="Confirm territory.")
+                        sha=publish(authority,"taxonomy-admin-plants",raw)
+                        facts=[(raw,sha,{"pixelCoverage":"FOREGROUND_ONLY"})]
+                        base=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                            [],facts,{},migrate=True)["asset"]
+                        identity,_=studio.segmentation_input(legacy)
+                        categories={"PL-DAMAGE":"A","PL-HEALTHY":"B"}
+                        mask=np.zeros((48,64),np.uint8);mask[3:10,3:10]=1
+                        proposal=Proposal.from_mask(identity,"PL-DAMAGE",mask,"grabcut","fixture",.8)
+                        prompts=Prompts(((4.,5.,1),))
+                        after=iste_region_candidate([],proposal.object(),64,48,categories,{},set(),"protect",
+                            proposal=proposal,prompts=prompts,expected_image=identity)["objects"]
+                        evidence=prepare_iste(proposal,prompts,"protect",set(),sha,[],after)
+                        chain,chain_sha,final,intent=build_iste_operation_chain(identity,d.sha256,sha,categories,
+                            [],{},set(),[{"kind":"AI","evidence":evidence}])
+                        saved=save_runtime_geometry_draft(studio,member,authority,legacy,base["revision"],
+                            final,facts,intent,iste_policy_sha=sha,iste_chain=(chain,chain_sha))["asset"]
+                        assert read_runtime_iste_chain(studio,member,authority,legacy,saved["revision"])==(chain,chain_sha)
+                    legacy_assets[member]=(legacy,saved["revision"])
+                    if member==session and family&gt;=8:
+                        from backend.studio.cv2d_revision_draft import prepare_keypoint_task_draft
+                        with preview_readonly_scope(),transaction(studio.db_path) as db:
+                            _,legacy_revision,_=_context(studio,db,member,authority,legacy,saved["revision"],d,t)
+                        legacy_content=revision_content(d,t,legacy_revision,policy)
+                        if family==9:
+                            for item in legacy_content["instances"]:
+                                item["regionRole"]="TRUE_SEGMENTATION"
+                                for point in item["points"]:
+                                    point["xy"]=[4.,5.]
+                        prepared=prepare_keypoint_task_draft(studio,member,authority,legacy,saved["revision"],
+                                                             [claim(policy)],legacy_content)
+                        assert set(prepared["results"])=={sha,digest(policy)}
+                        prepared_value=json_object(prepared["evidence"])
+                        assert prepared_value["schemaVersion"]==(
+                            "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_3" if family==9 else
+                            "CV2D_KEYPOINT_EVIDENCE_SET_CANDIDATE_2")
+                        if family==9:
+                            assert prepared_value["isteAncestor"]["isteEvidenceSha256"]==chain_sha
+                            with transaction(studio.db_path,write=True) as db:
+                                with pytest.raises(ValueError,match="KEYPOINT_ISTE_POINT_ONLY_REQUIRED"):
+                                    studio._insert_revision(db,legacy,saved["revision"]+1,"DRAFT",saved["objects"],
+                                        "local-annotator",intent_write=True,
+                                        keypoint_iste_ancestor=prepared_value["isteAncestor"])
+                        legacy_policy_sha=sha
+                        legacy_facts=facts[0][2]
+                        replacements=({"pixelCoverage":"UNKNOWN"},) if family==9 else (
+                            {"objectCoverage":"PARTIAL","negativeConfirmed":False},
+                            {"objectCoverage":"COMPLETE","negativeConfirmed":0})
+                        for replacement in replacements:
+                            with pytest.raises(ValueError,match="KEYPOINT_LEGACY_CLAIM_REPLACEMENT"):
+                                prepare_keypoint_task_draft(studio,member,authority,legacy,saved["revision"],
+                                    [claim(policy),(raw,sha,replacement)],legacy_content)
+                        assert studio.get_asset(legacy)==saved
+                with transaction(studio.db_path,write=True) as db:
+                    # Exercise both historical 7/8/9 and archive-extended 10/11/12.
+                    if i:
+                        migrate_mock_archive_digest(db)
+                    assert db.execute("PRAGMA user_version").fetchone()[0]==family+3*i
+                    snapshots[member]={table:rows(db,table) for table in tables}
+    
+        backup=tmp_path/"backup"
+        anchor=backup_authority(authority.root,backup,owner="qualification",offline=True)["manifestSha256"]
+        frozen={p.relative_to(backup):digest(p.read_bytes()) for p in backup.rglob("*") if p.is_file()}
+        kwargs=dict(owner="qualification",session=session,identifier=identifier,expected=expected,
+                    claims=[claim(policy)],content=content)
+    
+        def fail(phase):
+            if phase=="AFTER_RETAINED_SCOPE_COMMIT":
+                raise RuntimeError("retained scope commit injected failure")
+        destination=tmp_path/"failed"
+        with pytest.raises(RuntimeError,match="retained scope commit"):
+            persist_keypoint_snapshot(backup,destination,anchor,checkpoint=fail,**kwargs)
+        assert not destination.exists()
+        if session in legacy_assets:
+            legacy,number=legacy_assets[session]
+            denied=tmp_path/"intent-denied"
+            reason="KEYPOINT_INSTANCE_COVERAGE"
+            with pytest.raises(ValueError,match=reason):
+                persist_keypoint_snapshot(backup,denied,anchor,**{**kwargs,"identifier":legacy,"expected":number})
+            assert not denied.exists()
+    
+        if target_family&gt;=8:
+            # Carry actual explicitly verified BOX/contour intent and published
+            # legacy policy, not a caller-supplied replacement or inference.
+            legacy,number=legacy_assets[session]
+            carried_dest=tmp_path/"carried"
+            carry_kwargs={**kwargs,"identifier":legacy,"expected":number,"content":legacy_content}
+            def fail_carry(phase):
+                if phase=="AFTER_AUTHORITY_FENCE":
+                    raise RuntimeError("intent carry fault")
+            with pytest.raises(RuntimeError,match="intent carry fault"):
+                persist_keypoint_snapshot(backup,carried_dest,anchor,checkpoint=fail_carry,**carry_kwargs)
+            assert not carried_dest.exists()
+            carried=persist_keypoint_snapshot(backup,carried_dest,anchor,**carry_kwargs)
+            assert carried["workspaceVersion"]==target_family+6 and carried["revision"]==number+1
+            assert set(carried["results"])=={legacy_policy_sha,digest(policy)}
+            replay=read_keypoint_snapshot(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
+            assert replay["geometryIntentSha256"]==carried["geometryIntentSha256"]
+            value=json_object(replay["evidence"])
+            assert value["geometryIntentSha256"]==carried["geometryIntentSha256"]
+            assert value["entries"][legacy_policy_sha]["evidence"]["facts"]==legacy_facts
+            if target_family==9:
+                assert value["isteAncestor"]==carried["isteAncestor"]==replay["isteAncestor"]
+                assert value["isteAncestor"]["revision"]==number
+                assert all(r["status"]=="CANDIDATE_READY" for r in replay["results"].values())
+                assert not replay["trainingEligible"]
+            carried_db=carried_dest/"scopes"/workspaces[session].name/"studio.sqlite3"
+            with closing(sqlite3.connect(carried_db.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                for table in tables:
+                    observed=rows(db,table)
+                    assert snapshots[session][table]&lt;=observed
+                    extras=observed-snapshots[session][table]
+                    if table=="iste_revision_evidence":
+                        assert not extras
+                    else:
+                        assert len(extras)==1 and next(iter(extras))[:2]==(legacy,number+1)
+                old,new=db.execute("SELECT payload FROM geometry_intent_evidence WHERE asset_id=? AND revision&gt;=? ORDER BY revision",
+                                   (legacy,number)).fetchall()
+                assert json_object(old[0])["objects"]==json_object(new[0])["objects"]
+                assert digest(new[0])==carried["geometryIntentSha256"]
+            if target_family==9:
+                from backend.studio.cv2d_keypoint_storage import read_keypoint_editor,save_keypoint_revision
+                view=read_keypoint_editor(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
+                assert bool(view["observationContext"]["instance_ids"])==with_observations
+                attrs=deepcopy(view["attributes"])
+                point_id=view["landmarks"]["instances"][0]["instanceId"]
+                attrs["instances"][point_id]={"AU-foreign" if with_observations else "AU-demo":"PRESENT"}
+                with closing(sqlite3.connect(carried_db)) as db:before_observations=list(db.iterdump())
+                authority_path=carried_dest/"mock-authority.sqlite3"
+                with closing(sqlite3.connect(authority_path)) as db:before_authority=list(db.iterdump())
+                changed_points=deepcopy(view["landmarks"])
+                changed_points["instances"][0]["points"][0].update(xy=[2.,1.],state="OCCLUDED_LABELED")
+                for candidate in (view["landmarks"],changed_points):
+                    with pytest.raises(ValueError,match="Foreign or inapplicable attribute"):
+                        save_keypoint_revision(carried_dest,session,legacy,number+1,carried["evidenceSha256"],
+                                               candidate,attributes=attrs)
+                    with closing(sqlite3.connect(carried_db)) as db:assert list(db.iterdump())==before_observations
+                    with closing(sqlite3.connect(authority_path)) as db:assert list(db.iterdump())==before_authority
+                    reopened=read_keypoint_editor(carried_dest,session,legacy,number+1,carried["evidenceSha256"])
+                    assert reopened["landmarks"]==view["landmarks"]
+                    assert reopened["attributes"]==view["attributes"]
+                    assert reopened["isteAncestor"]==view["isteAncestor"]
+                if with_observations:
+                    from PySide6.QtWidgets import QApplication
+                    from desktop.app import StudioWindow
+                    from backend.studio.cv2d_keypoint_storage import restore_keypoint_revision
+                    app=QApplication.instance() or QApplication([])
+                    window=StudioWindow(keypoint=(carried_dest,session,legacy,number+1,carried["evidenceSha256"]))
+                    try:
+                        editor=window.keypoint_panel
+                        assert editor.observation_field.currentData()=="AU-demo"
+                        selected=editor.canvas.keypoint_selection
+                        editor.canvas.edit_observation(selected[0],"AU-demo","PRESENT")
+                        editor.canvas.edit_keypoint(*selected,"VISIBLE",[5,5])
+                        editor.undo.click();editor.redo.click()
+                        editor.save.click()
+                        assert editor.revision==number+2,editor.status.text()
+                        active=(carried_dest,session,legacy,editor.revision,editor.evidence_sha)
+                        saved=read_keypoint_editor(*active)
+                        assert saved["attributes"]["instances"][point_id]=={"AU-demo":"PRESENT"}
+                        assert saved["isteAncestor"]==view["isteAncestor"]
+                        assert not editor.canvas.keypoint_dirty()
+                    finally:
+                        window.close();window.deleteLater();app.processEvents()
+                    undone=restore_keypoint_revision(*active,target_revision=number+1,target_evidence_sha=carried["evidenceSha256"])
+                    assert read_keypoint_editor(*active[:3],undone["revision"],undone["evidenceSha256"])["attributes"]==view["attributes"]
+                    redone=restore_keypoint_revision(*active[:3],undone["revision"],undone["evidenceSha256"],
+                        target_revision=active[3],target_evidence_sha=active[4])
+                    checked=read_keypoint_editor(*active[:3],redone["revision"],redone["evidenceSha256"])
+                    assert checked["attributes"]==saved["attributes"] and checked["isteAncestor"]==saved["isteAncestor"]
+                    with closing(sqlite3.connect(carried_db)) as db:
+                        assert rows(db,"iste_revision_evidence")==snapshots[session]["iste_revision_evidence"]
+                    from backend.studio.cv2d_keypoint_storage import read_keypoint_history_revision
+                    first=read_keypoint_history_revision(carried_dest,session,legacy,redone["revision"],redone["evidenceSha256"],
+                        target_revision=number+1,target_evidence_sha=carried["evidenceSha256"])
+                    _exercise_fenced_recovery(carried_dest,session,legacy,first,redone)
+            final=redone if with_observations else _exercise_persistent_history(carried_dest,session,legacy,carried)
+            if target_family==9:
+                # The R9 terminal gap cannot be authorized by a self-rehashed
+                # candidate with a different historical operation reference.
+                forged=deepcopy(value)
+                forged["isteAncestor"]["isteEvidenceSha256"]="0"*64
+                forged_raw=canonical(forged)
+                with closing(sqlite3.connect(carried_db)) as db:
+                    trigger=db.execute("SELECT sql FROM sqlite_master WHERE name='cv2d_revision_drafts_no_update'").fetchone()[0]
+                    db.execute("DROP TRIGGER cv2d_revision_drafts_no_update")
+                    db.execute("UPDATE cv2d_revision_drafts SET evidence=?,evidence_sha=? WHERE asset_id=? AND revision=?",
+                               (forged_raw,digest(forged_raw),legacy,number+1))
+                    db.execute(trigger);db.commit()
+                with pytest.raises(ValueError,match="ISTE_REVISION_EVIDENCE_GAP"):
+                    read_keypoint_snapshot(carried_dest,session,legacy,final["revision"],final["evidenceSha256"])
+        destination=tmp_path/"published"
+        if target_family==7:
+            # Unlike exception injection, os._exit bypasses rollback/finalizers.
+            # A retry from the same trusted bundle must not open or publish the
+            # abandoned private staging directory or overwrite another copy.
+            import subprocess
+            import sys
+            script="""
+    import json,os,sys
+    from backend.studio.mock_catalog import MockSession
+    from backend.studio.cv2d_keypoint_storage import persist_keypoint_snapshot
+    p=json.load(sys.stdin)
+    def checkpoint(phase):
+        if phase==p["phase"]:
+            os._exit(73)
+    persist_keypoint_snapshot(p["backup"],p["destination"],p["anchor"],owner="qualification",
+        session=MockSession("annotator-a","plants"),identifier=p["identifier"],expected=p["expected"],
+        claims=[(bytes.fromhex(p["policy"]),p["policySha"],p["facts"])],
+        content=p["content"],checkpoint=checkpoint)
+    """
+            for phase in ("AFTER_AUTHORITY_FENCE","AFTER_RETAINED_SCOPE_COMMIT"):
+                payload={"backup":str(backup),"destination":str(destination),"anchor":anchor,
+                         "identifier":identifier,"expected":expected,"policy":policy.hex(),
+                         "policySha":digest(policy),"facts":claim(policy)[2],"content":content,"phase":phase}
+                child=subprocess.run([sys.executable,"-c",script],input=canonical(payload),
+                                     capture_output=True,timeout=90)
+                assert child.returncode==73,child.stderr.decode(errors="replace")
+                assert not destination.exists()
+            abandoned=set(tmp_path.glob(".keypoint-restore-*"))
+            assert len(abandoned)==2
+        result=persist_keypoint_snapshot(backup,destination,anchor,**kwargs)
+        if target_family==7:
+            assert set(tmp_path.glob(".keypoint-restore-*"))==abandoned
+        assert result["scopeVersions"]=={workspaces[session].name:target_family+6,
+                                         workspaces[other].name:retained_family+6}
+        for member in (session,other):
+            path=destination/"scopes"/workspaces[member].name/"studio.sqlite3"
+            with pytest.raises(ValueError):
+                connect(path)
+            with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+                for table in tables:
+                    retained=rows(db,table)
+                    assert snapshots[member][table]&lt;=retained
+                    extra=retained-snapshots[member][table]
+                    if member==session and table in ("annotation_revisions","cv2d_revision_drafts"):
+                        assert len(extra)==1 and next(iter(extra))[:2]==(identifier,expected+1)
+                    else:
+                        assert not extra
+        assert read_keypoint_snapshot(destination,session,identifier,expected+1,
+            result["evidenceSha256"])["results"]==result["results"]
+        # Legacy direct restore/submission consumers must not treat a fenced
+        # sibling with only old-format rows as a normal legacy workspace.
+        from backend.studio.workspace_restore import restore_workspace
+        from backend.studio.cv2d_submission import require_submission_schema
+        sibling=destination/"scopes"/workspaces[other].name/"studio.sqlite3"
+        standalone=tmp_path/"retained.sqlite3"
+        with closing(sqlite3.connect(sibling.absolute().as_uri()+"?mode=ro",uri=True)) as db:
+            with closing(sqlite3.connect(standalone)) as copy:
+                db.backup(copy)
+                copy.execute("PRAGMA journal_mode=DELETE")
+            with pytest.raises(ValueError,match="KEYPOINT_SUBMISSION_NOT_ADMITTED"):
+                require_submission_schema(db)
+        legacy_dest=tmp_path/"legacy-restored"
+        standalone_sha=digest(standalone.read_bytes())
+&gt;       with pytest.raises(ValueError,match="KEYPOINT_RESTORE_NOT_ADMITTED"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'KEYPOINT_RESTORE_NOT_ADMITTED'
+E         Actual message: 'Restore requires a closed standalone SQLite backup without sidecars'
+
+tests/desktop/test_cv2d_keypoints.py:1347: AssertionError</failure></testcase></testsuite></testsuites>

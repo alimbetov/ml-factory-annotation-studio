@@ -180,9 +180,15 @@ class KeypointCanvasMixin:
 
     def _keypoint_coordinate(self, position):
         xy=[v-0.5 for v in self.raw_image_point(position)]
-        if not (0<=xy[0]<=self.image.width()-1 and 0<=xy[1]<=self.image.height()-1):
+        lower=self.keypoint_map_point([0.,0.])
+        limits=[self.image.width()-1,self.image.height()-1]
+        upper=self.keypoint_map_point(limits)
+        # Validate against the displayed pixel-center domain first. Inverse
+        # arithmetic can put its exact border a few ulps outside the image.
+        # Clamping is only allowed after this strict screen-space check.
+        if not (lower.x()<=position.x()<=upper.x() and lower.y()<=position.y()<=upper.y()):
             raise ValueError("KEYPOINT_COORDINATE_DOMAIN")
-        return xy
+        return [min(float(limit),max(0.,value)) for value,limit in zip(xy,limits)]
 
     def keypoint_map_point(self,xy):
         return self.map_point([xy[0]+0.5,xy[1]+0.5])
