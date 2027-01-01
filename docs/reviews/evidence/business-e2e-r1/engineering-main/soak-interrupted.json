@@ -1,0 +1,18 @@
+{
+  "status": "INTERRUPTED",
+  "reason": "User requested an end to repeated/extended testing; process stopped before requested completion and reopen verification. Not a completed soak PASS.",
+  "runtimeSha": "0d4807980df814ecef52d7f7ddd5eb706fe2c6fc",
+  "qtPlatform": "cocoa",
+  "requestedSeconds": 300,
+  "completedCycles": 819,
+  "journalSpanSeconds": 271.551,
+  "journalSpanScope": "File creation to final recorded cycle; excludes setup, is not completed runner duration.",
+  "assets": 20,
+  "peakSampledRssBytes": 511737856,
+  "lastSampledRssBytes": 314736640,
+  "postWarmupPeakGrowthMiB": 0.4453125,
+  "cycleP50Seconds": 0.2320174170890823,
+  "cycleP95Seconds": 0.24695991701446474,
+  "reopenStatus": "NOT EXECUTED",
+  "workerCountMax": 0
+}

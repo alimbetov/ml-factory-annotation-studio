@@ -350,43 +350,78 @@ def test_physical_recipe_profile_and_independent_reader(tmp_path,profile,monkeyp
         reg=MockDatasetRegistry(authority);value=recipe(34,33,33)
         plan=reg.preview_recipe(reviewer,"physical",value,sha)
         assert plan["counts"]=={"TRAIN":1,"VAL":1,"TEST":1} and not plan["warnings"]
-        if profile=="CLASSIFICATION":
-            # Use the ordinary Dataset Manager action path, including the
-            # real Qt job lifecycle and policy/split dialog.
-            import time
-            from PySide6.QtWidgets import QApplication,QDialog,QSpinBox,QPushButton,QMessageBox,QFileDialog
-            from desktop.dataset_manager import DatasetManagerDialog
-            app=QApplication.instance() or QApplication([])
-            dialog=DatasetManagerDialog(authority,reviewer)
-            def wait():
-                limit=time.monotonic()+60
-                while dialog.job is not None and time.monotonic()<limit:
-                    app.processEvents();time.sleep(.01)
-                assert dialog.job is None and dialog.status.text()!="Ошибка"
-            def choose(q):
-                assert q.windowTitle()=="CV2D · Dataset Split Recipe"
-                for field,n in zip(q.findChildren(QSpinBox),(34,33,33,42)):field.setValue(n)
-                return QDialog.DialogCode.Accepted
-            monkeypatch.setattr(QDialog,"exec",choose)
-            monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
-            monkeypatch.setattr(QMessageBox,"warning",lambda *a,**k:pytest.fail(str(a[-1])))
-            try:
-                wait();dialog.dataset_id.setText("physical")
-                def click(caption):
-                    next(b for b in dialog.findChildren(QPushButton) if b.accessibleName()==caption).click();wait()
-                click("CV2D · TRAIN Pool / Split Recipe")
-                assert dialog.recipe_plan[-1]==plan
-                click("CV2D · Freeze проверенный рецепт")
-                assert dialog.version.value()==1
-                snap=reg.get(reviewer,"physical",1)
-                gui=tmp_path/"gui.zip"
-                monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(gui),"ZIP"))
-                click("Экспортировать версию в ZIP")
-                assert gui.read_bytes()==build(reg,reviewer,"physical",1)
-            finally:
-                dialog.close();dialog.deleteLater();app.processEvents()
-        else:
-            snap=reg.freeze_recipe(reviewer,"physical",value,sha,plan["planSha256"])
+        # Every profile must use the same visible Dataset Manager route.
+        # Source registration/review above is fixture setup; export below is
+        # real Qt pointer/keyboard input, workers and the modal recipe dialog.
+        import os,time
+        from pathlib import Path
+        from PySide6.QtCore import Qt,QTimer
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,
+            QSpinBox,QPushButton,QMessageBox,QFileDialog)
+        from desktop.dataset_manager import DatasetManagerDialog
+        app=QApplication.instance() or QApplication([])
+        dialog=DatasetManagerDialog(authority,reviewer)
+        dialog.show();dialog.activateWindow();app.processEvents()
+        actions=[]
+        evidence=Path(os.environ["MLF_GUI_EVIDENCE"])/profile if os.environ.get("MLF_GUI_EVIDENCE") else None
+        if evidence:evidence.mkdir(parents=True,exist_ok=True)
+        def capture(name,widget=dialog):
+            if evidence:assert widget.grab().save(str(evidence/f"{name}.png"))
+        def wait():
+            limit=time.monotonic()+60
+            while dialog.job is not None and time.monotonic()<limit:
+                app.processEvents();time.sleep(.01)
+            assert dialog.job is None and dialog.status.text()!="Ошибка"
+        original_exec=QDialog.exec
+        def choose(q):
+            assert q.windowTitle()=="CV2D · Dataset Split Recipe"
+            errors=[]
+            def fill():
+                try:
+                    assert q.isVisible()
+                    for field,n in zip(q.findChildren(QSpinBox),(34,33,33,42)):
+                        QTest.mouseClick(field,Qt.MouseButton.LeftButton)
+                        field.lineEdit().selectAll()
+                        QTest.keyClicks(field.lineEdit(),str(n))
+                        assert field.value()==n
+                    capture("recipe",q)
+                    button=q.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+                    QTest.mouseClick(button,Qt.MouseButton.LeftButton)
+                    actions.append("Recipe OK")
+                except BaseException as exc:
+                    errors.append(exc);q.reject()
+            QTimer.singleShot(0,fill)
+            result=original_exec(q)
+            if errors:raise errors[0]
+            return result
+        monkeypatch.setattr(QDialog,"exec",choose)
+        monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox,"warning",lambda *a,**k:pytest.fail(str(a[-1])))
+        try:
+            wait();dialog.dataset_id.selectAll();QTest.keyClicks(dialog.dataset_id,"physical")
+            def click(caption):
+                button=next(b for b in dialog.findChildren(QPushButton) if b.accessibleName()==caption)
+                assert button.isVisible() and button.isEnabled()
+                QTest.mouseClick(button,Qt.MouseButton.LeftButton)
+                actions.append(caption);wait()
+            click("CV2D · TRAIN Pool / Split Recipe")
+            assert dialog.recipe_plan[-1]==plan
+            click("CV2D · Freeze проверенный рецепт")
+            assert dialog.version.value()==1
+            snap=reg.get(reviewer,"physical",1)
+            capture("frozen")
+            click("Показать выбранную версию")
+            assert dialog.version.value()==1 and reg.get(reviewer,"physical",1)==snap
+            gui=tmp_path/"gui.zip"
+            monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *a,**k:(str(gui),"ZIP"))
+            click("Экспортировать версию в ZIP")
+            assert gui.read_bytes()==build(reg,reviewer,"physical",1)
+            capture("exported")
+            if evidence:
+                (evidence/"button-actions.json").write_text(json.dumps(actions,ensure_ascii=False,indent=2)+"\n")
+        finally:
+            dialog.close();dialog.deleteLater();app.processEvents()
         before=_registry_state(authority,session.project_id,"physical")
         destination=tmp_path/"dataset.zip"
         written=write(reg,reviewer,"physical",1,destination)

@@ -1,0 +1,456 @@
+{
+  "visualRows": [
+    {
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "focus": false,
+      "canvas": [
+        1018,
+        580
+      ],
+      "editorClient": [
+        1270,
+        750
+      ],
+      "canvasRatio": 0.6199,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1280x800-dark-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": true,
+      "missingGlyphs": [],
+      "criteriaMet": true
+    },
+    {
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "dark",
+      "focus": true,
+      "canvas": [
+        1232,
+        696
+      ],
+      "editorClient": [
+        1270,
+        750
+      ],
+      "canvasRatio": 0.9002,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1280x800-dark-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": true,
+      "missingGlyphs": [],
+      "criteriaMet": true
+    },
+    {
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "focus": false,
+      "canvas": [
+        1018,
+        580
+      ],
+      "editorClient": [
+        1270,
+        750
+      ],
+      "canvasRatio": 0.6199,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1280x800-light-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": true,
+      "missingGlyphs": [],
+      "criteriaMet": true
+    },
+    {
+      "requested": [
+        1280,
+        800
+      ],
+      "actual": [
+        1280,
+        800
+      ],
+      "theme": "light",
+      "focus": true,
+      "canvas": [
+        1232,
+        696
+      ],
+      "editorClient": [
+        1270,
+        750
+      ],
+      "canvasRatio": 0.9002,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1280x800-light-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": true,
+      "missingGlyphs": [],
+      "criteriaMet": true
+    },
+    {
+      "requested": [
+        1440,
+        900
+      ],
+      "actual": [
+        1440,
+        824
+      ],
+      "theme": "dark",
+      "focus": false,
+      "canvas": [
+        1178,
+        604
+      ],
+      "editorClient": [
+        1430,
+        774
+      ],
+      "canvasRatio": 0.6428,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1440x900-dark-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1440,
+        900
+      ],
+      "actual": [
+        1440,
+        824
+      ],
+      "theme": "dark",
+      "focus": true,
+      "canvas": [
+        1392,
+        720
+      ],
+      "editorClient": [
+        1430,
+        774
+      ],
+      "canvasRatio": 0.9055,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1440x900-dark-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1440,
+        900
+      ],
+      "actual": [
+        1440,
+        824
+      ],
+      "theme": "light",
+      "focus": false,
+      "canvas": [
+        1178,
+        604
+      ],
+      "editorClient": [
+        1430,
+        774
+      ],
+      "canvasRatio": 0.6428,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1440x900-light-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1440,
+        900
+      ],
+      "actual": [
+        1440,
+        824
+      ],
+      "theme": "light",
+      "focus": true,
+      "canvas": [
+        1392,
+        720
+      ],
+      "editorClient": [
+        1430,
+        774
+      ],
+      "canvasRatio": 0.9055,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1440x900-light-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        824
+      ],
+      "theme": "dark",
+      "focus": false,
+      "canvas": [
+        1658,
+        604
+      ],
+      "editorClient": [
+        1910,
+        774
+      ],
+      "canvasRatio": 0.6774,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1920x1080-dark-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        824
+      ],
+      "theme": "dark",
+      "focus": true,
+      "canvas": [
+        1872,
+        720
+      ],
+      "editorClient": [
+        1910,
+        774
+      ],
+      "canvasRatio": 0.9117,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1920x1080-dark-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        824
+      ],
+      "theme": "light",
+      "focus": false,
+      "canvas": [
+        1658,
+        604
+      ],
+      "editorClient": [
+        1910,
+        774
+      ],
+      "canvasRatio": 0.6774,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "1920x1080-light-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        1920,
+        1080
+      ],
+      "actual": [
+        1920,
+        824
+      ],
+      "theme": "light",
+      "focus": true,
+      "canvas": [
+        1872,
+        720
+      ],
+      "editorClient": [
+        1910,
+        774
+      ],
+      "canvasRatio": 0.9117,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "1920x1080-light-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        824
+      ],
+      "theme": "dark",
+      "focus": false,
+      "canvas": [
+        2298,
+        604
+      ],
+      "editorClient": [
+        2550,
+        774
+      ],
+      "canvasRatio": 0.7032,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "2560x1440-dark-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        824
+      ],
+      "theme": "dark",
+      "focus": true,
+      "canvas": [
+        2512,
+        720
+      ],
+      "editorClient": [
+        2550,
+        774
+      ],
+      "canvasRatio": 0.9164,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "2560x1440-dark-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        824
+      ],
+      "theme": "light",
+      "focus": false,
+      "canvas": [
+        2298,
+        604
+      ],
+      "editorClient": [
+        2550,
+        774
+      ],
+      "canvasRatio": 0.7032,
+      "targetRatio": 0.6,
+      "dpr": 2.0,
+      "screenshot": "2560x1440-light-normal.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    },
+    {
+      "requested": [
+        2560,
+        1440
+      ],
+      "actual": [
+        2560,
+        824
+      ],
+      "theme": "light",
+      "focus": true,
+      "canvas": [
+        2512,
+        720
+      ],
+      "editorClient": [
+        2550,
+        774
+      ],
+      "canvasRatio": 0.9164,
+      "targetRatio": 0.9,
+      "dpr": 2.0,
+      "screenshot": "2560x1440-light-focus.png",
+      "clippedControls": [],
+      "exactWindowSize": false,
+      "missingGlyphs": [],
+      "criteriaMet": false
+    }
+  ],
+  "fontEvidence": {
+    "family": "Arial",
+    "cyrillicGlyphs": true
+  }
+}

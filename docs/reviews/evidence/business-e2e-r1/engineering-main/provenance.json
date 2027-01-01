@@ -1,0 +1,38 @@
+{
+  "testedRuntimeSha": "0d4807980df814ecef52d7f7ddd5eb706fe2c6fc",
+  "scope": "ACTUAL_COCOA_AUTOMATED_QT_NOT_PHYSICAL_UAT",
+  "runtimeTrees": {
+    "backend": "19e940076277d73e91653c345cf90a0857f433c9",
+    "desktop": "378602736e7fa8671a5f19b62143749eabbde594",
+    "scripts": "3e3a1add586a081f749d209421020f10b212588e"
+  },
+  "files": {
+    "1280x800-light-focus.png": "c3df1b93f6b45d66bd8c488e974d1ae098a374594e25cfd41bb4570ccdbe3d52",
+    "soak-cycles.jsonl": "1ba2141e54ad454cfda4eb03ba667728f71e23b40cf7ee4ec0967893ba3244bd",
+    "native-layout.json": "419295f58807c57de3b95438c890f6db50c96b3314276e89597bd9dd16e5605b",
+    "1280x800-dark-normal.png": "db4c374e8c9eaee805e6e20703baa9cc08d0365afa46c8a37eb6e2313f5af608",
+    "grabcut.json": "456fe6601c10bbbb0ad905a9b0147b0a2b6be6bce15fb895da0ff347ef3c286e",
+    "soak-interrupted.json": "0fecb179898ade5f9a7f8ee6649e6accf48f939716238288d8871f7db9b319ef",
+    "efficientsam.json": "0a6a4de4ad5c2443793a7abfe81a7dde0ee5e1b14089fdc627237bbf9c42153e",
+    "six-profiles-native.xml": "3f396857163a5265ca4f3131abf3cd46769ee02ac51cb3ef48b8a23f1247fede",
+    "six-profiles/CLASSIFICATION/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/CLASSIFICATION/exported.png": "0fe41e62e3083fa745de8193e013cc612bd7586763f90bba842b1ae39395b35b",
+    "six-profiles/CLASSIFICATION/frozen.png": "f326bdce2135b8cf577b8b0f358d760f0be66afee662b39ceaf8ef04be76dae9",
+    "six-profiles/CLASSIFICATION/recipe.png": "dd46504aff238bcce6f8433ba64761bf0d8d90f141cb7706746955607fbe10c0",
+    "six-profiles/ANOMALY_DETECTION/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/ANOMALY_DETECTION/frozen.png": "74125d7801cdaf5233f65cca9d01aec299b148dc52d36620b370c5b1da4c5b9a",
+    "six-profiles/INSTANCE_SEGMENTATION/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/INSTANCE_SEGMENTATION/frozen.png": "5e7ba063005e8f0b867fe25da79ed980be2f469f03838eb4393c004a91c61a9a",
+    "six-profiles/ORIENTED_BOUNDING_BOX/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/ORIENTED_BOUNDING_BOX/frozen.png": "0d77cf809db5c1262ad1cf5613bbd4e0e80fd46d83e29d39c443a35ae120a75e",
+    "six-profiles/OBJECT_DETECTION/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/OBJECT_DETECTION/frozen.png": "de3905fb21b3addb3005097677908e868c603cc12941b5218b8875828c64631c",
+    "six-profiles/SEMANTIC_SEGMENTATION/button-actions.json": "c90eb9a9508b5755bc97f9d26a875d7013832d7c185fed89dc0c4f4023f44da9",
+    "six-profiles/SEMANTIC_SEGMENTATION/frozen.png": "d00f7ff5bf387fcb32eb2116469c0fcc8abc9c963160c65f1126eb9e3fd47990"
+  },
+  "candidateTest": {
+    "path": "tests/desktop/test_cv2d_dataset_recipe.py",
+    "sha256": "eb7ab008128f7963813f1232d1a97231e419c8fc56f6b923c080b2eadd804540",
+    "scope": "candidate test on unchanged 0d48079 runtime; source registration and review use deterministic fixtures; confirmations/file destinations scripted"
+  }
+}
