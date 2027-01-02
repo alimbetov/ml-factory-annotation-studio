@@ -1,5 +1,11 @@
 # Справочник ТЗ и архитектурных решений ML Factory
 
+## ТЗ расширений Universal2D v2.1 · Document AI и Medical AI
+
+[Основной документ и карта интеграции](universal2d-extensions-v2.1/README.md) · [OCR и документы](universal2d-extensions-v2.1/document-ai.md) · [TIFF, CT и DICOM SEG](universal2d-extensions-v2.1/medical-ai.md) · [Приёмка и трассировка](universal2d-extensions-v2.1/acceptance.md)
+
+Проект от 02.01.2027 для согласования в `dev_branch`. Развивает §4.1 Foundation v2.0 и медицинское ТЗ v1.6 (историческое имя файла v1.4). Существующий релиз 1.0, Feature Freeze, форматы, код и условия допуска сохранены.
+
 | Код решения | Наименование | Статус | Нормативный источник |
 |---|---|---|---|
 | **mlH915** | ML Factory Hierarchical Category Identity (H9–H15) | OWNER APPROVED / DESIGN FREEZE; runtime OPEN | [mlH915 v1.0](mlH915.md) |
