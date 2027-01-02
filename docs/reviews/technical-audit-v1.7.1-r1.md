@@ -1,3 +1,39 @@
+# Технический аудит main — e523a6b
+
+Проверен `alimbetov/ml-factory-annotation-studio`, ветка `main`, SHA `e523a6b5d17ca048567749c5ba87788a1ecd22d8`, дерево `c9c7e282fe1ac93168f15a20a0ad05575809a464`. До аудита рабочее дерево чистое; remote HEAD совпадал. Дата UTC: 2027-01-02.
+
+**Вывод:** для сопровождаемого MOCK-пилота есть существенные инженерные защиты и положительные проверки. Полную готовность релиза подтвердить нельзя: матрица macOS и actual frozen AI на этом SHA не завершена, действует явное исключение безопасности, найден воспроизводимый дефект отмены установки модели. Новых подтверждённых P0 или случаев потери данных аудит не установил. Код приложения, зависимости, модели и защитные механизмы не изменялись.
+
+Объём: целевой анализ Desktop/Studio, workers, импорта, восстановления, HTTPS/storage, lifecycle моделей и сборки; фактические локальные проверки SQLite/конкуренции/Qt offscreen и отдельный опыт с настоящим ONNX pack. Это не полный pentest, не аудит всей Git-истории, не физическая UAT и не новый inference-бенчмарк. OCR, Audio, DICOM, Universal3D и data-factory не проверялись.
+
+## Находки и порядок устранения
+
+| Приоритет / ID | Факт и влияние | Доказательство / дальнейшее действие |
+| --- | --- | --- |
+| P1, квалификация — AS-DEF-114 OPEN | На проверяемом SHA отменены macOS jobs COCO Preview, kernels и стандартной native-сборки. Отдельный `native-frozen` с actual AI имеет SKIPPED. Полный Desktop CI впоследствии завершился PASS на всех трёх ОС. Это отсутствие допуска, а не доказательство дефекта приложения. | [COCO](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753193), [kernels](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753173), [bundle](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753163), [SAM ONNX](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753194). Нужны завершённые exact-SHA jobs и разрешённый native-model qualification route; автоматического обхода gate нет. |
+| P2, дефект — AS-DEF-112 OPEN | Импорт ONNX pack ждёт `FileLock` без срока и без checkpoint. UI принимает отмену, но job продолжает ждать внешнюю блокировку; пока job активен, закрытие окна отклоняется. После освобождения блокировки отмена срабатывает, данные не публикуются. | [model_manager.py:25](../../backend/studio/model_manager.py#L25), [GUI route](../../desktop/app.py#L4443), [close guard](../../desktop/app.py#L5921), [воспроизведение](evidence/technical-audit-main/model-lock.json). Нужен ограниченный цикл получения lock с проверкой отмены; sibling removal также проверить, сохранив publication boundary. |
+| Принятый риск — AS-DEF-066 OPEN | Pillow13.0.0 закреплён; workflow явно исключает CVE-2026-137940 только для этой версии по прежнему решению владельца. Зелёный supply-chain CI не означает отсутствие известной уязвимости. | [Исключение](../../.github/workflows/standalone-security.yml#L49), [официальный advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). На дату проверки patched versions не перечислены. Уязвимость требует специального ImageMath-пути; вызовов ImageMath в Desktop/Studio не найдено, основной импорт допускает PNG/JPEG. Эксплуатация в приложении не доказана; исключение не менялось. |
+| P2, статический риск — AS-DEF-113 OPEN | Native-сборка фиксирует прямые пакеты, но заново разрешает транзитивные зависимости без hash-lock; Actions заданы тегами. Один SHA исходников не определяет все входы повторной сборки. | [Packaging workflow:43–59](../../.github/workflows/competitive-pro-release.yml#L43). Существующие freeze/SBOM полезны для инвентаря, но не фиксируют входы заранее. Зафиксировать полный разрешённый набор по ОС и immutable action refs в отдельном проверяемом изменении. Фактическая подмена или различие двух сборок не воспроизводились. |
+| P2, сопровождаемость — прежний A12 | Два UI-модуля содержат9225 строк и456 функций, совмещают Canvas, модельные jobs, рабочий процесс и адаптеры. Изменения общих состояний затрагивают много потребителей. Сам размер файла не является runtime-дефектом. | `desktop/app.py`:5973 строки/276 функций; `desktop/client_shell.py`:3252/180. Сохранять feature freeze; выделять небольшие проверенные helpers только при исправлении конкретных дефектов. Переписывание архитектуры не предлагается. |
+
+## Фактические проверки
+
+- **80 PASS, 0 FAIL, 0 SKIP**, 11.74s: restore provenance, sidecars, повреждённые authoritative BLOB, crash/recovery, retention, границы disk guard, конкурирующие reviewer/lease операции и lifecycle моделей. [JUnit](evidence/technical-audit-main/data-recovery.xml).
+- **13 PASS, 0 FAIL, 6 SKIP +12 subtests**, 2.16s: hygiene, worker failure/retry/cancellation, download integrity/cache. Один TLS case требует Linux; пять actual connection cases требуют отсутствующий локально OIDC-extra. Это не локальный TLS/OIDC PASS. [JUnit](evidence/technical-audit-main/boundaries.xml). Отдельный [Connection CI](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753314) на том же SHA успешен; физический LIVE сервер не квалифицирован.
+- [Полный Desktop CI](https://github.com/alimbetov/ml-factory-annotation-studio/actions/runs/53187753248): PASS на Windows/macOS/Ubuntu для проверяемого e523a6b. Это не заменяет независимую физическую приёмку и отдельные отменённые release lanes.
+- `pip check`: PASS. Committed-tree hygiene:0 находок, только предусмотренные scanner indicators; история и все виды секретов не проверялись.
+- AS-DEF-112: настоящие разрешённые Tiny ONNX weights прошли штатную проверку; установлен только тестовый lock во временном каталоге. Через0.310s после принятой отмены поток всё ещё ждал; после снятия lock завершился `JobCancelled`, целевой pack отсутствовал. Это bounded наблюдение плюс подтверждённое отсутствие timeout/checkpoint в коде, не многоминутный hang-test. [Probe](evidence/technical-audit-main/model_lock_probe.py) запускается с `PYTHONPATH=.` и путём к локальному verified pack. Веса не публикуются.
+
+Подтверждённые сильные стороны: публикация отделена от отменяемой подготовки; сохранены неизменяемые ревизии/receipts, контролируемые SQLite-транзакции и восстановление; ограничены размеры изображений и сетевых ответов; API и signed-storage используют разные HTTPS-каналы; MOCK не выдаётся за реальную границу безопасности. Эти выводы относятся к проверенным потребителям, а не ко всем258 файлам.
+
+[Метаданные и SHA-256 артефактов](evidence/technical-audit-main/provenance.json), [снимок CI](evidence/technical-audit-main/ci-observation.json). Исправления AS-DEF-112/113 не выполнялись; release/ML admission не менялись. Документационный коммит аудита не переносит результаты на новый программный SHA.
+
+---
+
+## Исторический аудит — 7764702, не текущие находки
+
+Ниже сохранён исходный аудит старой ветки. Его A01–A11 и статусы нельзя переносить на текущий main без повторного доказательства; A12 выше повторно оценён по текущему коду.
+
 # Technical audit — MLF-AS-GAZ-AUDIT-R1
 
 Date: 2026-12-13. Audited branch: feat/desktop-client-shell-r1. Exact source SHA: 77647024b27b90e30383e2a641ecf3c77ec45579.

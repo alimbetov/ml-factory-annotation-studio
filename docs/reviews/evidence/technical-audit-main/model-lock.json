@@ -1,0 +1,12 @@
+{
+  "realWeightsVerified": true,
+  "cancelAccepted": true,
+  "stillWaitingAfterCancellation": true,
+  "observationSeconds": 0.3100536250276491,
+  "targetPublishedWhileLocked": false,
+  "workerExitedAfterUnlock": true,
+  "outcomeAfterUnlock": [
+    "JobCancelled"
+  ],
+  "targetPublished": false
+}

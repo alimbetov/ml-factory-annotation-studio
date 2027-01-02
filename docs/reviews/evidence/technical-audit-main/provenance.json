@@ -1,0 +1,54 @@
+{
+  "auditedSha": "e523a6b5d17ca048567749c5ba87788a1ecd22d8",
+  "auditedTree": "c9c7e282fe1ac93168f15a20a0ad05575809a464",
+  "observedAtUtc": "2027-01-02T03:45:36.270957+00:00",
+  "scope": "Targeted static technical audit plus actual local runtime, file-lock and SQLite tests. Not exhaustive security audit, physical UAT or new native AI inference.",
+  "testCounts": {
+    "data-recovery.xml": {
+      "passed": 80,
+      "failed": 0,
+      "skipped": []
+    },
+    "boundaries.xml": {
+      "passed": 13,
+      "failed": 0,
+      "skipped": [
+        {
+          "name": "test_real_https_contract_and_trust",
+          "reason": "Linux OpenSSL loopback qualification"
+        },
+        {
+          "name": "test_actual_refusal_then_online",
+          "reason": "OIDC crypto extra required; targeted connection CI installs it"
+        },
+        {
+          "name": "test_actual_read_timeout_drop_and_reconnect",
+          "reason": "OIDC crypto extra required; targeted connection CI installs it"
+        },
+        {
+          "name": "test_actual_history_partial_outage_and_reauthorization",
+          "reason": "OIDC crypto extra required; targeted connection CI installs it"
+        },
+        {
+          "name": "test_actual_lost_response_and_durable_restart[RESERVE]",
+          "reason": "OIDC crypto extra required; targeted connection CI installs it"
+        },
+        {
+          "name": "test_actual_lost_response_and_durable_restart[COMPLETE]",
+          "reason": "OIDC crypto extra required; targeted connection CI installs it"
+        }
+      ]
+    }
+  },
+  "hygieneFindings": 0,
+  "pipCheck": "PASS",
+  "runtimeFilesModified": false,
+  "externalAdvisory": "https://github.com/advisories/GHSA-rr9w-vmjp-9cg9",
+  "files": {
+    "model-lock.json": "1857abbec2de1995d4303119c1f1ae067d7c1c9922369f05d4977ed18545f5ac",
+    "model_lock_probe.py": "0737961d9a3f77b4dee941e8c07f0f61c3cfd964c5e09fc2099dbc4fa011aae7",
+    "ci-observation.json": "5584db687cbe0f7861f646b597e8fc4f50bf39e339d0105f9b23d6b742f3e468",
+    "data-recovery.xml": "49c44f6ab51202723944b3f83956ce05fc74b6274ec280a874d6f09670bd2aac",
+    "boundaries.xml": "7666052c54076726abd85785acf31e54931fdd4de8b86246149c9c1001e90756"
+  }
+}
